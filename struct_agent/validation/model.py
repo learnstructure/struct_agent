@@ -63,15 +63,22 @@ def validate_model(model_or_project: Any = None, *, project: Any = None) -> Tool
             next_suggested_stage="MODEL_CREATED",
         )
 
-    return ToolResult.success(
-        "validate_model",
-        data={
-            "n_nodes": len(getattr(model, "nodes", [])),
-            "n_elements": len(getattr(model, "elements", [])),
-            "n_materials": len(getattr(model, "materials", [])),
-            "n_sections": len(getattr(model, "sections", [])),
-            "n_supports": len(getattr(model, "supports", [])),
-            "errors": [],
-        },
-        next_suggested_stage="MODEL_VALIDATED",
-    )
+    data = {
+        "n_nodes": len(getattr(model, "nodes", [])),
+        "n_elements": len(getattr(model, "elements", [])),
+        "n_materials": len(getattr(model, "materials", [])),
+        "n_sections": len(getattr(model, "sections", [])),
+        "n_supports": len(getattr(model, "supports", [])),
+        "errors": [],
+    }
+    # Shell elements are reported only when present, so that frame-model results are unchanged. Shape and normal
+    # warnings (CSI Analysis Reference Manual §10.2.1) do not fail validation but are returned.
+    shells = getattr(model, "shell_elements", None) or []
+    if shells or getattr(model, "shell_sections", None):
+        from struct_core.geometry import check_model_shells
+
+        data["n_shell_elements"] = len(shells)
+        data["n_shell_sections"] = len(model.shell_sections)
+        data["shell_warnings"] = [i.message for i in check_model_shells(model) if i.severity == "warning"]
+
+    return ToolResult.success("validate_model", data=data, next_suggested_stage="MODEL_VALIDATED")

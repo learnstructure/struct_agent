@@ -946,6 +946,11 @@ def inspect_project(project: Project) -> ToolResult:
         "n_design_results": len(project.design_results),
         "n_detailing_results": len(project.detailing_results),
     }
+    # Shell elements are reported only when present, so that frame-model summaries are unchanged
+    if model.shell_elements or model.shell_sections:
+        summary["n_shell_elements"] = len(model.shell_elements)
+        summary["n_shell_sections"] = len(model.shell_sections)
+        summary["shell_analysis_supported"] = False  # no agent tool analyzes shells yet
 
     return ToolResult.success("inspect_project", data=summary)
 
