@@ -15,6 +15,28 @@ from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
 
+def shell_model_refusal(tool_name: str, project: Any) -> Optional[ToolResult]:
+    """A failure for a model with shell elements, else None.
+
+    fem3d analyzes shell elements (fem3d/SHELL_PLAN.md), but the agent's load, result, and design tools handle frame
+    members only: shell results would be computed and then ignored, and floor loads would still be distributed to the
+    frames. Until the shell tools are added (ROADMAP.md §4), the agent's analysis tools refuse such models.
+    """
+    shells = getattr(getattr(project, "model", None), "shell_elements", None) or []
+    if not shells:
+        return None
+    return ToolResult.failure(
+        tool_name,
+        AgentError(
+            error_type="unsupported_model",
+            message=(f"The model has {len(shells)} shell element(s). The agent's analysis, result, and design tools "
+                     f"handle frame members only until the shell tools are added (ROADMAP.md §4); fem3d itself "
+                     f"analyzes shells (fem3d.adapters.model_from_core)."),
+            possible_causes=["Shell elements (slabs or walls) were added to the model"],
+        ),
+    )
+
+
 def _detect_solver(project: Any, analysis_type: str = "static") -> str:
     """Detect whether a model requires fem2d or fem3d."""
     model = getattr(project, "model", None)
@@ -105,6 +127,9 @@ def run_analysis(
                 possible_causes=["Project was never created/loaded"],
             ),
         )
+    refusal = shell_model_refusal("run_analysis", project)
+    if refusal is not None:
+        return refusal
 
     # Resolve solver
     resolved_solver = solver.lower().strip()

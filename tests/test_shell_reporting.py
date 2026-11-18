@@ -46,11 +46,20 @@ def test_summary_and_validation_report_shells():
     assert any("R1" in w and "§10.2.1" in w for w in res.data["shell_warnings"])
 
 
-def test_analysis_of_a_model_with_shells_fails_clearly():
+def test_analysis_tools_refuse_a_model_with_shells_clearly():
+    """fem3d analyzes shells (M5), but the agent's load, result, and design tools are frame-only until the shell
+    tools are added; the analysis tools refuse instead of computing shell results that nothing would report."""
+    from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
+
     project = _portal()
     assert apply_gravity_loads(project, superimposed_dead=5.1, custom_live_load=3.12, occupancy="office").ok
     assert generate_load_combinations(project).ok
     _add_roof_slab(project)
-    res = run_analysis(project, analysis_case_id="S1")
-    assert not res.ok
-    assert "shell" in res.error.message.lower()
+    for res in (
+        run_analysis(project, analysis_case_id="S1"),
+        run_response_spectrum(project, analysis_case_id="RS1", sds=1.0, sd1=0.6),
+        run_time_history(project, analysis_case_id="TH1", ground_motion="elcentro"),
+    ):
+        assert not res.ok
+        assert res.error.error_type == "unsupported_model"
+        assert "shell" in res.error.message.lower()

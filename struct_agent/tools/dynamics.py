@@ -30,7 +30,7 @@ from struct_core import (
     TimeStepResult,
 )
 from ..validation.analysis import validate_analysis
-from .analysis import _detect_solver, modal_participation
+from .analysis import _detect_solver, modal_participation, shell_model_refusal
 from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
@@ -493,6 +493,9 @@ def run_time_history(
                 possible_causes=["Project was never created/loaded"],
             ),
         )
+    refusal = shell_model_refusal("run_time_history", project)
+    if refusal is not None:
+        return refusal
 
     if scale_factor is not None:
         return ToolResult.failure(
@@ -881,6 +884,9 @@ def run_response_spectrum(
                 possible_causes=["Project was never created/loaded"],
             ),
         )
+    refusal = shell_model_refusal("run_response_spectrum", project)
+    if refusal is not None:
+        return refusal
     if second_order and not cracked_sections:
         return ToolResult.failure(
             "run_response_spectrum",

@@ -950,7 +950,7 @@ def inspect_project(project: Project) -> ToolResult:
     if model.shell_elements or model.shell_sections:
         summary["n_shell_elements"] = len(model.shell_elements)
         summary["n_shell_sections"] = len(model.shell_sections)
-        summary["shell_analysis_supported"] = False  # no agent tool analyzes shells yet
+        summary["shell_analysis_supported"] = False  # the agent's analysis tools refuse shells (shell_model_refusal)
 
     return ToolResult.success("inspect_project", data=summary)
 
