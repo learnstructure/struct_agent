@@ -59,7 +59,7 @@ struct_load           struct_link                 struct_core
 | `struct_load` | `../struct_load/` | 0.1.0 | ASCE 7 / IBC code load calculations (gravity, wind, seismic ELF, combinations) |
 | `struct_link` | `../struct_link/` | 0.1.0 | Commercial CAE link: SAP2000 & ETABS .s2k / .e2k file import/export and live COM |
 | `fem2d` | `../fem2d/` | 0.4.0 | 2D linear static FEM & combination envelopes — matrix assembly, direct stiffness solver |
-| `fem3d` | `../fem3d/` | 0.1.0 | 3D general frame/truss FEM — 6 DOF per node, 3D static and eigenvalue modal analysis |
+| `fem3d` | `../fem3d/` | 0.1.0 | 3D frame, truss, spring, and 4-node flat shell FEM — 6 DOF per node, sparse assembly, static, modal, and RSA |
 | `structdyn` | `../structdyn/` | 0.1.0 | Structural dynamics — modal, time-history, SDF/MDF analysis, ground motions, FEM bridges (`fem2d`/`fem3d`) |
 | `aci318` | `../aci318/` | 0.1.0 | ACI 318-19 RC member design + reinforcement detailing |
 | `struct_draw` | `../struct_draw/` | 0.1.0 | DXF drawing generation — beams, columns, footings, staircases |
@@ -317,7 +317,7 @@ Compiles a complete 3D structural model from an architectural or structural floo
 - **Returns (`data`):** `{"project": Project, "title": str, "n_nodes": int, "n_elements": int, "n_columns": int, "n_beams": int, ...}`
 
 #### `inspect_project`
-Provides a human- and LLM-readable summary of project status, geometry counts, applied load cases, analysis cases, design checks, and detailing status.
+Provides a human- and LLM-readable summary of project status, geometry counts, applied load cases, analysis cases, design checks, and detailing status. When a model contains shell elements or shell sections, `data["model"]` also includes `n_shell_elements`, `n_shell_sections`, and `shell_analysis_supported: False`.
 - **Signature:** `inspect_project(project) -> ToolResult`
 - **Returns (`data`):** `{"title": str, "units": dict, "model": dict, "load_cases": list, "analysis_cases": list, "design_cases": list, ...}`
 
@@ -460,13 +460,15 @@ Generates standard factored strength design (LRFD) and serviceability (ASD) load
 ### 4. Validation Tool
 
 #### `validate_model`
-Validates model integrity per `struct_core` schema rules before solver execution: checks referential integrity (element start/end nodes, material and section references), flags duplicate IDs, catches zero-length elements, and confirms support fixity.
+Validates model integrity per `struct_core` schema rules before solver execution: checks referential integrity (element start/end nodes, material and section references), flags duplicate IDs, catches zero-length elements, and confirms support fixity. When a model contains shell elements or shell sections, `data` also includes `n_shell_elements`, `n_shell_sections`, and `shell_warnings` (CSI §10.2.1 shape and normal warnings from `struct_core.geometry.check_model_shells`).
 - **Signature:** `validate_model(model_or_project) -> ToolResult`
 - **Returns (`data`):** `{"valid": bool, "warnings": list, "errors": list}`
 
 ---
 
 ### 5. Static & Modal FEM Analysis Tools (`fem2d` & `fem3d`)
+
+> **Shell models:** `run_analysis`, `run_response_spectrum`, and `run_time_history` refuse models that contain shell elements (`shell_model_refusal`, `error_type="unsupported_model"`). The agent's load, result, and design tools handle frame members only until shell tools are added. Analyze shell models directly with `fem3d` (`fem3d.adapters.model_from_core`).
 
 #### `run_analysis`
 Solves linear static equilibrium ($\mathbf{K}\mathbf{u} = \mathbf{f}$) or natural eigenvalue modal dynamics ($\mathbf{K}\boldsymbol{\phi} = \omega^2\mathbf{M}\boldsymbol{\phi}$). Automatically detects whether the structure is 2D or 3D and dispatches to `fem2d` or `fem3d`. Results are packaged into `AnalysisResult` and attached to `project.analysis_results`.

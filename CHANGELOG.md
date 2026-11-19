@@ -7,10 +7,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
-- `inspect_project` and `validate_model` report shell elements (counts, and the shape and normal warnings of CSI
-  Analysis Reference Manual §10.2.1) when a model has them. The keys appear only then, so frame-model outputs are
-  unchanged.
+- `inspect_project` and `validate_model` report shell elements (counts, `shell_analysis_supported: False` in
+  `inspect_project`, and the shape and normal warnings of CSI Analysis Reference Manual §10.2.1 in `validate_model`)
+  when a model has them. The keys appear only then, so frame-model outputs are unchanged.
 - `shell_model_refusal`: `run_analysis`, `run_response_spectrum`, and `run_time_history` refuse a model with shell
   elements (`error_type="unsupported_model"`). fem3d analyzes shells since fem3d/SHELL_PLAN.md M5, but the agent's
   load, result, and design tools handle frame members only, so shell results would be computed and ignored. The
-  refusal stays until the shell tools are added (ROADMAP.md §4).
+  refusal stays until the shell tools are added (ROADMAP.md §4). Test: `tests/test_shell_reporting.py`.
