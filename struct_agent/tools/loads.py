@@ -609,6 +609,7 @@ def generate_load_combinations(
             "method": method,
             "n_combinations": len(combs),
             "combination_ids": [c.id for c in combs],
+            **({"messages": list(generator.messages)} if getattr(generator, "messages", None) else {}),
         },
         next_suggested_stage="MODEL_VALIDATED",
     )

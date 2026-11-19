@@ -7,6 +7,9 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- `generate_load_combinations` now includes `messages` in its result when `struct_load.LoadGenerator` omits any load
+  case from the generated combinations (e.g., `other`, `temperature`, `soil`, `fluid`, `partition`, or duplicate
+  directional cases).
 - `inspect_project` and `validate_model` report shell elements (counts, `shell_analysis_supported: False` in
   `inspect_project`, and the shape and normal warnings of CSI Analysis Reference Manual §10.2.1 in `validate_model`)
   when a model has them. The keys appear only then, so frame-model outputs are unchanged.
