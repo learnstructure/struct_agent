@@ -143,3 +143,326 @@ def test_export_sap2000_allow_partial_export_flag(tmp_path):
     res_ok = export_to_sap2000(proj, output_path=out_s2k, allow_partial_export=True)
     assert res_ok.ok
     assert "dropped_items" in res_ok.data or "dropped_springs" in res_ok.data
+
+
+def _build_analyzed_frame_project(*, cracked: bool = False, second_order: bool = False, run_modal: bool = False):
+    from struct_agent import (
+        apply_gravity_loads,
+        create_frame_model,
+        generate_load_combinations,
+        run_analysis,
+    )
+
+    proj = create_frame_model(
+        num_bays=1,
+        bay_width=6.0,
+        num_stories=1,
+        story_height=3.5,
+        fc=27580.0,
+        units="kN, m",
+        dimension="2d",
+        support_type="fixed",
+    ).data["project"]
+    assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, tributary_width=4.0).ok
+    assert generate_load_combinations(proj, standard="ASCE7_LRFD").ok
+    assert run_analysis(
+        proj,
+        analysis_case_id="STATIC",
+        analysis_type="static",
+        cracked_sections=cracked,
+        second_order=second_order,
+    ).ok
+    if run_modal:
+        assert run_analysis(
+            proj,
+            analysis_case_id="MODAL",
+            analysis_type="modal",
+            cracked_sections=cracked,
+            num_modes=3,
+        ).ok
+    return proj
+
+
+def test_verify_with_csi_refuses_missing_project_and_unsupported_program():
+    from struct_agent import verify_with_csi
+
+    res_none = verify_with_csi(None)
+    assert not res_none.ok
+    assert res_none.error.error_type == "missing_input"
+
+    proj = _build_analyzed_frame_project()
+    res_etabs = verify_with_csi(proj, program="etabs")
+    assert not res_etabs.ok
+    assert res_etabs.error.error_type == "unsupported_program"
+    assert "SAP2000" in res_etabs.error.message
+
+
+def test_verify_with_csi_refuses_when_sap2000_absent(tmp_path):
+    from struct_agent import verify_with_csi
+
+    proj = _build_analyzed_frame_project()
+    missing_exe = tmp_path / "nonexistent_SAP2000.exe"
+    res = verify_with_csi(proj, program_path=missing_exe)
+    assert not res.ok
+    assert res.error.error_type == "csi_unavailable"
+    assert "not found" in res.error.message.lower()
+
+
+def test_verify_with_csi_refuses_unsupported_push_objects_before_sap2000_check(tmp_path):
+    from struct_core import (
+        ElasticMaterial,
+        LoadCase,
+        Node,
+        PointLoad,
+        Project,
+        RectangularSection,
+        StructuralModel,
+        Support,
+        TrussElement,
+    )
+    from struct_agent import verify_with_csi
+
+    model = StructuralModel(
+        units="kN, m",
+        nodes=[Node(id="1", x=0.0, y=0.0), Node(id="2", x=4.0, y=0.0)],
+        materials=[ElasticMaterial(id="M1", E=2e8, nu=0.3)],
+        sections=[RectangularSection(id="S1", material_id="M1", b=0.2, h=0.2)],
+        elements=[TrussElement(id="T1", start_node="1", end_node="2", section_id="S1")],
+        supports=[Support(node_id="1", ux=True, uy=True), Support(node_id="2", uy=True)],
+        load_cases=[LoadCase(id="DEAD", point_loads=[PointLoad(node_id="2", fx=10.0)])],
+    )
+    proj = Project(model=model, units="kN, m")
+
+    res = verify_with_csi(proj, program_path=tmp_path / "missing_SAP2000.exe")
+    assert not res.ok
+    assert res.error.error_type == "unsupported_model"
+    assert "truss" in res.error.message.lower()
+
+
+def test_verify_with_csi_refuses_shell_models_before_sap2000_check(tmp_path):
+    from struct_core import (
+        ElasticMaterial,
+        LoadCase,
+        Node,
+        Project,
+        ShellElement,
+        ShellSection,
+        StructuralModel,
+        Support,
+    )
+    from struct_agent import verify_with_csi
+
+    model = StructuralModel(
+        units="kN, m",
+        dimension="3D",
+        vertical_axis="Z",
+        nodes=[
+            Node(id="1", x=0.0, y=0.0, z=0.0),
+            Node(id="2", x=1.0, y=0.0, z=0.0),
+            Node(id="3", x=1.0, y=1.0, z=0.0),
+            Node(id="4", x=0.0, y=1.0, z=0.0),
+        ],
+        materials=[ElasticMaterial(id="M1", E=3e7, nu=0.2)],
+        shell_sections=[ShellSection(id="SH1", material_id="M1", thickness=0.2)],
+        shell_elements=[ShellElement(id="A1", node_ids=["1", "2", "3", "4"], section_id="SH1")],
+        supports=[Support(node_id="1", ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],
+        load_cases=[LoadCase(id="DEAD")],
+    )
+    proj = Project(model=model, units="kN, m")
+
+    res = verify_with_csi(proj, program_path=tmp_path / "missing_SAP2000.exe")
+    assert not res.ok
+    assert res.error.error_type == "unsupported_model"
+    assert "shell" in res.error.message.lower()
+
+
+def test_verify_with_csi_refuses_model_without_loads(tmp_path):
+    from struct_agent import create_frame_model, verify_with_csi
+
+    proj = create_frame_model(
+        num_bays=1, bay_width=5.0, num_stories=1, story_height=3.0, fc=27580.0, units="kN, m"
+    ).data["project"]
+    res = verify_with_csi(proj, program_path=tmp_path / "missing_SAP2000.exe")
+    assert not res.ok
+    assert res.error.error_type == "missing_input"
+
+
+def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_project(monkeypatch):
+    import struct_link.compare as cmp_mod
+    from struct_agent import verify_with_csi
+
+    proj = _build_analyzed_frame_project(cracked=True, run_modal=True)
+    orig_mods = {el.id: dict(el.stiffness_modifiers or {}) for el in proj.model.elements}
+    orig_analysis_cases = list(proj.model.analysis_cases)
+
+    captured = {}
+
+    def fake_verify(
+        proj_arg,
+        *,
+        ecosystem_results=None,
+        ecosystem_applied_loads=None,
+        include_modal=True,
+        strict_shells=False,
+        program_path=None,
+        stiffness_basis="gross",
+        result_source="computed",
+        visible=False,
+    ):
+        captured["proj"] = proj_arg
+        captured["ecosystem_results"] = ecosystem_results
+        captured["stiffness_basis"] = stiffness_basis
+        captured["result_source"] = result_source
+        return cmp_mod.compare_results(
+            ecosystem_results,
+            ecosystem_results,
+            model=proj_arg.model,
+            program="SAP2000",
+            program_version="27.0.0-mock",
+            stiffness_basis=stiffness_basis,
+            result_source=result_source,
+        )
+
+    monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
+    monkeypatch.setattr(cmp_mod, "verify_project_with_sap2000", fake_verify)
+
+    res = verify_with_csi(proj)
+    assert res.ok, f"Unexpected failure: {res.error}"
+    assert res.data["result_source"] == "stored"
+    assert res.data["stiffness_basis"] == "cracked"
+    assert res.data["overall_status"] == "agree"
+    assert res.data["all_agreed"] is True
+    assert "MODAL" in res.data["cases_compared"]
+    assert "Dead" in res.data["cases_compared"]
+    assert "summary_table" in res.data and "SAP2000" in res.data["summary_table"]
+
+    # Deep copy pushed to SAP2000 must carry ACI cracked I2/I3 modifiers and ModalAnalysis('MODAL')
+    csi_model = captured["proj"].model
+    assert any(ac.id == "MODAL" and ac.type == "modal" and ac.num_modes == 3 for ac in csi_model.analysis_cases)
+    from struct_core import classify_frame_members
+
+    roles = classify_frame_members(csi_model)
+    for el in csi_model.elements:
+        expected = 0.70 if roles[el.id] == "column" else 0.35
+        assert el.stiffness_modifiers["I2"] == pytest.approx(expected)
+        assert el.stiffness_modifiers["I3"] == pytest.approx(expected)
+
+    # Caller's project must never be mutated
+    for el in proj.model.elements:
+        assert dict(el.stiffness_modifiers or {}) == orig_mods[el.id]
+    assert list(proj.model.analysis_cases) == orig_analysis_cases
+
+
+def test_verify_with_csi_reruns_when_no_stored_results_or_model_changed(monkeypatch):
+    import struct_link.compare as cmp_mod
+    from struct_agent import apply_gravity_loads, create_frame_model, modify_project, verify_with_csi
+
+    monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
+    monkeypatch.setattr(
+        cmp_mod,
+        "verify_project_with_sap2000",
+        lambda proj_arg, *, ecosystem_results=None, ecosystem_applied_loads=None, stiffness_basis="gross",
+        result_source="computed", **kw: cmp_mod.compare_results(
+            ecosystem_results,
+            ecosystem_results,
+            model=proj_arg.model,
+            program="SAP2000",
+            program_version="27.0.0-mock",
+            stiffness_basis=stiffness_basis,
+            result_source=result_source,
+            ecosystem_applied_loads=ecosystem_applied_loads,
+        ),
+    )
+
+    # 1. No stored analysis results -> rerun with gross stiffness
+    proj_fresh = create_frame_model(
+        num_bays=1, bay_width=5.0, num_stories=1, story_height=3.0, fc=27580.0, units="kN, m"
+    ).data["project"]
+    assert apply_gravity_loads(proj_fresh, occupancy="office", superimposed_dead=1.0, tributary_width=4.0).ok
+    res_fresh = verify_with_csi(proj_fresh)
+    assert res_fresh.ok, res_fresh.error
+    assert res_fresh.data["result_source"] == "rerun"
+    assert res_fresh.data["stiffness_basis"] == "gross"
+    assert "no stored" in res_fresh.data["result_source_reason"].lower()
+
+    # 2. Model modified after cracked analysis -> rerun preserving cracked stiffness basis
+    proj_stale = _build_analyzed_frame_project(cracked=True)
+    beam_sec = next(s for s in proj_stale.model.sections if "beam" in str(s.id).lower() or s.id == "B1")
+    mod_res = modify_project(proj_stale, sections=[{"id": beam_sec.id, "b": beam_sec.b, "h": beam_sec.h + 0.05}])
+    assert mod_res.ok, mod_res.error
+    res_stale = verify_with_csi(proj_stale)
+    assert res_stale.ok, res_stale.error
+    assert res_stale.data["result_source"] == "rerun"
+    assert res_stale.data["stiffness_basis"] == "cracked"
+    assert "changed" in res_stale.data["result_source_reason"].lower()
+
+
+def test_verify_with_csi_notes_second_order_magnification_and_runner_dispatch(monkeypatch):
+    import struct_link.compare as cmp_mod
+    from struct_agent.llm import AgentRunner, BaseLLMProvider, LLMResponse
+
+    class _Idle(BaseLLMProvider):
+        def __init__(self):
+            super().__init__(model="test")
+
+        def generate(self, messages, tools=None, temperature=0.0):
+            return LLMResponse(content="")
+
+        def generate_stream(self, messages, tools=None, temperature=0.0):
+            yield self.generate(messages)
+
+    proj = _build_analyzed_frame_project(cracked=True, second_order=True)
+    monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
+    monkeypatch.setattr(
+        cmp_mod,
+        "verify_project_with_sap2000",
+        lambda proj_arg, *, ecosystem_results=None, stiffness_basis="gross", result_source="computed", **kw:
+        cmp_mod.compare_results(
+            ecosystem_results,
+            ecosystem_results,
+            model=proj_arg.model,
+            program="SAP2000",
+            program_version="27.0.0-mock",
+            stiffness_basis=stiffness_basis,
+            result_source=result_source,
+        ),
+    )
+
+    runner = AgentRunner(provider=_Idle())
+    runner.project = proj
+
+    # LLM cannot choose cracked_sections on verify_with_csi
+    bad = runner.apply_tool_call("verify_with_csi", {"cracked_sections": False})
+    assert not bad.ok
+    assert bad.error.error_type == "invalid_arguments"
+
+    good = runner.apply_tool_call("verify_with_csi", {})
+    assert good.ok, good.error
+    assert good.data["stiffness_basis"] == "cracked"
+    assert good.data["result_source"] == "stored"
+    assert any("6.6.4" in note for note in good.data["notes"])
+
+
+@pytest.mark.live
+def test_verify_with_csi_live_sap2000_cracked_static_and_modal():
+    from struct_link.compare import sap2000_availability
+    from struct_agent import verify_with_csi
+
+    ok, reason = sap2000_availability()
+    if not ok:
+        pytest.skip(reason)
+
+    proj = _build_analyzed_frame_project(cracked=True, run_modal=True)
+    orig_mods = {el.id: dict(el.stiffness_modifiers or {}) for el in proj.model.elements}
+
+    res = verify_with_csi(proj)
+    assert res.ok, f"Live verify_with_csi failed: {res.error}"
+    assert res.data["result_source"] == "stored"
+    assert res.data["stiffness_basis"] == "cracked"
+    assert res.data["overall_status"] == "agree", res.data["summary_table"]
+    assert res.data["all_agreed"] is True
+    assert "MODAL" in res.data["cases_compared"]
+    assert "Dead" in res.data["cases_compared"]
+    # Caller's project remains untouched
+    for el in proj.model.elements:
+        assert dict(el.stiffness_modifiers or {}) == orig_mods[el.id]

@@ -50,7 +50,7 @@ You have access to a suite of validated, deterministic engineering tools coverin
         * For General Arrangement (GA) framing plans and elevations (columns, beams, grids, story levels, bay dimensions): set `drawing_type='framing'` (or call without design results). You can specify `view_mode` ('plan', 'elevation', 'both'), `story_level` (e.g. 'FL1', 'ROOF'), or `grid_line` (e.g. '1', 'A').
         * For reinforced concrete rebar detailing drawings (cross-sections, rebar mats, stirrups, beam/column schedules): set `drawing_type='detailing'` with `design_case_id` once design is complete.
         * If `drawing_type='auto'` (default), it automatically produces rebar detailing if design results exist, or framing arrangement drawings if not.
-      - Optionally export the final verified model back to SAP2000 or ETABS (`export_to_sap2000` / `export_to_etabs`).
+      - Optionally verify the analysis against SAP2000 (`verify_with_csi`) or export the final model back to SAP2000 or ETABS (`export_to_sap2000` / `export_to_etabs`).
 
 3. UNITS & CONVENTIONS:
    - Units are governed by standard '<force>, <length>' pairs (e.g., 'kN, m' for SI or 'kip, in' / 'kip, ft' for US Customary).

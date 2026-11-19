@@ -67,6 +67,7 @@ from .tools.link import (
     export_to_sap2000,
     import_from_etabs,
     export_to_etabs,
+    verify_with_csi,
 )
 from .validation.model import validate_model
 from .llm import (
@@ -137,4 +138,5 @@ __all__ = [
     "export_to_sap2000",
     "import_from_etabs",
     "export_to_etabs",
+    "verify_with_csi",
 ]

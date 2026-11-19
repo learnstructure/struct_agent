@@ -486,8 +486,8 @@ def run_analysis(
                     period=max(float(periods[i]), 1e-6),
                     frequency=max(float(freqs[i]), 1e-6),
                     circular_frequency=max(float(omega[i]), 1e-6),
-                    mass_participation_x=round(part_x, 4),
-                    mass_participation_y=round(part_y, 4),
+                    mass_participation_x=part_x,
+                    mass_participation_y=part_y,
                     displacements=nodal_disps,
                 )
             )

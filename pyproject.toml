@@ -30,3 +30,4 @@ include = ["struct_agent*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["live: tests that launch a local SAP2000 instance"]

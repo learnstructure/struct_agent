@@ -331,6 +331,428 @@ def export_to_etabs(
     )
 
 
+def _is_modal_result(result: Any) -> bool:
+    return (
+        getattr(result, "result_type", "") == "modal"
+        or getattr(result, "modal_result", None) is not None
+    )
+
+
+def _has_second_order_checks(result: Any) -> bool:
+    for chk in getattr(result, "code_checks", None) or []:
+        clause = str(getattr(chk, "clause", ""))
+        if "6.6.4" in clause or "6.2.5.3" in clause:
+            return True
+    return False
+
+
+def _select_verification_inputs(
+    project: Any,
+    *,
+    include_modal: bool,
+) -> tuple[Optional[Dict[str, Any]], str, str, str, list[str]]:
+    """Select stored current results or flag a rerun, and infer the stiffness basis from the analysis.
+
+    Returns ``(stored_results_or_none, stiffness_basis, result_source, reason, notes)``.
+    """
+    from .model_state import is_current
+
+    model = project.model
+    results = getattr(project, "analysis_results", None) or {}
+    lc_ids = {str(lc.id) for lc in getattr(model, "load_cases", None) or []}
+    combo_ids = {str(c.id) for c in getattr(model, "load_combinations", None) or []}
+    static_ids = lc_ids | combo_ids
+
+    stored_static: Dict[str, Any] = {}
+    stored_modal: Dict[str, Any] = {}
+    for key, res in results.items():
+        skey = str(key)
+        rtype = getattr(res, "result_type", "")
+        if _is_modal_result(res):
+            if include_modal:
+                stored_modal[skey] = res
+            continue
+        if rtype in ("envelope", "rsa", "time_history") or skey == "envelope":
+            continue
+        if skey in static_ids:
+            stored_static[skey] = res
+
+    current_static = {k: r for k, r in stored_static.items() if is_current(project, r)}
+    stale_static = {k: r for k, r in stored_static.items() if k not in current_static}
+    current_modal = {k: r for k, r in stored_modal.items() if is_current(project, r)}
+    stale_modal = {k: r for k, r in stored_modal.items() if k not in current_modal}
+
+    active_key = getattr(project, "active_analysis_case", None)
+    active_res = results.get(active_key) if active_key is not None else None
+    env_res = results.get("envelope")
+
+    def _basis_of(res: Any) -> Optional[str]:
+        val = getattr(res, "stiffness_basis", None)
+        if val in ("gross", "cracked"):
+            return str(val)
+        return None
+
+    # Infer stiffness basis from the agent's analysis (prefer current active/envelope/static/modal,
+    # falling back to the latest stored result when stale so a rerun keeps the same basis).
+    stiffness_basis = "gross"
+    for candidate in (active_res, env_res):
+        if candidate is not None and is_current(project, candidate) and _basis_of(candidate):
+            stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
+            break
+    else:
+        for group in (current_static, current_modal):
+            chosen = next((_basis_of(r) for r in group.values() if _basis_of(r)), None)
+            if chosen:
+                stiffness_basis = chosen
+                break
+        else:
+            for candidate in (active_res, env_res, *stale_static.values(), *stale_modal.values()):
+                if candidate is not None and _basis_of(candidate):
+                    stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
+                    break
+
+    notes: list[str] = []
+    if not stored_static and not stored_modal:
+        return (
+            None,
+            stiffness_basis,
+            "rerun",
+            "No stored static or modal analysis results on the project; reran ecosystem analysis.",
+            notes,
+        )
+
+    if stale_static or (not current_static and not current_modal):
+        return (
+            None,
+            stiffness_basis,
+            "rerun",
+            "The model changed after the stored analysis; reran ecosystem analysis.",
+            notes,
+        )
+
+    selected: Dict[str, Any] = {}
+    for k, r in current_static.items():
+        rb = _basis_of(r) or "gross"
+        if rb == stiffness_basis:
+            selected[k] = r
+        else:
+            notes.append(
+                f"Skipped stored static case {k!r} (stiffness_basis={rb!r} differs from {stiffness_basis!r})."
+            )
+
+    if include_modal:
+        for k, r in current_modal.items():
+            rb = _basis_of(r) or "gross"
+            if rb == stiffness_basis:
+                selected[k] = r
+            else:
+                notes.append(
+                    f"Skipped stored modal case {k!r} (stiffness_basis={rb!r} differs from {stiffness_basis!r})."
+                )
+        for k in sorted(stale_modal):
+            notes.append(
+                f"Excluded stale stored modal case {k!r} because the model changed after it was computed."
+            )
+
+    if not selected:
+        return (
+            None,
+            stiffness_basis,
+            "rerun",
+            f"No current stored results matched stiffness_basis={stiffness_basis!r}; reran ecosystem analysis.",
+            notes,
+        )
+
+    has_combos = any(k in combo_ids for k in selected)
+    if has_combos and any(
+        cand is not None and is_current(project, cand) and _has_second_order_checks(cand)
+        for cand in (active_res, env_res)
+    ):
+        notes.append(
+            "Stored combination results include ACI 318-25 §6.6.4 second-order moment magnification, "
+            "whereas SAP2000 ran first-order linear combinations; primary load cases are first-order on both sides."
+        )
+
+    return (
+        selected,
+        stiffness_basis,
+        "stored",
+        "Compared SAP2000 against the project's current stored analysis results.",
+        notes,
+    )
+
+
+def verify_with_csi(
+    project: Any,
+    *,
+    program: str = "sap2000",
+    include_modal: bool = True,
+    program_path: Optional[Union[str, Path]] = None,
+) -> ToolResult:
+    """
+    Build the current structural model in SAP2000, run it, and compare its results with the ecosystem.
+
+    Compares SAP2000 against the project's stored analysis results when they are current (the numbers
+    used in design), and reruns the ecosystem analysis only when there are no stored results or the
+    model changed after the analysis. The stiffness basis (gross or cracked) is taken from the
+    analysis the agent ran. Shell models are refused until the agent's analysis tools support shells.
+
+    Parameters
+    ----------
+    project : struct_core.Project
+        The Project holding the StructuralModel and any stored analysis results.
+    program : str, optional
+        CSI program to verify against (currently ``"sap2000"`` only).
+    include_modal : bool, optional
+        Include modal cases (periods and participating mass ratios) when present (default: True).
+    program_path : str or Path, optional
+        Explicit path to ``SAP2000.exe`` (programmatic override; not exposed to the LLM).
+    """
+    if project is None or getattr(project, "model", None) is None:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="missing_input",
+                message="No Project or StructuralModel provided to verify_with_csi.",
+                possible_causes=["Project was never created or has no model"],
+            ),
+        )
+
+    from .analysis import shell_model_refusal
+
+    refusal = shell_model_refusal("verify_with_csi", project)
+    if refusal is not None:
+        return refusal
+
+    prog = (program or "").strip().lower()
+    if prog != "sap2000":
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="unsupported_program",
+                message=(
+                    f"Live CSI verification is currently implemented for SAP2000 only; got program={program!r}. "
+                    "ETABS live verification is not implemented yet."
+                ),
+                possible_causes=["Requested a CSI program without a live verification backend"],
+            ),
+        )
+
+    try:
+        from struct_link.backends.csi.capabilities import validate_sap2000_export
+        from struct_link.backends.csi.com import CsiApiError
+        from struct_link.backends.csi.mapping import csi_units
+        from struct_link.compare import (
+            _run_ecosystem_with_loads,
+            sap2000_availability,
+            verify_project_with_sap2000,
+        )
+    except ImportError as exc:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="dependency_error",
+                message=f"struct_link is unavailable: {exc}",
+                possible_causes=["struct_link is not installed in the active environment"],
+            ),
+        )
+
+    model = project.model
+    units = (
+        project.metadata.units
+        if getattr(project, "metadata", None) is not None and project.metadata.units is not None
+        else getattr(model, "units", None)
+    )
+    if units is None:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="missing_input",
+                message="Project units are not set; call set_project_units before verify_with_csi.",
+                possible_causes=["Project metadata and StructuralModel both lack units"],
+            ),
+        )
+
+    # Validate SAP2000 export capabilities before touching COM or checking installation.
+    try:
+        csi_units(units)
+        validate_sap2000_export(
+            model,
+            allow_shells=False,
+            allow_partial_export=False,
+            writer_name="verify_with_csi",
+        )
+    except ValueError as exc:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="unsupported_model",
+                message=str(exc),
+                possible_causes=[
+                    "Model contains elements, supports, sections, or loads that SAP2000 live push refuses"
+                ],
+            ),
+        )
+
+    stored_results, stiffness_basis, result_source, result_source_reason, extra_notes = (
+        _select_verification_inputs(project, include_modal=include_modal)
+    )
+
+    has_static = bool(getattr(model, "load_cases", None) or getattr(model, "load_combinations", None))
+    has_model_modal = include_modal and any(
+        getattr(ac, "type", "") == "modal" for ac in (getattr(model, "analysis_cases", None) or [])
+    )
+    has_stored_modal = include_modal and bool(
+        stored_results and any(_is_modal_result(r) for r in stored_results.values())
+    )
+    if not (has_static or has_model_modal or has_stored_modal):
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="missing_input",
+                message="The model has no load cases, load combinations, or modal analysis cases to verify.",
+                possible_causes=["Apply loads or define a modal analysis case before calling verify_with_csi"],
+            ),
+        )
+
+    available, reason = sap2000_availability(program_path=program_path)
+    if not available:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="csi_unavailable",
+                message=reason,
+                possible_causes=[
+                    "SAP2000 is not installed on this machine",
+                    "SAP2000_PATH environment variable is not set",
+                    "comtypes is not installed in the active Python environment",
+                ],
+            ),
+        )
+
+    # Build a deep copy for SAP2000 so the caller's project is never mutated.
+    proj_for_csi = project.model_copy(deep=True)
+    cracked_mods: Optional[Dict[Any, float]] = None
+    if stiffness_basis == "cracked":
+        from .frame_stability import aci_cracked_stiffness_modifiers
+
+        cracked_mods = aci_cracked_stiffness_modifiers(proj_for_csi.model)
+        for el in proj_for_csi.model.elements:
+            factor = cracked_mods.get(el.id)
+            if factor is not None and abs(factor - 1.0) > 1e-12:
+                existing = dict(getattr(el, "stiffness_modifiers", None) or {})
+                existing["I2"] = float(existing.get("I2", 1.0)) * float(factor)
+                existing["I3"] = float(existing.get("I3", 1.0)) * float(factor)
+                el.stiffness_modifiers = existing
+
+    # Ensure every stored modal case being verified has a matching ModalAnalysis on the SAP2000 copy.
+    if include_modal and stored_results:
+        from struct_core import ModalAnalysis
+
+        existing_modal = {
+            str(ac.id): ac
+            for ac in (proj_for_csi.model.analysis_cases or [])
+            if getattr(ac, "type", "") == "modal"
+        }
+        for case_id, res in stored_results.items():
+            if not _is_modal_result(res):
+                continue
+            n_modes = len(getattr(getattr(res, "modal_result", None), "modes", None) or [])
+            if n_modes <= 0:
+                continue
+            if case_id not in existing_modal:
+                proj_for_csi.model.analysis_cases.append(
+                    ModalAnalysis(id=case_id, num_modes=n_modes)
+                )
+            elif int(getattr(existing_modal[case_id], "num_modes", 0)) != n_modes:
+                existing_modal[case_id].num_modes = n_modes
+
+    eco_applied = None
+    if stored_results is not None:
+        eco_res = stored_results
+    else:
+        try:
+            eco_res, eco_applied = _run_ecosystem_with_loads(
+                project,
+                include_modal=include_modal,
+                flexural_stiffness_modifiers=cracked_mods,
+                stiffness_basis=stiffness_basis,
+            )
+        except Exception as exc:
+            return ToolResult.failure(
+                "verify_with_csi",
+                AgentError(
+                    error_type="solver_failure",
+                    message=f"Ecosystem rerun failed before SAP2000 comparison: {exc}",
+                    possible_causes=["Unstable model or invalid boundary conditions/loads"],
+                ),
+            )
+
+    try:
+        report = verify_project_with_sap2000(
+            proj_for_csi,
+            ecosystem_results=eco_res,
+            ecosystem_applied_loads=eco_applied,
+            include_modal=include_modal,
+            strict_shells=False,
+            program_path=program_path,
+            stiffness_basis=stiffness_basis,
+            result_source=result_source,
+        )
+    except CsiApiError as exc:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="csi_failure",
+                message=str(exc),
+                possible_causes=["SAP2000 failed to start, build, solve, or return results"],
+            ),
+        )
+    except ValueError as exc:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="unsupported_model",
+                message=str(exc),
+                possible_causes=["Model contains unsupported features for SAP2000 live verification"],
+            ),
+        )
+    except Exception as exc:
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="verification_failure",
+                message=f"SAP2000 verification failed: {exc}",
+                possible_causes=["Unexpected SAP2000 or comparison failure"],
+            ),
+        )
+
+    combined_notes = list(extra_notes) + list(report.notes)
+    data: Dict[str, Any] = {
+        "program": report.program,
+        "program_version": report.program_version,
+        "overall_status": report.overall_status,
+        "all_agreed": report.all_agreed,
+        "has_unexplained_differences": report.has_unexplained_differences,
+        "stiffness_basis": report.stiffness_basis,
+        "result_source": report.result_source,
+        "result_source_reason": result_source_reason,
+        "cases_compared": [c.case_id for c in report.cases],
+        "largest_differences": list(report.largest_differences(limit=10)),
+        "summary_table": report.format_table(),
+        "missing_in_csi": list(report.missing_in_csi),
+        "missing_in_ecosystem": list(report.missing_in_ecosystem),
+        "skipped_cases": list(report.skipped_cases),
+        "push_messages": list(report.push_messages),
+        "notes": combined_notes,
+        "report": report.to_dict(),
+    }
+    if report.condition_number is not None:
+        data["condition_number"] = report.condition_number
+
+    return ToolResult.success("verify_with_csi", data=data)
+
+
 def _import_report(reader: Any, model: Any) -> Dict[str, Any]:
     """The imported materials, the reader's notes (e.g. a concrete material without f'c), and what the model still
     needs before reinforced-concrete design."""

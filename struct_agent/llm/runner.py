@@ -47,6 +47,7 @@ from ..tools import (
     inspect_dynamic_results,
     run_design,
     set_project_units,
+    verify_with_csi,
 )
 from ..tools.base import AgentError, ToolResult
 from ..validation.model import validate_model
@@ -184,6 +185,7 @@ class AgentRunner:
             "export_to_sap2000": export_to_sap2000,
             "import_from_etabs": import_from_etabs,
             "export_to_etabs": export_to_etabs,
+            "verify_with_csi": verify_with_csi,
         }
 
     def reset(self) -> None:

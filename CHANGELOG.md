@@ -7,6 +7,13 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- `verify_with_csi` agent tool (`struct_agent.tools.link`, wired into `AgentRunner` and `llm/schemas.py`, ROADMAP §1b):
+  builds the current frame model in SAP2000 through `struct_link`, runs it, and compares displacements, reactions,
+  global equilibrium, frame forces, and modal periods/participating mass ratios against the project's current stored
+  analysis results (rerunning the ecosystem analysis only when no stored results exist or the model changed after the
+  analysis, and stating which in the report). Takes the stiffness basis (`gross` or `cracked`) from the analysis the
+  agent ran rather than accepting a tool parameter. Refuses shell models, models with objects SAP2000 push refuses,
+  non-SAP2000 programs, and absent SAP2000 installations with clear errors.
 - `generate_load_combinations` now includes `messages` in its result when `struct_load.LoadGenerator` omits any load
   case from the generated combinations (e.g., `other`, `temperature`, `soil`, `fluid`, `partition`, or duplicate
   directional cases).
@@ -17,3 +24,7 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   elements (`error_type="unsupported_model"`). fem3d analyzes shells since fem3d/SHELL_PLAN.md M5, but the agent's
   load, result, and design tools handle frame members only, so shell results would be computed and ignored. The
   refusal stays until the shell tools are added (ROADMAP.md §4). Test: `tests/test_shell_reporting.py`.
+
+### Fixed
+- `run_analysis(..., analysis_type="modal")` no longer rounds stored `ModeShape.mass_participation_x` and
+  `mass_participation_y` to 4 decimal places, preserving full double precision for comparison with SAP2000.

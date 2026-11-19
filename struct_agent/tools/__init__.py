@@ -40,6 +40,7 @@ from .link import (
     export_to_sap2000,
     import_from_etabs,
     export_to_etabs,
+    verify_with_csi,
 )
 
 __all__ = [
@@ -74,4 +75,5 @@ __all__ = [
     "export_to_sap2000",
     "import_from_etabs",
     "export_to_etabs",
+    "verify_with_csi",
 ]

@@ -62,6 +62,7 @@ _HIDDEN_ON_PURPOSE = {
     "run_response_spectrum": {"include_shear_deformation", "spectrum_curve", "Sa", "Sd", "scale_factor"},
     "generate_drawings": {"detailing_case_id", "scale", "unit"},
     "import_from_sap2000": {"materialize_self_weight"},
+    "verify_with_csi": {"program_path"},
 }
 
 _NOT_OFFERED = {
