@@ -162,3 +162,38 @@ def test_all_tools_in_module_are_in_tool_map_or_explicitly_not_offered():
         assert name in tool_map or name in _NOT_OFFERED, (
             f"Tool {name!r} is neither in runner tool_map nor in _NOT_OFFERED"
         )
+
+
+def test_named_stories_in_create_frame_model_and_create_project():
+    from struct_agent.tools.model import create_frame_model, create_project
+
+    res = create_frame_model(num_bays=1, bay_width=5.0, num_stories=2, story_height=3.5, fc=27580.0)
+    assert res.ok
+    model = res.data["project"].model
+    assert model.base_elevation == 0.0
+    assert [(s.name, s.elevation) for s in model.stories] == [("Story1", 3.5), ("Story2", 7.0)]
+
+    base_model = {
+        "dimension": "2D",
+        "vertical_axis": "Y",
+        "nodes": [{"id": "1", "x": 0.0, "y": 0.0}, {"id": "2", "x": 0.0, "y": 4.0}],
+        "materials": [{"id": "M1", "E": 25e6, "nu": 0.2, "unit_weight": 24.0}],
+        "sections": [{"id": "S1", "material_id": "M1", "b": 0.4, "h": 0.4}],
+        "elements": [{"id": "E1", "start_node": "1", "end_node": "2", "section_id": "S1"}],
+        "supports": [{"node_id": "1", "ux": True, "uy": True, "rz": True}],
+        "base_elevation": 0.0,
+        "stories": [{"name": "Roof", "elevation": 4.0}],
+    }
+    ok_res = create_project(title="NamedStoryTest", model=base_model)
+    assert ok_res.ok
+    proj = ok_res.data["project"]
+    assert proj.model.base_elevation == 0.0
+    assert [(s.name, s.elevation) for s in proj.model.stories] == [("Roof", 4.0)]
+
+    legacy_model = dict(base_model)
+    legacy_model.pop("stories")
+    legacy_model["story_elevations"] = [0.0, 4.0]
+    bad_res = create_project(title="LegacyFieldTest", model=legacy_model)
+    assert not bad_res.ok
+    assert "story_elevations" in bad_res.error.message
+

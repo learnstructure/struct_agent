@@ -108,17 +108,17 @@ def build_project_from_draft(
     x_labels = list(coords_x.keys())
     y_labels = list(coords_y.keys())
 
-    # 2. Resolve Vertical Story Elevations
-    story_elevations: List[Tuple[int, str, float]] = [(0, "Ground", 0.0)]
+    # 2. Resolve Vertical Story Levels
+    level_records: List[Tuple[int, str, float]] = [(0, "Ground", 0.0)]
     curr_z = 0.0
     for s_idx, story in enumerate(draft.stories):
         if story.elevation is not None:
             curr_z = float(story.elevation)
         else:
             curr_z += float(story.height)
-        story_elevations.append((s_idx + 1, story.name, round(curr_z, 4)))
+        level_records.append((s_idx + 1, story.name, round(curr_z, 4)))
 
-    num_levels = len(story_elevations)
+    num_levels = len(level_records)
 
     from .. import defaults
     from ..tools.materials import concrete_material, rebar_material
@@ -220,7 +220,15 @@ def build_project_from_draft(
 
     col_grid_set = {(c[0], c[1]) for c in target_columns}
 
-    for lvl_idx, lvl_name, z_val in story_elevations:
+    from struct_core import Story
+    proj.model.base_elevation = float(level_records[0][2])
+    proj.model.stories = [
+        Story(name=lvl_name, elevation=float(z_val))
+        for lvl_idx, lvl_name, z_val in level_records
+        if lvl_idx > 0
+    ]
+
+    for lvl_idx, lvl_name, z_val in level_records:
         for gx, gy in col_grid_set:
             if gx in coords_x and gy in coords_y:
                 x_val = coords_x[gx]

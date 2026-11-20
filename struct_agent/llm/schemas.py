@@ -238,6 +238,22 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                                     "required": ["node_id"],
                                 },
                             },
+                            "base_elevation": {
+                                "type": "number",
+                                "description": "Base datum elevation in model length units (optional; no default of 0)",
+                            },
+                            "stories": {
+                                "type": "array",
+                                "description": "Named story levels above base (each with name and elevation in model length units)",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {"type": "string", "description": "Story name (e.g. 'Story1', 'Roof')"},
+                                        "elevation": {"type": "number", "description": "Story elevation in model length units"},
+                                    },
+                                    "required": ["name", "elevation"],
+                                },
+                            },
                         },
                     },
                 },

@@ -82,7 +82,8 @@ def _build_3d_frame():
         BeamElement(id="B3", start_node=7, end_node=8, section_id="BEAM"),
         BeamElement(id="B4", start_node=8, end_node=5, section_id="BEAM"),
     ]
-    model = StructuralModel(nodes=nodes, elements=elements, materials=[mat], sections=[col, bm])
+    supports = [Support.fixed_3d(node_id=i) for i in (1, 2, 3, 4)]
+    model = StructuralModel(nodes=nodes, elements=elements, materials=[mat], sections=[col, bm], supports=supports)
     return Project(model=model, metadata=Metadata(units=Units(length="m", force="kN")))
 
 

@@ -6,6 +6,13 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **Named stories (ROADMAP §1a):** updated `create_project` (and its LLM schema), `create_frame_model`,
+  `create_model_from_plan_draft`, and `vision.compiler.build_project_from_draft` to use `base_elevation` and
+  `stories: List[Story]` instead of `story_elevations` (refusing `story_elevations` in `create_project`).
+  `apply_lateral_loads` forwards `LoadGenerator.messages` when `base_elevation` is inferred from lowest supports.
+  Tests: `tests/test_tool_contracts.py`, `tests/test_vision_compiler.py`.
+
 ### Added
 - `verify_with_csi` agent tool (`struct_agent.tools.link`, wired into `AgentRunner` and `llm/schemas.py`, ROADMAP §1b):
   builds the current frame model in SAP2000 through `struct_link`, runs it, and compares displacements, reactions,

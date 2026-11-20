@@ -66,6 +66,11 @@ class TestVisionCompiler(unittest.TestCase):
 
         # Total elements = 18 + 24 = 42
         self.assertEqual(len(proj.model.elements), 42)
+        self.assertEqual(proj.model.base_elevation, 0.0)
+        self.assertEqual(
+            [(s.name, s.elevation) for s in proj.model.stories],
+            [("Ground Floor", 3.6), ("Second Floor", 6.8)],
+        )
 
         # Verify load cases
         case_ids = [c.id for c in proj.model.load_cases]

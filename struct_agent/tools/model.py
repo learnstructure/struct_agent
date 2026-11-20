@@ -19,6 +19,7 @@ from struct_core import (
     Node,
     Project,
     RectangularSection,
+    Story,
     StructuralModel,
     Support,
     TrussElement,
@@ -293,6 +294,29 @@ def parse_model_dict(
                 sup.name = str(sp["name"])
             supports.append(sup)
 
+    if "story_elevations" in model_data:
+        problems.append("Use 'stories' (list of {name, elevation}) and 'base_elevation' instead of 'story_elevations'.")
+
+    base_elev_val = model_data.get("base_elevation")
+    if base_elev_val is not None:
+        try:
+            base_elev_val = float(base_elev_val)
+        except (TypeError, ValueError):
+            problems.append(f"Invalid base_elevation {base_elev_val!r}; expected a number.")
+            base_elev_val = None
+
+    parsed_stories: List[Story] = []
+    for st in model_data.get("stories", []) or []:
+        if isinstance(st, Story):
+            parsed_stories.append(st)
+        elif isinstance(st, dict):
+            try:
+                parsed_stories.append(Story(name=str(st["name"]), elevation=float(st["elevation"])))
+            except (KeyError, TypeError, ValueError) as exc:
+                problems.append(f"Invalid story entry {st!r}: {exc}")
+        else:
+            problems.append(f"Invalid story entry {st!r}; expected {{'name': ..., 'elevation': ...}}.")
+
     if problems:
         raise ModelInputError("; ".join(problems))
     dim = "3D" if is_3d else "2D"
@@ -305,6 +329,8 @@ def parse_model_dict(
         materials=materials,
         sections=sections,
         supports=supports,
+        base_elevation=base_elev_val,
+        stories=parsed_stories,
     )
     errors = validate_structural_model(model, raise_error=False)
     if errors:
@@ -550,7 +576,8 @@ def create_frame_model(
                 materials=materials,
                 sections=sections,
                 supports=supports,
-                story_elevations=z_coords,
+                base_elevation=float(z_coords[0]),
+                stories=[Story(name=f"Story{i}", elevation=float(z)) for i, z in enumerate(z_coords[1:], start=1)],
                 units=active_units,
             )
             project_title = title or f"3D {bays_x}x{bays_y} Frame ({num_stories} Stories)"
@@ -642,7 +669,8 @@ def create_frame_model(
             materials=materials,
             sections=sections,
             supports=supports,
-            story_elevations=y_coords,
+            base_elevation=float(y_coords[0]),
+            stories=[Story(name=f"Story{i}", elevation=float(y)) for i, y in enumerate(y_coords[1:], start=1)],
             units=active_units,
         )
 
@@ -848,7 +876,8 @@ def create_model_from_plan_draft(
                 "n_stories": len(draft_obj.stories),
                 "section_ids": sorted({str(e.section_id) for e in compiled_project.model.elements}),
                 "units": compiled_project.metadata.units.label,
-                "story_elevations": compiled_project.model.story_elevations,
+                "base_elevation": compiled_project.model.base_elevation,
+                "stories": [{"name": s.name, "elevation": s.elevation} for s in compiled_project.model.stories],
                 "materials": [_material_summary(m) for m in compiled_project.model.materials],
                 "defaults_applied": [d.model_dump() for d in applied],
             },

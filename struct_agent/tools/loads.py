@@ -379,6 +379,8 @@ def apply_lateral_loads(
             ),
         )
 
+    if generator.messages:
+        results_data["messages"] = list(generator.messages)
     if applied:
         results_data["defaults_applied"] = [d.model_dump() for d in applied]
         if hasattr(project, "defaults_applied"):
