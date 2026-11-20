@@ -207,6 +207,47 @@ def _build_analyzed_frame_project(
     return proj
 
 
+def _build_analyzed_3d_frame_project(*, use_cracked_sections: bool = False):
+    from struct_agent import (
+        apply_gravity_loads,
+        create_frame_model,
+        run_analysis,
+    )
+
+    r_create = create_frame_model(
+        dimension="3d",
+        units="kN, m",
+        fc=28000.0,
+        bay_widths_x=[6.0],
+        bay_widths_y=[5.0],
+        story_heights=[3.5],
+        support_type="fixed",
+    )
+    assert r_create.ok, r_create.error
+    proj = r_create.data["project"]
+
+    r_grav = apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5)
+    assert r_grav.ok, r_grav.error
+
+    r_stat = run_analysis(
+        proj,
+        analysis_case_id="STATIC",
+        analysis_type="static",
+        cracked_sections=use_cracked_sections,
+    )
+    assert r_stat.ok, r_stat.error
+
+    r_mod = run_analysis(
+        proj,
+        analysis_case_id="MODAL",
+        analysis_type="modal",
+        num_modes=6,
+        cracked_sections=use_cracked_sections,
+    )
+    assert r_mod.ok, r_mod.error
+    return proj
+
+
 def test_verify_with_csi_refuses_missing_project_and_unsupported_program():
     from struct_agent import verify_with_csi
 
@@ -215,10 +256,125 @@ def test_verify_with_csi_refuses_missing_project_and_unsupported_program():
     assert res_none.error.error_type == "missing_input"
 
     proj = _build_analyzed_frame_project()
-    res_etabs = verify_with_csi(proj, program="etabs")
-    assert not res_etabs.ok
-    assert res_etabs.error.error_type == "unsupported_program"
-    assert "SAP2000" in res_etabs.error.message
+    res_staad = verify_with_csi(proj, program="staad")
+    assert not res_staad.ok
+    assert res_staad.error.error_type == "unsupported_program"
+    assert "sap2000" in res_staad.error.message.lower()
+    assert "etabs" in res_staad.error.message.lower()
+
+    # ETABS is 3D Z-up only; a 2D Y-up frame is refused by validate_etabs_export before COM
+    res_etabs_2d = verify_with_csi(proj, program="etabs")
+    assert not res_etabs_2d.ok
+    assert res_etabs_2d.error.error_type == "unsupported_model"
+    assert "3D" in res_etabs_2d.error.message or "vertical_axis" in res_etabs_2d.error.message
+
+
+def test_verify_with_csi_etabs_unavailable_and_mocked_dispatch(tmp_path, monkeypatch):
+    import struct_link.compare as cmp
+    from struct_agent import verify_with_csi
+    from struct_link.compare import CaseComparison, ComparisonReport, QuantityComparison
+
+    proj_3d = _build_analyzed_3d_frame_project(use_cracked_sections=True)
+
+    # 1. Missing ETABS executable path -> csi_unavailable
+    missing_exe = tmp_path / "NoSuchETABS.exe"
+    res_unavail = verify_with_csi(proj_3d, program="etabs", program_path=missing_exe)
+    assert not res_unavail.ok
+    assert res_unavail.error.error_type == "csi_unavailable"
+    assert "NoSuchETABS.exe" in res_unavail.error.message
+
+    # 2. Mocked ETABS verification dispatch preserves cracked stiffness basis and modal cases
+    captured = {}
+
+    def fake_etabs_avail(program_path=None):
+        return True, "ETABS 23.3.2 available"
+
+    def fake_verify_etabs(
+        project,
+        *,
+        ecosystem_results=None,
+        ecosystem_applied_loads=None,
+        not_compared_cases=None,
+        modal_eigen_tol=None,
+        include_modal=True,
+        program_path=None,
+        stiffness_basis="gross",
+        result_source="computed",
+        visible=False,
+    ):
+        captured["stiffness_basis"] = stiffness_basis
+        captured["result_source"] = result_source
+        captured["include_modal"] = include_modal
+        captured["case_ids"] = sorted(ecosystem_results.keys()) if ecosystem_results else []
+        return ComparisonReport(
+            program="ETABS",
+            program_version="23.3.2",
+            model_title="3D Frame",
+            units="kN, m, s, kg, °C",
+            stiffness_basis=stiffness_basis,
+            result_source=result_source,
+            cases=[
+                CaseComparison(
+                    case_id="DEAD",
+                    case_type="static",
+                    quantities=[
+                        QuantityComparison(
+                            case_id="DEAD",
+                            group="translation",
+                            status="agree",
+                            max_abs_diff=1e-10,
+                            scale=1e-3,
+                            rel_diff=1e-7,
+                            rtol=1e-6,
+                            atol=1e-12,
+                            count=12,
+                        )
+                    ],
+                )
+            ],
+            notes=[
+                "Rectangular section 'Col_350x350' (0.35x0.35): set torsion modifier JMod = 0.997954 so ETABS J matches struct_core Roark J."
+            ],
+        )
+
+    monkeypatch.setattr(cmp, "etabs_availability", fake_etabs_avail)
+    monkeypatch.setattr(cmp, "verify_project_with_etabs", fake_verify_etabs)
+
+    res = verify_with_csi(proj_3d, program="etabs", include_modal=True)
+    assert res.ok, res.error
+    assert captured["stiffness_basis"] == "cracked"
+    assert captured["result_source"] == "stored"
+    assert captured["include_modal"] is True
+    assert "MODAL" in captured["case_ids"]
+    assert res.data["program"] == "ETABS"
+    assert res.data["stiffness_basis"] == "cracked"
+    assert res.data["overall_status"] == "agree"
+    assert any("ETABS" in line for line in [res.data.get("result_source_reason", "")])
+
+
+@pytest.mark.live
+def test_verify_with_csi_live_etabs_cracked_static_and_modal():
+    from struct_agent import verify_with_csi
+    from struct_link.backends.csi.com import program_pids
+    from struct_link.compare import etabs_availability
+
+    ok, reason = etabs_availability()
+    if not ok:
+        pytest.skip(f"ETABS not available: {reason}")
+
+    pre_pids = program_pids("ETABS.exe")
+    proj_3d = _build_analyzed_3d_frame_project(use_cracked_sections=True)
+
+    res = verify_with_csi(proj_3d, program="etabs", include_modal=True)
+    assert program_pids("ETABS.exe") - pre_pids == set()
+
+    assert res.ok, res.error
+    assert res.data["program"] == "ETABS"
+    assert res.data["stiffness_basis"] == "cracked"
+    assert res.data["overall_status"] == "agree", res.data.get("table", "")
+    assert res.data["all_agreed"] is True
+    assert res.data["has_unexplained_differences"] is False
+    assert any("JMod =" in n and "As2Mod =" in n and "As3Mod =" in n for n in res.data.get("notes", []))
 
 
 def test_verify_with_csi_refuses_when_sap2000_absent(tmp_path):

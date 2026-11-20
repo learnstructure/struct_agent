@@ -394,14 +394,14 @@ Ingests from and exports to ETABS `.e2k` / `.$et` text files with full floor-sto
   ```
 
 #### `verify_with_csi`
-Builds the current frame model in SAP2000 (live API), runs it, and compares displacements, reactions, equilibrium, frame forces, and modal periods and participating mass ratios with the ecosystem results (`struct_link.compare`).
-- **Signature:** `verify_with_csi(project, *, program="sap2000", include_modal=True) -> ToolResult` (`program_path` is a programmatic override, not offered to the LLM).
+Builds the current frame model in SAP2000 or ETABS (live API), runs it, and compares displacements, reactions, equilibrium, frame forces, and modal periods and participating mass ratios with the ecosystem results (`struct_link.compare`).
+- **Signature:** `verify_with_csi(project, *, program="sap2000", include_modal=True) -> ToolResult` (`program` is `"sap2000"` or `"etabs"`; `program_path` is a programmatic override, not offered to the LLM).
 - **Behavior:**
   - Compares against the project's stored results when they are current. It reruns the ecosystem analysis only when there are none or the model changed after the analysis. `result_source` and `result_source_reason` state which.
   - Takes the stiffness basis from the stored analysis (`gross` or `cracked`, plus a run-level shear override such as `cracked, shear`). The tool has no stiffness parameter.
-  - Sets the SAP2000 eigensolver tolerance of the modal cases it creates to `EigenTol = 1e-11` and states it in `modal_eigen_tol` and the notes.
+  - Sets the CSI eigensolver tolerance of the modal cases it creates to `EigenTol = 1e-11` and states it in `modal_eigen_tol` and the notes. In verification pushes (`SAP2000` and `ETABS`), checks that program-computed `A`, `I2`, and `I3` match `struct_core` to round-off (reporting any larger difference as a disagreement without modifying it) and scales `JMod`, `As2Mod`, and `As3Mod` so `J`, `As2`, and `As3` match `struct_core`, recording each modifier and its size in `notes`.
   - Compares primary load cases and first-order combinations. Combinations with ACI 318-25 §6.6.4 moment magnification are listed in `not_compared_cases` as `not compared: moment magnification (ACI 318-25 §6.6.4)`.
-  - Refuses shell models, objects the SAP2000 push refuses, programs other than SAP2000, and a missing SAP2000 installation, each with a clear error.
+  - Refuses shell models, 2D models when `program="etabs"`, objects the selected CSI push refuses, programs other than `"sap2000"` and `"etabs"`, and a missing CSI installation, each with a clear error.
 - **Returns (`data`):** `overall_status`, `all_agreed`, `stiffness_basis`, `result_source`, `cases_compared`, `not_compared_cases`, `largest_differences`, `summary_table`, `notes`, `report`, and `modal_eigen_tol` / `condition_number` when present.
 
 ---

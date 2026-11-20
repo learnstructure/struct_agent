@@ -744,14 +744,14 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "verify_with_csi",
-            "description": "Build the current frame model in SAP2000 through its live API, run it, and compare displacements, support reactions, global equilibrium, frame forces, and modal periods against the project's stored analysis results (or a fresh ecosystem analysis if none are stored or the model changed). Uses the stiffness basis (gross or cracked) of the analysis already run. Refuses shell models and models with objects SAP2000 push does not support.",
+            "description": "Build the current frame model in SAP2000 or ETABS through its live API, run it, and compare displacements, support reactions, global equilibrium, frame forces, and modal periods against the project's stored analysis results (or a fresh ecosystem analysis if none are stored or the model changed). Uses the stiffness basis (gross or cracked) of the analysis already run. Refuses shell models and models with objects the selected CSI push does not support.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "program": {
                         "type": "string",
-                        "enum": ["sap2000"],
-                        "description": "CSI program to verify against (currently 'sap2000' only)",
+                        "enum": ["sap2000", "etabs"],
+                        "description": "CSI program to verify against ('sap2000' or 'etabs')",
                         "default": "sap2000",
                     },
                     "include_modal": {

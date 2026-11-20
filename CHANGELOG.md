@@ -7,6 +7,17 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **ETABS live verification in `verify_with_csi` (ROADMAP §1b, ETABS Milestone 4):** extended `verify_with_csi`
+  (`struct_agent.tools.link`), its LLM tool schema (`llm/schemas.py`, `program.enum = ["sap2000", "etabs"]`), and
+  system prompt (`llm/prompts.py`) to `program="etabs"` via `struct_link.compare.etabs_availability` and
+  `verify_project_with_etabs`. Validates 3D frame-only ETABS export capabilities (`validate_etabs_export`) before COM
+  startup, propagates gross/cracked stiffness basis and modal cases, and forwards section-property verification
+  modifier notes (`JMod`, `As2Mod`, `As3Mod`) into the verification report. Tests: `tests/test_link_tools.py`,
+  `tests/test_tool_contracts.py`.
+- **`apply_lateral_loads` (`struct_agent.tools.loads`):** removed the `MS_ASCE7` mass-source guard around
+  `LoadGenerator.apply_lateral_seismic` after fixing `LoadGenerator.calculate_model_seismic_weight` in `struct_load` to
+  check `dl.is_self_weight`; both paths now produce identical effective seismic weight across all 7 ELF benchmark cases
+  regardless of whether modal analysis ran earlier. Test: `tests/test_loads_integration.py`.
 - **Named stories (ROADMAP §1a):** updated `create_project` (and its LLM schema), `create_frame_model`,
   `create_model_from_plan_draft`, and `vision.compiler.build_project_from_draft` to use `base_elevation` and
   `stories: List[Story]` instead of `story_elevations` (refusing `story_elevations` in `create_project`).

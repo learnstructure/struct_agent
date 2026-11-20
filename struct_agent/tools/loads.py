@@ -279,28 +279,17 @@ def apply_lateral_loads(
                     site_class=site_class,
                     risk_category=risk_category,
                 )
-            # A modal or dynamic analysis attaches a default ASCE 7 mass source (ensure_seismic_mass_source), which
-            # lumps the lower half of the ground-story columns at the base: an ELF call that names no mass source
-            # then got a smaller W only because a modal analysis ran first (minimax B04: 715 kN instead of 751 kN).
-            # The ELF weight does not depend on that order; a mass source given or imported still applies.
-            default_ms = getattr(project.model, "mass_source", None)
-            if mass_source is None and getattr(default_ms, "id", None) == "MS_ASCE7":
-                project.model.mass_source = None
-            try:
-                eq_result, elf_res = generator.apply_lateral_seismic(
-                    project,
-                    params=seismic_params,
-                    direction=direction,
-                    mass_source=mass_source,
-                    distribution=str(distribution or "face").lower().strip(),
-                    storage_live_cases=storage_live_cases,
-                    partition_cases=partition_cases,
-                    snow_cases=snow_cases,
-                    flat_roof_snow_pressure=flat_roof_snow_pressure,
-                )
-            finally:
-                if project.model.mass_source is None:
-                    project.model.mass_source = default_ms
+            eq_result, elf_res = generator.apply_lateral_seismic(
+                project,
+                params=seismic_params,
+                direction=direction,
+                mass_source=mass_source,
+                distribution=str(distribution or "face").lower().strip(),
+                storage_live_cases=storage_live_cases,
+                partition_cases=partition_cases,
+                snow_cases=snow_cases,
+                flat_roof_snow_pressure=flat_roof_snow_pressure,
+            )
             eq_cases = eq_result if isinstance(eq_result, list) else [eq_result]
             if isinstance(eq_result, list):
                 results_data["seismic_case_ids"] = [c.id for c in eq_result]

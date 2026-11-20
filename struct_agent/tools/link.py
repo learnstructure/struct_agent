@@ -522,28 +522,33 @@ def verify_with_csi(
         return refusal
 
     prog = (program or "").strip().lower()
-    if prog != "sap2000":
+    if prog not in ("sap2000", "etabs"):
         return ToolResult.failure(
             "verify_with_csi",
             AgentError(
                 error_type="unsupported_program",
                 message=(
-                    f"Live CSI verification is currently implemented for SAP2000 only; got program={program!r}. "
-                    "ETABS live verification is not implemented yet."
+                    f"Live CSI verification supports 'sap2000' and 'etabs'; got program={program!r}."
                 ),
                 possible_causes=["Requested a CSI program without a live verification backend"],
             ),
         )
+    prog_label = "ETABS" if prog == "etabs" else "SAP2000"
 
     try:
         from struct_core.analysis_result import parse_stiffness_basis
-        from struct_link.backends.csi.capabilities import validate_sap2000_export
+        from struct_link.backends.csi.capabilities import (
+            validate_etabs_export,
+            validate_sap2000_export,
+        )
         from struct_link.backends.csi.com import CsiApiError
         from struct_link.backends.csi.mapping import csi_units
         from struct_link.compare import (
             DEFAULT_MODAL_EIGEN_TOL,
             _run_ecosystem_with_loads,
+            etabs_availability,
             sap2000_availability,
+            verify_project_with_etabs,
             verify_project_with_sap2000,
         )
     except ImportError as exc:
@@ -572,15 +577,22 @@ def verify_with_csi(
             ),
         )
 
-    # Validate SAP2000 export capabilities before touching COM or checking installation.
+    # Validate CSI export capabilities before touching COM or checking installation.
     try:
         csi_units(units)
-        validate_sap2000_export(
-            model,
-            allow_shells=False,
-            allow_partial_export=False,
-            writer_name="verify_with_csi",
-        )
+        if prog == "etabs":
+            validate_etabs_export(
+                model,
+                allow_partial_export=False,
+                writer_name="verify_with_csi",
+            )
+        else:
+            validate_sap2000_export(
+                model,
+                allow_shells=False,
+                allow_partial_export=False,
+                writer_name="verify_with_csi",
+            )
     except ValueError as exc:
         return ToolResult.failure(
             "verify_with_csi",
@@ -614,16 +626,18 @@ def verify_with_csi(
             ),
         )
 
-    available, reason = sap2000_availability(program_path=program_path)
+    availability_fn = etabs_availability if prog == "etabs" else sap2000_availability
+    available, reason = availability_fn(program_path=program_path)
     if not available:
+        env_var = "ETABS_EXE / ETABS_PATH" if prog == "etabs" else "SAP2000_PATH"
         return ToolResult.failure(
             "verify_with_csi",
             AgentError(
                 error_type="csi_unavailable",
                 message=reason,
                 possible_causes=[
-                    "SAP2000 is not installed on this machine",
-                    "SAP2000_PATH environment variable is not set",
+                    f"{prog_label} is not installed on this machine",
+                    f"{env_var} environment variable is not set",
                     "comtypes is not installed in the active Python environment",
                 ],
             ),
@@ -693,19 +707,34 @@ def verify_with_csi(
                 ),
             )
 
+    if prog == "etabs":
+        result_source_reason = result_source_reason.replace("SAP2000", "ETABS")
     try:
-        report = verify_project_with_sap2000(
-            proj_for_csi,
-            ecosystem_results=eco_res,
-            ecosystem_applied_loads=eco_applied,
-            not_compared_cases=not_compared_cases,
-            modal_eigen_tol=DEFAULT_MODAL_EIGEN_TOL,
-            include_modal=include_modal,
-            strict_shells=False,
-            program_path=program_path,
-            stiffness_basis=stiffness_basis,
-            result_source=result_source,
-        )
+        if prog == "etabs":
+            report = verify_project_with_etabs(
+                proj_for_csi,
+                ecosystem_results=eco_res,
+                ecosystem_applied_loads=eco_applied,
+                not_compared_cases=not_compared_cases,
+                modal_eigen_tol=DEFAULT_MODAL_EIGEN_TOL,
+                include_modal=include_modal,
+                program_path=program_path,
+                stiffness_basis=stiffness_basis,
+                result_source=result_source,
+            )
+        else:
+            report = verify_project_with_sap2000(
+                proj_for_csi,
+                ecosystem_results=eco_res,
+                ecosystem_applied_loads=eco_applied,
+                not_compared_cases=not_compared_cases,
+                modal_eigen_tol=DEFAULT_MODAL_EIGEN_TOL,
+                include_modal=include_modal,
+                strict_shells=False,
+                program_path=program_path,
+                stiffness_basis=stiffness_basis,
+                result_source=result_source,
+            )
     except CsiApiError as exc:
         return ToolResult.failure(
             "verify_with_csi",
