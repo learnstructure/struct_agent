@@ -78,7 +78,7 @@ struct_agent/
 |   |   +-- base.py           # ToolResult, AgentError
 |   |   +-- model.py          # create_project, create_frame_model, create_model_from_plan_draft, inspect_project, modify_project, set_project_units, save_project, load_project
 |   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_lateral_loads, generate_load_combinations
-|   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs
+|   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
 |   |   +-- sizing.py         # preliminary_sizing
 |   |   +-- analysis.py       # run_analysis, inspect_analysis_results
 |   |   +-- dynamics.py       # run_time_history, inspect_dynamic_results
@@ -392,6 +392,17 @@ Ingests from and exports to ETABS `.e2k` / `.$et` text files with full floor-sto
   import_from_etabs(e2k_path, *, project_title=None, fy=None, fyt=None, cover=None, allow_partial_import=False) -> ToolResult
   export_to_etabs(project, *, output_path) -> ToolResult
   ```
+
+#### `verify_with_csi`
+Builds the current frame model in SAP2000 (live API), runs it, and compares displacements, reactions, equilibrium, frame forces, and modal periods and participating mass ratios with the ecosystem results (`struct_link.compare`).
+- **Signature:** `verify_with_csi(project, *, program="sap2000", include_modal=True) -> ToolResult` (`program_path` is a programmatic override, not offered to the LLM).
+- **Behavior:**
+  - Compares against the project's stored results when they are current. It reruns the ecosystem analysis only when there are none or the model changed after the analysis. `result_source` and `result_source_reason` state which.
+  - Takes the stiffness basis from the stored analysis (`gross` or `cracked`, plus a run-level shear override such as `cracked, shear`). The tool has no stiffness parameter.
+  - Sets the SAP2000 eigensolver tolerance of the modal cases it creates to `EigenTol = 1e-11` and states it in `modal_eigen_tol` and the notes.
+  - Compares primary load cases and first-order combinations. Combinations with ACI 318-25 §6.6.4 moment magnification are listed in `not_compared_cases` as `not compared: moment magnification (ACI 318-25 §6.6.4)`.
+  - Refuses shell models, objects the SAP2000 push refuses, programs other than SAP2000, and a missing SAP2000 installation, each with a clear error.
+- **Returns (`data`):** `overall_status`, `all_agreed`, `stiffness_basis`, `result_source`, `cases_compared`, `not_compared_cases`, `largest_differences`, `summary_table`, `notes`, `report`, and `modal_eigen_tol` / `condition_number` when present.
 
 ---
 

@@ -154,10 +154,15 @@ def run_analysis(
             ),
         )
 
+    from struct_core.analysis_result import format_stiffness_basis
+
     from .frame_stability import aci_cracked_stiffness_modifiers
 
     modifiers = aci_cracked_stiffness_modifiers(project.model) if cracked_sections else None
-    stiffness_basis = "cracked" if cracked_sections else "gross"
+    stiffness_basis = format_stiffness_basis(
+        cracked=cracked_sections,
+        include_shear_deformation=include_shear_deformation,
+    )
     second_order_report = None
     stability_checks: list = []
 

@@ -299,7 +299,11 @@ def _rsa_design_envelope(
             project, _superpose_all(magnified), first_by_id, case_results, combos, dead_ids, report
         )
     design = envelope_results(comb_results, output_case_id=f"{analysis_case_id}_design")
-    design.stiffness_basis = "cracked" if cracked_sections else "gross"
+    from struct_core.analysis_result import format_stiffness_basis
+    design.stiffness_basis = format_stiffness_basis(
+        cracked=cracked_sections,
+        include_shear_deformation=True if include_shear_deformation else None,
+    )
     design.code_checks = list(report.checks) if report else []
     for res in gravity.values():
         res.stiffness_basis = design.stiffness_basis
@@ -1236,12 +1240,18 @@ def run_response_spectrum(
     modal_result = ModalResult(modes=modes)
 
     # 8. Assemble AnalysisResult
+    from struct_core.analysis_result import format_stiffness_basis
+
+    rsa_stiffness_basis = format_stiffness_basis(
+        cracked=cracked_sections,
+        include_shear_deformation=True if include_shear_deformation else None,
+    )
     analysis_result = AnalysisResult(
         analysis_case_id=analysis_case_id,
         element_results=element_results,
         node_results=node_results,
         modal_result=modal_result,
-        stiffness_basis="cracked" if cracked_sections else "gross",
+        stiffness_basis=rsa_stiffness_basis,
     )
 
     project.analysis_results[analysis_case_id] = analysis_result
@@ -1342,7 +1352,7 @@ def run_response_spectrum(
         "base_shear_by_direction": base_shear_by_direction,
         "elf_scaling": elf_scaling,
         "seismic_basis": seismic_basis_summary,
-        "stiffness_basis": "cracked" if cracked_sections else "gross",
+        "stiffness_basis": rsa_stiffness_basis,
         "fundamental_period": float(periods[0]) if len(periods) > 0 else 0.0,
         "cumulative_mass_participation": float(np.sum(mmpr)),
         "peak_lateral_displacement": max_lateral_disp,

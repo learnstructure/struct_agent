@@ -331,6 +331,9 @@ def export_to_etabs(
     )
 
 
+MOMENT_MAGNIFICATION_REASON = "not compared: moment magnification (ACI 318-25 §6.6.4)"
+
+
 def _is_modal_result(result: Any) -> bool:
     return (
         getattr(result, "result_type", "") == "modal"
@@ -338,23 +341,16 @@ def _is_modal_result(result: Any) -> bool:
     )
 
 
-def _has_second_order_checks(result: Any) -> bool:
-    for chk in getattr(result, "code_checks", None) or []:
-        clause = str(getattr(chk, "clause", ""))
-        if "6.6.4" in clause or "6.2.5.3" in clause:
-            return True
-    return False
-
-
 def _select_verification_inputs(
     project: Any,
     *,
     include_modal: bool,
-) -> tuple[Optional[Dict[str, Any]], str, str, str, list[str]]:
+) -> tuple[Optional[Dict[str, Any]], Dict[str, str], str, str, str, list[str]]:
     """Select stored current results or flag a rerun, and infer the stiffness basis from the analysis.
 
-    Returns ``(stored_results_or_none, stiffness_basis, result_source, reason, notes)``.
+    Returns ``(stored_results_or_none, not_compared_cases, stiffness_basis, result_source, reason, notes)``.
     """
+    from struct_core.analysis_result import STIFFNESS_BASIS_VALUES
     from .model_state import is_current
 
     model = project.model
@@ -388,7 +384,7 @@ def _select_verification_inputs(
 
     def _basis_of(res: Any) -> Optional[str]:
         val = getattr(res, "stiffness_basis", None)
-        if val in ("gross", "cracked"):
+        if val in STIFFNESS_BASIS_VALUES:
             return str(val)
         return None
 
@@ -415,6 +411,7 @@ def _select_verification_inputs(
     if not stored_static and not stored_modal:
         return (
             None,
+            {},
             stiffness_basis,
             "rerun",
             "No stored static or modal analysis results on the project; reran ecosystem analysis.",
@@ -424,6 +421,7 @@ def _select_verification_inputs(
     if stale_static or (not current_static and not current_modal):
         return (
             None,
+            {},
             stiffness_basis,
             "rerun",
             "The model changed after the stored analysis; reran ecosystem analysis.",
@@ -431,14 +429,18 @@ def _select_verification_inputs(
         )
 
     selected: Dict[str, Any] = {}
+    not_compared: Dict[str, str] = {}
     for k, r in current_static.items():
         rb = _basis_of(r) or "gross"
-        if rb == stiffness_basis:
-            selected[k] = r
-        else:
+        if rb != stiffness_basis:
             notes.append(
                 f"Skipped stored static case {k!r} (stiffness_basis={rb!r} differs from {stiffness_basis!r})."
             )
+            continue
+        if k in combo_ids and bool(getattr(r, "moment_magnified", False)):
+            not_compared[k] = MOMENT_MAGNIFICATION_REASON
+        else:
+            selected[k] = r
 
     if include_modal:
         for k, r in current_modal.items():
@@ -457,24 +459,16 @@ def _select_verification_inputs(
     if not selected:
         return (
             None,
+            {},
             stiffness_basis,
             "rerun",
             f"No current stored results matched stiffness_basis={stiffness_basis!r}; reran ecosystem analysis.",
             notes,
         )
 
-    has_combos = any(k in combo_ids for k in selected)
-    if has_combos and any(
-        cand is not None and is_current(project, cand) and _has_second_order_checks(cand)
-        for cand in (active_res, env_res)
-    ):
-        notes.append(
-            "Stored combination results include ACI 318-25 §6.6.4 second-order moment magnification, "
-            "whereas SAP2000 ran first-order linear combinations; primary load cases are first-order on both sides."
-        )
-
     return (
         selected,
+        not_compared,
         stiffness_basis,
         "stored",
         "Compared SAP2000 against the project's current stored analysis results.",
@@ -494,8 +488,11 @@ def verify_with_csi(
 
     Compares SAP2000 against the project's stored analysis results when they are current (the numbers
     used in design), and reruns the ecosystem analysis only when there are no stored results or the
-    model changed after the analysis. The stiffness basis (gross or cracked) is taken from the
-    analysis the agent ran. Shell models are refused until the agent's analysis tools support shells.
+    model changed after the analysis. The stiffness basis (gross or cracked, and any run-level shear
+    override) is taken from the analysis the agent ran, and SAP2000 modal cases are set to a tight
+    eigensolver convergence tolerance (1e-11). Second-order magnified combinations are listed as not
+    compared rather than reported as differences, while primary load cases and first-order combinations
+    are compared. Shell models are refused until the agent's analysis tools support shells.
 
     Parameters
     ----------
@@ -539,10 +536,12 @@ def verify_with_csi(
         )
 
     try:
+        from struct_core.analysis_result import parse_stiffness_basis
         from struct_link.backends.csi.capabilities import validate_sap2000_export
         from struct_link.backends.csi.com import CsiApiError
         from struct_link.backends.csi.mapping import csi_units
         from struct_link.compare import (
+            DEFAULT_MODAL_EIGEN_TOL,
             _run_ecosystem_with_loads,
             sap2000_availability,
             verify_project_with_sap2000,
@@ -594,7 +593,7 @@ def verify_with_csi(
             ),
         )
 
-    stored_results, stiffness_basis, result_source, result_source_reason, extra_notes = (
+    stored_results, not_compared_cases, stiffness_basis, result_source, result_source_reason, extra_notes = (
         _select_verification_inputs(project, include_modal=include_modal)
     )
 
@@ -631,9 +630,10 @@ def verify_with_csi(
         )
 
     # Build a deep copy for SAP2000 so the caller's project is never mutated.
+    is_cracked, shear_override = parse_stiffness_basis(stiffness_basis)
     proj_for_csi = project.model_copy(deep=True)
     cracked_mods: Optional[Dict[Any, float]] = None
-    if stiffness_basis == "cracked":
+    if is_cracked:
         from .frame_stability import aci_cracked_stiffness_modifiers
 
         cracked_mods = aci_cracked_stiffness_modifiers(proj_for_csi.model)
@@ -644,6 +644,10 @@ def verify_with_csi(
                 existing["I2"] = float(existing.get("I2", 1.0)) * float(factor)
                 existing["I3"] = float(existing.get("I3", 1.0)) * float(factor)
                 el.stiffness_modifiers = existing
+    if shear_override is not None:
+        for el in proj_for_csi.model.elements:
+            if getattr(el, "type", None) == "beam":
+                el.include_shear_deformation = shear_override
 
     # Ensure every stored modal case being verified has a matching ModalAnalysis on the SAP2000 copy.
     if include_modal and stored_results:
@@ -675,6 +679,7 @@ def verify_with_csi(
             eco_res, eco_applied = _run_ecosystem_with_loads(
                 project,
                 include_modal=include_modal,
+                include_shear_deformation=shear_override,
                 flexural_stiffness_modifiers=cracked_mods,
                 stiffness_basis=stiffness_basis,
             )
@@ -693,6 +698,8 @@ def verify_with_csi(
             proj_for_csi,
             ecosystem_results=eco_res,
             ecosystem_applied_loads=eco_applied,
+            not_compared_cases=not_compared_cases,
+            modal_eigen_tol=DEFAULT_MODAL_EIGEN_TOL,
             include_modal=include_modal,
             strict_shells=False,
             program_path=program_path,
@@ -738,6 +745,7 @@ def verify_with_csi(
         "result_source": report.result_source,
         "result_source_reason": result_source_reason,
         "cases_compared": [c.case_id for c in report.cases],
+        "not_compared_cases": dict(report.not_compared_cases),
         "largest_differences": list(report.largest_differences(limit=10)),
         "summary_table": report.format_table(),
         "missing_in_csi": list(report.missing_in_csi),
@@ -749,6 +757,8 @@ def verify_with_csi(
     }
     if report.condition_number is not None:
         data["condition_number"] = report.condition_number
+    if report.modal_eigen_tol is not None:
+        data["modal_eigen_tol"] = report.modal_eigen_tol
 
     return ToolResult.success("verify_with_csi", data=data)
 

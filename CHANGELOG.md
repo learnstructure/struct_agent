@@ -11,9 +11,12 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   builds the current frame model in SAP2000 through `struct_link`, runs it, and compares displacements, reactions,
   global equilibrium, frame forces, and modal periods/participating mass ratios against the project's current stored
   analysis results (rerunning the ecosystem analysis only when no stored results exist or the model changed after the
-  analysis, and stating which in the report). Takes the stiffness basis (`gross` or `cracked`) from the analysis the
-  agent ran rather than accepting a tool parameter. Refuses shell models, models with objects SAP2000 push refuses,
-  non-SAP2000 programs, and absent SAP2000 installations with clear errors.
+  analysis, and stating which in the report). Takes the stiffness basis (`gross` or `cracked`, plus any run-level
+  `include_shear_deformation` override recorded in `AnalysisResult.stiffness_basis`) from the analysis the agent ran
+  rather than accepting a tool parameter, sets SAP2000 modal convergence tolerance `EigenTol = 1e-11` (and reports it),
+  compares primary load cases and first-order combinations while listing ACI 318-25 §6.6.4 magnified combinations as
+  `not compared: moment magnification (ACI 318-25 §6.6.4)`, and refuses shell models, models with objects SAP2000
+  push refuses, non-SAP2000 programs, and absent SAP2000 installations with clear errors.
 - `generate_load_combinations` now includes `messages` in its result when `struct_load.LoadGenerator` omits any load
   case from the generated combinations (e.g., `other`, `temperature`, `soil`, `fluid`, `partition`, or duplicate
   directional cases).

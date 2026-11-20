@@ -145,9 +145,17 @@ def test_export_sap2000_allow_partial_export_flag(tmp_path):
     assert "dropped_items" in res_ok.data or "dropped_springs" in res_ok.data
 
 
-def _build_analyzed_frame_project(*, cracked: bool = False, second_order: bool = False, run_modal: bool = False):
+def _build_analyzed_frame_project(
+    *,
+    cracked: bool = False,
+    second_order: bool = False,
+    run_modal: bool = False,
+    include_shear_deformation=None,
+    with_lateral: bool = False,
+):
     from struct_agent import (
         apply_gravity_loads,
+        apply_lateral_loads,
         create_frame_model,
         generate_load_combinations,
         run_analysis,
@@ -164,13 +172,28 @@ def _build_analyzed_frame_project(*, cracked: bool = False, second_order: bool =
         support_type="fixed",
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, tributary_width=4.0).ok
-    assert generate_load_combinations(proj, standard="ASCE7_LRFD").ok
+    if with_lateral:
+        assert apply_lateral_loads(
+            proj,
+            sds=0.8,
+            sd1=0.4,
+            r_factor=8.0,
+            system_type="rc_smf",
+            risk_category="II",
+            direction="x",
+            distribution="uniform",
+        ).ok
+        assert generate_load_combinations(proj, standard="ASCE7_LRFD", sds=0.8).ok
+    else:
+        assert generate_load_combinations(proj, standard="ASCE7_LRFD").ok
+
     assert run_analysis(
         proj,
         analysis_case_id="STATIC",
         analysis_type="static",
         cracked_sections=cracked,
         second_order=second_order,
+        include_shear_deformation=include_shear_deformation,
     ).ok
     if run_modal:
         assert run_analysis(
@@ -178,6 +201,7 @@ def _build_analyzed_frame_project(*, cracked: bool = False, second_order: bool =
             analysis_case_id="MODAL",
             analysis_type="modal",
             cracked_sections=cracked,
+            include_shear_deformation=include_shear_deformation,
             num_modes=3,
         ).ok
     return proj
@@ -302,6 +326,8 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
         *,
         ecosystem_results=None,
         ecosystem_applied_loads=None,
+        not_compared_cases=None,
+        modal_eigen_tol=1e-11,
         include_modal=True,
         strict_shells=False,
         program_path=None,
@@ -313,6 +339,10 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
         captured["ecosystem_results"] = ecosystem_results
         captured["stiffness_basis"] = stiffness_basis
         captured["result_source"] = result_source
+        captured["modal_eigen_tol"] = modal_eigen_tol
+        has_modal = include_modal and any(
+            getattr(ac, "type", "") == "modal" for ac in (proj_arg.model.analysis_cases or [])
+        )
         return cmp_mod.compare_results(
             ecosystem_results,
             ecosystem_results,
@@ -321,6 +351,8 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
             program_version="27.0.0-mock",
             stiffness_basis=stiffness_basis,
             result_source=result_source,
+            not_compared_cases=not_compared_cases,
+            modal_eigen_tol=modal_eigen_tol if has_modal else None,
         )
 
     monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
@@ -332,6 +364,9 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
     assert res.data["stiffness_basis"] == "cracked"
     assert res.data["overall_status"] == "agree"
     assert res.data["all_agreed"] is True
+    assert res.data["modal_eigen_tol"] == pytest.approx(1e-11)
+    assert any("1.0e-11" in note for note in res.data["notes"])
+    assert "1.0e-11" in res.data["summary_table"]
     assert "MODAL" in res.data["cases_compared"]
     assert "Dead" in res.data["cases_compared"]
     assert "summary_table" in res.data and "SAP2000" in res.data["summary_table"]
@@ -397,8 +432,9 @@ def test_verify_with_csi_reruns_when_no_stored_results_or_model_changed(monkeypa
     assert "changed" in res_stale.data["result_source_reason"].lower()
 
 
-def test_verify_with_csi_notes_second_order_magnification_and_runner_dispatch(monkeypatch):
+def test_verify_with_csi_second_order_magnified_combinations_and_runner_dispatch(monkeypatch):
     import struct_link.compare as cmp_mod
+    from struct_agent import run_analysis
     from struct_agent.llm import AgentRunner, BaseLLMProvider, LLMResponse
 
     class _Idle(BaseLLMProvider):
@@ -411,22 +447,37 @@ def test_verify_with_csi_notes_second_order_magnification_and_runner_dispatch(mo
         def generate_stream(self, messages, tools=None, temperature=0.0):
             yield self.generate(messages)
 
-    proj = _build_analyzed_frame_project(cracked=True, second_order=True)
-    monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
-    monkeypatch.setattr(
-        cmp_mod,
-        "verify_project_with_sap2000",
-        lambda proj_arg, *, ecosystem_results=None, stiffness_basis="gross", result_source="computed", **kw:
-        cmp_mod.compare_results(
+    proj = _build_analyzed_frame_project(cracked=True, second_order=True, with_lateral=True)
+    # Keep COMB_1.4D as an explicit first-order combination alongside magnified lateral combinations
+    assert run_analysis(proj, analysis_case_id="COMB_1.4D", load_case_id="COMB_1.4D", cracked_sections=True).ok
+    proj.active_analysis_case = "STATIC"
+
+    def fake_verify(
+        proj_arg,
+        *,
+        ecosystem_results=None,
+        not_compared_cases=None,
+        stiffness_basis="gross",
+        result_source="computed",
+        **kw,
+    ):
+        csi_sim = dict(ecosystem_results)
+        # Simulate SAP2000 returning all combinations (both first-order and those magnified in ecosystem)
+        for cid in not_compared_cases or {}:
+            csi_sim[cid] = proj.analysis_results["Dead"]
+        return cmp_mod.compare_results(
             ecosystem_results,
-            ecosystem_results,
+            csi_sim,
             model=proj_arg.model,
             program="SAP2000",
             program_version="27.0.0-mock",
             stiffness_basis=stiffness_basis,
             result_source=result_source,
-        ),
-    )
+            not_compared_cases=not_compared_cases,
+        )
+
+    monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
+    monkeypatch.setattr(cmp_mod, "verify_project_with_sap2000", fake_verify)
 
     runner = AgentRunner(provider=_Idle())
     runner.project = proj
@@ -440,7 +491,85 @@ def test_verify_with_csi_notes_second_order_magnification_and_runner_dispatch(mo
     assert good.ok, good.error
     assert good.data["stiffness_basis"] == "cracked"
     assert good.data["result_source"] == "stored"
-    assert any("6.6.4" in note for note in good.data["notes"])
+    assert good.data["overall_status"] == "agree"
+    assert good.data["all_agreed"] is True
+    assert good.data["missing_in_ecosystem"] == []
+    assert "Dead" in good.data["cases_compared"]
+    assert "EQ_X" in good.data["cases_compared"]
+    assert "COMB_1.4D" in good.data["cases_compared"]
+    assert good.data["not_compared_cases"]
+    for cid, msg in good.data["not_compared_cases"].items():
+        assert cid not in good.data["cases_compared"]
+        assert msg == "not compared: moment magnification (ACI 318-25 §6.6.4)"
+        assert f"| {cid} | - | - | - | - | - | {msg} | - |" in good.data["summary_table"]
+
+
+def test_verify_with_csi_honors_run_level_shear_override_from_stiffness_basis(monkeypatch):
+    import struct_link.compare as cmp_mod
+    from struct_agent import modify_project, verify_with_csi
+
+    # 1. Explicit include_shear_deformation=True stored on gross and cracked runs
+    proj = _build_analyzed_frame_project(cracked=True, include_shear_deformation=True)
+    assert proj.analysis_results["STATIC"].stiffness_basis == "cracked, shear"
+    assert proj.analysis_results["Dead"].stiffness_basis == "cracked, shear"
+    # Model elements themselves stay Euler-Bernoulli (include_shear_deformation=False)
+    assert all(el.include_shear_deformation is False for el in proj.model.elements)
+
+    captured = {}
+
+    def fake_verify(
+        proj_arg,
+        *,
+        ecosystem_results=None,
+        ecosystem_applied_loads=None,
+        not_compared_cases=None,
+        modal_eigen_tol=1e-11,
+        include_modal=True,
+        strict_shells=False,
+        program_path=None,
+        stiffness_basis="gross",
+        result_source="computed",
+        visible=False,
+    ):
+        captured["proj"] = proj_arg
+        captured["stiffness_basis"] = stiffness_basis
+        return cmp_mod.compare_results(
+            ecosystem_results,
+            ecosystem_results,
+            model=proj_arg.model,
+            program="SAP2000",
+            program_version="27.0.0-mock",
+            stiffness_basis=stiffness_basis,
+            result_source=result_source,
+            not_compared_cases=not_compared_cases,
+            ecosystem_applied_loads=ecosystem_applied_loads,
+        )
+
+    monkeypatch.setattr(cmp_mod, "sap2000_availability", lambda program_path=None: (True, ""))
+    monkeypatch.setattr(cmp_mod, "verify_project_with_sap2000", fake_verify)
+
+    res = verify_with_csi(proj)
+    assert res.ok, res.error
+    assert res.data["stiffness_basis"] == "cracked, shear"
+    assert res.data["result_source"] == "stored"
+    # Deep copy pushed to SAP2000 must have include_shear_deformation=True; caller remains untouched
+    assert all(el.include_shear_deformation is True for el in captured["proj"].model.elements)
+    assert all(el.include_shear_deformation is False for el in proj.model.elements)
+
+    # 2. Stale rerun preserves run-level include_shear_deformation=False override
+    proj_noshear = _build_analyzed_frame_project(cracked=False, include_shear_deformation=False)
+    for el in proj_noshear.model.elements:
+        el.include_shear_deformation = True
+    # Modify section so stored result is stale after explicit no_shear run
+    beam_sec = next(s for s in proj_noshear.model.sections if "beam" in str(s.id).lower() or s.id == "B1")
+    assert modify_project(proj_noshear, sections=[{"id": beam_sec.id, "b": beam_sec.b, "h": beam_sec.h + 0.05}]).ok
+
+    res_rerun = verify_with_csi(proj_noshear)
+    assert res_rerun.ok, res_rerun.error
+    assert res_rerun.data["result_source"] == "rerun"
+    assert res_rerun.data["stiffness_basis"] == "gross, no_shear"
+    assert all(el.include_shear_deformation is False for el in captured["proj"].model.elements)
+    assert all(el.include_shear_deformation is True for el in proj_noshear.model.elements)
 
 
 @pytest.mark.live
@@ -461,8 +590,59 @@ def test_verify_with_csi_live_sap2000_cracked_static_and_modal():
     assert res.data["stiffness_basis"] == "cracked"
     assert res.data["overall_status"] == "agree", res.data["summary_table"]
     assert res.data["all_agreed"] is True
+    assert res.data["modal_eigen_tol"] == pytest.approx(1e-11)
+    assert "1.0e-11" in res.data["summary_table"]
     assert "MODAL" in res.data["cases_compared"]
     assert "Dead" in res.data["cases_compared"]
     # Caller's project remains untouched
     for el in proj.model.elements:
         assert dict(el.stiffness_modifiers or {}) == orig_mods[el.id]
+
+
+@pytest.mark.live
+def test_verify_with_csi_live_second_order_and_shear_override():
+    from struct_link.compare import sap2000_availability
+    from struct_agent import run_analysis, verify_with_csi
+
+    ok, reason = sap2000_availability()
+    if not ok:
+        pytest.skip(reason)
+
+    proj = _build_analyzed_frame_project(
+        cracked=True,
+        second_order=True,
+        with_lateral=True,
+        include_shear_deformation=True,
+    )
+    # Also compute one first-order combination (COMB_1.4D) explicitly while lateral combinations stay magnified
+    assert run_analysis(
+        proj,
+        analysis_case_id="COMB_1.4D",
+        load_case_id="COMB_1.4D",
+        cracked_sections=True,
+        include_shear_deformation=True,
+    ).ok
+    proj.active_analysis_case = "STATIC"
+
+    orig_mods = {el.id: dict(el.stiffness_modifiers or {}) for el in proj.model.elements}
+    orig_shear = {el.id: el.include_shear_deformation for el in proj.model.elements}
+
+    res = verify_with_csi(proj)
+    assert res.ok, f"Live verify_with_csi failed: {res.error}"
+    assert res.data["result_source"] == "stored"
+    assert res.data["stiffness_basis"] == "cracked, shear"
+    assert res.data["overall_status"] == "agree", res.data["summary_table"]
+    assert res.data["all_agreed"] is True
+    assert res.data["missing_in_ecosystem"] == []
+    assert "Dead" in res.data["cases_compared"]
+    assert "EQ_X" in res.data["cases_compared"]
+    assert "COMB_1.4D" in res.data["cases_compared"]
+    assert res.data["not_compared_cases"]
+    for cid, reason_str in res.data["not_compared_cases"].items():
+        assert cid not in res.data["cases_compared"]
+        assert reason_str == "not compared: moment magnification (ACI 318-25 §6.6.4)"
+
+    # Caller's project remains untouched
+    for el in proj.model.elements:
+        assert dict(el.stiffness_modifiers or {}) == orig_mods[el.id]
+        assert el.include_shear_deformation == orig_shear[el.id]

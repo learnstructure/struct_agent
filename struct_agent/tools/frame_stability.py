@@ -331,6 +331,28 @@ def magnify_sway_cases(
     return magnified
 
 
+def _element_forces_differ(
+    first_elems: Dict[Any, ElementResult],
+    second_elems: Dict[Any, ElementResult],
+    *,
+    rtol: float = 1e-12,
+    atol: float = 1e-12,
+) -> bool:
+    """True when any element's station forces differ between first- and second-order results."""
+    comps = ("P", "V2", "V3", "T", "M2", "M3")
+    for eid, er2 in second_elems.items():
+        er1 = first_elems.get(eid)
+        if er1 is None or len(er1.forces) != len(er2.forces):
+            return True
+        for f1, f2 in zip(er1.forces, er2.forces):
+            for comp in comps:
+                v1 = float(getattr(f1, comp, 0.0) or 0.0)
+                v2 = float(getattr(f2, comp, 0.0) or 0.0)
+                if abs(v2 - v1) > rtol * max(abs(v1), abs(v2)) + atol:
+                    return True
+    return False
+
+
 def magnify_member_curvature(
     project: Any,
     combination_results: Sequence[AnalysisResult],
@@ -417,7 +439,8 @@ def magnify_member_curvature(
                     if ratio > worst_ratio.get(s_idx, (0.0, None))[0]:
                         worst_ratio[s_idx] = (ratio, eid)
             new_elements[eid] = er.model_copy(update={"forces": new_stations})
-        out.append(comb_res.model_copy(update={"element_results": new_elements}))
+        magnified = _element_forces_differ(first.element_results, new_elements)
+        out.append(comb_res.model_copy(update={"element_results": new_elements, "moment_magnified": magnified}))
 
     for s in stories:
         ratio_pc, eid = worst_pc.get(s.index, (0.0, None))
