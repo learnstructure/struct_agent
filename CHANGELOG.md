@@ -6,6 +6,25 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **Rigid floor diaphragms & ASCE 7-22 §12.3.1.2 eligibility (`fem3d/DIAPHRAGM_PLAN.md` M6 & pre-M7):**
+  - Added deterministic ASCE 7-22 §12.3.1.2 / Table 12.3-1 eligibility checker (`check_rigid_diaphragm_eligibility`) and
+    floor diaphragm generator (`apply_rigid_diaphragms`) in `struct_agent.tools.diaphragms` evaluating diaphragm
+    construction (`slab_type`), span-to-depth ratio (`<= 3.0`), and Table 12.3-1 Type 2–5 horizontal irregularities.
+  - Integrated `slab_type`, `rigid_diaphragm` (`None`/`"auto"`, `False` opt-out, `True` override with warning),
+    `diaphragm_opening_ratio`, and reported `diaphragm_assumption` into `create_frame_model`,
+    `create_model_from_plan_draft`, `create_project` / `parse_model_dict`, `inspect_project`, `validate_model`,
+    `verify_with_csi`, `vision/schemas.py`, `vision/compiler.py`, `llm/schemas.py`, and `llm/prompts.py`.
+  - Updated `llm/prompts.py` so when `slab_type` is unknown or omitted by the engineer on a 3D frame, the agent must
+    ask for `slab_type` or explicitly report that the diaphragm assumption is undetermined rather than leaving it out
+    silently.
+  - Updated `tools/analysis.py` and `tools/dynamics.py` (`_detect_solver`, modal eigenvectors, `_rsa_support_reactions`,
+    `_rsa_story_response`, `run_time_history`) to use `expand_displacements`, `influence_vector`, and `structure.M`
+    with zero direct `free_dofs` indexing on `fem3d`.
+  - Verified against all agent analysis tools (`run_analysis` gross/cracked/P-delta/modal, `run_response_spectrum`,
+    `run_time_history`, `inspect_analysis_results`, mocked & live SAP2000 `verify_with_csi`).
+    Tests: `tests/test_diaphragms.py`, `tests/test_tool_contracts.py`.
+
 ### Changed
 - **ETABS live verification in `verify_with_csi` (ROADMAP §1b, ETABS Milestone 4):** extended `verify_with_csi`
   (`struct_agent.tools.link`), its LLM tool schema (`llm/schemas.py`, `program.enum = ["sap2000", "etabs"]`), and

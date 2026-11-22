@@ -566,3 +566,54 @@ def test_verify_with_csi_live_sap2000_with_rigid_diaphragms():
     assert vres.data["overall_status"] == "agree", vres.data.get("summary_table", "")
     assert vres.data["all_agreed"] is True
     assert "MODAL" in vres.data["cases_compared"]
+
+
+def test_system_prompt_requires_asking_or_reporting_unknown_slab_type():
+    from struct_agent.llm.prompts import DEFAULT_SYSTEM_PROMPT, build_system_prompt
+
+    for prompt in (
+        DEFAULT_SYSTEM_PROMPT,
+        build_system_prompt(),
+        build_system_prompt(allow_resizing=False),
+    ):
+        assert "slab_type" in prompt
+        assert "ASCE 7-22 §12.3.1.2" in prompt
+        assert "rigid_diaphragm=False" in prompt
+        low = prompt.lower()
+        assert "undetermined" in low
+        assert "ask the" in low or "ask the user" in low
+
+    # Without slab_type, auto mode reports undetermined and does not apply rigid diaphragms;
+    # with slab_type="concrete_slab", eligible 3D frames receive rigid Z-diaphragms.
+    res_no_slab = create_frame_model(
+        fc=30000.0,
+        bays_x=1,
+        bays_y=1,
+        bay_width_x=5.0,
+        bay_width_y=4.0,
+        num_stories=2,
+        story_height=3.5,
+        dimension="3d",
+    )
+    assert res_no_slab.ok
+    da_no_slab = res_no_slab.data["diaphragm_assumption"]
+    assert da_no_slab["applied"] is False
+    assert "diaphragm_construction" in da_no_slab["undetermined_conditions"]
+    assert "undetermined" in da_no_slab["summary"].lower()
+    assert res_no_slab.data["project"].model.diaphragms == []
+
+    res_slab = create_frame_model(
+        fc=30000.0,
+        bays_x=1,
+        bays_y=1,
+        bay_width_x=5.0,
+        bay_width_y=4.0,
+        num_stories=2,
+        story_height=3.5,
+        dimension="3d",
+        slab_type="concrete_slab",
+    )
+    assert res_slab.ok
+    da_slab = res_slab.data["diaphragm_assumption"]
+    assert da_slab["applied"] is True
+    assert len(res_slab.data["project"].model.diaphragms) == 2

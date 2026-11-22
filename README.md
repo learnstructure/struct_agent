@@ -77,6 +77,7 @@ struct_agent/
 |   +-- tools/
 |   |   +-- base.py           # ToolResult, AgentError
 |   |   +-- model.py          # create_project, create_frame_model, create_model_from_plan_draft, inspect_project, modify_project, set_project_units, save_project, load_project
+|   |   +-- diaphragms.py     # ASCE 7-22 §12.3.1.2 eligibility checker & rigid Z-diaphragm generator
 |   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_lateral_loads, generate_load_combinations
 |   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
 |   |   +-- sizing.py         # preliminary_sizing
@@ -108,6 +109,7 @@ struct_agent/
 |   +-- test_tool_contracts.py    # Tool input validation tests
 |   +-- test_workflow_state.py    # State machine transition tests
 |   +-- test_fem3d_wiring.py      # 3D solver auto-detection, static & modal analysis tests
+|   +-- test_diaphragms.py        # ASCE 7-22 §12.3.1.2 eligibility, rigid diaphragm tools, prompt rule & live CSI tests
 |   +-- test_dynamics.py          # Dynamic time-history, modal response & peak force envelope tests
 |   +-- test_link_tools.py        # SAP2000 & ETABS import/export tool tests
 |   +-- test_loads_integration.py # Preliminary sizing & load generation tests
@@ -244,7 +246,7 @@ Every tool in `struct_agent` returns a deterministic [`ToolResult`](file:///c:/U
 Initializes a new `struct_core.Project` container. Accepts an existing `StructuralModel`, creates an empty container, or constructs arbitrary/irregular structural geometry (trusses, braced frames, angled members, bridges) directly from structured JSON lists.
 - **Signature:**
   ```python
-  create_project(structural_model=None, *, title=None, author=None, units="kN, m", dimension=None, model=None, nodes=None, elements=None, materials=None, sections=None, supports=None) -> ToolResult
+  create_project(structural_model=None, *, title=None, author=None, units="kN, m", dimension=None, model=None, nodes=None, elements=None, materials=None, sections=None, supports=None, diaphragms=None) -> ToolResult
   ```
 - **Parameters:**
   - `structural_model`: Optional existing `StructuralModel` instance or dictionary.
@@ -252,7 +254,7 @@ Initializes a new `struct_core.Project` container. Accepts an existing `Structur
   - `author`: Engineer / author name metadata string.
   - `units`: Canonical unit pair string (e.g. `'kN, m'` or `'kip, in'`).
   - `dimension`: Model dimensionality (`'2D'` or `'3D'`).
-  - `nodes`, `elements`, `materials`, `sections`, `supports`: Optional lists (or dictionary passed via `model`) to build model geometry inline.
+  - `nodes`, `elements`, `materials`, `sections`, `supports`, `diaphragms`: Optional lists (or dictionary passed via `model`) to build model geometry and rigid floor diaphragms inline.
 - **Nothing is invented:** An element naming an undefined section or node, a section without its material, or a material without its properties (concrete f'c, elastic E) is refused with every problem listed, and the model is not created. Concrete materials and concrete sections take the documented defaults for what is not given (E from f'c, 150 pcf, Grade 60 bars `REBAR`, 1.5 in cover), listed in `defaults_applied`.
 - **Returns (`data`):** `{"project": Project, "title": str, "author": str, "n_nodes": int, "n_elements": int, "n_supports": int, "materials": list, "defaults_applied": list}`
 - **Example (Empty Container):**
@@ -278,7 +280,7 @@ Initializes a new `struct_core.Project` container. Accepts an existing `Structur
 High-level parametric generator for regular orthogonal 2D plane frames or 3D space frames of reinforced concrete. Provisions grid nodes, column/beam connectivity, the concrete and reinforcing-steel materials, rectangular sections that own them (with their clear cover), and base supports.
 - **Signature:**
   ```python
-  create_frame_model(num_bays=None, bay_width=None, num_stories=None, story_height=None, *, fc, fy=None, fyt=None, unit_weight=None, cover=None, bays_x=None, bays_y=None, bay_width_x=None, bay_width_y=None, bay_widths_x=None, bay_widths_y=None, title=None, author=None, units=None, dimension="2d", story_heights=None, support_type="fixed", col_b=None, col_h=None, beam_b=None, beam_h=None) -> ToolResult
+  create_frame_model(num_bays=None, bay_width=None, num_stories=None, story_height=None, *, fc, fy=None, fyt=None, unit_weight=None, cover=None, bays_x=None, bays_y=None, bay_width_x=None, bay_width_y=None, bay_widths_x=None, bay_widths_y=None, title=None, author=None, units=None, dimension="2d", story_heights=None, support_type="fixed", col_b=None, col_h=None, beam_b=None, beam_h=None, rigid_diaphragm=None, slab_type=None, diaphragm_opening_ratio=None) -> ToolResult
   ```
 - **Parameters:**
   - `num_bays`: Number of horizontal bays (or list `bay_widths_x`, and `bay_widths_y` in 3D, for non-uniform spacing).
@@ -292,13 +294,14 @@ High-level parametric generator for regular orthogonal 2D plane frames or 3D spa
   - `fy`, `fyt`: longitudinal and transverse reinforcement yield strengths (same unit as `fc`; default ASTM A615 Grade 60, and `fyt = fy`).
   - `unit_weight`: concrete unit weight in the model weight-density unit (kN/m³ for `kN, m`: 2400 kg/m³ is 23.54 kN/m³; default 150 pcf).
   - `cover`: clear cover to the ties and stirrups, model length unit (default 1.5 in, ACI 318-25 Table 20.5.1.3.1).
+  - `slab_type`, `diaphragm_opening_ratio`, `rigid_diaphragm`: On 3D frames, `rigid_diaphragm=None` / `"auto"` applies rigid Z-diaphragms per story only when the deterministic ASCE 7-22 §12.3.1.2 / Table 12.3-1 checker confirms concrete or concrete-filled metal deck construction (`slab_type`), floor span-to-depth `<= 3.0`, and no Type 2–5 horizontal irregularity (`diaphragm_opening_ratio` supplies unframed slab opening fraction). Pass `rigid_diaphragm=False` to opt out, or `rigid_diaphragm=True` to force rigid diaphragms with a warning.
   - Geometry is required: `num_bays` and `bay_width` or `bay_widths_x`; `num_stories` and `story_height` or `story_heights`.
 - **Materials:** `CONCRETE` (`ConcreteMaterial`: f'c; E from f'c per ACI 318-25 §19.2.2.1 unless given), `REBAR` (`RebarMaterial`) and, when `fyt` differs from `fy`, `REBAR_TRANSVERSE`. Each section names its concrete (`material_id`), its bars (`rebar_material_id`, `transverse_rebar_material_id`) and its `cover`.
-- **Returns (`data`):** `{"project": Project, "n_nodes": int, "n_elements": int, "n_columns": int, "n_beams": int, "section_ids": {"columns": "COL", "beams": "BEAM"}, "stories": int, "bays": int, "materials": list, "cover": float, "defaults_applied": list, ...}`. Section IDs are stable: resizing keeps them, so they carry no dimensions. `defaults_applied` lists every value that was not given (name, value, unit, source).
+- **Returns (`data`):** `{"project": Project, "n_nodes": int, "n_elements": int, "n_columns": int, "n_beams": int, "section_ids": {"columns": "COL", "beams": "BEAM"}, "stories": int, "bays": int, "materials": list, "cover": float, "defaults_applied": list, "diaphragm_assumption": dict, ...}`. Section IDs are stable: resizing keeps them, so they carry no dimensions. `defaults_applied` lists every value that was not given (name, value, unit, source), and `diaphragm_assumption` records whether rigid diaphragms were applied plus any failed/undetermined ASCE 7-22 §12.3.1.2 conditions.
 - **Example:**
   ```python
   res = create_frame_model(num_bays=3, bay_width=6.0, num_stories=4, story_height=3.5, dimension="3d",
-                           fc=30000.0, fy=420000.0, cover=0.04)  # kPa in a kN, m model
+                           fc=30000.0, fy=420000.0, cover=0.04, slab_type="concrete_slab")  # kPa in a kN, m model
   project = res.data["project"]
   ```
 
@@ -306,15 +309,16 @@ High-level parametric generator for regular orthogonal 2D plane frames or 3D spa
 Compiles a complete 3D structural model from an architectural or structural floor plan draft (`FloorPlanDraft`) extracted from drawings (PDF, PNG, JPG) by Vision-Language Models.
 - **Signature:**
   ```python
-  create_model_from_plan_draft(draft=None, project=None, **kwargs) -> ToolResult
+  create_model_from_plan_draft(draft=None, project=None, *, rigid_diaphragm=None, slab_type=None, diaphragm_opening_ratio=None, **kwargs) -> ToolResult
   ```
 - **Parameters:**
-  - `draft`: `FloorPlanDraft` instance or dictionary with `x_grids`, `y_grids`, `stories`, `columns`, `beams`.
+  - `draft`: `FloorPlanDraft` instance or dictionary with `x_grids`, `y_grids`, `stories`, `columns`, `beams` (plus optional `slab_type`, `diaphragm_opening_ratio`).
   - `default_col_b`, `default_col_h`, `default_beam_b`, `default_beam_h`: sections of members without their own size, including the automatically placed ones (model length units; default 0.45 m columns and 0.30 × 0.50 m beams).
   - `fc` (required): f'c in the draft's stress unit; `fy`, `fyt`, `unit_weight` and `cover` as in `create_frame_model`, in the draft's units. A draft from before f'c followed the draft units (`concrete_fc`) is read as MPa.
+  - `rigid_diaphragm`, `slab_type`, `diaphragm_opening_ratio`: Evaluates ASCE 7-22 §12.3.1.2 and Table 12.3-1 (including Type 2 reentrant corners, Type 3 cutouts/area changes, Type 4 column offsets, and Type 5 nonparallel framing) and reports `diaphragm_assumption`.
   - The model is created without loads; apply them with `apply_gravity_loads`.
   - `project`: Optional existing `Project` container.
-- **Returns (`data`):** `{"project": Project, "title": str, "n_nodes": int, "n_elements": int, "n_columns": int, "n_beams": int, ...}`
+- **Returns (`data`):** `{"project": Project, "title": str, "n_nodes": int, "n_elements": int, "n_columns": int, "n_beams": int, "diaphragm_assumption": dict, ...}`
 
 #### `inspect_project`
 Provides a human- and LLM-readable summary of project status, geometry counts, applied load cases, analysis cases, design checks, and detailing status. When a model contains shell elements or shell sections, `data["model"]` also includes `n_shell_elements`, `n_shell_sections`, and `shell_analysis_supported: False`.
