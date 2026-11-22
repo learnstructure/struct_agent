@@ -14,6 +14,7 @@ from struct_core import (
     AppliedDefault,
     BeamElement,
     CircularSection,
+    Diaphragm,
     ElasticMaterial,
     GeneralSection,
     Node,
@@ -178,8 +179,16 @@ def parse_model_dict(
             if n.get("x") is None or n.get("y") is None:
                 problems.append(f"Node {n.get('id')!r} needs x and y")
                 continue
-            nodes.append(Node(id=n.get("id", len(nodes) + 1), x=float(n["x"]), y=float(n["y"]),
-                              z=float(n.get("z") or 0.0)))
+            nodes.append(
+                Node(
+                    id=n.get("id", len(nodes) + 1),
+                    x=float(n["x"]),
+                    y=float(n["y"]),
+                    z=float(n.get("z") or 0.0),
+                    mass=float(n.get("mass") or 0.0),
+                    inertia=float(n.get("inertia") or 0.0),
+                )
+            )
 
     materials: List[Any] = []
     for m in model_data.get("materials", []):
@@ -317,6 +326,18 @@ def parse_model_dict(
         else:
             problems.append(f"Invalid story entry {st!r}; expected {{'name': ..., 'elevation': ...}}.")
 
+    parsed_diaphragms: List[Diaphragm] = []
+    for d in model_data.get("diaphragms", []) or []:
+        if isinstance(d, Diaphragm):
+            parsed_diaphragms.append(d)
+        elif isinstance(d, dict):
+            try:
+                parsed_diaphragms.append(Diaphragm(**d))
+            except (TypeError, ValueError) as exc:
+                problems.append(f"Invalid diaphragm entry {d!r}: {exc}")
+        else:
+            problems.append(f"Invalid diaphragm entry {d!r}; expected dict with id and node_ids.")
+
     if problems:
         raise ModelInputError("; ".join(problems))
     dim = "3D" if is_3d else "2D"
@@ -329,6 +350,7 @@ def parse_model_dict(
         materials=materials,
         sections=sections,
         supports=supports,
+        diaphragms=parsed_diaphragms,
         base_elevation=base_elev_val,
         stories=parsed_stories,
     )
@@ -375,6 +397,9 @@ def create_frame_model(
     col_h: Optional[float] = None,
     beam_b: Optional[float] = None,
     beam_h: Optional[float] = None,
+    rigid_diaphragm: Optional[Union[bool, str]] = None,
+    slab_type: Optional[str] = None,
+    diaphragm_opening_ratio: Optional[float] = None,
 ) -> ToolResult:
     """
     Generate a complete, fully connected reinforced-concrete frame model (2D or 3D): grid nodes, columns, beams,
@@ -398,6 +423,17 @@ def create_frame_model(
         else:
             active_units = parse_units(units)
         is_3d = str(dimension or "2d").lower() == "3d"
+        if not is_3d:
+            from .diaphragms import _normalize_mode
+
+            if _normalize_mode(rigid_diaphragm) == "forced_on":
+                return ToolResult.failure(
+                    "create_frame_model",
+                    AgentError(
+                        error_type="invalid_input",
+                        message="Rigid diaphragms are 3D horizontal plane constraints and cannot be applied to a 2D plane frame.",
+                    ),
+                )
         missing = []
         if not bay_widths_x and ((bays_x if bays_x is not None else num_bays) is None
                                  or (bay_width_x if bay_width_x is not None else bay_width) is None):
@@ -580,6 +616,18 @@ def create_frame_model(
                 stories=[Story(name=f"Story{i}", elevation=float(z)) for i, z in enumerate(z_coords[1:], start=1)],
                 units=active_units,
             )
+            from .diaphragms import apply_rigid_diaphragms
+
+            _, diaph_report, diaph_default = apply_rigid_diaphragms(
+                model,
+                rigid_diaphragm=rigid_diaphragm,
+                slab_type=slab_type,
+                diaphragm_opening_ratio=diaphragm_opening_ratio,
+            )
+            if diaph_default is not None:
+                applied.append(diaph_default)
+            validate_structural_model(model)
+
             project_title = title or f"3D {bays_x}x{bays_y} Frame ({num_stories} Stories)"
             project = Project(model=model)
             project.metadata.title = project_title
@@ -600,6 +648,8 @@ def create_frame_model(
                     "n_columns": (bays_x + 1) * (bays_y + 1) * num_stories,
                     "n_beams": (bays_x * (bays_y + 1) + bays_y * (bays_x + 1)) * num_stories,
                     "n_supports": len(supports),
+                    "n_diaphragms": len(model.diaphragms),
+                    "diaphragm_assumption": diaph_report,
                     "section_ids": {"columns": col_sec_id, "beams": beam_sec_id},
                     "materials": materials_summary,
                     "cover": cover,
@@ -763,11 +813,12 @@ def create_project(
     materials: Optional[List[Dict[str, Any]]] = None,
     sections: Optional[List[Dict[str, Any]]] = None,
     supports: Optional[List[Dict[str, Any]]] = None,
+    diaphragms: Optional[List[Dict[str, Any]]] = None,
 ) -> ToolResult:
     """
     Create a fresh ``struct_core.Project``.
     Accepts an existing StructuralModel, a full structured model dictionary,
-    or individual geometry lists (nodes, elements, materials, sections, supports).
+    or individual geometry lists (nodes, elements, materials, sections, supports, diaphragms).
     """
     model_obj: Optional[StructuralModel] = None
     given: Optional[Dict[str, Any]] = None
@@ -782,13 +833,14 @@ def create_project(
     elif isinstance(model, dict):
         given = model
     # 3. Direct geometry lists supplied as kwargs
-    elif nodes or elements or materials or sections or supports:
+    elif nodes or elements or materials or sections or supports or diaphragms:
         given = {
             "nodes": nodes or [],
             "elements": elements or [],
             "materials": materials or [],
             "sections": sections or [],
             "supports": supports or [],
+            "diaphragms": diaphragms or [],
         }
     # 4. Default empty model
     else:
@@ -819,19 +871,23 @@ def create_project(
     elif model_obj and getattr(model_obj, "units", None):
         project.units = model_obj.units
 
+    out_data: Dict[str, Any] = {
+        "project": project,
+        "title": project.metadata.title,
+        "author": project.metadata.author,
+        "units": project.metadata.units.short_label if (project.metadata and project.metadata.units) else None,
+        "n_nodes": len(model_obj.nodes),
+        "n_elements": len(model_obj.elements),
+        "n_supports": len(model_obj.supports),
+        "materials": [_material_summary(m) for m in model_obj.materials],
+        "defaults_applied": [d.model_dump() for d in applied],
+    }
+    if getattr(model_obj, "diaphragms", None):
+        out_data["n_diaphragms"] = len(model_obj.diaphragms)
+
     return ToolResult.success(
         "create_project",
-        data={
-            "project": project,
-            "title": project.metadata.title,
-            "author": project.metadata.author,
-            "units": project.metadata.units.short_label if (project.metadata and project.metadata.units) else None,
-            "n_nodes": len(model_obj.nodes),
-            "n_elements": len(model_obj.elements),
-            "n_supports": len(model_obj.supports),
-            "materials": [_material_summary(m) for m in model_obj.materials],
-            "defaults_applied": [d.model_dump() for d in applied],
-        },
+        data=out_data,
         next_suggested_stage="MODEL_CREATED",
     )
 
@@ -840,6 +896,10 @@ def create_project(
 def create_model_from_plan_draft(
     draft: Optional[Union[FloorPlanDraft, Dict[str, Any]]] = None,
     project: Optional[Project] = None,
+    *,
+    rigid_diaphragm: Optional[Union[bool, str]] = None,
+    slab_type: Optional[str] = None,
+    diaphragm_opening_ratio: Optional[float] = None,
     **kwargs: Any,
 ) -> ToolResult:
     """
@@ -847,12 +907,25 @@ def create_model_from_plan_draft(
     floor plan draft (grid lines, story elevations, column/beam definitions).
     """
     try:
+        overrides = {
+            k: v
+            for k, v in (
+                ("rigid_diaphragm", rigid_diaphragm),
+                ("slab_type", slab_type),
+                ("diaphragm_opening_ratio", diaphragm_opening_ratio),
+            )
+            if v is not None
+        }
         if draft is None:
-            draft_obj = normalize_floor_plan_dict(kwargs)
+            merged_kwargs = dict(kwargs)
+            merged_kwargs.update(overrides)
+            draft_obj = normalize_floor_plan_dict(merged_kwargs)
         elif isinstance(draft, dict):
-            draft_obj = normalize_floor_plan_dict(draft)
+            merged_draft = dict(draft)
+            merged_draft.update(overrides)
+            draft_obj = normalize_floor_plan_dict(merged_draft)
         elif isinstance(draft, FloorPlanDraft):
-            draft_obj = draft
+            draft_obj = draft.model_copy(update=overrides) if overrides else draft
         else:
             return ToolResult.failure(
                 "create_model_from_plan_draft",
@@ -863,7 +936,13 @@ def create_model_from_plan_draft(
             )
 
         applied: List[Any] = []
-        compiled_project = build_project_from_draft(draft_obj, existing_project=project, applied=applied)
+        diaphragm_report: Dict[str, Any] = {}
+        compiled_project = build_project_from_draft(
+            draft_obj,
+            existing_project=project,
+            applied=applied,
+            diaphragm_report_out=diaphragm_report,
+        )
 
         return ToolResult.success(
             "create_model_from_plan_draft",
@@ -874,6 +953,8 @@ def create_model_from_plan_draft(
                 "n_elements": len(compiled_project.model.elements),
                 "n_supports": len(compiled_project.model.supports),
                 "n_stories": len(draft_obj.stories),
+                "n_diaphragms": len(compiled_project.model.diaphragms),
+                "diaphragm_assumption": diaphragm_report,
                 "section_ids": sorted({str(e.section_id) for e in compiled_project.model.elements}),
                 "units": compiled_project.metadata.units.label,
                 "base_elevation": compiled_project.model.base_elevation,
@@ -980,6 +1061,18 @@ def inspect_project(project: Project) -> ToolResult:
         summary["n_shell_elements"] = len(model.shell_elements)
         summary["n_shell_sections"] = len(model.shell_sections)
         summary["shell_analysis_supported"] = False  # the agent's analysis tools refuse shells (shell_model_refusal)
+
+    if getattr(model, "diaphragms", None):
+        summary["n_diaphragms"] = len(model.diaphragms)
+        summary["diaphragms"] = [
+            {
+                "id": d.id,
+                "axis": d.axis,
+                "rigidity": d.rigidity,
+                "n_nodes": len(d.node_ids),
+            }
+            for d in model.diaphragms
+        ]
 
     return ToolResult.success("inspect_project", data=summary)
 

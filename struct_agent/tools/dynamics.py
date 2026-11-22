@@ -157,8 +157,11 @@ def _rsa_support_reactions(
     rsa = rsa_out["rsa"]
     modal_u = np.asarray(rsa_out["modal_displacements"], dtype=float)
     n_modes = modal_u.shape[1]
-    full_u = np.zeros((structure.neq, n_modes), dtype=float)
-    full_u[structure.free_dofs, :] = modal_u
+    if hasattr(structure, "expand_displacements"):
+        full_u = np.asarray(structure.expand_displacements(modal_u), dtype=float)
+    else:
+        full_u = np.zeros((structure.neq, n_modes), dtype=float)
+        full_u[structure.free_dofs, :] = modal_u
 
     sample_node = next(iter(structure.nodes.values()))
     n_dof = len(getattr(sample_node, "dofs", ()))
@@ -605,17 +608,23 @@ def run_time_history(
     u_free = np.column_stack([resp[f"u{i+1}"].values for i in range(ndof)])
 
     # Map back to full global DOF space: (n_t, neq)
-    u_global_all = np.zeros((n_t, structure.neq))
-    u_global_all[:, structure.free_dofs] = u_free
+    if hasattr(structure, "expand_displacements"):
+        u_global_all = np.asarray(structure.expand_displacements(u_free.T), dtype=float).T
+    else:
+        u_global_all = np.zeros((n_t, structure.neq))
+        u_global_all[:, structure.free_dofs] = u_free
 
-    # Base shear history from global equilibrium of elastic restoring forces: Vb(t) = -iota^T K_ff u(t)
-    comp_idx = {"x": 0, "y": 1, "z": 2}.get(str(direction).lower(), 0)
-    free_index = {int(g): i for i, g in enumerate(structure.free_dofs)}
-    iota = np.zeros(ndof)
-    for node in structure.nodes.values():
-        dofs = getattr(node, "dofs", [])
-        if comp_idx < len(dofs) and int(dofs[comp_idx]) in free_index:
-            iota[free_index[int(dofs[comp_idx])]] = 1.0
+    # Base shear history from global equilibrium of elastic restoring forces: Vb(t) = -iota^T K_r q(t)
+    if hasattr(structure, "influence_vector"):
+        iota = np.asarray(structure.influence_vector(direction), dtype=float).ravel()
+    else:
+        comp_idx = {"x": 0, "y": 1, "z": 2}.get(str(direction).lower(), 0)
+        free_index = {int(g): i for i, g in enumerate(structure.free_dofs)}
+        iota = np.zeros(ndof)
+        for node in structure.nodes.values():
+            dofs = getattr(node, "dofs", [])
+            if comp_idx < len(dofs) and int(dofs[comp_idx]) in free_index:
+                iota[free_index[int(dofs[comp_idx])]] = 1.0
     base_shear_history = u_free @ (np.asarray(mdf.K) @ iota)
     peak_base_shear = float(np.max(np.abs(base_shear_history)))
 
@@ -1393,33 +1402,57 @@ def _rsa_story_response(
     from .frame_stability import _column_ends
 
     rsa = rsa_out["rsa"]
-    modal_u = np.asarray(rsa_out["modal_displacements"], dtype=float)  # (n_free, n_modes)
-    modal_f = np.asarray(rsa.modal_equivalent_forces(), dtype=float)
-    free_index = {int(g): k for k, g in enumerate(structure.free_dofs)}
+    modal_u = np.asarray(rsa_out["modal_displacements"], dtype=float)  # (n_red, n_modes)
     comp = 0 if direction == "x" else 1
     model = project.model
     nodes = {n.id: n for n in model.nodes}
 
-    def modal_component(values: np.ndarray, nid: Any) -> np.ndarray:
-        node = structure.nodes.get(nid)
-        if node is None:
-            node = structure.nodes[str(nid)]
-        k = free_index.get(int(node.dofs[comp]))
-        return np.zeros(values.shape[1]) if k is None else values[k, :]
+    if hasattr(structure, "expand_displacements"):
+        full_u = np.asarray(structure.expand_displacements(modal_u), dtype=float)
+        omega = np.asarray(rsa_out["omega"], dtype=float)
+        full_f = np.asarray(structure.M @ full_u, dtype=float) * (omega[None, :] ** 2)
+
+        def modal_u_comp(nid: Any) -> np.ndarray:
+            node = structure.nodes.get(nid)
+            if node is None:
+                node = structure.nodes[str(nid)]
+            return full_u[int(node.dofs[comp]), :]
+
+        def modal_f_comp(nid: Any) -> np.ndarray:
+            node = structure.nodes.get(nid)
+            if node is None:
+                node = structure.nodes[str(nid)]
+            return full_f[int(node.dofs[comp]), :]
+    else:
+        modal_f = np.asarray(rsa.modal_equivalent_forces(), dtype=float)
+        free_index = {int(g): k for k, g in enumerate(structure.free_dofs)}
+
+        def _from_free(values: np.ndarray, nid: Any) -> np.ndarray:
+            node = structure.nodes.get(nid)
+            if node is None:
+                node = structure.nodes[str(nid)]
+            k = free_index.get(int(node.dofs[comp]))
+            return np.zeros(values.shape[1]) if k is None else values[k, :]
+
+        def modal_u_comp(nid: Any) -> np.ndarray:
+            return _from_free(modal_u, nid)
+
+        def modal_f_comp(nid: Any) -> np.ndarray:
+            return _from_free(modal_f, nid)
 
     out: Dict[int, Tuple[float, float, float]] = {}
     for story in frame_stories(model):
         line_drifts = []
         for eid in story.column_ids:
             bottom, top = _column_ends(model, eid)
-            line_drifts.append(modal_component(modal_u, top) - modal_component(modal_u, bottom))
+            line_drifts.append(modal_u_comp(top) - modal_u_comp(bottom))
         combined = [float(rsa.combine_modal_responses(d, method=combination)) for d in line_drifts]
         mean_modal = np.mean(line_drifts, axis=0)
         cut = 0.5 * (story.bottom + story.top)
-        shear_modal = np.zeros(modal_f.shape[1])
+        shear_modal = np.zeros(modal_u.shape[1])
         for nid, node in nodes.items():
             if node_elevation(model, node) >= cut - 1e-9:
-                shear_modal += modal_component(modal_f, nid)
+                shear_modal += modal_f_comp(nid)
         out[story.index] = (
             max(combined),
             float(rsa.combine_modal_responses(mean_modal, method=combination)),

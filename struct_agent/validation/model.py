@@ -71,6 +71,9 @@ def validate_model(model_or_project: Any = None, *, project: Any = None) -> Tool
         "n_supports": len(getattr(model, "supports", [])),
         "errors": [],
     }
+    diaphs = getattr(model, "diaphragms", None) or []
+    if diaphs:
+        data["n_diaphragms"] = len(diaphs)
     # Shell elements are reported only when present, so that frame-model results are unchanged. Shape and normal
     # warnings (CSI Analysis Reference Manual §10.2.1) do not fail validation but are returned.
     shells = getattr(model, "shell_elements", None) or []

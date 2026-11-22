@@ -52,7 +52,7 @@ _INTERNAL = {"project", "mutator", "params", "mass_source", "units", "draft", "k
              "model_or_project"}
 _HIDDEN_ON_PURPOSE = {
     "create_frame_model": {"author"},
-    "create_project": {"nodes", "elements", "materials", "sections", "supports", "structural_model"},
+    "create_project": {"nodes", "elements", "materials", "sections", "supports", "diaphragms", "structural_model"},
     "preliminary_sizing": {"rho_kg_m3"},
     "apply_lateral_loads": {"exposure_category", "tributary_width", "storage_live_cases", "partition_cases",
                             "snow_cases", "flat_roof_snow_pressure"},  # wind and snow are outside the agent scope

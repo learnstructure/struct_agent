@@ -88,6 +88,18 @@ class FloorPlanDraft(BaseModel):
     live_load: float = Field(default=0.0, description="Line live load on every beam (force/length; 0 = none, use apply_gravity_loads)")
     dead_case: str = Field(default="DEAD", description="Dead load case name")
     live_case: str = Field(default="LIVE", description="Live load case name")
+    rigid_diaphragm: Optional[Union[bool, str]] = Field(
+        default=None,
+        description="Rigid floor diaphragm option (None/'auto' checks ASCE 7-22 §12.3.1.2, False opts out, True forces rigid Z diaphragms)",
+    )
+    slab_type: Optional[str] = Field(
+        default=None,
+        description="Floor slab construction type for ASCE 7-22 §12.3.1.2 eligibility ('concrete_slab', 'concrete_filled_metal_deck', 'untopped_metal_deck', 'wood')",
+    )
+    diaphragm_opening_ratio: Optional[float] = Field(
+        default=None,
+        description="Largest floor diaphragm cutout/opening ratio in [0.0, 1.0] for ASCE 7-22 Table 12.3-1 Type 3 check",
+    )
     missing_information: List[str] = Field(default_factory=list, description="List of missing parameters requiring user clarification (e.g. story heights)")
 
 
@@ -224,4 +236,7 @@ def normalize_floor_plan_dict(raw: dict) -> FloorPlanDraft:
         cover=_opt("cover"),
         dead_load=_opt("dead_load") or 0.0,
         live_load=_opt("live_load") or 0.0,
+        rigid_diaphragm=raw.get("rigid_diaphragm"),
+        slab_type=raw.get("slab_type"),
+        diaphragm_opening_ratio=_opt("diaphragm_opening_ratio"),
     )

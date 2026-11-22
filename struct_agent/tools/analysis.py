@@ -50,6 +50,9 @@ def _detect_solver(project: Any, analysis_type: str = "static") -> str:
         if str(dim).upper() == "2D":
             return "fem2d"
 
+    if getattr(model, "diaphragms", None):
+        return "fem3d"
+
     # Check node 3D coordinates (Z != 0)
     for n in getattr(model, "nodes", []):
         if abs(getattr(n, "z", 0.0)) > 1e-4:
@@ -430,17 +433,21 @@ def run_analysis(
         freqs = omega / (2.0 * np.pi)
         periods = np.where(freqs > 1e-10, 1.0 / freqs, 0.0)
 
-        r_x = np.zeros(structure.neq)
-        r_y = np.zeros(structure.neq)
-        for nid, node in structure.nodes.items():
-            dofs = getattr(node, "dofs", [])
-            if len(dofs) >= 2:
-                r_x[dofs[0]] = 1.0
-                r_y[dofs[1]] = 1.0
-
-        rx_free = r_x[structure.free_dofs]
-        ry_free = r_y[structure.free_dofs]
         M_mat = mdf.M
+        if hasattr(structure, "influence_vector"):
+            rx_free = np.asarray(structure.influence_vector("x"), dtype=float)
+            ry_free = np.asarray(structure.influence_vector("y"), dtype=float)
+        else:
+            r_x = np.zeros(structure.neq)
+            r_y = np.zeros(structure.neq)
+            for nid, node in structure.nodes.items():
+                dofs = getattr(node, "dofs", [])
+                if len(dofs) >= 2:
+                    r_x[dofs[0]] = 1.0
+                    r_y[dofs[1]] = 1.0
+
+            rx_free = r_x[structure.free_dofs]
+            ry_free = r_y[structure.free_dofs]
 
         total_mx = float(rx_free.T @ M_mat @ rx_free) if len(rx_free) > 0 else 0.0
         total_my = float(ry_free.T @ M_mat @ ry_free) if len(ry_free) > 0 else 0.0
@@ -461,8 +468,11 @@ def run_analysis(
                     if total_my > 1e-12:
                         part_y = min(1.0, max(0.0, (Ly**2) / (Mn * total_my)))
 
-                full_mode = np.zeros(structure.neq)
-                full_mode[structure.free_dofs] = phi[:, i]
+                if hasattr(structure, "expand_displacements"):
+                    full_mode = np.asarray(structure.expand_displacements(phi[:, i]), dtype=float).ravel()
+                else:
+                    full_mode = np.zeros(structure.neq)
+                    full_mode[structure.free_dofs] = phi[:, i]
                 max_amp = np.max(np.abs(full_mode))
                 if max_amp > 1e-12:
                     full_mode /= max_amp

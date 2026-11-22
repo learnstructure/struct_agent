@@ -798,6 +798,8 @@ def _import_report(reader: Any, model: Any) -> Dict[str, Any]:
     from .model import _material_summary, missing_design_inputs
 
     report: Dict[str, Any] = {"materials": [_material_summary(m) for m in model.materials]}
+    if getattr(model, "diaphragms", None):
+        report["n_diaphragms"] = len(model.diaphragms)
     if getattr(reader, "messages", None):
         report["import_notes"] = list(reader.messages)
     if getattr(reader, "ignored_tables", None):

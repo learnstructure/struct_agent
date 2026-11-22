@@ -83,6 +83,7 @@ def build_project_from_draft(
     draft: FloorPlanDraft,
     existing_project: Optional[Project] = None,
     applied: Optional[List[Any]] = None,
+    diaphragm_report_out: Optional[Dict[str, Any]] = None,
 ) -> Project:
     """
     Compile a FloorPlanDraft into an exact struct_core.Project. The draft must give the concrete f'c; the defaults
@@ -365,5 +366,25 @@ def build_project_from_draft(
         from struct_load import LoadGenerator
         gen = LoadGenerator(units=proj.units)
         gen.generate_combinations(proj)
+
+    # 10. Rigid floor diaphragms (ASCE 7-22 §12.3.1.2 eligibility / user override)
+    proj.model.dimension = "3D"
+    proj.model.vertical_axis = "Z"
+
+    from ..tools.diaphragms import apply_rigid_diaphragms
+
+    _, diaph_report, diaph_default = apply_rigid_diaphragms(
+        proj.model,
+        rigid_diaphragm=draft.rigid_diaphragm,
+        slab_type=draft.slab_type,
+        diaphragm_opening_ratio=draft.diaphragm_opening_ratio,
+    )
+    if diaph_default is not None:
+        proj.defaults_applied.append(diaph_default)
+        if applied is not None:
+            applied.append(diaph_default)
+    if diaphragm_report_out is not None:
+        diaphragm_report_out.clear()
+        diaphragm_report_out.update(diaph_report)
 
     return proj
