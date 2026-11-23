@@ -13,6 +13,7 @@ Demonstrates Option 3 (Hybrid Architecture):
 
 from pathlib import Path
 import numpy as np
+from struct_core import NodalMass
 
 from struct_agent import (
     create_frame_model,
@@ -57,7 +58,7 @@ def run_dynamic_pipeline():
     mass_per_node = 15000.0 / 3.0  # kg per floor node
     for n in project.model.nodes:
         if n.y > 0.0:
-            n.mass = mass_per_node
+            n.added_mass = NodalMass(ux=mass_per_node, uy=mass_per_node)  # 2D frame: in-plane masses
 
     # -------------------------------------------------------------------------
     # 2. Modal Analysis (structdyn MDF)

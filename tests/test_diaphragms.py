@@ -15,6 +15,7 @@ from typing import Any, Dict, List
 
 import numpy as np
 import pytest
+from struct_core import NodalMass
 
 from struct_agent.tools import (
     apply_gravity_loads,
@@ -361,7 +362,7 @@ def _build_3d_diaphragm_project(*, asymmetric_mass: bool = True):
         # Give corner y=4.0 nodes extra lumped mass so COM != centroid and torsion couples with sway
         for n in proj.model.nodes:
             if n.z > 0.1 and abs(n.y - 4.0) < 1e-6:
-                n.mass = 2500.0
+                n.added_mass = NodalMass(ux=2500.0, uy=2500.0, uz=2500.0)
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
     assert apply_lateral_loads(proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction="both").ok
     assert generate_load_combinations(proj).ok

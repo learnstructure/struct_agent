@@ -5,6 +5,7 @@ Tests for fem3d wiring and solver selection in struct_agent.
 import pytest
 from struct_core import (
     StructuralModel,
+    NodalMass,
     Node,
     BeamElement,
     ElasticMaterial,
@@ -27,10 +28,10 @@ def _create_3d_frame():
         Node(id="N2", x=5.0, y=0.0, z=0.0),
         Node(id="N3", x=0.0, y=4.0, z=0.0),
         Node(id="N4", x=5.0, y=4.0, z=0.0),
-        Node(id="N5", x=0.0, y=0.0, z=3.0, mass=1000.0),
-        Node(id="N6", x=5.0, y=0.0, z=3.0, mass=1000.0),
-        Node(id="N7", x=0.0, y=4.0, z=3.0, mass=1000.0),
-        Node(id="N8", x=5.0, y=4.0, z=3.0, mass=1000.0),
+        Node(id="N5", x=0.0, y=0.0, z=3.0, added_mass=NodalMass(ux=1000.0, uy=1000.0, uz=1000.0)),
+        Node(id="N6", x=5.0, y=0.0, z=3.0, added_mass=NodalMass(ux=1000.0, uy=1000.0, uz=1000.0)),
+        Node(id="N7", x=0.0, y=4.0, z=3.0, added_mass=NodalMass(ux=1000.0, uy=1000.0, uz=1000.0)),
+        Node(id="N8", x=5.0, y=4.0, z=3.0, added_mass=NodalMass(ux=1000.0, uy=1000.0, uz=1000.0)),
     ]
 
     # Supports at base (all 6 DOFs fixed)

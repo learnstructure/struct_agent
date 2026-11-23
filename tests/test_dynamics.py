@@ -17,6 +17,7 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     RebarMaterial,
+    NodalMass,
     Node,
     PointLoad,
     Project,
@@ -41,10 +42,10 @@ def _build_2d_frame_project():
     nodes = [
         Node(id="N1", x=0.0, y=0.0),
         Node(id="N2", x=5.0, y=0.0),
-        Node(id="N3", x=0.0, y=3.0, mass=5000.0),
-        Node(id="N4", x=5.0, y=3.0, mass=5000.0),
-        Node(id="N5", x=0.0, y=6.0, mass=4000.0),
-        Node(id="N6", x=5.0, y=6.0, mass=4000.0),
+        Node(id="N3", x=0.0, y=3.0, added_mass=NodalMass(ux=5000.0, uy=5000.0)),
+        Node(id="N4", x=5.0, y=3.0, added_mass=NodalMass(ux=5000.0, uy=5000.0)),
+        Node(id="N5", x=0.0, y=6.0, added_mass=NodalMass(ux=4000.0, uy=4000.0)),
+        Node(id="N6", x=5.0, y=6.0, added_mass=NodalMass(ux=4000.0, uy=4000.0)),
     ]
 
     supports = [
@@ -92,10 +93,10 @@ def _build_3d_frame_project():
         Node(id="N2", x=5.0, y=0.0, z=0.0),
         Node(id="N3", x=0.0, y=4.0, z=0.0),
         Node(id="N4", x=5.0, y=4.0, z=0.0),
-        Node(id="N5", x=0.0, y=0.0, z=3.0, mass=2000.0),
-        Node(id="N6", x=5.0, y=0.0, z=3.0, mass=2000.0),
-        Node(id="N7", x=0.0, y=4.0, z=3.0, mass=2000.0),
-        Node(id="N8", x=5.0, y=4.0, z=3.0, mass=2000.0),
+        Node(id="N5", x=0.0, y=0.0, z=3.0, added_mass=NodalMass(ux=2000.0, uy=2000.0, uz=2000.0)),
+        Node(id="N6", x=5.0, y=0.0, z=3.0, added_mass=NodalMass(ux=2000.0, uy=2000.0, uz=2000.0)),
+        Node(id="N7", x=0.0, y=4.0, z=3.0, added_mass=NodalMass(ux=2000.0, uy=2000.0, uz=2000.0)),
+        Node(id="N8", x=5.0, y=4.0, z=3.0, added_mass=NodalMass(ux=2000.0, uy=2000.0, uz=2000.0)),
     ]
 
     supports = [

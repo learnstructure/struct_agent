@@ -179,16 +179,24 @@ def parse_model_dict(
             if n.get("x") is None or n.get("y") is None:
                 problems.append(f"Node {n.get('id')!r} needs x and y")
                 continue
-            nodes.append(
-                Node(
-                    id=n.get("id", len(nodes) + 1),
-                    x=float(n["x"]),
-                    y=float(n["y"]),
-                    z=float(n.get("z") or 0.0),
-                    mass=float(n.get("mass") or 0.0),
-                    inertia=float(n.get("inertia") or 0.0),
+            if "mass" in n or "inertia" in n:
+                problems.append(
+                    f"Node {n.get('id')!r}: 'mass' and 'inertia' were replaced by 'added_mass', with one mass per "
+                    f"translation (ux, uy, uz) and one mass moment of inertia per rotation (rx, ry, rz) in global axes"
                 )
-            )
+                continue
+            try:
+                nodes.append(
+                    Node(
+                        id=n.get("id", len(nodes) + 1),
+                        x=float(n["x"]),
+                        y=float(n["y"]),
+                        z=float(n.get("z") or 0.0),
+                        added_mass=n.get("added_mass") or {},
+                    )
+                )
+            except ValueError as exc:
+                problems.append(f"Node {n.get('id')!r}: {exc}")
 
     materials: List[Any] = []
     for m in model_data.get("materials", []):

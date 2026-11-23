@@ -6,6 +6,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- `parse_model_dict` (`tools/model.py`) reads a node's `added_mass` (`ux`, `uy`, `uz`, `rx`, `ry`, `rz`) and refuses
+  the replaced keys `mass` and `inertia` with a message that names the replacement (`struct_core/DIRECTIONAL_MASS_PLAN.md`, M1). The LLM tool schemas
+  do not expose node masses and are unchanged. `examples/portal_frame_project.json`,
+  `examples/demo_pipeline_project.json`, and `examples/dynamic_design_pipeline.py` use the new field. Tests:
+  `tests/test_parse_model_nodal_mass.py`, `tests/test_equal_mass_baseline.py` (fixture
+  `tests/fixtures/equal_mass_baseline.json`).
+
 ### Added
 - **Rigid floor diaphragms & ASCE 7-22 §12.3.1.2 eligibility (`fem3d/DIAPHRAGM_PLAN.md` M6 & pre-M7):**
   - Added deterministic ASCE 7-22 §12.3.1.2 / Table 12.3-1 eligibility checker (`check_rigid_diaphragm_eligibility`) and
