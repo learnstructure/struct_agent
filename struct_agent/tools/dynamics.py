@@ -378,9 +378,14 @@ def _elf_base_shear_scaling(
 
     units = getattr(project, "units", None) or getattr(getattr(project, "metadata", None), "units", None)
     units = parse_units(units or "kN, m")
-    weight = calculate_mass_source(project).total_seismic_weight
+    ms_res = calculate_mass_source(project)
     elevations = [float(getattr(n, vertical_axis)) for n in project.model.nodes]
-    hn = max(elevations) - min(elevations)
+    hn = (max(elevations) - min(elevations)) if elevations else 0.0
+    if not ms_res.above_base_seismic_weight or hn <= 1e-9:
+        raise ValueError(
+            "ASCE 7-22 §12.9.1.4.1 ELF base shear scaling is not defined when no elevation lies above "
+            "the base (effective seismic weight W per §12.7.2 requires mass above the base and hn > 0)."
+        )
     ta = approximate_fundamental_period(hn, system_type=system_type, units=units)
     cu = get_cu_coefficient(sd1)
     params = SeismicParameters(
@@ -391,12 +396,15 @@ def _elf_base_shear_scaling(
 
     per_direction: Dict[str, Any] = {}
     factors: Dict[str, float] = {}
+    weights_used: Dict[str, float] = {}
     for d_dir, res in rsa_by_direction.items():
+        w_dir = ms_res.total_seismic_weight[d_dir.upper()]
+        weights_used[d_dir] = w_dir
         mmpr = np.asarray(res["mass_participation_ratio"], dtype=float)
         t_modal = float(np.asarray(res["periods"], dtype=float)[int(np.argmax(mmpr))])
         t_used = min(t_modal, cu * ta)
         cs = calculate_seismic_response_coefficient(params, t_used)
-        v_elf = cs * weight
+        v_elf = cs * w_dir
         vt = base_shear_by_direction[d_dir]
         factor = v_elf / vt if 0.0 < vt < v_elf else 1.0
         factors[d_dir] = factor
@@ -404,10 +412,12 @@ def _elf_base_shear_scaling(
             "modal_period": t_modal, "period_used": t_used, "cs": cs,
             "elf_base_shear": v_elf, "modal_base_shear": vt, "scale_factor": factor,
         }
+    unique_weights = set(weights_used.values())
+    reported_weight = next(iter(unique_weights)) if len(unique_weights) == 1 else weights_used
     return {
         "applied": True,
         "reason": "ASCE 7-22 Section 12.9.1.4.1: forces scaled by V/Vt where Vt < V.",
-        "seismic_weight": weight, "ta": ta, "cu": cu,
+        "seismic_weight": reported_weight, "ta": ta, "cu": cu,
         "directions": per_direction, "factors": factors,
     }
 
@@ -1481,8 +1491,9 @@ def _rsa_drift_checks(
     from .frame_stability import drift_and_stability_checks, gravity_story_load
 
     drifts, shears = {}, {}
-    weight = calculate_mass_source(project).total_seismic_weight
+    ms_res = calculate_mass_source(project)
     for direction, stories in story_response.items():
+        weight = ms_res.total_seismic_weight[direction.upper()]
         factor = 1.0
         if s1 is not None and s1 >= 0.6:
             vt = float(rsa_by_direction[direction]["combined_base_shear"][0])

@@ -63,25 +63,31 @@ def tool_outputs(p: Project) -> dict:
 
 @pytest.mark.parametrize("name", sorted(BASELINE["projects"]))
 def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
-    assert tool_outputs(rebuild(BASELINE["projects"][name], d6=False)) == BASELINE["results"][name]
+    model_dict = BASELINE["projects"][name]["model"]
+    base_elev = float(model_dict.get("base_elevation") or 0.0)
+    n_terms = len(model_dict["nodes"]) + len(model_dict.get("elements", []))
+    expected = copy.deepcopy(BASELINE["results"][name])
+    actual = tool_outputs(rebuild(BASELINE["projects"][name], d6=False))
+
+    # define_mass_source now reports effective seismic weight above the base (ASCE 7-22 §12.7.2);
+    # the restrained base mass bucket equals the difference from the M0 whole-model total_weight.
+    exp_dm = expected["define_mass_source"]["data"]
+    act_dm = actual["define_mass_source"]["data"]
+    m_base = act_dm["story_masses"][repr(base_elev)]
+    assert m_base > 0.0
+    assert abs((exp_dm["total_weight"] - m_base * G) - act_dm["total_weight"]) <= gamma(n_terms + 4) * exp_dm["total_weight"]
+    for elev_k, exp_m in exp_dm["story_masses"].items():
+        assert abs(act_dm["story_masses"][elev_k] - exp_m) <= gamma(n_terms + 2) * (act_dm["story_masses"][elev_k] + exp_m)
+    act_dm["total_weight"] = exp_dm["total_weight"]
+    act_dm["story_masses"] = exp_dm["story_masses"]
+    assert actual == expected
 
 
 def test_d6_changes_only_the_mean_total_and_the_center_of_mass_it_divides():
+    """Since M3 (D4 Rule R1), UZ does not enter ``total_mass['X']``, ``total_seismic_weight``,
+    ``story_masses``, or horizontal ``center_of_mass``, so D6 no longer alters ``define_mass_source``
+    or ``run_analysis(modal)`` at all."""
     project = BASELINE["projects"]["diaphragm_3d"]
     former = tool_outputs(rebuild(project, d6=False))
     new = tool_outputs(rebuild(project, d6=True))
-    f, n = former["define_mass_source"]["data"], new["define_mass_source"]["data"]
-    n_terms = len(project["model"]["nodes"]) + len(project["model"]["elements"])
-    dm = 8.0  # t: CM1's 8000 kg of UZ mass
-    # total_mass = fl(fl(tx + ty + tz) / 3), each directional total a recursive sum of n_terms positive terms
-    t_f, t_n = f["total_mass"], n["total_mass"]
-    assert abs((t_f - t_n) - dm / 3.0) <= gamma(n_terms + 3) * (t_f + t_n) + U * abs(t_f - t_n)
-    w_f, w_n = f["total_weight"], n["total_weight"]  # one more rounding (x g)
-    assert abs((w_f - w_n) - dm * G / 3.0) <= gamma(n_terms + 4) * (w_f + w_n) + U * abs(w_f - w_n)
-    # center_of_mass = fl(N / total) with the same numerator N in both (max(mx, my, mz) at CM1 is 8 in both)
-    for c_f, c_n in zip(f["center_of_mass"], n["center_of_mass"]):
-        p_f, p_n = c_f * t_f, c_n * t_n
-        assert abs(p_f - p_n) <= gamma(2) * (abs(p_f) + abs(p_n))
-    for key in ("total_mass", "total_weight", "center_of_mass"):
-        n[key] = f[key]
     assert new == former

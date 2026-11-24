@@ -219,3 +219,65 @@ def test_design_needs_factored_load_combinations():
     generate_load_combinations(proj)
     assert run_analysis(proj, analysis_case_id="env").ok
     assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
+
+
+def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
+    """ASCE 7-22 §12.8.7 Eq. (12.8-18): the stability coefficient theta = Px Delta_xe / (Vx h_sx)
+    uses the vertical design gravity load Px (1.0D + 0.4L per §12.8.6.1), never W_X or W_Y.
+    """
+    from struct_core import NodalMass
+    from struct_load import calculate_mass_source, stability_coefficient
+    from struct_agent.tools.frame_stability import gravity_story_load
+
+    def _build_3d_case(*, with_unequal_mass: bool):
+        proj = create_frame_model(
+            fc=27580.0, num_bays=1, bay_width=5.0, num_stories=2, story_height=3.5,
+            dimension="3d", bays_y=1, col_b=0.40, col_h=0.40, beam_b=0.30, beam_h=0.50,
+        ).data["project"]
+        if with_unequal_mass:
+            for nd in proj.model.nodes:
+                if nd.z > 0.1:
+                    nd.added_mass = NodalMass(ux=80_000.0, uy=20_000.0)
+        apply_gravity_loads(proj, occupancy="office", superimposed_dead=2.0, two_way=True)
+        res = apply_lateral_loads(
+            proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
+            direction="both", distribution="uniform",
+        )
+        assert res.ok, res.error
+        generate_load_combinations(proj, sds=1.0, orthogonal_seismic=True)
+        ana = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
+        assert ana.ok, ana.error
+        return proj
+
+    base_proj = _build_3d_case(with_unequal_mass=False)
+    asym_proj = _build_3d_case(with_unequal_mass=True)
+
+    # Confirm EQ_X and EQ_Y have very different seismic weights and base shears (W_X != W_Y)
+    ms_asym = calculate_mass_source(asym_proj)
+    assert ms_asym.total_seismic_weight["X"] > 1.5 * ms_asym.total_seismic_weight["Y"]
+    vx_asym = sum(pl.fx for lc in asym_proj.model.load_cases if lc.id == "EQ_X" for pl in lc.point_loads)
+    vy_asym = sum(pl.fy for lc in asym_proj.model.load_cases if lc.id == "EQ_Y" for pl in lc.point_loads)
+    assert vx_asym > 1.5 * vy_asym
+
+    # Gravity story loads Px come solely from 1.0D + 0.4L and match the zero-added-mass model identically
+    from struct_agent.tools.analysis import _dead_and_live_ids
+    dead_ids, live_ids = _dead_and_live_ids(asym_proj.model)
+    px_base = gravity_story_load(base_proj, base_proj.analysis_results, dead_ids, live_ids)
+    px_asym = gravity_story_load(asym_proj, asym_proj.analysis_results, dead_ids, live_ids)
+    for s_idx in px_base:
+        assert px_asym[s_idx] == pytest.approx(px_base[s_idx], rel=1e-12)
+
+    # Verify reported ASCE 7-22 §12.8.7 stability coefficients equal Px * Delta_xe / (Vx * hsx)
+    stories = frame_stories(asym_proj.model)
+    for story in stories:
+        for axis_dir, eq_id in (("x", "EQ_X"), ("y", "EQ_Y")):
+            eq_case = next(lc for lc in asym_proj.model.load_cases if lc.id == eq_id)
+            drifts = story_drifts(asym_proj.model, asym_proj.analysis_results[eq_id], story, axis_dir)
+            delta_mean = abs(sum(drifts) / len(drifts))
+            vx = story_shear(asym_proj.model, eq_case, story, axis_dir)
+            expected_theta = stability_coefficient(px_asym[story.index], delta_mean, vx, story.height)
+            check = next(
+                c for c in asym_proj.analysis_results["env"].code_checks
+                if c.clause == "ASCE 7-22 §12.8.7" and c.description.startswith(f"Story {story.index + 1} ({axis_dir})")
+            )
+            assert check.demand == pytest.approx(expected_theta, rel=1e-12)

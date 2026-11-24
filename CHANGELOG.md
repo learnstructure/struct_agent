@@ -6,7 +6,23 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- `tests/test_frame_stability.py::test_p_delta_stability_uses_vertical_load_px_not_directional_w`: confirms ASCE 7-22
+  §12.8.7 stability coefficient theta on a 3D frame with unequal `W_X` and `W_Y` uses vertical gravity load `Px` (`1.0D + 0.4L`), never directional `W`.
+
 ### Changed
+- `tools/loads.py` and `tools/dynamics.py` updated for `struct_load` M3 directional `MassSourceResult`, above-base
+  `total_seismic_weight`, and `apply_lateral_seismic` outputs:
+  - `_elf_base_shear_scaling` and `_rsa_drift_checks` look up `total_seismic_weight[dir]` (mass above the restrained base
+    times `g`, matching ELF `W` per ASCE 7-22 §12.7.2) and `_elf_base_shear_scaling` refuses single-elevation models
+    where `W` above the base is not defined; `_case_total` uses `total_mass["X"] * gravity_accel` so whole
+    gravity case totals retain ground-story base reactions.
+  - `define_mass_source` and `apply_lateral_loads` preserve the pre-M5 scalar contract for equal-mass and 2D models while
+    exposing directional dicts when X and Y differ ahead of M5 schema updates.
+- `tests/test_dynamics.py` and `tests/test_equal_mass_baseline.py` updated for directional, above-base `MassSourceResult`
+  (`test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf` verifies §12.9.1.4 scaling `W` against
+  ELF `W`; `test_d6_changes_only_...` confirms D6 UZ removal no longer alters `define_mass_source` or `run_analysis(modal)`
+  under D4 Rule R1).
 - `parse_model_dict` (`tools/model.py`) reads a node's `added_mass` (`ux`, `uy`, `uz`, `rx`, `ry`, `rz`) and refuses
   the replaced keys `mass` and `inertia` with a message that names the replacement (`struct_core/DIRECTIONAL_MASS_PLAN.md`, M1). The LLM tool schemas
   do not expose node masses and are unchanged. `examples/portal_frame_project.json`,

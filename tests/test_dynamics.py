@@ -261,7 +261,11 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     # office floors: 10 psf (0.48 kPa) minimum partition weight, ASCE 7-22 §12.7.2 item 2
     assert w_partition == pytest.approx(0.48 * 10.0 * 5.0 * 2, rel=1e-6)
     assert [(f.load_case_id, f.factor) for f in proj.model.mass_source.factors] == [("Dead", 1.0), ("PartitionWeight", 1.0)]
-    assert calculate_mass_source(proj.model).total_seismic_weight == pytest.approx(w_dead + w_partition, rel=1e-6)
+    ms_res = calculate_mass_source(proj.model)
+    assert ms_res.total_mass["X"] * ms_res.gravity_accel == pytest.approx(w_dead + w_partition, rel=1e-6)
+    assert ms_res.total_seismic_weight["X"] == pytest.approx(
+        w_dead + w_partition - ms_res.story_weights["X"][0.0], rel=1e-6
+    )
 
     vb_th = th.data["peak_base_shear"]
     vb_rsa = rsa.data["combined_base_shear"]
@@ -585,7 +589,7 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     info = scaling["directions"]["x"]
 
     # Independent ELF base shear with T = min(T_modal, Cu * Ta)
-    w = calculate_mass_source(proj).total_seismic_weight
+    w = calculate_mass_source(proj).total_seismic_weight["X"]
     ta = approximate_fundamental_period(14.0, system_type="rc_smf", units="kN, m")
     t_used = min(info["modal_period"], 1.4 * ta)
     cs = calculate_seismic_response_coefficient(
@@ -596,6 +600,126 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     assert res.data["base_shear_by_direction"]["x"] == pytest.approx(
         max(info["modal_base_shear"], cs * w), rel=1e-9
     )
+
+
+def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
+    """ASCE 7-22 §12.7.2 & §12.9.1.4.1: run_response_spectrum's scaling weight W excludes
+    mass lumped at the restrained base, matches the sum of ELF story weights, and ignores
+    mass added at the base supports."""
+    from struct_agent.tools.loads import apply_gravity_loads
+    from struct_agent.tools.model import create_frame_model
+    from struct_load import LoadGenerator, SeismicParameters, calculate_mass_source
+
+    proj = create_frame_model(
+        fc=27580.0, num_bays=3, bay_width=6.0, num_stories=4, story_height=3.5, dimension="2d"
+    ).data["project"]
+    apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+
+    res = run_response_spectrum(
+        proj, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="x"
+    )
+    assert res.ok, res.error
+    scaling = res.data["elf_scaling"]
+    assert scaling["applied"]
+
+    # Hand-compute lower half of ground-story columns lumped at restrained base y=0
+    sec_map = {s.id: s for s in proj.model.sections}
+    mat_map = {m.id: m for m in proj.model.materials}
+    col = next(e for e in proj.model.elements if abs(
+        next(n.x for n in proj.model.nodes if n.id == e.start_node)
+        - next(n.x for n in proj.model.nodes if n.id == e.end_node)
+    ) < 1e-6)
+    col_sec = sec_map[col.section_id]
+    col_mat = mat_map[col_sec.material_id]
+    n_cols = 4  # 3 bays -> 4 column lines
+    w_base_hand = n_cols * (3.5 / 2.0) * (col_sec.b * col_sec.h) * col_mat.unit_weight
+
+    ms = calculate_mass_source(proj)
+    assert ms.story_weights["X"][0.0] == pytest.approx(w_base_hand, rel=1e-6)
+    assert scaling["seismic_weight"] == pytest.approx(ms.total_seismic_weight["X"], rel=1e-12)
+    assert scaling["seismic_weight"] == pytest.approx(
+        ms.total_mass["X"] * ms.gravity_accel - w_base_hand, rel=1e-6
+    )
+
+    # Compare against LoadGenerator ELF W (sum of above-base rounded story weights)
+    elf_params = SeismicParameters(sds=1.0, sd1=0.6, site_class="D", risk_category="II", r_factor=8.0, system_type="rc_smf")
+    _, elf_res = LoadGenerator(units="kN, m").apply_lateral_seismic(proj.model.model_copy(deep=True), params=elf_params, direction="x")
+    n_stories = len(proj.model.stories)
+    assert abs(scaling["seismic_weight"] - elf_res.total_weight) <= 0.005 * n_stories + 1e-6
+    assert scaling["directions"]["x"]["elf_base_shear"] == pytest.approx(
+        scaling["directions"]["x"]["cs"] * scaling["seismic_weight"], rel=1e-12
+    )
+
+    # Mass added directly to a restrained base support node changes total_mass["X"] but not W or RSA scaling
+    proj_extra_base = proj.model_copy(deep=True)
+    base_node = min(proj_extra_base.model.nodes, key=lambda n: n.y)
+    base_node.added_mass = NodalMass(ux=50_000.0, uy=50_000.0)
+    ms_extra = calculate_mass_source(proj_extra_base)
+    assert ms_extra.total_mass["X"] == pytest.approx(ms.total_mass["X"] + 50.0, rel=1e-9)
+    assert ms_extra.total_seismic_weight["X"] == pytest.approx(ms.total_seismic_weight["X"], rel=1e-12)
+
+    res_extra = run_response_spectrum(
+        proj_extra_base, analysis_case_id="RSA_BASE", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="x"
+    )
+    assert res_extra.ok, res_extra.error
+    assert res_extra.data["elf_scaling"]["seismic_weight"] == pytest.approx(scaling["seismic_weight"], rel=1e-12)
+    assert res_extra.data["elf_scaling"]["directions"]["x"]["elf_base_shear"] == pytest.approx(
+        scaling["directions"]["x"]["elf_base_shear"], rel=1e-12
+    )
+    assert res_extra.data["base_shear_by_direction"]["x"] == pytest.approx(
+        res.data["base_shear_by_direction"]["x"], rel=1e-12
+    )
+
+
+def test_elf_base_shear_scaling_refuses_single_elevation_model():
+    """ASCE 7-22 §12.7.2 & §12.9.1.4.1: a single-elevation horizontal model has no mass above
+    the base, so _elf_base_shear_scaling and run_response_spectrum (with R) refuse it."""
+    from struct_agent.tools.dynamics import _elf_base_shear_scaling
+
+    model = StructuralModel(
+        dimension="2D",
+        vertical_axis="Y",
+        units="kN, m",
+        nodes=[
+            Node(id="N1", x=0.0, y=0.0),
+            Node(id="N2", x=4.0, y=0.0, added_mass=NodalMass(ux=5000.0, uy=5000.0)),
+        ],
+        supports=[Support.fixed("N1")],
+        materials=[ConcreteMaterial(id="CONC", fc=27580.0, E=2.5e7, nu=0.2, rho=2400.0)],
+        sections=[RectangularSection(id="BEAM", material_id="CONC", b=0.3, h=0.5)],
+        elements=[BeamElement(id="B1", start_node="N1", end_node="N2", section_id="BEAM")],
+    )
+    proj = Project(model=model, units="kN, m")
+
+    rsa_dummy = {"x": {"periods": [0.2], "mass_participation_ratio": [1.0]}}
+    with pytest.raises(ValueError, match="above the base"):
+        _elf_base_shear_scaling(
+            proj,
+            rsa_dummy,
+            {"x": 10.0},
+            sds=1.0,
+            sd1=0.6,
+            tl=8.0,
+            r_factor=8.0,
+            importance_factor=1.0,
+            system_type="rc_smf",
+            s1=None,
+            vertical_axis="y",
+        )
+
+    res = run_response_spectrum(
+        proj,
+        analysis_case_id="RSA_FLAT",
+        sds=1.0,
+        sd1=0.6,
+        r_factor=8.0,
+        system_type="rc_smf",
+        direction="x",
+        envelope_to_design=False,
+    )
+    assert not res.ok
+    assert res.error.error_type == "elf_scaling_failed"
+    assert "above the base" in res.error.message
 
 
 def test_response_spectrum_design_spectrum_with_r_requires_system_type():
