@@ -69,25 +69,41 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     expected = copy.deepcopy(BASELINE["results"][name])
     actual = tool_outputs(rebuild(BASELINE["projects"][name], d6=False))
 
-    # define_mass_source now reports effective seismic weight above the base (ASCE 7-22 §12.7.2);
-    # the restrained base mass bucket equals the difference from the M0 whole-model total_weight.
+    # define_mass_source now always reports directional dicts:
+    # - total_weight & story_masses: {"X": ...} in 2D, {"X": ..., "Y": ...} in 3D (above the base, D4 R1)
+    # - total_mass: active global translational axes from MassSourceResult ({"X", "Y"} in 2D, {"X", "Y", "Z"} in 3D)
     exp_dm = expected["define_mass_source"]["data"]
     act_dm = actual["define_mass_source"]["data"]
-    m_base = act_dm["story_masses"][repr(base_elev)]
-    assert m_base > 0.0
-    assert abs((exp_dm["total_weight"] - m_base * G) - act_dm["total_weight"]) <= gamma(n_terms + 4) * exp_dm["total_weight"]
-    for elev_k, exp_m in exp_dm["story_masses"].items():
-        assert abs(act_dm["story_masses"][elev_k] - exp_m) <= gamma(n_terms + 2) * (act_dm["story_masses"][elev_k] + exp_m)
+    is_2d = model_dict.get("dimension") == "2D"
+    expected_dirs = ("X",) if is_2d else ("X", "Y")
+    expected_mass_axes = ("X", "Y") if is_2d else ("X", "Y", "Z")
+    assert tuple(act_dm["total_weight"].keys()) == expected_dirs
+    assert tuple(act_dm["total_mass"].keys()) == expected_mass_axes
+    assert tuple(act_dm["story_masses"].keys()) == expected_dirs
+    for ax in expected_mass_axes:
+        assert act_dm["total_mass"][ax] == exp_dm["total_mass"]
+    for d in expected_dirs:
+        m_base = act_dm["story_masses"][d][repr(base_elev)]
+        assert m_base > 0.0
+        assert abs((exp_dm["total_weight"] - m_base * G) - act_dm["total_weight"][d]) <= gamma(n_terms + 4) * exp_dm["total_weight"]
+        for elev_k, exp_m in exp_dm["story_masses"].items():
+            assert abs(act_dm["story_masses"][d][elev_k] - exp_m) <= gamma(n_terms + 2) * (act_dm["story_masses"][d][elev_k] + exp_m)
     act_dm["total_weight"] = exp_dm["total_weight"]
+    act_dm["total_mass"] = exp_dm["total_mass"]
     act_dm["story_masses"] = exp_dm["story_masses"]
     assert actual == expected
 
 
 def test_d6_changes_only_the_mean_total_and_the_center_of_mass_it_divides():
-    """Since M3 (D4 Rule R1), UZ does not enter ``total_mass['X']``, ``total_seismic_weight``,
-    ``story_masses``, or horizontal ``center_of_mass``, so D6 no longer alters ``define_mass_source``
-    or ``run_analysis(modal)`` at all."""
+    """Since M5, ``define_mass_source`` always exposes ``total_mass`` across all three global axes
+    (``{"X", "Y", "Z"}`` in 3D): D6 removes CM1's 8.0 t of UZ mass, so only ``total_mass['Z']`` drops
+    by 8.0 t while ``total_weight``, ``story_masses``, ``center_of_mass``, and modal periods are identical."""
     project = BASELINE["projects"]["diaphragm_3d"]
     former = tool_outputs(rebuild(project, d6=False))
     new = tool_outputs(rebuild(project, d6=True))
+    tz_f = former["define_mass_source"]["data"]["total_mass"]["Z"]
+    tz_n = new["define_mass_source"]["data"]["total_mass"]["Z"]
+    n_terms = len(project["model"]["nodes"]) + len(project["model"].get("elements", []))
+    assert abs((tz_f - tz_n) - 8.0) <= gamma(n_terms + 1) * (tz_f + tz_n)
+    new["define_mass_source"]["data"]["total_mass"]["Z"] = tz_f
     assert new == former

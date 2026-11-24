@@ -7,10 +7,32 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- `tests/test_loads_integration.py::test_mass_source_and_elf_always_report_fixed_directional_shape`,
+  `tests/test_dynamics.py::test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape`, and
+  `tests/test_link_tools.py` unit/live checks (`test_verify_with_csi_forwards_six_components_and_lateral_only`,
+  `test_verify_with_csi_live_sap2000_unequal_six_component_mass`,
+  `test_verify_with_csi_live_etabs_unequal_six_component_mass`) covering fixed directional tool outputs and
+  live 6-DOF unequal added mass + `lateral_only` verification in SAP2000 27 and ETABS 23.
 - `tests/test_frame_stability.py::test_p_delta_stability_uses_vertical_load_px_not_directional_w`: confirms ASCE 7-22
   §12.8.7 stability coefficient theta on a 3D frame with unequal `W_X` and `W_Y` uses vertical gravity load `Px` (`1.0D + 0.4L`), never directional `W`.
 
 ### Changed
+- **Fixed directional tool outputs (`struct_core/DIRECTIONAL_MASS_PLAN.md` M5):**
+  - `define_mass_source` (`tools/loads.py`): always returns directional dicts for `total_weight` and `story_masses`
+    (`{"X": ...}` in 2D, `{"X": ..., "Y": ...}` in 3D), and `total_mass` across active global axes
+    (`{"X", "Y"}` in 2D, `{"X", "Y", "Z"}` in 3D), removing the `equal_xy` scalar branch.
+  - `apply_lateral_loads` (`tools/loads.py`) and `modify_project` (`seismic_loads`): always return directional dicts
+    for `seismic_base_shear` and `seismic_story_forces` (`{"X": ...}` in 2D or single-direction X, `{"Y": ...}` for
+    single-direction Y, `{"X": ..., "Y": ...}` in 3D `direction="both"`).
+  - `_elf_base_shear_scaling` (`tools/dynamics.py`): `elf_scaling["seismic_weight"]` always returns a directional dict
+    (`{"X": ...}` or `{"X": ..., "Y": ...}`).
+- **Schemas, prompts, and `verify_with_csi` (`llm/schemas.py`, `llm/prompts.py`, `tools/link.py`):** updated tool
+  descriptions and system prompt for directional above-base seismic weights, fixed directional tool output dicts, and
+  6-component added mass / `lateral_only` forwarding in `verify_with_csi` (no new defaults; node mass assignment not
+  exposed to the LLM). Fixed stale `"SAP2000"` docstring/error labels in `verify_with_csi`.
+- `tests/test_parse_model_nodal_mass.py`, `tests/test_equal_mass_baseline.py`, `tests/test_loads_integration.py`,
+  `tests/test_dynamics.py`, and `tests/test_frame_stability.py` updated for the fixed directional output shapes and all
+  six `added_mass` fields (with 2D D3 refusal checks).
 - `tools/loads.py` and `tools/dynamics.py` updated for `struct_load` M3 directional `MassSourceResult`, above-base
   `total_seismic_weight`, and `apply_lateral_seismic` outputs:
   - `_elf_base_shear_scaling` and `_rsa_drift_checks` look up `total_seismic_weight[dir]` (mass above the restrained base

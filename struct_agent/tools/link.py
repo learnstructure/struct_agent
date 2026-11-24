@@ -484,26 +484,28 @@ def verify_with_csi(
     program_path: Optional[Union[str, Path]] = None,
 ) -> ToolResult:
     """
-    Build the current structural model in SAP2000, run it, and compare its results with the ecosystem.
+    Build the current structural model in SAP2000 or ETABS, run it, and compare its results with the ecosystem.
 
-    Compares SAP2000 against the project's stored analysis results when they are current (the numbers
-    used in design), and reruns the ecosystem analysis only when there are no stored results or the
-    model changed after the analysis. The stiffness basis (gross or cracked, and any run-level shear
-    override) is taken from the analysis the agent ran, and SAP2000 modal cases are set to a tight
-    eigensolver convergence tolerance (1e-11). Second-order magnified combinations are listed as not
-    compared rather than reported as differences, while primary load cases and first-order combinations
-    are compared. Shell models are refused until the agent's analysis tools support shells.
+    Forwards all six components of each node's ``added_mass`` (``ux, uy, uz, rx, ry, rz``) and the
+    model's mass source (including ``lateral_only`` for ETABS; SAP2000 refuses ``lateral_only=True``).
+    Compares the selected CSI program against the project's stored analysis results when they are current
+    (the numbers used in design), and reruns the ecosystem analysis only when there are no stored results
+    or the model changed after the analysis. The stiffness basis (gross or cracked, and any run-level shear
+    override) is taken from the analysis the agent ran, and modal cases are set to a tight eigensolver
+    convergence tolerance (1e-11). Second-order magnified combinations are listed as not compared rather
+    than reported as differences, while primary load cases and first-order combinations are compared.
+    Shell models are refused until the agent's analysis tools support shells.
 
     Parameters
     ----------
     project : struct_core.Project
         The Project holding the StructuralModel and any stored analysis results.
     program : str, optional
-        CSI program to verify against (currently ``"sap2000"`` only).
+        CSI program to verify against (``"sap2000"`` or ``"etabs"``, default ``"sap2000"``).
     include_modal : bool, optional
         Include modal cases (periods and participating mass ratios) when present (default: True).
     program_path : str or Path, optional
-        Explicit path to ``SAP2000.exe`` (programmatic override; not exposed to the LLM).
+        Explicit path to the CSI executable (programmatic override; not exposed to the LLM).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -600,7 +602,7 @@ def verify_with_csi(
                 error_type="unsupported_model",
                 message=str(exc),
                 possible_causes=[
-                    "Model contains elements, supports, sections, or loads that SAP2000 live push refuses"
+                    f"Model contains elements, supports, sections, or loads that {prog_label} live push refuses"
                 ],
             ),
         )
@@ -702,7 +704,7 @@ def verify_with_csi(
                 "verify_with_csi",
                 AgentError(
                     error_type="solver_failure",
-                    message=f"Ecosystem rerun failed before SAP2000 comparison: {exc}",
+                    message=f"Ecosystem rerun failed before {prog_label} comparison: {exc}",
                     possible_causes=["Unstable model or invalid boundary conditions/loads"],
                 ),
             )
@@ -741,7 +743,7 @@ def verify_with_csi(
             AgentError(
                 error_type="csi_failure",
                 message=str(exc),
-                possible_causes=["SAP2000 failed to start, build, solve, or return results"],
+                possible_causes=[f"{prog_label} failed to start, build, solve, or return results"],
             ),
         )
     except ValueError as exc:
@@ -750,7 +752,7 @@ def verify_with_csi(
             AgentError(
                 error_type="unsupported_model",
                 message=str(exc),
-                possible_causes=["Model contains unsupported features for SAP2000 live verification"],
+                possible_causes=[f"Model contains unsupported features for {prog_label} live verification"],
             ),
         )
     except Exception as exc:
@@ -758,8 +760,8 @@ def verify_with_csi(
             "verify_with_csi",
             AgentError(
                 error_type="verification_failure",
-                message=f"SAP2000 verification failed: {exc}",
-                possible_causes=["Unexpected SAP2000 or comparison failure"],
+                message=f"{prog_label} verification failed: {exc}",
+                possible_causes=[f"Unexpected {prog_label} or comparison failure"],
             ),
         )
 

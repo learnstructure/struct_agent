@@ -398,8 +398,9 @@ def _elf_base_shear_scaling(
     factors: Dict[str, float] = {}
     weights_used: Dict[str, float] = {}
     for d_dir, res in rsa_by_direction.items():
-        w_dir = ms_res.total_seismic_weight[d_dir.upper()]
-        weights_used[d_dir] = w_dir
+        dir_key = d_dir.upper()
+        w_dir = ms_res.total_seismic_weight[dir_key]
+        weights_used[dir_key] = w_dir
         mmpr = np.asarray(res["mass_participation_ratio"], dtype=float)
         t_modal = float(np.asarray(res["periods"], dtype=float)[int(np.argmax(mmpr))])
         t_used = min(t_modal, cu * ta)
@@ -412,12 +413,10 @@ def _elf_base_shear_scaling(
             "modal_period": t_modal, "period_used": t_used, "cs": cs,
             "elf_base_shear": v_elf, "modal_base_shear": vt, "scale_factor": factor,
         }
-    unique_weights = set(weights_used.values())
-    reported_weight = next(iter(unique_weights)) if len(unique_weights) == 1 else weights_used
     return {
         "applied": True,
         "reason": "ASCE 7-22 Section 12.9.1.4.1: forces scaled by V/Vt where Vt < V.",
-        "seismic_weight": reported_weight, "ta": ta, "cu": cu,
+        "seismic_weight": weights_used, "ta": ta, "cu": cu,
         "directions": per_direction, "factors": factors,
     }
 

@@ -802,3 +802,131 @@ def test_verify_with_csi_live_second_order_and_shear_override():
     for el in proj.model.elements:
         assert dict(el.stiffness_modifiers or {}) == orig_mods[el.id]
         assert el.include_shear_deformation == orig_shear[el.id]
+
+
+def _build_unequal_3d_frame_project(*, lateral_only: bool = False):
+    from struct_core import MassSource, ModalAnalysis, NodalMass
+    from struct_agent import apply_gravity_loads, create_frame_model, run_analysis
+
+    proj = create_frame_model(
+        dimension="3d",
+        units="kN, m",
+        fc=28000.0,
+        bay_widths_x=[6.0],
+        bay_widths_y=[5.0],
+        story_heights=[3.5],
+        support_type="fixed",
+    ).data["project"]
+    unequal_masses = [
+        NodalMass(ux=8000.0, uy=3000.0, uz=1500.0, rx=900.0, ry=1400.0, rz=2600.0),
+        NodalMass(ux=6500.0, uy=2500.0, uz=1200.0, rx=700.0, ry=1100.0, rz=2100.0),
+        NodalMass(ux=7200.0, uy=4100.0, uz=1800.0, rx=800.0, ry=1300.0, rz=2400.0),
+        NodalMass(ux=5900.0, uy=3600.0, uz=1000.0, rx=650.0, ry=950.0, rz=1900.0),
+    ]
+    roof_nodes = [n for n in proj.model.nodes if n.z > 0.1]
+    for node, am in zip(roof_nodes, unequal_masses):
+        node.added_mass = am
+
+    ms = MassSource(id="MS_DIR", include_element_mass=True, include_added_mass=True, lateral_only=lateral_only)
+    proj.model.mass_source = ms
+    proj.model.mass_sources = [ms]
+    proj.model.analysis_cases = [ModalAnalysis(id="MODAL", num_modes=6)]
+
+    assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, two_way=True).ok
+    assert run_analysis(proj, analysis_case_id="STATIC", analysis_type="static").ok
+    assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=6).ok
+    return proj
+
+
+def test_verify_with_csi_forwards_six_components_and_lateral_only(monkeypatch):
+    """M5 unit check: verify_with_csi preserves all six Node.added_mass components and MassSource.lateral_only."""
+    import struct_link.compare as cmp
+    from struct_agent import verify_with_csi
+    from struct_link.compare import CaseComparison, ComparisonReport, QuantityComparison
+
+    proj_lat = _build_unequal_3d_frame_project(lateral_only=True)
+    # SAP2000 refuses lateral_only=True before starting COM
+    res_sap_refused = verify_with_csi(proj_lat, program="sap2000", include_modal=True)
+    assert not res_sap_refused.ok
+    assert res_sap_refused.error.error_type == "unsupported_model"
+    assert "lateral_only" in res_sap_refused.error.message
+
+    captured = {}
+
+    def fake_etabs_verify(project, **kwargs):
+        captured["masses"] = {str(n.id): n.added_mass.components() for n in project.model.nodes}
+        captured["lateral_only"] = project.model.mass_source.lateral_only
+        return ComparisonReport(
+            program="ETABS",
+            program_version="23.3.2",
+            cases=[
+                CaseComparison(
+                    case_id="MODAL",
+                    case_type="modal",
+                    quantities=[
+                        QuantityComparison(
+                            case_id="MODAL",
+                            group="modal_period",
+                            status="agree",
+                            max_abs_diff=0.0,
+                            scale=1.0,
+                            rel_diff=0.0,
+                            rtol=1e-7,
+                            atol=1e-12,
+                            count=6,
+                        )
+                    ],
+                )
+            ],
+        )
+
+    monkeypatch.setattr(cmp, "etabs_availability", lambda program_path=None: (True, "ok"))
+    monkeypatch.setattr(cmp, "verify_project_with_etabs", fake_etabs_verify)
+
+    res_etabs = verify_with_csi(proj_lat, program="etabs", include_modal=True)
+    assert res_etabs.ok, res_etabs.error
+    assert captured["lateral_only"] is True
+    assert captured["masses"] == {str(n.id): n.added_mass.components() for n in proj_lat.model.nodes}
+
+
+@pytest.mark.live
+def test_verify_with_csi_live_sap2000_unequal_six_component_mass():
+    from struct_agent import verify_with_csi
+    from struct_link.backends.csi.com import program_pids
+    from struct_link.compare import sap2000_availability
+
+    ok, reason = sap2000_availability()
+    if not ok:
+        pytest.skip(reason)
+
+    pre_pids = program_pids("SAP2000.exe")
+    proj = _build_unequal_3d_frame_project(lateral_only=False)
+    res = verify_with_csi(proj, program="sap2000", include_modal=True)
+    assert program_pids("SAP2000.exe") - pre_pids == set()
+
+    assert res.ok, f"Live SAP2000 verify_with_csi failed: {res.error}"
+    assert res.data["overall_status"] == "agree", res.data["summary_table"]
+    assert res.data["all_agreed"] is True
+    assert "MODAL" in res.data["cases_compared"]
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("lateral_only", [False, True])
+def test_verify_with_csi_live_etabs_unequal_six_component_mass(lateral_only):
+    from struct_agent import verify_with_csi
+    from struct_link.backends.csi.com import program_pids
+    from struct_link.compare import etabs_availability
+
+    ok, reason = etabs_availability()
+    if not ok:
+        pytest.skip(reason)
+
+    pre_pids = program_pids("ETABS.exe")
+    proj = _build_unequal_3d_frame_project(lateral_only=lateral_only)
+    res = verify_with_csi(proj, program="etabs", include_modal=True)
+    assert program_pids("ETABS.exe") - pre_pids == set()
+
+    assert res.ok, f"Live ETABS verify_with_csi (lateral_only={lateral_only}) failed: {res.error}"
+    assert res.data["overall_status"] == "agree", res.data["summary_table"]
+    assert res.data["all_agreed"] is True
+    assert "MODAL" in res.data["cases_compared"]

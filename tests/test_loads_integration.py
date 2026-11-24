@@ -126,7 +126,9 @@ def test_preliminary_sizing_and_loading_flow():
         tributary_width=5.0,
     )
     assert lat_res.ok is True
-    assert "seismic_base_shear" in lat_res.data
+    assert set(lat_res.data["seismic_base_shear"]) == {"X"}
+    assert set(lat_res.data["seismic_story_forces"]) == {"X"}
+    assert lat_res.data["seismic_base_shear"]["X"] > 0.0
 
     # 5. Generate ACI 318 / ASCE 7 factored load combinations
     comb_res = generate_load_combinations(project, standard="ACI318_LRFD")
@@ -198,9 +200,14 @@ def test_define_mass_source_tool():
         include_element_mass=True,
     )
     assert res.ok is True
-    assert res.data["total_weight"] > 0.0
-    assert res.data["total_mass"] > 0.0
-    assert len(res.data["story_masses"]) > 0
+    assert set(res.data["total_weight"]) == {"X", "Y"}
+    assert set(res.data["total_mass"]) == {"X", "Y", "Z"}
+    assert set(res.data["story_masses"]) == {"X", "Y"}
+    assert res.data["total_weight"]["X"] > 0.0
+    assert res.data["total_weight"]["Y"] > 0.0
+    assert res.data["total_mass"]["X"] > 0.0
+    assert res.data["total_mass"]["Y"] > 0.0
+    assert len(res.data["story_masses"]["X"]) > 0
     assert project.model.mass_source is not None
 
 
@@ -230,8 +237,9 @@ def test_apply_lateral_loads_with_params_and_mass_source():
         distribution="face",
     )
     assert lat_res.ok is True
-    assert "seismic_base_shear" in lat_res.data
-    assert lat_res.data["seismic_base_shear"] > 0.0
+    assert set(lat_res.data["seismic_base_shear"]) == {"X"}
+    assert set(lat_res.data["seismic_story_forces"]) == {"X"}
+    assert lat_res.data["seismic_base_shear"]["X"] > 0.0
 
 
 
@@ -296,7 +304,9 @@ def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
     before = apply_lateral_loads(project, **elf).data["seismic_base_shear"]
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=3).ok
     assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"
-    assert apply_lateral_loads(project, **elf).data["seismic_base_shear"] == pytest.approx(before)
+    after = apply_lateral_loads(project, **elf).data["seismic_base_shear"]
+    assert set(after) == {"X"}
+    assert after["X"] == pytest.approx(before["X"])
     assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"  # kept for later dynamic analyses
 
 
@@ -339,3 +349,79 @@ def test_h2_agent_apply_gravity_loads_open_panel():
     assert res_allow.ok, res_allow.error
     assert res_allow.data["loaded_floor_area"] == {3.5: 30.0}
     assert set(res_allow.data["unloaded_beams"]) == {'B_bot2', 'B_right'}
+
+
+def test_mass_source_and_elf_always_report_fixed_directional_shape():
+    """M5 fixed output shape: define_mass_source and apply_lateral_loads always return directional dicts
+    ({'X': ...} in 2D, {'X': ..., 'Y': ...} in 3D 'both') whether or not W_X == W_Y."""
+    from struct_core import NodalMass
+    from struct_agent import define_mass_source
+    from struct_agent.tools.model import create_frame_model
+
+    # 1. Equal-mass 3D model still reports {'X': ..., 'Y': ...}
+    proj_eq = create_frame_model(
+        fc=27580.0, bays_x=1, bays_y=1, bay_width=5.0, num_stories=2, story_height=3.5, dimension="3d"
+    ).data["project"]
+    apply_gravity_loads(proj_eq, occupancy="office", superimposed_dead=1.5, two_way=True)
+    ms_eq = define_mass_source(proj_eq, asce7_auto=True)
+    assert ms_eq.ok, ms_eq.error
+    assert set(ms_eq.data["total_weight"]) == {"X", "Y"}
+    assert set(ms_eq.data["story_masses"]) == {"X", "Y"}
+    assert set(ms_eq.data["total_mass"]) == {"X", "Y", "Z"}
+    assert ms_eq.data["total_weight"]["X"] == pytest.approx(ms_eq.data["total_weight"]["Y"], rel=1e-12)
+
+    lat_eq = apply_lateral_loads(
+        proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="both", distribution="uniform"
+    )
+    assert lat_eq.ok, lat_eq.error
+    assert set(lat_eq.data["seismic_base_shear"]) == {"X", "Y"}
+    assert set(lat_eq.data["seismic_story_forces"]) == {"X", "Y"}
+    assert lat_eq.data["seismic_base_shear"]["X"] == pytest.approx(lat_eq.data["seismic_base_shear"]["Y"], rel=1e-12)
+
+    # 2. Unequal added_mass on 3D roof nodes produces hand-computable distinct W_X, W_Y and V_X, V_Y
+    proj_uneq = _build_3d_frame()
+    for n in proj_uneq.model.nodes:
+        if n.z > 0.1:
+            n.added_mass = NodalMass(ux=6000.0, uy=2000.0, uz=9000.0, rx=100.0, ry=200.0, rz=300.0)
+    ms_uneq = define_mass_source(proj_uneq, include_element_mass=False, include_added_mass=True)
+    assert ms_uneq.ok, ms_uneq.error
+    g = 9.80665
+    w_x_hand = 4 * 6000.0 / 1000.0 * g  # 4 roof nodes * 6 t * g [kN]
+    w_y_hand = 4 * 2000.0 / 1000.0 * g  # 4 roof nodes * 2 t * g [kN]
+    assert ms_uneq.data["total_weight"]["X"] == pytest.approx(w_x_hand, rel=1e-12)
+    assert ms_uneq.data["total_weight"]["Y"] == pytest.approx(w_y_hand, rel=1e-12)
+    assert ms_uneq.data["total_mass"]["X"] == pytest.approx(24.0, rel=1e-12)
+    assert ms_uneq.data["total_mass"]["Y"] == pytest.approx(8.0, rel=1e-12)
+
+    lat_uneq = apply_lateral_loads(
+        proj_uneq,
+        sds=1.0,
+        sd1=0.6,
+        r_factor=8.0,
+        system_type="rc_smf",
+        mass_source=proj_uneq.model.mass_source,
+        direction="both",
+        distribution="uniform",
+    )
+    assert lat_uneq.ok, lat_uneq.error
+    assert set(lat_uneq.data["seismic_base_shear"]) == {"X", "Y"}
+    assert set(lat_uneq.data["seismic_story_forces"]) == {"X", "Y"}
+    # V_X / V_Y = W_X / W_Y = 3.0 (identical Ta and Cs in both directions)
+    assert lat_uneq.data["seismic_base_shear"]["X"] == pytest.approx(3.0 * lat_uneq.data["seismic_base_shear"]["Y"], rel=1e-3)
+
+    # 3. 2D model reports {'X': ...} only for seismic weight & story masses (total_mass covers active global axes X, Y)
+    proj_2d = create_frame_model(
+        fc=27580.0, num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, dimension="2d"
+    ).data["project"]
+    apply_gravity_loads(proj_2d, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+    ms_2d = define_mass_source(proj_2d, asce7_auto=True)
+    assert ms_2d.ok, ms_2d.error
+    for key in ("total_weight", "story_masses"):
+        assert list(ms_2d.data[key].keys()) == ["X"]
+    assert set(ms_2d.data["total_mass"]) == {"X", "Y"}
+    lat_2d = apply_lateral_loads(
+        proj_2d, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="both", distribution="uniform"
+    )
+    assert lat_2d.ok, lat_2d.error
+    assert list(lat_2d.data["seismic_base_shear"].keys()) == ["X"]
+    assert list(lat_2d.data["seismic_story_forces"].keys()) == ["X"]

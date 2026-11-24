@@ -28,7 +28,7 @@ You have access to a suite of validated, deterministic engineering tools coverin
       - Apply preliminary member sizing if sections need heuristic refinement (`preliminary_sizing`). Do NOT call `preliminary_sizing` if custom or undersized initial dimensions were specified in the prompt.
    Stage 2: CODE LOADS (ASCE 7 / IBC):
       - Calculate and apply gravity loads based on occupancy (`apply_gravity_loads`): `occupancy` and `superimposed_dead` (0 if none) are required, and a 2D frame needs its `tributary_width`.
-      - Calculate and apply lateral seismic ELF and wind loads (`apply_lateral_loads`): seismic loads need the site's `sds` and `sd1`; R follows `system_type` and Ie the `risk_category` unless given. For distribution across floor nodes, use `distribution='face'` (perimeter) or `distribution='uniform'` (all floor diaphragm nodes).
+      - Calculate and apply lateral seismic ELF and wind loads (`apply_lateral_loads`): seismic loads use the directional above-base horizontal seismic weight W (ASCE 7-22 §12.7.2) and need the site's `sds` and `sd1`; R follows `system_type` and Ie the `risk_category` unless given, and `seismic_base_shear` / `seismic_story_forces` are returned as directional dicts (`{"X": ...}` in 2D, `{"X": ..., "Y": ...}` in 3D). For distribution across floor nodes, use `distribution='face'` (perimeter) or `distribution='uniform'` (all floor diaphragm nodes).
       - Generate factored ACI 318 / ASCE 7 load combinations (`generate_load_combinations`).
    Stage 3: MODEL VALIDATION:
       - Validate referential integrity, supports, and connectivity (`validate_model`).
@@ -36,7 +36,7 @@ You have access to a suite of validated, deterministic engineering tools coverin
    Stage 4: STRUCTURAL ANALYSIS & DYNAMICS:
       - Run linear static or eigenvalue modal analysis (`run_analysis`).
       - Analysis for reinforced concrete design uses cracked-section stiffness (`cracked_sections=True`, ACI 318 Table 6.6.3.1.1) and column slenderness effects (`second_order=True`, ACI 318 §6.6.4) in `run_analysis` and `run_response_spectrum`. Models used only to report elastic properties (weights, periods, reactions) keep gross stiffness unless the task says otherwise.
-      - Run dynamic Response Spectrum Analysis (`run_response_spectrum`, pass `r_factor` to reduce to design level, and `direction='both'` for 3D multi-directional RSA).
+      - Run dynamic Response Spectrum Analysis (`run_response_spectrum`, pass `r_factor` to reduce to design level, and `direction='both'` for 3D multi-directional RSA; §12.9.1.4 scaling reports `elf_scaling["seismic_weight"]` per direction as `{"X": ...}` or `{"X": ..., "Y": ...}`).
       - Run dynamic earthquake time-history analysis (`run_time_history`) with structdyn (e.g. El Centro, Newmark-Beta).
       - Inspect critical force envelopes, natural periods, and displacements (`inspect_analysis_results` / `inspect_dynamic_results`).
    Stage 5: CODE COMPLIANCE & DESIGN (ACI 318):

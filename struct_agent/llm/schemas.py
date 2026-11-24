@@ -442,7 +442,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "apply_lateral_loads",
-            "description": "Calculate and apply seismic Equivalent Lateral Force (ELF) and/or wind lateral story forces per ASCE 7. Seismic loads need the site's sds and sd1; R comes from system_type (ASCE 7-22 Table 12.2-1) and Ie from risk_category (Table 1.5-2) unless given; risk_category defaults to II and site_class to D (reported). Wind loads need wind_speed and tributary_width.",
+            "description": "Calculate and apply seismic Equivalent Lateral Force (ELF) and/or wind lateral story forces per ASCE 7. Seismic loads use the directional above-base effective seismic weight W per ASCE 7-22 §12.7.2 (horizontal mass only) and need the site's sds and sd1; R comes from system_type (ASCE 7-22 Table 12.2-1) and Ie from risk_category (Table 1.5-2) unless given; risk_category defaults to II and site_class to D (reported). Returns seismic_base_shear and seismic_story_forces as directional dicts ({'X': ...} in 2D or single-direction, {'X': ..., 'Y': ...} in 3D). Wind loads need wind_speed and tributary_width.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -589,7 +589,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
                     "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.3, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},
                     "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": "Modal combination rule", "default": "CQC"},
-                    "r_factor": {"type": "number", "description": "ASCE 7 seismic response modification coefficient R (e.g. 5.0 for Intermediate Moment Frames, 8.0 for Special Moment Frames). Elastic spectrum forces are divided by R/Ie. If omitted, forces stay elastic (no reduction). With an ASCE 7 design spectrum (sds/sd1), forces are then scaled up to the ELF base shear per ASCE 7-22 Section 12.9.1.4, which requires system_type."},
+                    "r_factor": {"type": "number", "description": "ASCE 7 seismic response modification coefficient R (e.g. 5.0 for Intermediate Moment Frames, 8.0 for Special Moment Frames). Elastic spectrum forces are divided by R/Ie. If omitted, forces stay elastic (no reduction). With an ASCE 7 design spectrum (sds/sd1), forces are then scaled up to the ELF base shear per ASCE 7-22 Section 12.9.1.4 using directional above-base seismic_weight ({'X': ...} or {'X': ..., 'Y': ...}), which requires system_type."},
                     "importance_factor": {"type": "number", "description": "ASCE 7 seismic importance factor Ie (default: from risk_category, ASCE 7-22 Table 1.5-2: I/II 1.0, III 1.25, IV 1.5)"},
                     "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf", "all_other"], "description": "Seismic force-resisting system (ASCE 7-22 Tables 12.2-1 and 12.8-2); required with r_factor. It sets Ta for the §12.9.1.4 scaling, Cd for the drift checks, and the ACI 318 Chapter 18 frame type used by run_design."},
                     "s1": {"type": "number", "description": "Mapped MCE_R spectral acceleration S1 (g), used for the Cs lower bound of ASCE 7-22 Eq. 12.8-7"},
@@ -769,7 +769,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "verify_with_csi",
-            "description": "Build the current frame model in SAP2000 or ETABS through its live API, run it, and compare displacements, support reactions, global equilibrium, frame forces, and modal periods against the project's stored analysis results (or a fresh ecosystem analysis if none are stored or the model changed). Uses the stiffness basis (gross or cracked) of the analysis already run. Refuses shell models and models with objects the selected CSI push does not support.",
+            "description": "Build the current frame model in SAP2000 or ETABS through its live API (forwarding directional nodal added masses and mass-source settings; SAP2000 refuses lateral_only=True), run it, and compare displacements, support reactions, global equilibrium, frame forces, and modal periods and participating mass ratios against the project's stored analysis results (or a fresh ecosystem analysis if none are stored or the model changed). Uses the stiffness basis (gross or cracked) of the analysis already run. Refuses shell models and models with objects the selected CSI push does not support.",
             "parameters": {
                 "type": "object",
                 "properties": {

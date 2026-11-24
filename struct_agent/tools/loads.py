@@ -199,6 +199,9 @@ def apply_lateral_loads(
     Table 12.2-1) and Ie from ``risk_category`` (Table 1.5-2) unless given; ``risk_category`` defaults to II and
     ``site_class`` to D (reported); ``tl`` (the mapped TL) is needed only for periods above 4 s. Wind loads need
     ``wind_speed`` and the frame's ``tributary_width`` (model length unit).
+    ``seismic_base_shear`` and ``seismic_story_forces`` are always returned as directional dictionaries
+    (``{"X": ...}`` in 2D or single-direction X, ``{"Y": ...}`` for single-direction Y, ``{"X": ..., "Y": ...}``
+    in 3D ``direction="both"``).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -297,18 +300,15 @@ def apply_lateral_loads(
             else:
                 results_data["seismic_case_id"] = eq_result.id
             if isinstance(elf_res, dict):
-                elf_x, elf_y = elf_res["X"], elf_res["Y"]
-                if elf_x.base_shear == elf_y.base_shear and elf_x.story_forces == elf_y.story_forces:
-                    results_data["seismic_base_shear"] = elf_x.base_shear
-                    results_data["seismic_story_forces"] = elf_x.story_forces
-                else:
-                    results_data["seismic_base_shear"] = {d: r.base_shear for d, r in elf_res.items()}
-                    results_data["seismic_story_forces"] = {d: r.story_forces for d, r in elf_res.items()}
-                s1_ok = all(r.s1_bound_evaluated for r in elf_res.values())
+                elf_by_dir = {str(d).upper(): r for d, r in elf_res.items()}
             else:
-                results_data["seismic_base_shear"] = elf_res.base_shear
-                results_data["seismic_story_forces"] = elf_res.story_forces
-                s1_ok = elf_res.s1_bound_evaluated
+                dir_key = str((eq_cases[0].seismic_params or {}).get("direction") or direction).strip().upper()
+                if dir_key not in ("X", "Y"):
+                    dir_key = "X"
+                elf_by_dir = {dir_key: elf_res}
+            results_data["seismic_base_shear"] = {d: r.base_shear for d, r in elf_by_dir.items()}
+            results_data["seismic_story_forces"] = {d: dict(r.story_forces) for d, r in elf_by_dir.items()}
+            s1_ok = all(r.s1_bound_evaluated for r in elf_by_dir.values())
             if not s1_ok:
                 results_data["note"] = (
                     "S1 was not given, so the Cs lower bound 0.5 S1/(R/Ie) of ASCE 7-22 Eq. 12.8-7 "
@@ -701,7 +701,7 @@ def define_mass_source(
     include_added_mass : bool
         Whether to include lumped nodal/element masses (default: True).
     lateral_only : bool
-        Whether dynamic mass participates only in lateral translational DOFs.
+        Whether dynamic mass participates only in lateral translational/torsional DOFs (UX, UY, RZ in 3D; UX in 2D).
     asce7_auto : bool, default=False
         Whether to automatically construct an ASCE 7-22 Section 12.7.2 compliant mass source
         from model load cases (Dead 100%, Storage Live 25%, Partitions 100%, General Live 0%).
@@ -709,7 +709,8 @@ def define_mass_source(
     Returns
     -------
     ToolResult
-        Success result with total seismic weight, total mass, and center of mass,
+        Success result with directional ``total_weight``, ``total_mass``, and ``story_masses``
+        (``{"X": ...}`` in 2D, ``{"X": ..., "Y": ...}`` in 3D), plus ``center_of_mass``,
         or structured AgentError.
     """
     if project is None or getattr(project, "model", None) is None:
@@ -784,22 +785,14 @@ def define_mass_source(
             ),
         )
 
-    # Keep the pre-M5 scalar agent contract when X and Y seismic weights match (or 2D); expose directional dicts when unequal
-    equal_xy = (
-        "Y" not in eval_res.total_seismic_weight
-        or (
-            eval_res.total_seismic_weight["X"] == eval_res.total_seismic_weight["Y"]
-            and eval_res.story_masses["X"] == eval_res.story_masses["Y"]
-        )
-    )
     return ToolResult.success(
         "define_mass_source",
         data={
             "mass_source_id": ms.id,
-            "total_weight": eval_res.total_seismic_weight["X"] if equal_xy else eval_res.total_seismic_weight,
-            "total_mass": eval_res.total_mass["X"] if equal_xy else eval_res.total_mass,
+            "total_weight": dict(eval_res.total_seismic_weight),
+            "total_mass": dict(eval_res.total_mass),
             "center_of_mass": eval_res.center_of_mass,
-            "story_masses": eval_res.story_masses["X"] if equal_xy else eval_res.story_masses,
+            "story_masses": {d: dict(sm) for d, sm in eval_res.story_masses.items()},
             "factors": {f.load_case_id: f.factor for f in ms.factors},
         },
         next_suggested_stage="LOADS_APPLIED",
