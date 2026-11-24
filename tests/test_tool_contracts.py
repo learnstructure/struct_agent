@@ -197,3 +197,37 @@ def test_named_stories_in_create_frame_model_and_create_project():
     assert not bad_res.ok
     assert "story_elevations" in bad_res.error.message
 
+
+def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
+    """Item 0: schema and prompt descriptions of apply_gravity_loads, apply_lateral_loads, and
+    run_response_spectrum explicitly distinguish total_dead_load from seismic_weight."""
+    from struct_agent.llm.prompts import DEFAULT_SYSTEM_PROMPT
+    from struct_agent.llm.schemas import get_tool_schemas
+
+    by_name = {s["function"]["name"]: s["function"] for s in get_tool_schemas()}
+
+    grav_desc = by_name["apply_gravity_loads"]["description"]
+    assert "total_dead_load" in grav_desc
+    assert "not the seismic weight" in grav_desc
+    assert "seismic_weight" in grav_desc
+
+    lat_desc = by_name["apply_lateral_loads"]["description"]
+    assert "seismic_weight" in lat_desc
+    assert "12.7.2" in lat_desc
+    assert "not the dead-load total" in lat_desc
+    assert "total_dead_load" in lat_desc
+
+    rsa_fn = by_name["run_response_spectrum"]
+    rsa_desc = rsa_fn["description"]
+    r_factor_desc = rsa_fn["parameters"]["properties"]["r_factor"]["description"]
+    assert "seismic_weight" in rsa_desc
+    assert "not the dead-load total" in rsa_desc
+    assert "total_dead_load" in rsa_desc
+    assert "seismic_weight" in r_factor_desc
+    assert "total_dead_load" in r_factor_desc
+
+    assert "total_dead_load" in DEFAULT_SYSTEM_PROMPT
+    assert "seismic_weight" in DEFAULT_SYSTEM_PROMPT
+    assert "not the seismic weight" in DEFAULT_SYSTEM_PROMPT
+    assert "not the dead-load total" in DEFAULT_SYSTEM_PROMPT
+

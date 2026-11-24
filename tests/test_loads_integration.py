@@ -200,11 +200,12 @@ def test_define_mass_source_tool():
         include_element_mass=True,
     )
     assert res.ok is True
-    assert set(res.data["total_weight"]) == {"X", "Y"}
+    assert "total_weight" not in res.data
+    assert set(res.data["seismic_weight"]) == {"X", "Y"}
     assert set(res.data["total_mass"]) == {"X", "Y", "Z"}
     assert set(res.data["story_masses"]) == {"X", "Y"}
-    assert res.data["total_weight"]["X"] > 0.0
-    assert res.data["total_weight"]["Y"] > 0.0
+    assert res.data["seismic_weight"]["X"] > 0.0
+    assert res.data["seismic_weight"]["Y"] > 0.0
     assert res.data["total_mass"]["X"] > 0.0
     assert res.data["total_mass"]["Y"] > 0.0
     assert len(res.data["story_masses"]["X"]) > 0
@@ -365,10 +366,11 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     apply_gravity_loads(proj_eq, occupancy="office", superimposed_dead=1.5, two_way=True)
     ms_eq = define_mass_source(proj_eq, asce7_auto=True)
     assert ms_eq.ok, ms_eq.error
-    assert set(ms_eq.data["total_weight"]) == {"X", "Y"}
+    assert "total_weight" not in ms_eq.data
+    assert set(ms_eq.data["seismic_weight"]) == {"X", "Y"}
     assert set(ms_eq.data["story_masses"]) == {"X", "Y"}
     assert set(ms_eq.data["total_mass"]) == {"X", "Y", "Z"}
-    assert ms_eq.data["total_weight"]["X"] == pytest.approx(ms_eq.data["total_weight"]["Y"], rel=1e-12)
+    assert ms_eq.data["seismic_weight"]["X"] == pytest.approx(ms_eq.data["seismic_weight"]["Y"], rel=1e-12)
 
     lat_eq = apply_lateral_loads(
         proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="both", distribution="uniform"
@@ -385,11 +387,12 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
             n.added_mass = NodalMass(ux=6000.0, uy=2000.0, uz=9000.0, rx=100.0, ry=200.0, rz=300.0)
     ms_uneq = define_mass_source(proj_uneq, include_element_mass=False, include_added_mass=True)
     assert ms_uneq.ok, ms_uneq.error
+    assert "total_weight" not in ms_uneq.data
     g = 9.80665
     w_x_hand = 4 * 6000.0 / 1000.0 * g  # 4 roof nodes * 6 t * g [kN]
     w_y_hand = 4 * 2000.0 / 1000.0 * g  # 4 roof nodes * 2 t * g [kN]
-    assert ms_uneq.data["total_weight"]["X"] == pytest.approx(w_x_hand, rel=1e-12)
-    assert ms_uneq.data["total_weight"]["Y"] == pytest.approx(w_y_hand, rel=1e-12)
+    assert ms_uneq.data["seismic_weight"]["X"] == pytest.approx(w_x_hand, rel=1e-12)
+    assert ms_uneq.data["seismic_weight"]["Y"] == pytest.approx(w_y_hand, rel=1e-12)
     assert ms_uneq.data["total_mass"]["X"] == pytest.approx(24.0, rel=1e-12)
     assert ms_uneq.data["total_mass"]["Y"] == pytest.approx(8.0, rel=1e-12)
 
@@ -416,7 +419,8 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     apply_gravity_loads(proj_2d, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     ms_2d = define_mass_source(proj_2d, asce7_auto=True)
     assert ms_2d.ok, ms_2d.error
-    for key in ("total_weight", "story_masses"):
+    assert "total_weight" not in ms_2d.data
+    for key in ("seismic_weight", "story_masses"):
         assert list(ms_2d.data[key].keys()) == ["X"]
     assert set(ms_2d.data["total_mass"]) == {"X", "Y"}
     lat_2d = apply_lateral_loads(

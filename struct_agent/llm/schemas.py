@@ -398,7 +398,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "apply_gravity_loads",
-            "description": "Calculate and apply building-code-compliant gravity dead and live loads per ASCE 7 / IBC based on building occupancy.",
+            "description": "Calculate and apply building-code-compliant gravity dead and live loads per ASCE 7 / IBC based on building occupancy. Returns total_dead_load: the unfactored dead-load resultant (member self-weight plus superimposed dead load) over the whole model including the base. It is not the seismic weight (seismic_weight).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -442,7 +442,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "apply_lateral_loads",
-            "description": "Calculate and apply seismic Equivalent Lateral Force (ELF) and/or wind lateral story forces per ASCE 7. Seismic loads use the directional above-base effective seismic weight W per ASCE 7-22 §12.7.2 (horizontal mass only) and need the site's sds and sd1; R comes from system_type (ASCE 7-22 Table 12.2-1) and Ie from risk_category (Table 1.5-2) unless given; risk_category defaults to II and site_class to D (reported). Returns seismic_base_shear and seismic_story_forces as directional dicts ({'X': ...} in 2D or single-direction, {'X': ..., 'Y': ...} in 3D). Wind loads need wind_speed and tributary_width.",
+            "description": "Calculate and apply seismic Equivalent Lateral Force (ELF) and/or wind lateral story forces per ASCE 7. Seismic loads use seismic_weight, the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction: the dead load above the base plus the other above-base loads §12.7.2 lists (storage live >= 25%, partitions >= 10 psf / 0.48 kPa, operating weight of permanent equipment, 15% snow where flat-roof snow exceeds 45 psf / 2.16 kPa, roof-garden landscaping, and normal-use fluids/bulk material). It is not the dead-load total (total_dead_load). Requires the site's sds and sd1; R comes from system_type (ASCE 7-22 Table 12.2-1) and Ie from risk_category (Table 1.5-2) unless given; risk_category defaults to II and site_class to D (reported). Returns seismic_base_shear and seismic_story_forces as directional dicts ({'X': ...} in 2D or single-direction, {'X': ..., 'Y': ...} in 3D). Wind loads need wind_speed and tributary_width.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -576,7 +576,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_response_spectrum",
-            "description": "Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models with ASCE 7 design spectra or ground motion records, with modal peak force enveloping for ACI 318 design.",
+            "description": "Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models with ASCE 7 design spectra or ground motion records, with modal peak force enveloping for ACI 318 design. When r_factor is passed with an ASCE 7 design spectrum, elf_scaling reports seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction (dead load above the base plus storage live >= 25%, partitions >= 10 psf / 0.48 kPa, permanent equipment, snow > 45 psf / 2.16 kPa at 15%, roof-garden landscaping, and normal-use fluids/bulk material). It is not the dead-load total (total_dead_load).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -589,7 +589,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
                     "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.3, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},
                     "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": "Modal combination rule", "default": "CQC"},
-                    "r_factor": {"type": "number", "description": "ASCE 7 seismic response modification coefficient R (e.g. 5.0 for Intermediate Moment Frames, 8.0 for Special Moment Frames). Elastic spectrum forces are divided by R/Ie. If omitted, forces stay elastic (no reduction). With an ASCE 7 design spectrum (sds/sd1), forces are then scaled up to the ELF base shear per ASCE 7-22 Section 12.9.1.4 using directional above-base seismic_weight ({'X': ...} or {'X': ..., 'Y': ...}), which requires system_type."},
+                    "r_factor": {"type": "number", "description": "ASCE 7 seismic response modification coefficient R (e.g. 5.0 for Intermediate Moment Frames, 8.0 for Special Moment Frames). Elastic spectrum forces are divided by R/Ie. If omitted, forces stay elastic (no reduction). With an ASCE 7 design spectrum (sds/sd1), forces are then scaled up to the ELF base shear per ASCE 7-22 Section 12.9.1.4 using elf_scaling['seismic_weight'] ({'X': ...} or {'X': ..., 'Y': ...}), the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction (dead load above the base plus storage live, partitions, permanent equipment, snow where required, roof-garden landscaping, and normal-use fluids/bulk material — not the dead-load total total_dead_load), which requires system_type."},
                     "importance_factor": {"type": "number", "description": "ASCE 7 seismic importance factor Ie (default: from risk_category, ASCE 7-22 Table 1.5-2: I/II 1.0, III 1.25, IV 1.5)"},
                     "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf", "all_other"], "description": "Seismic force-resisting system (ASCE 7-22 Tables 12.2-1 and 12.8-2); required with r_factor. It sets Ta for the §12.9.1.4 scaling, Cd for the drift checks, and the ACI 318 Chapter 18 frame type used by run_design."},
                     "s1": {"type": "number", "description": "Mapped MCE_R spectral acceleration S1 (g), used for the Cs lower bound of ASCE 7-22 Eq. 12.8-7"},

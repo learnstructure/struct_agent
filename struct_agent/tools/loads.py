@@ -709,9 +709,12 @@ def define_mass_source(
     Returns
     -------
     ToolResult
-        Success result with directional ``total_weight``, ``total_mass``, and ``story_masses``
-        (``{"X": ...}`` in 2D, ``{"X": ..., "Y": ...}`` in 3D), plus ``center_of_mass``,
-        or structured AgentError.
+        Success result with directional ``seismic_weight`` (effective seismic weight W per ASCE 7-22 §12.7.2
+        above the base: dead load above the base plus storage live >= 25%, partitions >= 10 psf / 0.48 kPa,
+        operating weight of permanent equipment, 15% snow where flat-roof snow > 45 psf / 2.16 kPa,
+        roof-garden landscaping, and normal-use fluids/bulk material — not ``apply_gravity_loads``'s
+        whole-model ``total_dead_load``), ``total_mass``, and ``story_masses`` (``{"X": ...}`` in 2D,
+        ``{"X": ..., "Y": ...}`` in 3D), plus ``center_of_mass``, or structured AgentError.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -789,7 +792,7 @@ def define_mass_source(
         "define_mass_source",
         data={
             "mass_source_id": ms.id,
-            "total_weight": dict(eval_res.total_seismic_weight),
+            "seismic_weight": dict(eval_res.total_seismic_weight),
             "total_mass": dict(eval_res.total_mass),
             "center_of_mass": eval_res.center_of_mass,
             "story_masses": {d: dict(sm) for d, sm in eval_res.story_masses.items()},

@@ -434,29 +434,37 @@ def run_analysis(
         periods = np.where(freqs > 1e-10, 1.0 / freqs, 0.0)
 
         M_mat = mdf.M
+        is_2d_solver = resolved_solver == "fem2d"
         if hasattr(structure, "influence_vector"):
             rx_free = np.asarray(structure.influence_vector("x"), dtype=float)
             ry_free = np.asarray(structure.influence_vector("y"), dtype=float)
+            rz_free = None if is_2d_solver else np.asarray(structure.influence_vector("z"), dtype=float)
         else:
             r_x = np.zeros(structure.neq)
             r_y = np.zeros(structure.neq)
+            r_z = None if is_2d_solver else np.zeros(structure.neq)
             for nid, node in structure.nodes.items():
                 dofs = getattr(node, "dofs", [])
                 if len(dofs) >= 2:
                     r_x[dofs[0]] = 1.0
                     r_y[dofs[1]] = 1.0
+                if r_z is not None and len(dofs) >= 3:
+                    r_z[dofs[2]] = 1.0
 
             rx_free = r_x[structure.free_dofs]
             ry_free = r_y[structure.free_dofs]
+            rz_free = None if r_z is None else r_z[structure.free_dofs]
 
         total_mx = float(rx_free.T @ M_mat @ rx_free) if len(rx_free) > 0 else 0.0
         total_my = float(ry_free.T @ M_mat @ ry_free) if len(ry_free) > 0 else 0.0
+        total_mz = float(rz_free.T @ M_mat @ rz_free) if (rz_free is not None and len(rz_free) > 0) else 0.0
 
         mode_shapes = []
         for i in range(len(omega)):
             nodal_disps = {}
             part_x = 0.0
             part_y = 0.0
+            part_z = 0.0
             if phi is not None and phi.shape[1] > i:
                 phi_i = phi[:, i]
                 Mn = float(phi_i.T @ M_mat @ phi_i)
@@ -467,6 +475,9 @@ def run_analysis(
                         part_x = min(1.0, max(0.0, (Lx**2) / (Mn * total_mx)))
                     if total_my > 1e-12:
                         part_y = min(1.0, max(0.0, (Ly**2) / (Mn * total_my)))
+                    if rz_free is not None and total_mz > 1e-12:
+                        Lz = float(phi_i.T @ M_mat @ rz_free)
+                        part_z = min(1.0, max(0.0, (Lz**2) / (Mn * total_mz)))
 
                 if hasattr(structure, "expand_displacements"):
                     full_mode = np.asarray(structure.expand_displacements(phi[:, i]), dtype=float).ravel()
@@ -503,6 +514,7 @@ def run_analysis(
                     circular_frequency=max(float(omega[i]), 1e-6),
                     mass_participation_x=part_x,
                     mass_participation_y=part_y,
+                    mass_participation_z=part_z,
                     displacements=nodal_disps,
                 )
             )
