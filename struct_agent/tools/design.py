@@ -371,6 +371,12 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         float(r.governing_dcr or 0.0) for r in design_res.element_results.values()
         if getattr(r, "member_type", None) == "footing"
     ]
+    torsion_report = getattr(design_res, "torsion_report", None)
+    procedural_findings = [
+        {"clause": f.clause, "status": f.status, "message": f.message}
+        for f in (getattr(torsion_report, "findings", None) or [])
+        if getattr(f, "status", None) != "pass"
+    ]
     summary: dict[str, Any] = {
         "governing_dcr": None,
         "passed": False,
@@ -380,6 +386,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         "dcr_flexure": None,
         "dcr_shear": None,
         "foundation_governing_dcr": max(footings) if footings else None,
+        "procedural_findings": procedural_findings,
     }
     if not frame and not footings:
         return summary
@@ -387,6 +394,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     all_elem_passed = all(getattr(r, "passed", True) for r in design_res.element_results.values())
     system_checks = list(getattr(design_res, "system_checks", None) or [])
     all_sys_passed = all(getattr(c, "passed", True) for c in system_checks)
+    torsion_ok = not bool(getattr(torsion_report, "has_failing_findings", False))
     footing_ok = (max(footings) <= 1.0) if footings else True
 
     footing_results = {eid: r for eid, r in design_res.element_results.items()
@@ -402,7 +410,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         ftg_id, ftg = max(footing_results.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
         summary.update(
             governing_dcr=float(ftg.governing_dcr or 0.0),
-            passed=footing_ok and all_elem_passed and all_sys_passed,
+            passed=footing_ok and all_elem_passed and all_sys_passed and torsion_ok,
             governing_member_id=str(ftg_id),
             governing_member_type="footing",
             governing_limit_state=footing_state(ftg),
@@ -443,7 +451,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     d_units = getattr(design_res, "units", None)
     summary.update(
         governing_dcr=governing,
-        passed=governing <= 1.0 and footing_ok and all_elem_passed and all_sys_passed,
+        passed=governing <= 1.0 and footing_ok and all_elem_passed and all_sys_passed and torsion_ok,
         governing_member_id=member_id,
         governing_member_type=member_type,
         governing_limit_state=state,

@@ -7,6 +7,12 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- Tests marked `live`, and any test that would start or attach to SAP2000 or ETABS, run only with `pytest --csi`
+  (`tests/conftest.py`). A plain `pytest` skips them.
+
+- **Design pass status and procedural torsion findings (`struct_load/ACCIDENTAL_TORSION_PLAN.md`, M2 follow-up):**
+  - Updated `governing_frame_summary` (`tools/design.py`) so failing procedural `TorsionFinding` entries in `DesignResult.torsion_report` mark `passed = False` without altering `governing_dcr`, and added `procedural_findings` (non-`"pass"` `{clause, status, message}` records, empty list when absent) explaining why `passed` is False (`tests/test_tool_contracts.py`).
+
 - **Rigid diaphragm eligibility relocation & accidental torsion default (`struct_load/ACCIDENTAL_TORSION_PLAN.md`, M1):**
   - Removed `RigidDiaphragmEligibility` and `check_rigid_diaphragm_eligibility` from `tools/diaphragms.py`; `apply_rigid_diaphragms` now calls the canonical checker in `struct_load` directly with no re-export (`tests/test_diaphragms.py`).
 

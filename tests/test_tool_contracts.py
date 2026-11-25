@@ -1,5 +1,7 @@
 """Tests for the tool result base types."""
 
+import pytest
+
 from struct_agent.tools.base import AgentError, ToolResult
 
 
@@ -237,4 +239,75 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     for text in (lat_desc, rsa_desc, r_factor_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):
         assert "fluids" not in text.lower()
         assert "bulk material" not in text.lower()
+
+
+def test_governing_frame_summary_fails_on_failing_torsion_finding_without_changing_dcr():
+    from struct_core import DesignResult, ElementDesignResult, TorsionFinding, TorsionalIrregularityReport
+    from struct_agent.tools.design import governing_frame_summary
+
+    rep_fail = TorsionalIrregularityReport(
+        status="evaluated",
+        status_reason="torsion_mode='off' non-compliance",
+        torsion_mode="off",
+        seismic_design_category="D",
+        type_1_status="irregular",
+        tir_gt_1_2=True,
+        accidental_torsion_required=True,
+        accidental_torsion_included=False,
+        findings=[
+            TorsionFinding(
+                clause="ASCE 7-22 §12.8.4.2.1",
+                description="Accidental torsion inclusion (torsion_mode='off')",
+                status="fail",
+                message="torsion_mode='off' skips accidental torsion required by §12.8.4.2.1.",
+            ),
+            TorsionFinding(
+                clause="ASCE 7-22 §12.3.4.2.1",
+                description="Redundancy factor rho = 1.3",
+                status="pass",
+                message="rho = 1.3 satisfies §12.3.4.2.1.",
+            ),
+            TorsionFinding(
+                clause="ASCE 7-22 §12.3.4.2",
+                description="Redundancy Item 1",
+                status="not_determined",
+                message="Item 1 element removal was not evaluated.",
+            ),
+        ],
+    )
+    dr = DesignResult(
+        analysis_case_id="ENV",
+        element_results={
+            1: ElementDesignResult(element_id=1, member_type="column", governing_dcr=0.72, passed=True)
+        },
+        torsion_report=rep_fail,
+    )
+    assert dr.governing_dcr == pytest.approx(0.72)
+    assert dr.passed is False
+    summary = governing_frame_summary(dr)
+    assert summary["governing_dcr"] == pytest.approx(0.72)
+    assert summary["passed"] is False
+    assert summary["procedural_findings"] == [
+        {
+            "clause": "ASCE 7-22 §12.8.4.2.1",
+            "status": "fail",
+            "message": "torsion_mode='off' skips accidental torsion required by §12.8.4.2.1.",
+        },
+        {
+            "clause": "ASCE 7-22 §12.3.4.2",
+            "status": "not_determined",
+            "message": "Item 1 element removal was not evaluated.",
+        },
+    ]
+
+    dr_no_torsion = DesignResult(
+        analysis_case_id="ENV",
+        element_results={
+            1: ElementDesignResult(element_id=1, member_type="column", governing_dcr=0.72, passed=True)
+        },
+    )
+    summary_clean = governing_frame_summary(dr_no_torsion)
+    assert summary_clean["passed"] is True
+    assert summary_clean["procedural_findings"] == []
+
 

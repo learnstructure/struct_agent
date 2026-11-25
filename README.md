@@ -828,6 +828,8 @@ for event in events:
 ```powershell
 # From workspace root with structeng conda environment active
 pytest struct_agent/tests/ -v
+# Also run the tests that start SAP2000 or ETABS (slow; needs the programs installed)
+pytest struct_agent/tests/ -v --csi
 ```
 
 | Test file | Coverage |
