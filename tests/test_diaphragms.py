@@ -33,7 +33,7 @@ from struct_agent.tools import (
     verify_with_csi,
 )
 from struct_agent.llm.schemas import get_tool_schemas, normalize_tool_arguments
-from struct_agent.tools.diaphragms import check_rigid_diaphragm_eligibility
+from struct_load import check_rigid_diaphragm_eligibility
 
 
 def _assert_floor_rigid_kinematics(model: Any, disp_map: Dict[Any, Any], tol: float = 1e-10) -> None:
@@ -618,3 +618,10 @@ def test_system_prompt_requires_asking_or_reporting_unknown_slab_type():
     da_slab = res_slab.data["diaphragm_assumption"]
     assert da_slab["applied"] is True
     assert len(res_slab.data["project"].model.diaphragms) == 2
+
+
+def test_torsion_mode_default_is_auto():
+    from struct_agent import defaults
+
+    assert defaults.TORSION_MODE.name == "torsion_mode"
+    assert defaults.TORSION_MODE.value == "auto"

@@ -91,6 +91,12 @@ RISK_CATEGORY = EngineeringDefault("risk_category", "II", None, "ASCE 7-22 Table
 SITE_CLASS = EngineeringDefault("site_class", "D", None, "ASCE 7-22 §20.1 (default when soil properties are unknown)")
 SYSTEM_TYPE = EngineeringDefault("system_type", "rc_smf", None, "ASCE 7-22 Table 12.2-1 (Special reinforced concrete moment frames, R=8)")
 EXPOSURE_CATEGORY = EngineeringDefault("exposure_category", "B", None, "ASCE 7-22 §26.7.3 (urban and suburban areas)")
+TORSION_MODE = EngineeringDefault(
+    "torsion_mode",
+    "auto",
+    None,
+    "ASCE 7-22 §12.8.4.2.1 (screen rigid-diaphragm 3D models in SDC B-F at Ax=1.0; include accidental torsion and Ax where required)",
+)
 
 
 def concrete_modulus(fc: float, units: Any) -> float:

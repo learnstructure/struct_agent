@@ -7,6 +7,13 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **Rigid diaphragm eligibility relocation & accidental torsion default (`struct_load/ACCIDENTAL_TORSION_PLAN.md`, M1):**
+  - Removed `RigidDiaphragmEligibility` and `check_rigid_diaphragm_eligibility` from `tools/diaphragms.py`; `apply_rigid_diaphragms` now calls the canonical checker in `struct_load` directly with no re-export (`tests/test_diaphragms.py`).
+
+### Added
+- `defaults.TORSION_MODE`: added `"auto"` default for ASCE 7-22 §12.8.4.2.1 accidental torsion screening (`tests/test_diaphragms.py`).
+
+### Changed
 - **Canonical weight naming and schema/prompt disambiguation (Item 0 & M6 follow-up, post-M5):**
   - Renamed `define_mass_source` output key `"total_weight"` to canonical `"seismic_weight"` (no alias; matching `run_response_spectrum` `elf_scaling["seismic_weight"]`).
   - Updated `llm/schemas.py` (`apply_gravity_loads`, `apply_lateral_loads`, `run_response_spectrum` and `r_factor`), `llm/prompts.py` (Stage 2 and Stage 4), and `tools/loads.py` (`define_mass_source` docstring) with identical mass-source-scoped `seismic_weight` text (including only ASCE 7-22 §12.7.2 items whose load cases are in the active mass source, excluding unrepresented item 6 fluids/bulk material, and disambiguating against whole-model `total_dead_load`); added contract and tool tests (`tests/test_tool_contracts.py`, `tests/test_loads_integration.py`, `tests/test_equal_mass_baseline.py`).
