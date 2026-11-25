@@ -7,9 +7,9 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
-- **Canonical weight naming and schema/prompt disambiguation (Item 0, post-M5):**
+- **Canonical weight naming and schema/prompt disambiguation (Item 0 & M6 follow-up, post-M5):**
   - Renamed `define_mass_source` output key `"total_weight"` to canonical `"seismic_weight"` (no alias; matching `run_response_spectrum` `elf_scaling["seismic_weight"]`).
-  - Updated `llm/schemas.py` (`apply_gravity_loads`, `apply_lateral_loads`, `run_response_spectrum`) and `llm/prompts.py` with explicit ASCE 7-22 §12.7.2 criteria and mutual disambiguation between whole-model `total_dead_load` and directional above-base `seismic_weight`; added contract and tool tests (`tests/test_tool_contracts.py`, `tests/test_loads_integration.py`, `tests/test_equal_mass_baseline.py`).
+  - Updated `llm/schemas.py` (`apply_gravity_loads`, `apply_lateral_loads`, `run_response_spectrum` and `r_factor`), `llm/prompts.py` (Stage 2 and Stage 4), and `tools/loads.py` (`define_mass_source` docstring) with identical mass-source-scoped `seismic_weight` text (including only ASCE 7-22 §12.7.2 items whose load cases are in the active mass source, excluding unrepresented item 6 fluids/bulk material, and disambiguating against whole-model `total_dead_load`); added contract and tool tests (`tests/test_tool_contracts.py`, `tests/test_loads_integration.py`, `tests/test_equal_mass_baseline.py`).
   - `run_analysis` (modal) also populates 3D `ModeShape.mass_participation_z` (tool return shape unchanged); updated `README.md`.
 
 ### Added

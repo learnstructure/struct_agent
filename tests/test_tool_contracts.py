@@ -199,10 +199,21 @@ def test_named_stories_in_create_frame_model_and_create_project():
 
 
 def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
-    """Item 0: schema and prompt descriptions of apply_gravity_loads, apply_lateral_loads, and
-    run_response_spectrum explicitly distinguish total_dead_load from seismic_weight."""
+    """Item 0 + M6 follow-up: schema, prompt, and define_mass_source docstring distinguish total_dead_load
+    from seismic_weight with exact ASCE 7-22 §12.7.2 mass-source-scoped wording."""
+    import re
     from struct_agent.llm.prompts import DEFAULT_SYSTEM_PROMPT
-    from struct_agent.llm.schemas import get_tool_schemas
+    from struct_agent.llm.schemas import _SEISMIC_WEIGHT_DESC, get_tool_schemas
+    from struct_agent.tools.loads import define_mass_source
+
+    expected_sw = (
+        "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
+        "computed from the active mass source above the base: the dead load plus only the load cases the "
+        "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
+        "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
+        "included. It is not total_dead_load."
+    )
+    assert _SEISMIC_WEIGHT_DESC == expected_sw
 
     by_name = {s["function"]["name"]: s["function"] for s in get_tool_schemas()}
 
@@ -212,22 +223,18 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     assert "seismic_weight" in grav_desc
 
     lat_desc = by_name["apply_lateral_loads"]["description"]
-    assert "seismic_weight" in lat_desc
-    assert "12.7.2" in lat_desc
-    assert "not the dead-load total" in lat_desc
-    assert "total_dead_load" in lat_desc
-
     rsa_fn = by_name["run_response_spectrum"]
     rsa_desc = rsa_fn["description"]
     r_factor_desc = rsa_fn["parameters"]["properties"]["r_factor"]["description"]
-    assert "seismic_weight" in rsa_desc
-    assert "not the dead-load total" in rsa_desc
-    assert "total_dead_load" in rsa_desc
-    assert "seismic_weight" in r_factor_desc
-    assert "total_dead_load" in r_factor_desc
+    doc_norm = re.sub(r"\s+", " ", define_mass_source.__doc__ or "")
 
-    assert "total_dead_load" in DEFAULT_SYSTEM_PROMPT
-    assert "seismic_weight" in DEFAULT_SYSTEM_PROMPT
-    assert "not the seismic weight" in DEFAULT_SYSTEM_PROMPT
-    assert "not the dead-load total" in DEFAULT_SYSTEM_PROMPT
+    assert expected_sw in lat_desc
+    assert expected_sw in rsa_desc
+    assert expected_sw in r_factor_desc
+    assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 2
+    assert expected_sw in doc_norm
+
+    for text in (lat_desc, rsa_desc, r_factor_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):
+        assert "fluids" not in text.lower()
+        assert "bulk material" not in text.lower()
 

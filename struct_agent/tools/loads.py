@@ -709,12 +709,13 @@ def define_mass_source(
     Returns
     -------
     ToolResult
-        Success result with directional ``seismic_weight`` (effective seismic weight W per ASCE 7-22 §12.7.2
-        above the base: dead load above the base plus storage live >= 25%, partitions >= 10 psf / 0.48 kPa,
-        operating weight of permanent equipment, 15% snow where flat-roof snow > 45 psf / 2.16 kPa,
-        roof-garden landscaping, and normal-use fluids/bulk material — not ``apply_gravity_loads``'s
-        whole-model ``total_dead_load``), ``total_mass``, and ``story_masses`` (``{"X": ...}`` in 2D,
-        ``{"X": ..., "Y": ...}`` in 3D), plus ``center_of_mass``, or structured AgentError.
+        Success result with directional ``seismic_weight`` (seismic_weight: the effective seismic weight W of
+        ASCE 7-22 §12.7.2 per horizontal direction, computed from the active mass source above the base:
+        the dead load plus only the load cases the mass source includes (storage live at 25%, partitions,
+        permanent equipment, snow at 15% where p_f > 45 psf, roof-garden loads). A §12.7.2 item without a
+        load case in the mass source is not included. It is not total_dead_load.), ``total_mass``, and
+        ``story_masses`` (``{"X": ...}`` in 2D, ``{"X": ..., "Y": ...}`` in 3D), plus ``center_of_mass``,
+        or structured AgentError.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
