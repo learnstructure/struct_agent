@@ -7,6 +7,26 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **Accidental torsion, modal damping, and core RSA solver (`struct_load/ACCIDENTAL_TORSION_PLAN.md` M5, 27 November 2026):**
+  - Added `eccentricity_ratio` (`Optional[float] = None`, default `0.05` on 3D rigid `axis='Z'` diaphragm models,
+    defined once in `defaults.ECCENTRICITY_RATIO` and reported in `defaults_applied`) and `MODAL_DAMPING_RATIO`
+    (`0.05` in `defaults.py`, used and recorded in `defaults_applied` when `damping_ratio=None` in
+    `run_response_spectrum`) to `apply_lateral_loads` (`tools/loads.py`) and `run_response_spectrum`
+    (`tools/dynamics.py`), with one-sentence ASCE 7-22 §12.8.4.2 descriptions in `llm/schemas.py` and `README.md`.
+    When a model has no horizontal rigid diaphragm and `eccentricity_ratio` is omitted, both tools report in
+    `messages` that accidental torsion (§12.8.4.2) was not applied; when `eccentricity_ratio > 0` is given on such
+    a model, both refuse with an explicit input/clause error. Any mismatch between `damping_ratio` and
+    `params.damping_ratio` is refused via `validate_modal_damping`.
+  - Moved 3D `run_response_spectrum` onto `fem3d.solve_response_spectrum_from_core`, keeping the §12.9.1.1 90%
+    mass participation check and `cracked_sections` / `second_order` options, combining centered RSA and static
+    torsion results in `_rsa_design_envelope`, and updating `run_response_spectrum` schema text for `damping_ratio`
+    to clarify CQC modal damping only against the 5%-damped ASCE 7 design spectrum (§11.4.5).
+  - Removed the `system_type or "rc_smf"`, `damping_ratio ... else 0.05`, and `redundancy_factor or 1.0` body
+    fallbacks (`tools/dynamics.py`, `tools/design.py`), and reported `"damping_ratio"` from `run_response_spectrum`
+    and `run_time_history` and `"eccentricity_ratio"` from `apply_lateral_loads` and `run_response_spectrum`
+    (`tests/test_m5_accidental_torsion_tools.py`).
+
+### Changed
 - **CSI import and export tool descriptions (`struct_load/ACCIDENTAL_TORSION_PLAN.md` M4 Part 2, 26 November
   2026):** `import_from_sap2000` / `import_from_etabs` state that omitted keys take the program's default (reported),
   that missing geometry, section properties, and load values are refused, and how auto seismic patterns and user

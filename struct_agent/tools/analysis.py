@@ -652,8 +652,12 @@ def _elf_drift_checks(project: Any, case_results: dict) -> list:
             raise ValueError(f"Seismic lateral case {cid!r} was not analysed.")
         for story in frame_stories(model):
             d = story_drifts(model, case_results[cid], story, direction)
-            drifts[(story.index, direction)] = (max(d, key=abs), sum(d) / len(d))
-            shears[(story.index, direction)] = story_shear(model, cases[cid], story, direction)
+            d_max = max(d, key=abs)
+            d_mean = sum(d) / len(d)
+            key = (story.index, direction)
+            if key not in drifts or abs(d_max) > abs(drifts[key][0]):
+                drifts[key] = (d_max, d_mean)
+                shears[key] = story_shear(model, cases[cid], story, direction)
     dead_ids, live_ids = _dead_and_live_ids(model)
     px = gravity_story_load(project, case_results, dead_ids, live_ids)
     return drift_and_stability_checks(project, drifts, shears, px)

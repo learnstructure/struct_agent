@@ -92,10 +92,21 @@ def _service_results(project: Any) -> list:
             model.load_cases.append(LoadCase(id=placeholder))
             sources[placeholder] = project.analysis_results.get(case_id)
             spectral[placeholder] = sources[placeholder]
+    gen_kwargs: dict[str, Any] = {"design_method": "ASD"}
+    if basis is not None:
+        if basis.redundancy_factor is None:
+            raise ValueError(
+                "redundancy_factor (rho) is missing on project.seismic_basis (ASCE 7-22 §12.3.4)."
+            )
+        gen_kwargs["sds"] = basis.sds
+        gen_kwargs["rho"] = float(basis.redundancy_factor)
+    from .loads import _has_eccentric_seismic_cases
+
+    if _has_eccentric_seismic_cases(model):
+        gen_kwargs["include_eccentric_seismic"] = True
     try:
         combinations = LoadGenerator(units=project.metadata.units).generate_combinations(
-            model, design_method="ASD", sds=getattr(basis, "sds", None),
-            rho=getattr(basis, "redundancy_factor", 1.0) or 1.0)
+            model, **gen_kwargs)
     except ValueError:
         return []  # no dead load case
     results = []

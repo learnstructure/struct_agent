@@ -7,9 +7,40 @@ The agent decides *what* to load (occupancy, criteria); the tools deterministica
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal, Optional, Union
 from .. import defaults
 from .base import AgentError, ToolResult
+
+
+def _has_eccentric_seismic_cases(model: Any) -> bool:
+    """Return True if ``model.load_cases`` contains any eccentric seismic load case."""
+    for lc in getattr(model, "load_cases", None) or []:
+        ecc_ratio = getattr(lc, "eccentricity_ratio", None)
+        ecc_axis = getattr(lc, "eccentricity_axis", None)
+        ecc_sign = getattr(lc, "eccentricity_sign", None)
+        if (
+            ecc_ratio is not None
+            and float(ecc_ratio) > 0.0
+            and ecc_axis in ("x", "y")
+            and ecc_sign in (1, -1)
+        ):
+            return True
+    return False
+
+
+def _rigid_z_diaphragms(model: Any) -> list[Any]:
+    """Return horizontal (``axis == 'Z'``) rigid diaphragms on 3D models, else ``[]``."""
+    from struct_load import detect_model_dimensionality
+
+    if detect_model_dimensionality(model) != "3d":
+        return []
+    return [d for d in model.diaphragms if d.axis == "Z"]
+
+
+_NO_RIGID_DIAPHRAGM_TORSION_MESSAGE = (
+    "Accidental torsion (ASCE 7-22 §12.8.4.2) was not applied because the model has no horizontal rigid diaphragm."
+)
 
 
 def apply_gravity_loads(
@@ -186,6 +217,7 @@ def apply_lateral_loads(
     exposure_category: Optional[str] = None,
     tributary_width: Optional[float] = None,
     direction: str = "both",
+    eccentricity_ratio: Optional[float] = None,
     storage_live_cases: Optional[list[str]] = None,
     partition_cases: Optional[list[str]] = None,
     snow_cases: Optional[list[str]] = None,
@@ -267,8 +299,52 @@ def apply_lateral_loads(
     generator = LoadGenerator(units=model_units)
 
     try:
+        tool_messages: list[str] = []
         # Apply seismic if params or (sds and sd1) provided
         if params is not None or (sds is not None and sd1 is not None):
+            z_diaphs = _rigid_z_diaphragms(project.model)
+            if eccentricity_ratio is None:
+                if z_diaphs:
+                    eff_ecc = float(defaults.ECCENTRICITY_RATIO.value)
+                    include_torsion = True
+                    applied.append(defaults.ECCENTRICITY_RATIO.record())
+                else:
+                    eff_ecc = 0.0
+                    include_torsion = False
+                    tool_messages.append(_NO_RIGID_DIAPHRAGM_TORSION_MESSAGE)
+            else:
+                try:
+                    eff_ecc = float(eccentricity_ratio)
+                except (TypeError, ValueError):
+                    return ToolResult.failure(
+                        "apply_lateral_loads",
+                        AgentError(
+                            error_type="invalid_input",
+                            message=f"eccentricity_ratio must be a finite number in [0.0, 0.15] (ASCE 7-22 §12.8.4.2), got {eccentricity_ratio!r}.",
+                        ),
+                    )
+                if not math.isfinite(eff_ecc) or eff_ecc < 0.0 or eff_ecc > 0.15:
+                    return ToolResult.failure(
+                        "apply_lateral_loads",
+                        AgentError(
+                            error_type="invalid_input",
+                            message=f"eccentricity_ratio must be finite and in [0.0, 0.15] (ASCE 7-22 §12.8.4.2 / §12.8.4.3), got {eccentricity_ratio!r}.",
+                        ),
+                    )
+                if eff_ecc > 0.0 and not z_diaphs:
+                    return ToolResult.failure(
+                        "apply_lateral_loads",
+                        AgentError(
+                            error_type="invalid_input",
+                            message=(
+                                f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no "
+                                "horizontal rigid diaphragm (ASCE 7-22 §12.8.4.2 requires a 3D model with rigid "
+                                "axis='Z' diaphragms)."
+                            ),
+                        ),
+                    )
+                include_torsion = eff_ecc > 0.0
+
             seismic_params = params
             if seismic_params is None:
                 seismic_params = SeismicParameters(
@@ -283,8 +359,7 @@ def apply_lateral_loads(
                     site_class=site_class,
                     risk_category=risk_category,
                 )
-            eq_result, elf_res = generator.apply_lateral_seismic(
-                project,
+            seismic_kwargs: dict[str, Any] = dict(
                 params=seismic_params,
                 direction=direction,
                 mass_source=mass_source,
@@ -293,7 +368,11 @@ def apply_lateral_loads(
                 partition_cases=partition_cases,
                 snow_cases=snow_cases,
                 flat_roof_snow_pressure=flat_roof_snow_pressure,
+                include_accidental_torsion=include_torsion,
             )
+            if include_torsion:
+                seismic_kwargs["eccentricity_ratio"] = eff_ecc
+            eq_result, elf_res = generator.apply_lateral_seismic(project, **seismic_kwargs)
             eq_cases = eq_result if isinstance(eq_result, list) else [eq_result]
             if isinstance(eq_result, list):
                 results_data["seismic_case_ids"] = [c.id for c in eq_result]
@@ -308,6 +387,7 @@ def apply_lateral_loads(
                 elf_by_dir = {dir_key: elf_res}
             results_data["seismic_base_shear"] = {d: r.base_shear for d, r in elf_by_dir.items()}
             results_data["seismic_story_forces"] = {d: dict(r.story_forces) for d, r in elf_by_dir.items()}
+            results_data["eccentricity_ratio"] = eff_ecc
             s1_ok = all(r.s1_bound_evaluated for r in elf_by_dir.values())
             if not s1_ok:
                 results_data["note"] = (
@@ -337,8 +417,10 @@ def apply_lateral_loads(
             if basis is not None and params is None and mass_source is None:
                 inputs = {
                     "code": code, "sds": sds, "sd1": sd1, "s1": s1, "tl": tl, "r_factor": r_factor,
-                    "importance_factor": importance_factor, "system_type": system_type, "site_class": site_class,
+                    "importance_factor": importance_factor, "redundancy_factor": redundancy_factor,
+                    "system_type": system_type, "site_class": site_class,
                     "risk_category": risk_category, "distribution": distribution, "direction": direction,
+                    "eccentricity_ratio": eccentricity_ratio,
                     "storage_live_cases": storage_live_cases, "partition_cases": partition_cases,
                     "snow_cases": snow_cases, "flat_roof_snow_pressure": flat_roof_snow_pressure,
                 }
@@ -380,8 +462,9 @@ def apply_lateral_loads(
             ),
         )
 
-    if generator.messages:
-        results_data["messages"] = list(generator.messages)
+    all_messages = [*generator.messages, *tool_messages]
+    if all_messages:
+        results_data["messages"] = all_messages
     if applied:
         results_data["defaults_applied"] = [d.model_dump() for d in applied]
         if hasattr(project, "defaults_applied"):
@@ -585,8 +668,7 @@ def generate_load_combinations(
     try:
         model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
         generator = LoadGenerator(units=model_units)
-        combs = generator.generate_combinations(
-            project,
+        comb_kwargs: dict[str, Any] = dict(
             design_method=method,
             orthogonal_seismic=orthogonal_seismic,
             sds=sds,
@@ -596,6 +678,9 @@ def generate_load_combinations(
             seismic_design_category=seismic_design_category,
             reduce_live_in_seismic=reduce_live_in_seismic,
         )
+        if _has_eccentric_seismic_cases(project.model):
+            comb_kwargs["include_eccentric_seismic"] = True
+        combs = generator.generate_combinations(project, **comb_kwargs)
     except Exception as exc:
         return ToolResult.failure(
             "generate_load_combinations",

@@ -97,6 +97,18 @@ TORSION_MODE = EngineeringDefault(
     None,
     "ASCE 7-22 §12.8.4.2.1 (screen rigid-diaphragm 3D models in SDC B-F at Ax=1.0; include accidental torsion and Ax where required)",
 )
+ECCENTRICITY_RATIO = EngineeringDefault(
+    "eccentricity_ratio",
+    0.05,
+    None,
+    "ASCE 7-22 §12.8.4.2 (5% of building dimension perpendicular to seismic force)",
+)
+MODAL_DAMPING_RATIO = EngineeringDefault(
+    "damping_ratio",
+    0.05,
+    None,
+    "ASCE 7-22 §12.9.1.3 (5% modal damping for CQC modal combination)",
+)
 
 
 def concrete_modulus(fc: float, units: Any) -> float:

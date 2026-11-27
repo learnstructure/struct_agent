@@ -13,6 +13,7 @@ Features:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
@@ -209,6 +210,8 @@ def _rsa_design_envelope(
     include_shear_deformation: bool,
     cracked_sections: bool = False,
     second_order: bool = False,
+    centered_by_dir: Optional[Dict[str, AnalysisResult]] = None,
+    static_torsion_by_dir: Optional[Dict[str, AnalysisResult]] = None,
 ) -> Tuple[Optional[str], Dict[str, AnalysisResult], Any]:
     """Envelope ASCE 7-22 LRFD combinations of the gravity cases with sign-less RSA responses.
 
@@ -260,18 +263,54 @@ def _rsa_design_envelope(
         gravity[cid] = project.analysis_results[cid]
 
     basis = getattr(project, "seismic_basis", None)
-    rho_val = float(getattr(basis, "redundancy_factor", 1.0) or 1.0)
-    e_ids = [r.analysis_case_id for r in directional.values()]
-    case_results: Dict[str, AnalysisResult] = {**gravity, **{r.analysis_case_id: r for r in directional.values()}}
-    combos = generate_asce7_combinations(
-        dead_case_id=dead_ids[0],
-        live_case_id=live_id,
-        seismic_case_id=e_ids[0],
-        seismic_y_case_id=e_ids[1] if len(e_ids) > 1 else None,
-        orthogonal_combinations=len(e_ids) > 1,
-        sds=sds,
-        rho=rho_val,
-    )
+    combo_kwargs: Dict[str, Any] = {}
+    if basis is not None:
+        if basis.redundancy_factor is None:
+            raise ValueError(
+                "redundancy_factor (rho) is missing on project.seismic_basis (ASCE 7-22 §12.3.4)."
+            )
+        combo_kwargs["rho"] = float(basis.redundancy_factor)
+
+    if centered_by_dir is not None and static_torsion_by_dir is not None:
+        has_x = "x" in centered_by_dir
+        has_y = "y" in centered_by_dir
+        spectral_ids = [
+            centered_by_dir[d].analysis_case_id for d in ("x", "y") if d in centered_by_dir
+        ]
+        case_results: Dict[str, AnalysisResult] = {
+            **gravity,
+            **{r.analysis_case_id: r for r in centered_by_dir.values()},
+            **{r.analysis_case_id: r for r in static_torsion_by_dir.values()},
+        }
+        combos = generate_asce7_combinations(
+            dead_case_id=dead_ids[0],
+            live_case_id=live_id,
+            seismic_case_id=centered_by_dir["x"].analysis_case_id if has_x else None,
+            seismic_y_case_id=centered_by_dir["y"].analysis_case_id if has_y else None,
+            seismic_x_torsion_id=static_torsion_by_dir["x"].analysis_case_id if has_x else None,
+            seismic_y_torsion_id=static_torsion_by_dir["y"].analysis_case_id if has_y else None,
+            orthogonal_combinations=has_x and has_y,
+            sds=sds,
+            **combo_kwargs,
+        )
+        directions: Dict[str, str] = {}
+        for d in centered_by_dir:
+            directions[centered_by_dir[d].analysis_case_id] = d
+            directions[static_torsion_by_dir[d].analysis_case_id] = d
+    else:
+        spectral_ids = [r.analysis_case_id for r in directional.values()]
+        case_results = {**gravity, **{r.analysis_case_id: r for r in directional.values()}}
+        combos = generate_asce7_combinations(
+            dead_case_id=dead_ids[0],
+            live_case_id=live_id,
+            seismic_case_id=spectral_ids[0],
+            seismic_y_case_id=spectral_ids[1] if len(spectral_ids) > 1 else None,
+            orthogonal_combinations=len(spectral_ids) > 1,
+            sds=sds,
+            **combo_kwargs,
+        )
+        directions = {r.analysis_case_id: d for d, r in directional.items()}
+
     for comb in combos:  # every dead-type case takes the dead-load factor
         f_dead = next((f.factor for f in comb.factors if f.load_case_id == dead_ids[0]), 0.0)
         comb.factors.extend(LoadCaseFactor(load_case_id=cid, factor=f_dead) for cid in dead_ids[1:])
@@ -280,14 +319,13 @@ def _rsa_design_envelope(
         out = []
         for comb in combos:
             factors = {f.load_case_id: float(f.factor) for f in comb.factors}
-            out.append(superpose_results(results, factors, output_case_id=comb.id, spectral_case_ids=e_ids))
+            out.append(superpose_results(results, factors, output_case_id=comb.id, spectral_case_ids=spectral_ids))
         return out
 
     comb_results = _superpose_all(case_results)
     report = None
     if second_order:
         report = SecondOrderReport()
-        directions = {r.analysis_case_id: d for d, r in directional.items()}
         modifiers = aci_cracked_stiffness_modifiers(project.model)
         flexibility = pattern_flexibility(
             project,
@@ -295,7 +333,7 @@ def _rsa_design_envelope(
             sorted(set(directions.values())),
         )
         magnified = magnify_sway_cases(
-            project, case_results, combos, directions, flexibility, report, sign_less_cases=e_ids
+            project, case_results, combos, directions, flexibility, report, sign_less_cases=spectral_ids
         )
         first_by_id = {r.analysis_case_id: r for r in comb_results}
         comb_results = magnify_member_curvature(
@@ -524,6 +562,24 @@ def run_time_history(
         )
 
     applied_defaults = []
+    try:
+        eff_damping = float(damping_ratio)
+    except (TypeError, ValueError):
+        return ToolResult.failure(
+            "run_time_history",
+            AgentError(
+                error_type="invalid_input",
+                message=f"damping_ratio must be a finite number in [0.0, 1.0) (ASCE 7-22 §12.9.1.3), got {damping_ratio!r}.",
+            ),
+        )
+    if not math.isfinite(eff_damping) or not (0.0 <= eff_damping < 1.0):
+        return ToolResult.failure(
+            "run_time_history",
+            AgentError(
+                error_type="invalid_input",
+                message=f"damping_ratio must be finite and in [0.0, 1.0) (ASCE 7-22 §12.9.1.3), got {damping_ratio!r}.",
+            ),
+        )
 
     # 1. Resolve Scale Factor
     u = getattr(project, "units", None) or getattr(getattr(project, "metadata", None), "units", None)
@@ -767,6 +823,7 @@ def run_time_history(
         "solver_used": resolved_solver,
         "ground_motion": getattr(gm, "name", str(ground_motion)),
         "direction": direction,
+        "damping_ratio": eff_damping,
         "duration": float(time_series[-1]),
         "n_steps": n_t,
         "pga": float(np.max(np.abs(gm.acceleration))),
@@ -786,6 +843,188 @@ def run_time_history(
         data=out_data,
         next_suggested_stage="ANALYSIS_COMPLETE",
     )
+
+
+def _scale_rsa_result_forces(result: AnalysisResult, factor: float) -> AnalysisResult:
+    """Scale internal forces, reactions, and RSA accidental torsion moments by ``factor`` (displacements stay unscaled)."""
+    scaled_elems = {}
+    for eid, er in result.element_results.items():
+        scaled_forces = [
+            st.model_copy(
+                update={
+                    "P": st.P * factor,
+                    "V2": st.V2 * factor,
+                    "V3": st.V3 * factor,
+                    "T": st.T * factor,
+                    "M2": st.M2 * factor,
+                    "M3": st.M3 * factor,
+                }
+            )
+            for st in er.forces
+        ]
+        scaled_cf = None
+        if er.combination_forces:
+            scaled_cf = {
+                k: [
+                    st.model_copy(
+                        update={
+                            "P": st.P * factor,
+                            "V2": st.V2 * factor,
+                            "V3": st.V3 * factor,
+                            "T": st.T * factor,
+                            "M2": st.M2 * factor,
+                            "M3": st.M3 * factor,
+                        }
+                    )
+                    for st in sts
+                ]
+                for k, sts in er.combination_forces.items()
+            }
+        scaled_elems[eid] = er.model_copy(
+            update={
+                "forces": scaled_forces,
+                "combination_forces": scaled_cf,
+                "max_axial": er.max_axial * factor if er.max_axial is not None else None,
+                "max_shear": er.max_shear * factor if er.max_shear is not None else None,
+                "max_moment": er.max_moment * factor if er.max_moment is not None else None,
+            }
+        )
+
+    scaled_nodes = {}
+    for nid, nr in result.node_results.items():
+        r = nr.reaction
+        if r is not None:
+            r = r.model_copy(
+                update={
+                    "fx": r.fx * factor,
+                    "fy": r.fy * factor,
+                    "fz": r.fz * factor,
+                    "mx": r.mx * factor,
+                    "my": r.my * factor,
+                    "mz": r.mz * factor,
+                }
+            )
+        scaled_nodes[nid] = nr.model_copy(update={"reaction": r})
+
+    scaled_torsion = result.rsa_torsion
+    if scaled_torsion is not None:
+        scaled_recs = [
+            rec.model_copy(
+                update={
+                    "rsa_story_shear": rec.rsa_story_shear * factor,
+                    "rsa_story_force": rec.rsa_story_force * factor,
+                    "accidental_moment": rec.accidental_moment * factor,
+                }
+            )
+            for rec in scaled_torsion.diaphragm_records
+        ]
+        scaled_torsion = scaled_torsion.model_copy(update={"diaphragm_records": scaled_recs})
+
+    return result.model_copy(
+        update={
+            "element_results": scaled_elems,
+            "node_results": scaled_nodes,
+            "rsa_torsion": scaled_torsion,
+        }
+    )
+
+
+def _combine_bidirectional_node_results(
+    res_list: List[AnalysisResult],
+) -> Dict[Any, NodeResult]:
+    """SRSS-combine nodal displacements across orthogonal RSA directions (reactions omitted on multi-direction envelope)."""
+    combined: Dict[Any, NodeResult] = {}
+    for res in res_list:
+        for nid, nr in res.node_results.items():
+            d = nr.displacement
+            if d is None:
+                continue
+            if nid not in combined or combined[nid].displacement is None:
+                combined[nid] = NodeResult(node_id=nid, displacement=d.model_copy())
+            else:
+                prev = combined[nid].displacement
+                combined[nid] = NodeResult(
+                    node_id=nid,
+                    displacement=NodeDisplacement(
+                        ux=float(math.hypot(prev.ux, d.ux)),
+                        uy=float(math.hypot(prev.uy, d.uy)),
+                        uz=float(math.hypot(prev.uz, d.uz)),
+                        rx=float(math.hypot(prev.rx, d.rx)),
+                        ry=float(math.hypot(prev.ry, d.ry)),
+                        rz=float(math.hypot(prev.rz, d.rz)),
+                    ),
+                )
+    return combined
+
+
+def _build_3d_spectrum_points(
+    project: Any,
+    *,
+    resolved_gm: Any,
+    spectrum_curve: Any,
+    rsa_params: Any,
+    effective_damping: float,
+    sf: float,
+    n_modes: Optional[int],
+    mass_source: Any,
+    include_shear_deformation: bool,
+    modifiers: Optional[Dict[Any, float]],
+) -> List[Tuple[float, float]]:
+    """Build strictly increasing ``(T, Sa_in_g)`` points for ``ResponseSpectrumAnalysis.spectrum_points``."""
+    if isinstance(spectrum_curve, tuple) and len(spectrum_curve) == 2:
+        ts_raw, sas_raw = spectrum_curve
+        pairs = sorted(zip([float(t) for t in ts_raw], [float(s) for s in sas_raw]), key=lambda p: p[0])
+    elif isinstance(spectrum_curve, dict) and "T" in spectrum_curve and "Sa" in spectrum_curve:
+        pairs = sorted(
+            zip([float(t) for t in spectrum_curve["T"]], [float(s) for s in spectrum_curve["Sa"]]),
+            key=lambda p: p[0],
+        )
+    else:
+        from fem3d.adapters import model_from_core as fem3d_model_from_core
+        from structdyn import MDF
+
+        probe = fem3d_model_from_core(
+            project,
+            load_case_id=None,
+            mass_source=mass_source,
+            include_self_weight=False,
+            include_shear_deformation=include_shear_deformation,
+            flexural_stiffness_modifiers=modifiers,
+        )
+        mdf = MDF.from_fem3d(probe, zeta=effective_damping, n_modes=n_modes, lumped=True, include_rotational_inertia=False)
+        if np.max(np.abs(mdf.M)) < 1e-12:
+            raise ValueError("fem3d model has zero mass matrix. Assign material density (rho) or nodal lumped mass.")
+        omega, _ = mdf.modal.modal_analysis(n_modes=n_modes)
+        periods = np.unique(np.asarray(2.0 * np.pi / omega, dtype=float))
+        if len(periods) == 0:
+            raise ValueError("Modal analysis returned no periods for spectrum_points evaluation.")
+        if resolved_gm is not None:
+            from structdyn.sdf.response_spectrum import ResponseSpectrum
+
+            df = ResponseSpectrum(periods, effective_damping, resolved_gm).compute()
+            t_col = [float(v) for v in df["T"].tolist()]
+            sa_col = [float(v) / sf for v in df["pSa"].tolist()]
+            pairs = sorted(zip(t_col, sa_col), key=lambda p: p[0])
+        elif callable(spectrum_curve):
+            pairs = [(float(t), float(spectrum_curve(float(t)))) for t in periods]
+        elif rsa_params is not None and getattr(rsa_params, "sa_spectrum", None) is not None:
+            fn = rsa_params.sa_spectrum
+            pairs = [(float(t), float(fn(float(t)))) for t in periods]
+        elif rsa_params is not None:
+            from struct_load import evaluate_design_spectral_acceleration
+
+            pairs = [(float(t), float(evaluate_design_spectral_acceleration(rsa_params, float(t)))) for t in periods]
+        else:
+            raise ValueError("Unsupported spectrum specification for 3D ResponseSpectrumAnalysis.")
+
+    dedup: List[Tuple[float, float]] = []
+    for t_val, sa_val in pairs:
+        if not dedup or t_val > dedup[-1][0] + 1e-12:
+            dedup.append((t_val, sa_val))
+    if len(dedup) == 1:
+        t0, sa0 = dedup[0]
+        dedup = [(0.0, sa0), (t0, sa0)] if t0 > 0.0 else [(t0, sa0), (t0 + 1.0, sa0)]
+    return dedup
 
 
 @stamps_results(with_combinations=False)
@@ -810,7 +1049,8 @@ def run_response_spectrum(
     system_type: Optional[str] = None,
     s1: Optional[float] = None,
     n_modes: Optional[int] = None,
-    damping_ratio: float = 0.05,
+    damping_ratio: Optional[float] = None,
+    eccentricity_ratio: Optional[float] = None,
     spectrum_scale: float = 1.0,
     scale_factor: Optional[float] = None,
     solver: str = "auto",
@@ -822,7 +1062,13 @@ def run_response_spectrum(
     second_order: bool = False,
 ) -> ToolResult:
     """
-    Run linear dynamic Response Spectrum Analysis (RSA) using structdyn bridged with fem2d/fem3d.
+    Run linear dynamic Response Spectrum Analysis (RSA) using ``fem3d.solve_response_spectrum_from_core``
+    (3D) or ``structdyn`` bridged with ``fem2d`` (2D).
+
+    ``eccentricity_ratio`` sets the ASCE 7-22 §12.8.4.2 / §12.9.1.5 static accidental eccentricity ratio
+    (defaults to 0.05 on 3D models with rigid ``axis='Z'`` diaphragms and horizontal excitation).
+    ``damping_ratio`` sets the CQC modal damping only (§12.9.1.3) and does not scale the ASCE 7 design
+    spectrum, which is 5%-damped (§11.4.5).
 
     ``cracked_sections`` uses the ACI 318-25 Table 6.6.3.1.1 stiffness (also for the periods, ASCE
     7-22 §12.7.3); ``second_order`` adds ACI 318-25 §6.6.4 moment magnification to the design
@@ -835,67 +1081,6 @@ def run_response_spectrum(
     are reduced by R/Ie and then scaled per ASCE 7-22 §12.9.1.4.1: where the modal base shear Vt in a
     direction is less than the ELF base shear V (Section 12.8, T capped at Cu*Ta), the forces in that
     direction are multiplied by V/Vt. ``system_type`` is then required for Ta (Table 12.8-2).
-
-    Parameters
-    ----------
-    project
-        A struct_core.Project containing the structural model.
-    analysis_case_id
-        A unique identifier to store the RSA results on project.analysis_results.
-    sds
-        ASCE 7 short-period design spectral acceleration SDS (in g).
-    sd1
-        ASCE 7 1-second design spectral acceleration SD1 (in g).
-    tl
-        ASCE 7 long-period transition period TL (seconds); required only when T1 >= 4.0 s.
-    r_factor
-        ASCE 7 seismic response modification coefficient R (e.g. 5.0 for Intermediate Moment Frames,
-        8.0 for Special Moment Frames). Elastic spectrum forces are divided by R / Ie.
-    importance_factor
-        Seismic importance factor Ie (Section 11.5.1); by default that of ``risk_category`` (Table 1.5-2).
-    system_type
-        Seismic force-resisting system for the approximate period Ta (Table 12.8-2), e.g. 'rc_smf',
-        'rc_imf', 'rc_omf', 'steel_smf', 'steel_ebf', 'steel_brbf', 'all_other'. Required for the
-        §12.9.1.4 scaling of design-spectrum RSA.
-    s1
-        Mapped MCE_R spectral acceleration S1 (g) for the Cs lower bound of Eq. (12.8-7).
-    direction
-        Excitation direction: 'both' analyses X and Y separately and combines them in the design envelope
-        with the 100%-30% rule (ASCE 7-22 §12.5.3); 'x', 'y', or 'z' gives a one-direction envelope. Defaults to 'x'.
-    spectrum_curve
-        User-supplied continuous response spectrum curve Sa(T).
-    ground_motion
-        Optional ground motion to generate response spectrum dynamically. Can be:
-        - Record file path: PEER NGA ``.AT2`` or two-column ``.csv`` (time [s], acceleration [g])
-        - Preset string name (e.g. ``"elcentro"``, ``"loma_prieta"``, ``"san_fernando"``)
-        - Composite string with component (e.g. ``"loma_prieta:hor2"``)
-        - A ``GroundMotion`` instance
-        - A 1D list or numpy array of acceleration values in g (dt = 0.02 s)
-    component
-        Component to load when ``ground_motion`` is a string (``"hor1"``, ``"hor2"``, ``"up"``).
-        If None, automatically inferred from ``direction``:
-        - direction="x" -> "hor1"
-        - direction="y" -> "hor2"
-        - direction="z" -> "up"
-    Sa
-        Explicit list of modal spectral accelerations.
-    Sd
-        Explicit list of modal spectral displacements.
-    combination
-        Modal combination rule: 'CQC' (default), 'SRSS', or 'ABS'.
-    n_modes
-        Number of modes to consider (default: all). ASCE 7-22 §12.9.1.1 requires the modes to reach at least 90 %
-        of the mass in each direction of response; a number that does not is refused.
-    damping_ratio
-        Modal damping ratio (default: 0.05).
-    spectrum_scale
-        Dimensionless multiplier applied to the response spectrum (default: 1.0).
-        Acceleration unit conversions from g to model units are automatic.
-    solver
-        'auto', 'fem2d', or 'fem3d'.
-    envelope_to_design
-        If True, writes station forces into ElementResult so downstream run_design (ACI 318)
-        can size/check reinforcement directly.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -917,15 +1102,57 @@ def run_response_spectrum(
                 message="second_order=True requires cracked_sections=True (ACI 318-25 §6.6.4.4.3 and Table 6.6.3.1.1).",
             ),
         )
-    # Design-level forces (r_factor) belong to a seismic force-resisting system, which sets Ta, Cd, the drift
-    # limits, and the ACI 318 Chapter 18 frame type
+
+    from .. import defaults
+    from .loads import _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE, _rigid_z_diaphragms
+    from structdyn.mdf.analytical_methods.response_spectrum_analysis import validate_modal_damping
+
+    applied_defaults = []
+    if damping_ratio is None:
+        damping_val = float(defaults.MODAL_DAMPING_RATIO.value)
+        applied_defaults.append(defaults.MODAL_DAMPING_RATIO.record())
+    else:
+        try:
+            damping_val = float(damping_ratio)
+        except (TypeError, ValueError):
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="invalid_input",
+                    message=f"damping_ratio must be a finite number in [0.0, 1.0) (ASCE 7-22 §12.9.1.3), got {damping_ratio!r}.",
+                ),
+            )
+        if not math.isfinite(damping_val) or not (0.0 <= damping_val < 1.0):
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="invalid_input",
+                    message=f"damping_ratio must be finite and in [0.0, 1.0) (ASCE 7-22 §12.9.1.3), got {damping_ratio!r}.",
+                ),
+            )
+
+    try:
+        effective_damping = float(validate_modal_damping(damping_val, params))
+    except ValueError as exc:
+        msg = str(exc).replace("ji=", "damping_ratio=")
+        return ToolResult.failure(
+            "run_response_spectrum",
+            AgentError(error_type="invalid_input", message=msg),
+        )
+
+    if system_type is None and params is not None and getattr(params, "system_type", None) is not None:
+        system_type = params.system_type
+    if r_factor is None and params is not None and getattr(params, "r_factor", None) is not None:
+        r_factor = params.r_factor
+
+    # Design-level forces (r_factor) belong to a seismic force-resisting system, which sets Ta (Table 12.8-2),
+    # R/Cd/Omega_0 (Table 12.2-1), and the ACI 318 Chapter 18 frame type
     if r_factor is not None and system_type is None:
         return ToolResult.failure(
             "run_response_spectrum",
             AgentError(
                 error_type="missing_input",
-                message="system_type is required with r_factor (e.g. 'rc_smf', 'rc_imf'): it sets Ta for the "
-                        "Section 12.9.1.4 scaling, Cd for the drift checks, and the ACI 318 Chapter 18 frame type.",
+                message="system_type is required when r_factor is specified (ASCE 7-22 Table 12.2-1, Table 12.8-2, §12.9.1.4.1): it sets Ta for Section 12.9.1.4 scaling, Cd for drift checks, and the ACI 318 Chapter 18 frame type.",
             ),
         )
     if system_type is not None:
@@ -939,9 +1166,6 @@ def run_response_spectrum(
             r_factor, _, _ = seismic_system_coefficients(system_type)
 
     # 1. Validate spectrum inputs and record documented defaults
-    from .. import defaults
-
-    applied_defaults = []
     if (
         params is None
         and sds is None
@@ -961,7 +1185,6 @@ def run_response_spectrum(
             ),
         )
     # One spectrum per analysis: the design spectrum would otherwise replace the record's without notice
-    # (qwen B06 passed the Loma Prieta record with sds/sd1 it chose, and got a design-spectrum RSA)
     if ground_motion is not None and (params is not None or sds is not None or sd1 is not None):
         return ToolResult.failure(
             "run_response_spectrum",
@@ -1025,19 +1248,95 @@ def run_response_spectrum(
         except Exception as exc:
             return _ground_motion_failure("run_response_spectrum", ground_motion, exc)
 
-    # 3. Resolve solver and build structure
+    # 3. Resolve solver, accidental eccentricity, and mass source
     ensure_seismic_mass_source(project, mass_source)
 
     resolved_solver = solver.lower().strip()
     if resolved_solver == "auto":
         resolved_solver = _detect_solver(project)
 
+    dir_clean = str(direction or "x").lower().strip()
+    if dir_clean in ("both", "xy", "bidirectional"):
+        dirs_to_run = ["x", "y"]
+    else:
+        dirs_to_run = [dir_clean]
+
+    rsa_messages: List[str] = []
+    is_horizontal = all(d in ("x", "y") for d in dirs_to_run)
+    z_diaphs = _rigid_z_diaphragms(project.model)
+    if eccentricity_ratio is None:
+        if resolved_solver != "fem2d" and is_horizontal and z_diaphs:
+            eff_ecc = float(defaults.ECCENTRICITY_RATIO.value)
+            applied_defaults.append(defaults.ECCENTRICITY_RATIO.record())
+        else:
+            eff_ecc = 0.0
+            if not z_diaphs:
+                rsa_messages.append(_NO_RIGID_DIAPHRAGM_TORSION_MESSAGE)
+            else:
+                rsa_messages.append(
+                    "Accidental torsion (ASCE 7-22 §12.8.4.2 / §12.9.1.5) was not applied because vertical excitation has no horizontal accidental torsion."
+                )
+    else:
+        try:
+            eff_ecc = float(eccentricity_ratio)
+        except (TypeError, ValueError):
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="invalid_input",
+                    message=f"eccentricity_ratio must be a finite number in [0.0, 0.15] (ASCE 7-22 §12.8.4.2), got {eccentricity_ratio!r}.",
+                ),
+            )
+        if not math.isfinite(eff_ecc) or eff_ecc < 0.0 or eff_ecc > 0.15:
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="invalid_input",
+                    message=f"eccentricity_ratio must be finite and in [0.0, 0.15] (ASCE 7-22 §12.8.4.2 / §12.8.4.3), got {eccentricity_ratio!r}.",
+                ),
+            )
+        if eff_ecc > 0.0 and not z_diaphs:
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="invalid_input",
+                    message=(
+                        f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no "
+                        "horizontal rigid diaphragm (ASCE 7-22 §12.8.4.2 / §12.9.1.5 require a 3D model "
+                        "with rigid axis='Z' diaphragms)."
+                    ),
+                ),
+            )
+
     from .frame_stability import aci_cracked_stiffness_modifiers
+    from struct_core.analysis_result import envelope_results, format_stiffness_basis
 
     modifiers = aci_cracked_stiffness_modifiers(project.model) if cracked_sections else None
-    try:
-        if resolved_solver == "fem2d":
+    rsa_stiffness_basis = format_stiffness_basis(
+        cracked=cracked_sections,
+        include_shear_deformation=True if include_shear_deformation else None,
+    )
+
+    eff_sds = float(params.sds) if params is not None else (float(sds) if sds is not None else None)
+    eff_sd1 = float(params.sd1) if params is not None else (float(sd1) if sd1 is not None else None)
+    eff_tl = getattr(params, "tl", tl) if params is not None else tl
+    eff_site_class = getattr(params, "site_class", site_class) if params is not None else site_class
+    eff_risk_cat = getattr(params, "risk_category", risk_category) if params is not None else risk_category
+
+    rsa_res = None
+    rsa_res_by_dir: Dict[str, Dict[str, Any]] = {}
+    story_response: Dict[str, Dict[int, Tuple[float, float, float]]] = {}
+    base_shear_by_direction: Dict[str, float] = {}
+    core_runs: Dict[str, Any] = {}
+    directional: Dict[str, AnalysisResult] = {}
+    structure = None
+    dir_forces_2d: Dict[str, Dict[Any, List[float]]] = {}
+    node_disps_2d: Dict[Any, List[float]] = {}
+
+    if resolved_solver == "fem2d":
+        try:
             from fem2d.adapters import model_from_core as fem2d_model_from_core
+            from structdyn import MDF
 
             structure = fem2d_model_from_core(
                 project,
@@ -1045,139 +1344,233 @@ def run_response_spectrum(
                 mass_source=mass_source,
                 flexural_stiffness_modifiers=modifiers,
             )
-        else:
-            from fem3d.adapters import model_from_core as fem3d_model_from_core
-
-            structure = fem3d_model_from_core(
-                project,
-                include_shear_deformation=include_shear_deformation,
-                mass_source=mass_source,
-                flexural_stiffness_modifiers=modifiers,
-            )
-    except Exception as exc:
-        return ToolResult.failure(
-            "run_response_spectrum",
-            AgentError(
-                error_type="adapter_failure",
-                message=f"Failed to build {resolved_solver} model from project: {exc}",
-            ),
-        )
-
-    structure.number_dofs()
-    structure.apply_boundary_conditions()
-
-    from structdyn import MDF
-
-    mdf = MDF.from_fem(structure, zeta=damping_ratio, lumped=True)
-    if np.max(np.abs(mdf.M)) < 1e-12:
-        return ToolResult.failure(
-            "run_response_spectrum",
-            AgentError(
-                error_type="zero_mass",
-                message=f"{resolved_solver} model has zero mass matrix. Assign material density (rho) or nodal lumped mass.",
-                possible_causes=[
-                    "rho was left at 0.0 on materials",
-                    "No story or nodal masses were assigned",
-                ],
-            ),
-        )
-
-    # 4. Execute Response Spectrum Analysis
-    try:
-        rsa_params = params
-        if rsa_params is None and sds is not None and sd1 is not None:
-            from struct_load import SeismicParameters
-            rsa_params = SeismicParameters(
-                sds=float(sds),
-                sd1=float(sd1),
-                site_class=site_class,
-                risk_category=risk_category,
-                system_type=system_type or "rc_smf",
-                r_factor=float(r_factor) if r_factor is not None else None,
-                importance_factor=float(importance_factor) if importance_factor is not None else None,
-                tl=tl,
-                damping_ratio=float(damping_ratio) if damping_ratio is not None else 0.05,
-            )
-
-        dir_clean = str(direction or "x").lower().strip()
-        if dir_clean in ("both", "xy", "bidirectional"):
-            dirs_to_run = ["x", "y"]
-        else:
-            dirs_to_run = [dir_clean]
-
-        rsa_res = None
-        rsa_res_by_dir: Dict[str, Dict[str, Any]] = {}
-        story_response: Dict[str, Dict[int, Tuple[float, float, float]]] = {}
-        dir_forces: Dict[str, Dict[Any, List[float]]] = {}
-        base_shear_by_direction: Dict[str, float] = {}
-        node_disps: Dict[Any, List[float]] = {}
-
-        for d_dir in dirs_to_run:
-            sub_res = structure.response_spectrum_analysis(
-                params=rsa_params,
-                spectrum_curve=spectrum_curve,
-                gm=resolved_gm,
-                Sa=Sa,
-                Sd=Sd,
-                n_modes=n_modes,
-                ji=damping_ratio,
-                direction=d_dir,
-                scale_factor=sf,
-                combination=combination,
-            )
-            # ASCE 7-22 §12.9.1.1: the modes must carry at least 90 % of the mass in the direction of response
-            participation = float(np.sum(np.asarray(sub_res["mass_participation_ratio"], dtype=float)))
-            if n_modes is not None and participation < MIN_MASS_PARTICIPATION - 1e-9:
+            structure.number_dofs()
+            structure.apply_boundary_conditions()
+            mdf = MDF.from_fem(structure, zeta=effective_damping, lumped=True)
+            if np.max(np.abs(mdf.M)) < 1e-12:
                 return ToolResult.failure(
                     "run_response_spectrum",
                     AgentError(
-                        error_type="insufficient_modes",
-                        message=(f"n_modes={n_modes} gives {participation:.1%} of the mass in the {d_dir.upper()} "
-                                 f"direction; ASCE 7-22 §12.9.1.1 requires at least {MIN_MASS_PARTICIPATION:.0%}."),
-                        possible_causes=["Too few modes: increase n_modes, or omit it to include every mode"],
+                        error_type="zero_mass",
+                        message="fem2d model has zero mass matrix. Assign material density (rho) or nodal lumped mass.",
+                        possible_causes=["rho was left at 0.0 on materials", "No story or nodal masses were assigned"],
                     ),
                 )
-            rsa_res = sub_res
-            rsa_res_by_dir[d_dir] = sub_res
-            base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
-            if cracked_sections and d_dir in ("x", "y"):
-                story_response[d_dir] = _rsa_story_response(project, structure, sub_res, combination, d_dir)
-            dir_forces[d_dir] = {
-                eid: [float(abs(val)) for val in f_el]
-                for eid, f_el in sub_res.get("combined_element_forces", {}).items()
-            }
+        except Exception as exc:
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="adapter_failure",
+                    message=f"Failed to build fem2d model from project: {exc}",
+                ),
+            )
 
-            for nid, node in structure.nodes.items():
-                dofs = getattr(node, "dofs", [])
-                if len(dofs) in (3, 6):
-                    d_vec = structure.disp[dofs]
-                    if nid not in node_disps:
-                        node_disps[nid] = [float(d_vec[k]) for k in range(len(dofs))]
+        try:
+            eff_curve_2d = spectrum_curve
+            rsa_params_2d = params
+            if rsa_params_2d is None and eff_curve_2d is None and eff_sds is not None and eff_sd1 is not None:
+                from struct_load import evaluate_asce7_design_spectrum
+
+                eff_curve_2d = lambda t, _sds=eff_sds, _sd1=eff_sd1, _tl=eff_tl: evaluate_asce7_design_spectrum(
+                    float(t), sds=_sds, sd1=_sd1, tl=_tl
+                )
+
+            for d_dir in dirs_to_run:
+                sub_res = structure.response_spectrum_analysis(
+                    params=rsa_params_2d,
+                    spectrum_curve=eff_curve_2d,
+                    gm=resolved_gm,
+                    Sa=Sa,
+                    Sd=Sd,
+                    n_modes=n_modes,
+                    ji=effective_damping,
+                    direction=d_dir,
+                    scale_factor=sf,
+                    combination=combination,
+                )
+                participation = float(np.sum(np.asarray(sub_res["mass_participation_ratio"], dtype=float)))
+                if n_modes is not None and participation < MIN_MASS_PARTICIPATION - 1e-9:
+                    return ToolResult.failure(
+                        "run_response_spectrum",
+                        AgentError(
+                            error_type="insufficient_modes",
+                            message=(f"n_modes={n_modes} gives {participation:.1%} of the mass in the {d_dir.upper()} "
+                                     f"direction; ASCE 7-22 §12.9.1.1 requires at least {MIN_MASS_PARTICIPATION:.0%}."),
+                            possible_causes=["Too few modes: increase n_modes, or omit it to include every mode"],
+                        ),
+                    )
+                rsa_res = sub_res
+                rsa_res_by_dir[d_dir] = sub_res
+                base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
+                if cracked_sections and d_dir in ("x", "y"):
+                    story_response[d_dir] = _rsa_story_response(project, structure, sub_res, combination, d_dir)
+                dir_forces_2d[d_dir] = {
+                    eid: [float(abs(val)) for val in f_el]
+                    for eid, f_el in sub_res["combined_element_forces"].items()
+                }
+                for nid, node in structure.nodes.items():
+                    dofs = getattr(node, "dofs", [])
+                    if len(dofs) in (3, 6):
+                        d_vec = structure.disp[dofs]
+                        if nid not in node_disps_2d:
+                            node_disps_2d[nid] = [float(d_vec[k]) for k in range(len(dofs))]
+                        else:
+                            node_disps_2d[nid] = [float(np.hypot(node_disps_2d[nid][k], d_vec[k])) for k in range(len(dofs))]
+        except Exception as exc:
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type="rsa_execution_failed",
+                    message=f"Response spectrum analysis failed: {exc}",
+                ),
+            )
+    else:
+        try:
+            from fem3d import rsa_result_to_core, solve_response_spectrum_from_core
+            from fem3d.adapters import model_from_core as fem3d_model_from_core
+            from struct_core import ModalAnalysis as ScModalAnalysis, ResponseSpectrumAnalysis as ScResponseSpectrumAnalysis
+
+            diaph_ax = {d.id: 1.0 for d in z_diaphs} if (eff_ecc > 0.0 and z_diaphs) else {}
+            existing_modal = any(
+                isinstance(ac, ScModalAnalysis) for ac in (getattr(project.model, "analysis_cases", None) or [])
+            )
+            if n_modes is None and existing_modal:
+                solve_target = project.model_copy(deep=False)
+                solve_target.model = project.model.model_copy(
+                    update={
+                        "analysis_cases": [
+                            ac for ac in project.model.analysis_cases if not isinstance(ac, ScModalAnalysis)
+                        ]
+                    }
+                )
+            else:
+                solve_target = project
+
+            has_custom_params_curve = (
+                params is not None
+                and (getattr(params, "sa_spectrum", None) is not None or bool(getattr(params, "apply_sds_cap", False)))
+            )
+            spectrum_points: Optional[List[Tuple[float, float]]] = None
+            if Sa is None and Sd is None and (
+                resolved_gm is not None or spectrum_curve is not None or has_custom_params_curve
+            ):
+                spectrum_points = _build_3d_spectrum_points(
+                    project,
+                    resolved_gm=resolved_gm,
+                    spectrum_curve=spectrum_curve,
+                    rsa_params=params,
+                    effective_damping=effective_damping,
+                    sf=sf,
+                    n_modes=n_modes,
+                    mass_source=mass_source,
+                    include_shear_deformation=include_shear_deformation,
+                    modifiers=modifiers,
+                )
+
+            for d_dir in dirs_to_run:
+                dir_case_id = f"{analysis_case_id}_E{d_dir.upper()}"
+                if Sa is not None or Sd is not None:
+                    if structure is None:
+                        structure = fem3d_model_from_core(
+                            project,
+                            load_case_id=None,
+                            mass_source=mass_source,
+                            include_self_weight=False,
+                            include_shear_deformation=include_shear_deformation,
+                            flexural_stiffness_modifiers=modifiers,
+                        )
+                    sub_res = structure.response_spectrum_analysis(
+                        Sa=Sa,
+                        Sd=Sd,
+                        n_modes=n_modes,
+                        ji=effective_damping,
+                        direction=d_dir,
+                        scale_factor=sf,
+                        combination=combination,
+                        lumped=True,
+                        include_rotational_inertia=False,
+                        eccentricity_ratio=eff_ecc,
+                        diaphragm_ax=diaph_ax if eff_ecc > 0.0 else None,
+                    )
+                    core_run = rsa_result_to_core(
+                        structure,
+                        sub_res,
+                        analysis_case_id=dir_case_id,
+                        direction=d_dir,
+                        eccentricity_ratio=eff_ecc,
+                        stiffness_basis=rsa_stiffness_basis,
+                    )
+                else:
+                    case_kwargs: Dict[str, Any] = {
+                        "id": dir_case_id,
+                        "direction": d_dir.upper(),
+                        "combination": combination.upper(),
+                        "damping_ratio": effective_damping,
+                        "scale_factor": sf,
+                        "eccentricity_ratio": eff_ecc,
+                        "diaphragm_ax": diaph_ax,
+                    }
+                    if spectrum_points is not None:
+                        case_kwargs["spectrum_points"] = spectrum_points
                     else:
-                        node_disps[nid] = [float(np.hypot(node_disps[nid][k], d_vec[k])) for k in range(len(dofs))]
-    except Exception as exc:
-        return ToolResult.failure(
-            "run_response_spectrum",
-            AgentError(
-                error_type="rsa_execution_failed",
-                message=f"Response spectrum analysis failed: {exc}",
-            ),
-        )
+                        case_kwargs["sds"] = eff_sds
+                        case_kwargs["sd1"] = eff_sd1
+                        case_kwargs["tl"] = eff_tl
+                        case_kwargs["site_class"] = eff_site_class
+                    rsa_case = ScResponseSpectrumAnalysis(**case_kwargs)
+                    core_run = solve_response_spectrum_from_core(
+                        solve_target,
+                        rsa_case,
+                        num_modes=n_modes,
+                        mass_source=mass_source,
+                        include_shear_deformation=include_shear_deformation,
+                        flexural_stiffness_modifiers=modifiers,
+                    )
+                    sub_res = core_run.rsa_output
+                    structure = core_run.structure
+
+                participation = float(np.sum(np.asarray(sub_res["mass_participation_ratio"], dtype=float)))
+                if n_modes is not None and participation < MIN_MASS_PARTICIPATION - 1e-9:
+                    return ToolResult.failure(
+                        "run_response_spectrum",
+                        AgentError(
+                            error_type="insufficient_modes",
+                            message=(f"n_modes={n_modes} gives {participation:.1%} of the mass in the {d_dir.upper()} "
+                                     f"direction; ASCE 7-22 §12.9.1.1 requires at least {MIN_MASS_PARTICIPATION:.0%}."),
+                            possible_causes=["Too few modes: increase n_modes, or omit it to include every mode"],
+                        ),
+                    )
+                rsa_res = sub_res
+                rsa_res_by_dir[d_dir] = sub_res
+                core_runs[d_dir] = core_run
+                base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
+                if cracked_sections and d_dir in ("x", "y"):
+                    story_response[d_dir] = _rsa_story_response(project, structure, sub_res, combination, d_dir)
+        except Exception as exc:
+            err_msg = str(exc)
+            err_type = "zero_mass" if "zero mass" in err_msg.lower() else "rsa_execution_failed"
+            return ToolResult.failure(
+                "run_response_spectrum",
+                AgentError(
+                    error_type=err_type,
+                    message=f"Response spectrum analysis failed: {err_msg}",
+                ),
+            )
 
     # 4b. ASCE 7-22 §12.9.1.4.1: scale design-spectrum forces up to the ELF base shear
     elf_scaling: Dict[str, Any] = {
         "applied": False,
         "reason": "Not a design-spectrum RSA with an R factor (Section 12.9.1.4 does not apply).",
     }
-    if rsa_params is not None and r_factor is not None:
+    if is_design_spectrum and r_factor is not None:
         try:
             elf_scaling = _elf_base_shear_scaling(
                 project, rsa_res_by_dir, base_shear_by_direction,
-                sds=float(rsa_params.sds), sd1=float(rsa_params.sd1), tl=rsa_params.tl,
+                sds=float(eff_sds), sd1=float(eff_sd1), tl=eff_tl,
                 r_factor=float(r_factor), importance_factor=float(importance_factor),
                 system_type=system_type, s1=s1, vertical_axis="y" if resolved_solver == "fem2d" else "z",
-                site_class=getattr(rsa_params, "site_class", site_class),
-                risk_category=getattr(rsa_params, "risk_category", risk_category),
+                site_class=eff_site_class,
+                risk_category=eff_risk_cat,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -1185,8 +1578,26 @@ def run_response_spectrum(
                 AgentError(error_type="elf_scaling_failed", message=f"Section 12.9.1.4 scaling failed: {exc}"),
             )
         for d_dir, factor in elf_scaling["factors"].items():
-            dir_forces[d_dir] = {eid: [v * factor for v in f_el] for eid, f_el in dir_forces[d_dir].items()}
             base_shear_by_direction[d_dir] *= factor
+            if resolved_solver == "fem2d":
+                dir_forces_2d[d_dir] = {eid: [v * factor for v in f_el] for eid, f_el in dir_forces_2d[d_dir].items()}
+            elif abs(factor - 1.0) > 1e-12:
+                cr = core_runs[d_dir]
+                core_runs[d_dir] = type(cr)(
+                    combined_result=_scale_rsa_result_forces(cr.combined_result, factor),
+                    centered_result=(
+                        _scale_rsa_result_forces(cr.centered_result, factor)
+                        if cr.centered_result is not None
+                        else None
+                    ),
+                    static_torsion=(
+                        _scale_rsa_result_forces(cr.static_torsion, factor)
+                        if cr.static_torsion is not None
+                        else None
+                    ),
+                    rsa_output=cr.rsa_output,
+                    structure=cr.structure,
+                )
 
     seismic_basis_summary: Dict[str, Any] = {"recorded": False, "reason": "r_factor and system_type are required."}
     if r_factor is not None and system_type is not None:
@@ -1198,51 +1609,15 @@ def run_response_spectrum(
             r_factor=float(r_factor),
             importance_factor=float(importance_factor),
             risk_category=risk_category,
-            sds=float(rsa_params.sds) if rsa_params is not None else None,
-            sd1=float(rsa_params.sd1) if rsa_params is not None else None,
+            sds=eff_sds,
+            sd1=eff_sd1,
             s1=s1,
             procedure="rsa",
             lateral_case_ids=[f"{analysis_case_id}_E{d.upper()}" for d in dirs_to_run],
             directions=list(dirs_to_run),
         )
 
-    # 5. Extract Nodal Displacements
-    node_results: Dict[Any, NodeResult] = {}
-    max_lateral_disp = 0.0
-
-    for nid, node in structure.nodes.items():
-        dofs = getattr(node, "dofs", [])
-        d = node_disps.get(nid)
-        if d is not None and len(dofs) == 6:
-            nd = NodeDisplacement(
-                ux=float(d[0]), uy=float(d[1]), uz=float(d[2]),
-                rx=float(d[3]), ry=float(d[4]), rz=float(d[5]),
-            )
-            lat_disp = float(np.hypot(d[0], d[1]))
-        elif d is not None and len(dofs) == 3:
-            nd = NodeDisplacement(
-                ux=float(d[0]), uy=float(d[1]), rz=float(d[2]),
-            )
-            lat_disp = float(abs(d[0]))
-        else:
-            nd = NodeDisplacement()
-            lat_disp = 0.0
-
-        max_lateral_disp = max(max_lateral_disp, lat_disp)
-        node_results[str(nid)] = NodeResult(node_id=nid, displacement=nd)
-
-    # 6. Extract Element Force Envelopes (all directions) for inspection
-    comb_forces: Dict[Any, List[float]] = {}
-    for forces in dir_forces.values():
-        for eid, f_el in forces.items():
-            prev = comb_forces.get(eid)
-            comb_forces[eid] = f_el if prev is None else [max(a, b) for a, b in zip(prev, f_el)]
-    element_results = _rsa_element_results(structure, comb_forces)
-    max_structure_axial = max((er.max_axial for er in element_results.values()), default=0.0)
-    max_structure_shear = max((er.max_shear for er in element_results.values()), default=0.0)
-    max_structure_moment = max((er.max_moment for er in element_results.values()), default=0.0)
-
-    # 7. Modal Eigenvalues & ModalResult schema
+    # 5-8. Modal Eigenvalues & Assemble AnalysisResult
     omega = rsa_res["omega"]
     periods = rsa_res["periods"]
     freqs = omega / (2.0 * np.pi)
@@ -1257,44 +1632,100 @@ def run_response_spectrum(
     ]
     modal_result = ModalResult(modes=modes)
 
-    # 8. Assemble AnalysisResult
-    from struct_core.analysis_result import format_stiffness_basis
+    centered_by_dir: Optional[Dict[str, AnalysisResult]] = None
+    static_torsion_by_dir: Optional[Dict[str, AnalysisResult]] = None
 
-    rsa_stiffness_basis = format_stiffness_basis(
-        cracked=cracked_sections,
-        include_shear_deformation=True if include_shear_deformation else None,
+    if resolved_solver == "fem2d":
+        node_results: Dict[Any, NodeResult] = {}
+        for nid, node in structure.nodes.items():
+            dofs = getattr(node, "dofs", [])
+            d = node_disps_2d.get(nid)
+            if d is not None and len(dofs) == 3:
+                nd = NodeDisplacement(ux=float(d[0]), uy=float(d[1]), rz=float(d[2]))
+            else:
+                nd = NodeDisplacement()
+            node_results[str(nid)] = NodeResult(node_id=nid, displacement=nd)
+
+        comb_forces: Dict[Any, List[float]] = {}
+        for forces in dir_forces_2d.values():
+            for eid, f_el in forces.items():
+                prev = comb_forces.get(eid)
+                comb_forces[eid] = f_el if prev is None else [max(a, b) for a, b in zip(prev, f_el)]
+        element_results = _rsa_element_results(structure, comb_forces)
+        analysis_result = AnalysisResult(
+            analysis_case_id=analysis_case_id,
+            element_results=element_results,
+            node_results=node_results,
+            modal_result=modal_result,
+            stiffness_basis=rsa_stiffness_basis,
+        )
+        directional = {
+            d: AnalysisResult(
+                analysis_case_id=f"{analysis_case_id}_E{d.upper()}",
+                element_results=_rsa_element_results(structure, forces),
+                node_results=_rsa_support_reactions(
+                    project.model,
+                    structure,
+                    rsa_res_by_dir[d],
+                    combination,
+                    factor=float(elf_scaling["factors"][d]) if "factors" in elf_scaling else 1.0,
+                ),
+            )
+            for d, forces in dir_forces_2d.items()
+        }
+        for res in directional.values():
+            project.analysis_results[res.analysis_case_id] = res
+    else:
+        for d_dir, cr in core_runs.items():
+            directional[d_dir] = cr.combined_result
+            project.analysis_results[cr.combined_result.analysis_case_id] = cr.combined_result
+            if cr.centered_result is not None:
+                project.analysis_results[cr.centered_result.analysis_case_id] = cr.centered_result
+            if cr.static_torsion is not None:
+                project.analysis_results[cr.static_torsion.analysis_case_id] = cr.static_torsion
+        if eff_ecc > 0.0 and all(core_runs[d].centered_result is not None for d in dirs_to_run):
+            centered_by_dir = {d: core_runs[d].centered_result for d in dirs_to_run}
+            static_torsion_by_dir = {d: core_runs[d].static_torsion for d in dirs_to_run}
+
+        if len(dirs_to_run) == 1:
+            analysis_result = core_runs[dirs_to_run[0]].combined_result.model_copy(
+                update={"analysis_case_id": analysis_case_id, "modal_result": modal_result}
+            )
+        else:
+            env = envelope_results(
+                [core_runs[d].combined_result for d in dirs_to_run],
+                output_case_id=analysis_case_id,
+            )
+            analysis_result = AnalysisResult(
+                analysis_case_id=analysis_case_id,
+                result_type="rsa",
+                element_results=env.element_results,
+                node_results=_combine_bidirectional_node_results([core_runs[d].combined_result for d in dirs_to_run]),
+                shell_results=env.shell_results,
+                shell_node_results=env.shell_node_results,
+                modal_result=modal_result,
+                stiffness_basis=rsa_stiffness_basis,
+            )
+        element_results = analysis_result.element_results
+
+    max_lateral_disp = max(
+        (
+            float(math.hypot(nr.displacement.ux, nr.displacement.uy))
+            if resolved_solver != "fem2d"
+            else float(abs(nr.displacement.ux))
+            for nr in analysis_result.node_results.values()
+            if nr.displacement is not None
+        ),
+        default=0.0,
     )
-    analysis_result = AnalysisResult(
-        analysis_case_id=analysis_case_id,
-        element_results=element_results,
-        node_results=node_results,
-        modal_result=modal_result,
-        stiffness_basis=rsa_stiffness_basis,
-    )
+    max_structure_axial = max((er.max_axial for er in element_results.values()), default=0.0)
+    max_structure_shear = max((er.max_shear for er in element_results.values()), default=0.0)
+    max_structure_moment = max((er.max_moment for er in element_results.values()), default=0.0)
 
     project.analysis_results[analysis_case_id] = analysis_result
     project.active_analysis_case = analysis_case_id
 
     # 9. Seismic design envelope: ASCE 7 combinations of gravity cases with the sign-less RSA response
-    # The sign-less response of each direction (the seismic cases E_X / E_Y of the recorded basis), with support
-    # reactions for the service-level footing check
-    directional = {
-        d: AnalysisResult(
-            analysis_case_id=f"{analysis_case_id}_E{d.upper()}",
-            element_results=_rsa_element_results(structure, forces),
-            node_results=_rsa_support_reactions(
-                project.model,
-                structure,
-                rsa_res_by_dir[d],
-                combination,
-                factor=float(elf_scaling.get("factors", {}).get(d, 1.0)),
-            ),
-        )
-        for d, forces in dir_forces.items()
-    }
-    for res in directional.values():
-        project.analysis_results[res.analysis_case_id] = res
-
     design_case_id = None
     gravity_results: Dict[str, AnalysisResult] = {}
     report = None
@@ -1304,11 +1735,13 @@ def run_response_spectrum(
                 project,
                 analysis_case_id,
                 directional,
-                sds=float(rsa_params.sds) if rsa_params is not None else None,
+                sds=eff_sds,
                 solver=resolved_solver,
                 include_shear_deformation=include_shear_deformation,
                 cracked_sections=cracked_sections,
                 second_order=second_order,
+                centered_by_dir=centered_by_dir,
+                static_torsion_by_dir=static_torsion_by_dir,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -1366,6 +1799,8 @@ def run_response_spectrum(
         "solver_used": resolved_solver,
         "direction": direction,
         "combination_method": combination,
+        "damping_ratio": effective_damping,
+        "eccentricity_ratio": eff_ecc,
         "combined_base_shear": combined_base_shear,
         "base_shear_by_direction": base_shear_by_direction,
         "elf_scaling": elf_scaling,
@@ -1380,6 +1815,8 @@ def run_response_spectrum(
         "n_element_results": len(element_results),
         "defaults_applied": [d.model_dump() for d in applied_defaults],
     }
+    if rsa_messages:
+        out_data["messages"] = rsa_messages
     if report is not None:
         out_data["second_order"] = report.as_dict()["stories"]
     frame_checks = project.analysis_results[design_case_id].code_checks if design_case_id else analysis_result.code_checks
@@ -1405,6 +1842,8 @@ def _rsa_story_response(
     Per story: (largest combined column-line drift, combined mean story drift, combined story shear)
     of one spectral direction. Modal story drifts and modal story shears (from the modal
     equivalent static forces) are combined with the modal combination rule of the analysis.
+    When ``rsa_out`` includes ``accidental_torsion``, drifts add ``|u_stat,top - u_stat,bot|`` via
+    ``fem3d.rsa_story_drift_envelope``.
     """
     from struct_core import frame_stories, node_elevation
 
@@ -1415,6 +1854,7 @@ def _rsa_story_response(
     comp = 0 if direction == "x" else 1
     model = project.model
     nodes = {n.id: n for n in model.nodes}
+    acc = rsa_out.get("accidental_torsion")
 
     if hasattr(structure, "expand_displacements"):
         full_u = np.asarray(structure.expand_displacements(modal_u), dtype=float)
@@ -1449,13 +1889,29 @@ def _rsa_story_response(
         def modal_f_comp(nid: Any) -> np.ndarray:
             return _from_free(modal_f, nid)
 
+    rsa_drift_fn = None
+    u_stat = None
+    if acc is not None:
+        from fem3d import rsa_story_drift_envelope
+
+        rsa_drift_fn = rsa_story_drift_envelope
+        u_stat = np.asarray(acc["static"]["displacements"], dtype=float)
+
     out: Dict[int, Tuple[float, float, float]] = {}
     for story in frame_stories(model):
-        line_drifts = []
-        for eid in story.column_ids:
-            bottom, top = _column_ends(model, eid)
-            line_drifts.append(modal_u_comp(top) - modal_u_comp(bottom))
-        combined = [float(rsa.combine_modal_responses(d, method=combination)) for d in line_drifts]
+        col_ends = [_column_ends(model, eid) for eid in story.column_ids]
+        line_drifts = [modal_u_comp(top) - modal_u_comp(bottom) for bottom, top in col_ends]
+        if rsa_drift_fn is not None:
+            combined = [float(rsa_drift_fn(structure, rsa_out, top, bottom, direction)) for bottom, top in col_ends]
+            stat_lines = []
+            for bottom, top in col_ends:
+                top_nd = structure.nodes[top if top in structure.nodes else str(top)]
+                bot_nd = structure.nodes[bottom if bottom in structure.nodes else str(bottom)]
+                stat_lines.append(float(u_stat[int(top_nd.dofs[comp])] - u_stat[int(bot_nd.dofs[comp])]))
+            stat_mean = abs(float(np.mean(stat_lines)))
+        else:
+            combined = [float(rsa.combine_modal_responses(d, method=combination)) for d in line_drifts]
+            stat_mean = 0.0
         mean_modal = np.mean(line_drifts, axis=0)
         cut = 0.5 * (story.bottom + story.top)
         shear_modal = np.zeros(modal_u.shape[1])
@@ -1464,7 +1920,7 @@ def _rsa_story_response(
                 shear_modal += modal_f_comp(nid)
         out[story.index] = (
             max(combined),
-            float(rsa.combine_modal_responses(mean_modal, method=combination)),
+            float(rsa.combine_modal_responses(mean_modal, method=combination)) + stat_mean,
             float(rsa.combine_modal_responses(shear_modal, method=combination)),
         )
     return out
