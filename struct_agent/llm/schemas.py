@@ -729,7 +729,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_from_sap2000",
-            "description": "Import an existing CSI SAP2000 model text file (.s2k / .$2k) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover).",
+            "description": "Import an existing CSI SAP2000 model text file (.s2k / .$2k) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load case per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -748,7 +748,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_sap2000",
-            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k).",
+            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A response spectrum case without sds/sd1 or spectrum_points, or without scale_factor, is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -763,7 +763,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_from_etabs",
-            "description": "Import an existing CSI ETABS model text file (.e2k / .$et) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover).",
+            "description": "Import an existing CSI ETABS model text file (.e2k / .$et) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load case per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -782,7 +782,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_etabs",
-            "description": "Export the current structural model to a CSI ETABS text file (.e2k).",
+            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A response spectrum case without sds/sd1 or spectrum_points, or without scale_factor, is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {

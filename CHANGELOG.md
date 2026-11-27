@@ -7,6 +7,13 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **CSI import and export tool descriptions (`struct_load/ACCIDENTAL_TORSION_PLAN.md` M4 Part 2, 26 November
+  2026):** `import_from_sap2000` / `import_from_etabs` state that omitted keys take the program's default (reported),
+  that missing geometry, section properties, and load values are refused, and how auto seismic patterns and user
+  spectra are imported; `export_to_sap2000` / `export_to_etabs` state that load cases are written as explicit loads,
+  spectra as user functions, and that a response spectrum case without a spectrum or scale factor is refused.
+
+### Changed
 - Tests marked `live`, and any test that would start or attach to SAP2000 or ETABS, run only with `pytest --csi`
   (`tests/conftest.py`). A plain `pytest` skips them.
 
