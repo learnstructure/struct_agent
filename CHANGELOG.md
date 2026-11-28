@@ -7,6 +7,22 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Deterministic model checks MC01–MC06 and check registry (`struct_agent/MODEL_CHECK_PLAN.md` §4, M2, 27 November 2026):**
+  - Added `COINCIDENT_TOLERANCE` (`0.001 m`, approved 27 November 2026) in `struct_agent/defaults.py`, converted to
+    model length units and recorded in `defaults_applied` / `project.defaults_applied`.
+  - Added `struct_agent/model_check/` (`checks.py`, `__init__.py`) exporting `CHECK_REGISTRY`, `CheckSpec`,
+    `CheckFn`, `run_checks`, and `check_mc01`–`check_mc06` with Rule 8 `dropped_items` / `inventory` guards:
+    - `MC01`: model integrity via `struct_core.validate_structural_model(model, raise_error=False)`.
+    - `MC02`: coincident unconnected joints via 3D spatial hash grid within `coincident_tolerance`.
+    - `MC03`: joints with no frame/shell, support, or added mass, treating joints on auto-meshed frame spans or
+      auto-meshed shells as connected or `NotChecked` when auto-meshing was dropped.
+    - `MC04`: support restraint check for global `UX`, `UY`, `UZ` (2D: `UX`, `UY`), excluding rigid diaphragms and
+      recording the full mechanism check as `NotChecked`.
+    - `MC05`: self-weight load pattern check against `read_report.inventory.load_patterns` (ASCE 7-22 §2.3, §3.1.1).
+    - `MC06`: mass source check against `read_report.inventory.mass_sources` and ASCE 7-22 §12.7.2 (double-counted
+      self-mass, omitted dead/super-dead loads, storage vs ordinary/roof live loads, and default vs non-default
+      mass sources).
+  - Added offline unit tests in `tests/test_model_check_rules.py`.
 - **Open CSI model attachment tool (`struct_agent/MODEL_CHECK_PLAN.md` §5, M1, 27 November 2026):**
   Added `import_open_model(program, process_id=None)` in `struct_agent/tools/model_check.py`, exported from
   `struct_agent.tools` and `struct_agent`, registered in `llm/schemas.py` (`ENGINEERING_TOOL_SCHEMAS`) and

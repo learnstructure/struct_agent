@@ -110,6 +110,16 @@ MODAL_DAMPING_RATIO = EngineeringDefault(
     "ASCE 7-22 §12.9.1.3 (5% modal damping for CQC modal combination)",
 )
 
+# Model checker (MODEL_CHECK_PLAN.md §8 Q1, approved 27 November 2026)
+COINCIDENT_TOLERANCE = EngineeringDefault(
+    "coincident_tolerance",
+    0.001,
+    "m",
+    "MODEL_CHECK_PLAN.md §8 Q1 (approved 27 November 2026)",
+    "length",
+    "kN, m",
+)
+
 
 def concrete_modulus(fc: float, units: Any) -> float:
     """Ec = 57,000 sqrt(f'c [psi]) (ACI 318-25 §19.2.2.1, normal-weight concrete), for ``fc`` and the result in the
