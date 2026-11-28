@@ -818,6 +818,28 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "import_open_model",
+            "description": "Attach to an already running SAP2000 or ETABS instance without opening or closing the model, read the open model with partial import enabled into a new struct_core Project and ModelReadReport (including dropped items, program inventory, and ETABS labels/stories), and detach cleanly leaving the CSI program and its model open and unchanged.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "program": {
+                        "type": "string",
+                        "enum": ["sap2000", "etabs"],
+                        "description": "CSI program currently running ('sap2000' or 'etabs')",
+                    },
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+                "required": ["program"],
+            },
+        },
+    },
 ]
 
 

@@ -6,6 +6,15 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **Open CSI model attachment tool (`struct_agent/MODEL_CHECK_PLAN.md` §5, M1, 27 November 2026):**
+  Added `import_open_model(program, process_id=None)` in `struct_agent/tools/model_check.py`, exported from
+  `struct_agent.tools` and `struct_agent`, registered in `llm/schemas.py` (`ENGINEERING_TOOL_SCHEMAS`) and
+  `AgentRunner` (`llm/runner.py`, storing `self.read_report` and summarizing `object_labels`/`inventory` for LLM
+  context), which attaches to a running SAP2000 or ETABS instance via `BaseLiveSession.attach`, reads the open
+  model with `allow_partial_import=True`, and detaches without closing the program or changing the open model,
+  with offline and live `--csi` tests in `tests/test_model_check_tools.py`.
+
 ### Changed
 - **Accidental torsion, modal damping, and core RSA solver (`struct_load/ACCIDENTAL_TORSION_PLAN.md` M5, 27 November 2026):**
   - Added `eccentricity_ratio` (`Optional[float] = None`, default `0.05` on 3D rigid `axis='Z'` diaphragm models,

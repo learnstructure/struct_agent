@@ -35,6 +35,7 @@ from ..tools import (
     generate_load_combinations,
     import_from_etabs,
     import_from_sap2000,
+    import_open_model,
     inspect_analysis_results,
     inspect_design_results,
     inspect_detailing_results,
@@ -78,6 +79,25 @@ def _serialize_for_llm(obj: Any) -> Any:
                 n_nodes = len(getattr(v.model, "nodes", []))
                 n_elems = len(getattr(v.model, "elements", []))
                 cleaned[k] = f"Project(title={title!r}, nodes={n_nodes}, elements={n_elems})"
+            elif k == "read_report" and hasattr(v, "inventory") and hasattr(v, "model_dump"):
+                inv = v.inventory
+                cleaned[k] = {
+                    "program": v.program,
+                    "version": v.version,
+                    "model_file": v.model_file,
+                    "units": v.units,
+                    "n_dropped_items": len(v.dropped_items),
+                    "dropped_items": list(v.dropped_items),
+                    "messages": list(v.messages),
+                    "object_label_counts": {kind: len(entries) for kind, entries in v.object_labels.items()},
+                    "inventory_counts": {
+                        "load_patterns": len(inv.load_patterns),
+                        "analysis_cases": len(inv.analysis_cases),
+                        "combinations": len(inv.combinations),
+                        "mass_sources": len(inv.mass_sources),
+                        "diaphragms": len(inv.diaphragms),
+                    },
+                }
             else:
                 cleaned[k] = _serialize_for_llm(v)
         return cleaned
@@ -150,6 +170,7 @@ class AgentRunner:
         ]
 
         self.project = None
+        self.read_report = None
         self.state = ProjectState()
 
         self.messages = [
@@ -186,10 +207,12 @@ class AgentRunner:
             "import_from_etabs": import_from_etabs,
             "export_to_etabs": export_to_etabs,
             "verify_with_csi": verify_with_csi,
+            "import_open_model": import_open_model,
         }
 
     def reset(self) -> None:
         self.project = None
+        self.read_report = None
         self.state = ProjectState()
         self.messages = [
             {"role": "system", "content": self.system_prompt}
@@ -216,6 +239,7 @@ class AgentRunner:
 
         if result.ok and isinstance(result.data, dict) and "project" in result.data:
             self.project = result.data["project"]
+            self.read_report = result.data["read_report"] if "read_report" in result.data else None
 
         if result.ok and result.next_suggested_stage:
             try:
@@ -251,6 +275,7 @@ class AgentRunner:
             "create_project",
             "import_from_etabs",
             "import_from_sap2000",
+            "import_open_model",
             "create_frame_model",
         })
 

@@ -69,6 +69,7 @@ from .tools.link import (
     export_to_etabs,
     verify_with_csi,
 )
+from .tools.model_check import import_open_model
 from .validation.model import validate_model
 from .llm import (
     AgentRunner,
@@ -139,4 +140,5 @@ __all__ = [
     "import_from_etabs",
     "export_to_etabs",
     "verify_with_csi",
+    "import_open_model",
 ]
