@@ -81,13 +81,28 @@ def _serialize_for_llm(obj: Any) -> Any:
                 cleaned[k] = f"Project(title={title!r}, nodes={n_nodes}, elements={n_elems})"
             elif k == "read_report" and hasattr(v, "inventory") and hasattr(v, "model_dump"):
                 inv = v.inventory
+                counts_by_kind: Dict[str, int] = {}
+                serialized_drops: List[Dict[str, Any]] = []
+                for item in v.dropped_items:
+                    if hasattr(item, "kind") and hasattr(item, "label"):
+                        counts_by_kind[item.kind] = counts_by_kind.get(item.kind, 0) + 1
+                        serialized_drops.append(
+                            {
+                                "kind": item.kind,
+                                "label": item.label,
+                                "object_ids": list(item.object_ids),
+                            }
+                        )
+                    else:
+                        serialized_drops.append({"kind": "unknown", "label": str(item), "object_ids": []})
                 cleaned[k] = {
                     "program": v.program,
                     "version": v.version,
                     "model_file": v.model_file,
                     "units": v.units,
                     "n_dropped_items": len(v.dropped_items),
-                    "dropped_items": list(v.dropped_items),
+                    "dropped_counts_by_kind": dict(sorted(counts_by_kind.items())),
+                    "dropped_items": serialized_drops,
                     "messages": list(v.messages),
                     "object_label_counts": {kind: len(entries) for kind, entries in v.object_labels.items()},
                     "inventory_counts": {

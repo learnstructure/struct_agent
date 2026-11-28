@@ -119,6 +119,13 @@ COINCIDENT_TOLERANCE = EngineeringDefault(
     "length",
     "kN, m",
 )
+# Model checker M3 (MODEL_CHECK_PLAN.md §6 M3, approved 28 November 2026)
+COMBINATION_FACTOR_TOLERANCE = EngineeringDefault(
+    "combination_factor_tolerance",
+    0.01,
+    None,
+    "MODEL_CHECK_PLAN.md §6 M3 (approved 28 November 2026)",
+)
 
 
 def concrete_modulus(fc: float, units: Any) -> float:

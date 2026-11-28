@@ -10,6 +10,7 @@ import pytest
 from struct_core import (
     BeamElement,
     ConcreteMaterial,
+    DroppedItem,
     LoadCase,
     Metadata,
     ModelReadReport,
@@ -67,7 +68,14 @@ def test_import_open_model_mocked_attach_read_detach_and_runner(monkeypatch):
         program="ETABS",
         version="23.3.2",
         units="kip, ft",
-        dropped_items=["EQ16"],
+        dropped_items=[
+            DroppedItem(
+                kind="load",
+                label="Auto seismic pattern EQ16",
+                object_ids=["EQ16"],
+                reason="Auto seismic pattern 'EQ16' (ASCE 7-16) was not imported.",
+            )
+        ],
         messages=["Auto seismic pattern 'EQ16' (ASCE 7-16) was not imported."],
         object_labels={"frame": {"F1": ProgramObjectLabel(label="C1", story="Story1")}},
         inventory=ProgramInventory(
@@ -121,6 +129,7 @@ def test_import_open_model_mocked_attach_read_detach_and_runner(monkeypatch):
     serialized = _serialize_for_llm(res.data)
     assert serialized["read_report"]["object_label_counts"] == {"frame": 1}
     assert serialized["read_report"]["inventory_counts"]["load_patterns"] == 1
+    assert serialized["read_report"]["dropped_counts_by_kind"] == {"load": 1}
 
 
 @pytest.mark.live

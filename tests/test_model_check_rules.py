@@ -1,5 +1,5 @@
 """
-Unit tests for deterministic model checks MC01–MC06 and CHECK_REGISTRY (MODEL_CHECK_PLAN.md §4, M2).
+Unit tests for deterministic model checks MC01–MC10 and CHECK_REGISTRY (MODEL_CHECK_PLAN.md §4, M2–M3).
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ from struct_core import (
     ConcreteMaterial,
     Diaphragm,
     DistributedLoad,
+    DroppedItem,
+    ElasticMaterial,
     LoadCase,
     LoadCaseFactor,
     LoadCombination,
@@ -21,6 +23,10 @@ from struct_core import (
     NodalMass,
     Node,
     ProgramAnalysisCase,
+    ProgramCombination,
+    ProgramCombinationTerm,
+    ProgramDesignPreferences,
+    ProgramDiaphragm,
     ProgramInventory,
     ProgramLoadPattern,
     ProgramMassSource,
@@ -29,6 +35,7 @@ from struct_core import (
     Project,
     RectangularSection,
     ResponseSpectrumAnalysis,
+    SeismicDesignBasis,
     ShellElement,
     ShellLoad,
     ShellSection,
@@ -44,6 +51,10 @@ from struct_agent.model_check import (
     check_mc04,
     check_mc05,
     check_mc06,
+    check_mc07,
+    check_mc08,
+    check_mc09,
+    check_mc10,
     run_checks,
 )
 
@@ -95,6 +106,25 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
             shell_loads=[ShellLoad(element_ids=["S1"], pressure=-3.0, direction="z")],
         ),
     ]
+    combos = [
+        LoadCombination(
+            id="C_1.4D",
+            name="1.4D",
+            factors=[
+                LoadCaseFactor(load_case_id="DEAD", factor=1.4),
+                LoadCaseFactor(load_case_id="SDL", factor=1.4),
+            ],
+        ),
+        LoadCombination(
+            id="C_1.2D_1.6L",
+            name="1.2D+1.6L",
+            factors=[
+                LoadCaseFactor(load_case_id="DEAD", factor=1.2),
+                LoadCaseFactor(load_case_id="SDL", factor=1.2),
+                LoadCaseFactor(load_case_id="LIVE", factor=1.6),
+            ],
+        ),
+    ]
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
@@ -107,6 +137,7 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
         shell_sections=[sh_sec],
         supports=supports,
         load_cases=load_cases,
+        load_combinations=combos,
         mass_source=MassSource(
             id="MS1",
             include_element_mass=True,
@@ -120,6 +151,25 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
             ProgramLoadPattern(name="DEAD", program_type="Dead", self_weight_multiplier=1.0),
             ProgramLoadPattern(name="SDL", program_type="Super Dead", self_weight_multiplier=0.0),
             ProgramLoadPattern(name="LIVE", program_type="Live", self_weight_multiplier=0.0),
+        ],
+        combinations=[
+            ProgramCombination(
+                name="C_1.4D",
+                combo_type="Linear Add",
+                terms=[
+                    ProgramCombinationTerm(case_name="DEAD", scale_factor=1.4),
+                    ProgramCombinationTerm(case_name="SDL", scale_factor=1.4),
+                ],
+            ),
+            ProgramCombination(
+                name="C_1.2D_1.6L",
+                combo_type="Linear Add",
+                terms=[
+                    ProgramCombinationTerm(case_name="DEAD", scale_factor=1.2),
+                    ProgramCombinationTerm(case_name="SDL", scale_factor=1.2),
+                    ProgramCombinationTerm(case_name="LIVE", scale_factor=1.6),
+                ],
+            ),
         ],
         mass_sources=[
             ProgramMassSource(
@@ -137,7 +187,9 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
 
 
 def test_registry_and_run_checks():
-    assert list(CHECK_REGISTRY.keys()) == ["MC01", "MC02", "MC03", "MC04", "MC05", "MC06"]
+    assert list(CHECK_REGISTRY.keys()) == [
+        "MC01", "MC02", "MC03", "MC04", "MC05", "MC06", "MC07", "MC08", "MC09", "MC10",
+    ]
     for cid, spec in CHECK_REGISTRY.items():
         assert spec.check_id == cid
         assert spec.title.strip()
@@ -149,10 +201,12 @@ def test_registry_and_run_checks():
     report = run_checks(project, rr, defaults_applied=applied)
     assert report.findings == []
     assert any(nc.item == "MC04 (full mechanism check)" for nc in report.not_checked)
-    assert len(applied) == 1
+    assert len(applied) == 2
     assert applied[0].name == "coincident_tolerance"
     assert applied[0].value == pytest.approx(0.001)
     assert applied[0].unit == "m"
+    assert applied[1].name == "combination_factor_tolerance"
+    assert applied[1].value == pytest.approx(0.01)
 
     with pytest.raises(ValueError, match="Unknown model check"):
         run_checks(project, rr, check_ids=["MC99"])
@@ -193,7 +247,9 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     )
     # Combination referencing a dropped RSA case that still exists in inventory
     rr.inventory.analysis_cases.append(ProgramAnalysisCase(name="RSy", case_type="LinRespSpec"))
-    rr.dropped_items.append("RSA case RSy")
+    rr.dropped_items.append(
+        DroppedItem(kind="analysis_case", label="RSA case RSy", object_ids=["RSy"], reason="RSA case RSy dropped")
+    )
     proj.model.load_combinations.append(
         LoadCombination(
             id="C_DROPPED",
@@ -207,7 +263,13 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
 
     # All joints dropped -> not checked
     empty_proj = Project(units="kN, m", model=StructuralModel(dimension="3D", vertical_axis="Z", units="kN, m"))
-    empty_rr = ModelReadReport(program="SAP2000", units="kN, m", dropped_items=["JOINT COORDINATES"])
+    empty_rr = ModelReadReport(
+        program="SAP2000",
+        units="kN, m",
+        dropped_items=[
+            DroppedItem(kind="joint", label="JOINT COORDINATES", object_ids=[], reason="JOINT COORDINATES unreadable")
+        ],
+    )
     f_empty, nc_empty = check_mc01(empty_proj, empty_rr)
     assert f_empty == []
     assert len(nc_empty) == 1 and nc_empty[0].item == "MC01"
@@ -259,7 +321,13 @@ def test_mc02_coincident_joints_and_inches_conversion():
     assert "J5_LABEL" not in in_findings_lbl[0].message
 
     # Rule 8: dropped frames/areas -> NotChecked, no finding
-    in_rr_drop = in_rr.model_copy(update={"dropped_items": ["Area S1"]})
+    in_rr_drop = in_rr.model_copy(
+        update={
+            "dropped_items": [
+                DroppedItem(kind="area", label="Area S1", object_ids=["S1"], reason="Area S1 dropped")
+            ]
+        }
+    )
     f_drop, nc_drop = check_mc02(in_proj, in_rr_drop)
     assert f_drop == []
     assert len(nc_drop) == 1 and nc_drop[0].item == "MC02"
@@ -290,7 +358,9 @@ def test_mc03_orphan_joints_auto_mesh_and_dropped_items():
     # Joint lying strictly on a frame span when frame auto-meshing was dropped -> NotChecked, NOT a finding
     mesh_proj, mesh_rr = _clean_3d_project()
     mesh_proj.model.nodes.append(Node(id="MID", x=2.5, y=0.0, z=3.5))  # midpoint of B1 (5 -> 6)
-    mesh_rr.dropped_items.append("Frame auto-meshing")
+    mesh_rr.dropped_items.append(
+        DroppedItem(kind="frame_mesh", label="Frame auto-meshing", object_ids=["B1"], reason="Frame auto-meshing dropped")
+    )
     f_mesh, nc_mesh = check_mc03(mesh_proj, mesh_rr)
     assert f_mesh == []
     assert len(nc_mesh) == 1
@@ -306,7 +376,9 @@ def test_mc03_orphan_joints_auto_mesh_and_dropped_items():
     # Joint on auto-meshed shell interior when area auto-meshing was dropped -> NotChecked, NOT a finding
     sh_proj, sh_rr = _clean_3d_project()
     sh_proj.model.nodes.append(Node(id="SLAB_MID", x=2.5, y=2.0, z=3.5))
-    sh_rr.dropped_items.append("Area auto-meshing")
+    sh_rr.dropped_items.append(
+        DroppedItem(kind="area_mesh", label="Area auto-meshing", object_ids=["S1"], reason="Area auto-meshing dropped")
+    )
     f_sh, nc_sh = check_mc03(sh_proj, sh_rr)
     assert f_sh == []
     assert len(nc_sh) == 1
@@ -320,7 +392,13 @@ def test_mc03_orphan_joints_auto_mesh_and_dropped_items():
     assert len(f_plain) == 1 and f_plain[0].objects == [("joint", "MID")]
 
     # Dropped point restraint or frame -> whole MC03 NotChecked
-    drop_rr = rr.model_copy(update={"dropped_items": ["Restraint 99"]})
+    drop_rr = rr.model_copy(
+        update={
+            "dropped_items": [
+                DroppedItem(kind="restraint", label="Restraint 99", object_ids=["99"], reason="Restraint 99 dropped")
+            ]
+        }
+    )
     f_drop, nc_drop = check_mc03(proj, drop_rr)
     assert f_drop == []
     assert len(nc_drop) == 1 and nc_drop[0].item == "MC03"
@@ -361,7 +439,9 @@ def test_mc04_restraints_diaphragms_and_dropped_items():
 
     # Rule 8: dropped restraint when UX is missing -> NotChecked, no finding
     ux_proj.model.supports[0].kx = 0.0
-    ux_rr.dropped_items.append("Restraint 1")
+    ux_rr.dropped_items.append(
+        DroppedItem(kind="restraint", label="Restraint 1", object_ids=["1"], reason="Restraint 1 dropped")
+    )
     f_drop, nc_drop = check_mc04(ux_proj, ux_rr)
     assert f_drop == []
     assert any(nc.item == "MC04" for nc in nc_drop)
@@ -392,7 +472,9 @@ def test_mc05_self_weight_patterns():
     assert findings_two[0].objects == [("load_pattern", "DEAD"), ("load_pattern", "SDL")]
 
     # Rule 8: dropped load pattern when 0/1 patterns carry self-weight -> NotChecked, no finding
-    none_rr.dropped_items.append("Load pattern DEAD2")
+    none_rr.dropped_items.append(
+        DroppedItem(kind="load_pattern", label="Load pattern DEAD2", object_ids=["DEAD2"], reason="Load pattern DEAD2 dropped")
+    )
     f_drop, nc_drop = check_mc05(none_proj, none_rr)
     assert f_drop == []
     assert len(nc_drop) == 1 and nc_drop[0].item == "MC05"
@@ -432,16 +514,18 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
     assert f_no_el[0].severity == "warning"
     assert f_no_el[0].objects == [("mass_source", "MS1"), ("load_pattern", "DEAD")]
 
-    # 4. Ordinary floor Live load included at 0.25 -> warning (ASCE 7-22 §12.7.2 Item 1)
+    # 4. Ordinary floor Live load included at 0.25 without storage live patterns -> info (Part B)
     live_proj, live_rr = _clean_3d_project()
     live_rr.inventory.mass_sources[0].loads.append(ProgramMassSourceLoad(load_pattern="LIVE", multiplier=0.25))
     f_live, _ = check_mc06(live_proj, live_rr)
     assert len(f_live) == 1
-    assert f_live[0].severity == "warning"
+    assert f_live[0].severity == "info"
     assert f_live[0].clause == "ASCE 7-22 §12.7.2 Item 1"
     assert f_live[0].objects == [("mass_source", "MS1"), ("load_pattern", "LIVE")]
+    assert "W" in f_live[0].message and "base shear" in f_live[0].message and "confirm it is intended" in f_live[0].message
 
-    # 5. Storage Live load carrying loads: omitted -> warning; included at 0.25 -> clean
+    # 5. Storage Live load carrying loads: omitted -> warning; included at 0.25 -> clean;
+    #    and ordinary floor Live in the same mass source alongside storage_live -> warning
     st_proj, st_rr = _clean_3d_project()
     st_proj.model.load_cases.append(
         LoadCase(
@@ -456,6 +540,12 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
 
     st_rr.inventory.mass_sources[0].loads.append(ProgramMassSourceLoad(load_pattern="STORAGE", multiplier=0.25))
     assert check_mc06(st_proj, st_rr) == ([], [])
+
+    st_rr.inventory.mass_sources[0].loads.append(ProgramMassSourceLoad(load_pattern="LIVE", multiplier=0.25))
+    f_live_with_st, _ = check_mc06(st_proj, st_rr)
+    assert len(f_live_with_st) == 1
+    assert f_live_with_st[0].severity == "warning"
+    assert f_live_with_st[0].objects == [("mass_source", "MS1"), ("load_pattern", "LIVE")]
 
     # 6. Multiple mass sources: checks default and lists others in NotChecked
     multi_proj, multi_rr = _clean_3d_project()
@@ -476,7 +566,9 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
     # 7. Rule 8: dropped mass source or dropped area loads -> NotChecked, no false finding
     drop_ms_proj, drop_ms_rr = _clean_3d_project()
     drop_ms_rr.inventory.mass_sources = []
-    drop_ms_rr.dropped_items.append("Mass source MS1")
+    drop_ms_rr.dropped_items.append(
+        DroppedItem(kind="mass_source", label="Mass source MS1", object_ids=["MS1"], reason="Mass source MS1 dropped")
+    )
     f_dms, nc_dms = check_mc06(drop_ms_proj, drop_ms_rr)
     assert f_dms == []
     assert len(nc_dms) == 1 and nc_dms[0].item == "MC06"
@@ -485,7 +577,353 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
     drop_ld_proj, drop_ld_rr = _clean_3d_project()
     drop_ld_proj.model.load_cases[1].shell_loads = []
     drop_ld_rr.inventory.mass_sources[0].loads = []
-    drop_ld_rr.dropped_items.append("1 area load(s) on unimported areas")
+    drop_ld_rr.dropped_items.append(
+        DroppedItem(kind="load", label="1 area load(s) on unimported areas", object_ids=[], reason="Area loads dropped")
+    )
     f_dld, nc_dld = check_mc06(drop_ld_proj, drop_ld_rr)
     assert f_dld == []
     assert any("SDL" in nc.item for nc in nc_dld)
+
+
+# ── MC07 ─────────────────────────────────────────────────────────────────────
+
+def test_mc07_unrecognized_load_pattern_types_and_rule8():
+    clean_proj, clean_rr = _clean_3d_project()
+    assert check_mc07(clean_proj, clean_rr) == ([], [])
+
+    # Unrecognized program_type and blank/missing program_type -> warnings naming load_pattern objects
+    bad_proj, bad_rr = _clean_3d_project()
+    bad_rr.inventory.load_patterns.extend([
+        ProgramLoadPattern(name="MYSTERY", program_type="TemperatureGradient", self_weight_multiplier=0.0),
+        ProgramLoadPattern(name="BLANK", program_type=None, self_weight_multiplier=0.0),
+    ])
+    findings, not_checked = check_mc07(bad_proj, bad_rr)
+    assert not_checked == []
+    assert len(findings) == 2
+    assert all(f.check_id == "MC07" and f.severity == "warning" and f.clause == "ASCE 7-22 §2.3.1" for f in findings)
+    assert [f.objects[0] for f in findings] == [("load_pattern", "MYSTERY"), ("load_pattern", "BLANK")]
+
+    # Rule 8: dropped load_pattern -> NotChecked
+    drop_proj, drop_rr = _clean_3d_project()
+    drop_rr.inventory.load_patterns = []
+    drop_rr.dropped_items.append(
+        DroppedItem(kind="load_pattern", label="LOAD PATTERN DEFINITIONS", object_ids=[], reason="Unreadable")
+    )
+    f_d, nc_d = check_mc07(drop_proj, drop_rr)
+    assert f_d == []
+    assert len(nc_d) == 1 and nc_d[0].item == "MC07"
+
+
+# ── MC08 ─────────────────────────────────────────────────────────────────────
+
+def test_mc08_combinations_complete_missing_tolerance_sds_rho_and_design_prefs():
+    # 1. Model with all ASCE 7-22 §2.3.1 combinations gives no finding
+    clean_proj, clean_rr = _clean_3d_project()
+    applied: list[AppliedDefault] = []
+    f_ok, nc_ok = check_mc08(clean_proj, clean_rr, defaults_applied=applied)
+    assert f_ok == []
+    assert nc_ok == []
+    assert len(applied) == 1 and applied[0].name == "combination_factor_tolerance"
+    assert applied[0].value == pytest.approx(0.01)
+
+    # 2. Removing one §2.3.1 combination gives a finding for that combination
+    miss_proj, miss_rr = _clean_3d_project()
+    miss_rr.inventory.combinations = miss_rr.inventory.combinations[1:]  # remove 1.4D
+    f_miss, _ = check_mc08(miss_proj, miss_rr)
+    assert len(f_miss) == 1
+    assert f_miss[0].check_id == "MC08"
+    assert f_miss[0].severity == "warning"
+    assert "1.4D" in f_miss[0].message
+
+    # 3. Factors differing by less than COMBINATION_FACTOR_TOLERANCE (0.01) match; > 0.01 flagged
+    tol_proj, tol_rr = _clean_3d_project()
+    for term in tol_rr.inventory.combinations[0].terms:
+        term.scale_factor = 1.405
+    assert check_mc08(tol_proj, tol_rr) == ([], [])
+
+    bad_tol_proj, bad_tol_rr = _clean_3d_project()
+    for term in bad_tol_rr.inventory.combinations[0].terms:
+        term.scale_factor = 1.35
+    f_bt, _ = check_mc08(bad_tol_proj, bad_tol_rr)
+    assert len(f_bt) == 1
+    assert f_bt[0].severity == "warning"
+    assert f_bt[0].objects == [("combination", "C_1.4D")]
+
+    # 4. Seismic combinations with stated S_DS & rho vs unstated S_DS & rho
+    seis_proj, seis_rr = _clean_3d_project()
+    seis_proj.seismic_basis = SeismicDesignBasis(
+        sds=1.0,
+        redundancy_factor=1.3,
+        seismic_design_category="D",
+        system="Special Reinforced Concrete Moment Frames",
+        r_factor=8.0,
+        omega_0=3.0,
+        cd=5.5,
+        procedure="ELF",
+    )
+    seis_rr.inventory.load_patterns.append(
+        ProgramLoadPattern(name="EQX", program_type="Quake", self_weight_multiplier=0.0, sds=1.0, rho=1.3)
+    )
+    # 1.2 + 0.2*1.0 = 1.4D + 1.3EQX + 1.0L, and 0.9 - 0.2*1.0 = 0.7D +/- 1.3EQX
+    for cname, d_f, l_f, e_f in (
+        ("S_ADD_POS", 1.4, 1.0, 1.3),
+        ("S_ADD_NEG", 1.4, 1.0, -1.3),
+        ("S_SUB_POS", 0.7, 0.0, 1.3),
+        ("S_SUB_NEG", 0.7, 0.0, -1.3),
+    ):
+        terms = [
+            ProgramCombinationTerm(case_name="DEAD", scale_factor=d_f),
+            ProgramCombinationTerm(case_name="SDL", scale_factor=d_f),
+            ProgramCombinationTerm(case_name="EQX", scale_factor=e_f),
+        ]
+        if l_f:
+            terms.append(ProgramCombinationTerm(case_name="LIVE", scale_factor=l_f))
+        seis_rr.inventory.combinations.append(
+            ProgramCombination(name=cname, combo_type="Linear Add", terms=terms)
+        )
+    f_s_ok, nc_s_ok = check_mc08(seis_proj, seis_rr)
+    assert f_s_ok == []
+    assert nc_s_ok == []
+
+    # Unstated S_DS and rho -> structure and signs checked, factors in NotChecked (never assumed)
+    unst_proj, unst_rr = _clean_3d_project()
+    unst_rr.inventory.load_patterns.append(
+        ProgramLoadPattern(name="EQX", program_type="Quake", self_weight_multiplier=0.0)
+    )
+    for cname, d_f, l_f, e_f in (
+        ("S_ADD_POS", 1.2, 1.0, 1.0),
+        ("S_ADD_NEG", 1.2, 1.0, -1.0),
+        ("S_SUB_POS", 0.9, 0.0, 1.0),
+        ("S_SUB_NEG", 0.9, 0.0, -1.0),
+    ):
+        terms = [
+            ProgramCombinationTerm(case_name="DEAD", scale_factor=d_f),
+            ProgramCombinationTerm(case_name="SDL", scale_factor=d_f),
+            ProgramCombinationTerm(case_name="EQX", scale_factor=e_f),
+        ]
+        if l_f:
+            terms.append(ProgramCombinationTerm(case_name="LIVE", scale_factor=l_f))
+        unst_rr.inventory.combinations.append(
+            ProgramCombination(name=cname, combo_type="Linear Add", terms=terms)
+        )
+    f_unst, nc_unst = check_mc08(unst_proj, unst_rr)
+    assert f_unst == []
+    assert len(nc_unst) == 2
+    assert any("S_DS" in nc.item for nc in nc_unst)
+    assert any("rho" in nc.item for nc in nc_unst)
+
+    # 5. No combinations at all: info ONLY when automatic design combinations is explicitly ON;
+    # warning when explicitly OFF, absent, or unstated (never assumed)
+    nocombo_proj, nocombo_rr = _clean_3d_project()
+    nocombo_rr.inventory.combinations = []
+    nocombo_proj.model.load_combinations = []
+    nocombo_rr.inventory.design_preferences = ProgramDesignPreferences(
+        concrete_code="ACI 318-25",
+        concrete_auto_combinations=True,
+    )
+    f_nc_on, _ = check_mc08(nocombo_proj, nocombo_rr)
+    assert len(f_nc_on) == 1
+    assert f_nc_on[0].severity == "info"
+    assert "design time" in f_nc_on[0].message.lower()
+
+    nocombo_rr.inventory.design_preferences = ProgramDesignPreferences(
+        concrete_code="ACI 318-25",
+        concrete_auto_combinations=False,
+    )
+    f_nc_off, _ = check_mc08(nocombo_proj, nocombo_rr)
+    assert len(f_nc_off) == 1
+    assert f_nc_off[0].severity == "warning"
+
+    nocombo_rr.inventory.design_preferences = ProgramDesignPreferences(
+        concrete_code="ACI 318-25",
+        concrete_auto_combinations=None,
+    )
+    f_nc_unstated, _ = check_mc08(nocombo_proj, nocombo_rr)
+    assert len(f_nc_unstated) == 1
+    assert f_nc_unstated[0].severity == "warning"
+    assert "does not state whether that option is on" in f_nc_unstated[0].message
+
+    nocombo_rr.inventory.design_preferences = None
+    f_nc_none, _ = check_mc08(nocombo_proj, nocombo_rr)
+    assert len(f_nc_none) == 1
+    assert f_nc_none[0].severity == "warning"
+
+    # 6. rho from concrete design preferences + conflicting S_DS warning (using seismic pattern's S_DS for factors)
+    pref_proj, pref_rr = _clean_3d_project()
+    pref_rr.inventory.load_patterns.append(
+        ProgramLoadPattern(name="EQX", program_type="Quake", self_weight_multiplier=0.0, sds=1.06)
+    )
+    pref_rr.inventory.design_preferences = ProgramDesignPreferences(
+        concrete_code="ACI 318-25",
+        concrete_sds=0.5,
+        concrete_rho=1.0,
+    )
+    # 1.2 + 0.2*1.06 = 1.412, 0.9 - 0.2*1.06 = 0.688; wrong Dead factors trigger factor findings using S_DS=1.06
+    for cname, d_f, l_f, e_f in (
+        ("S_ADD_POS", 1.2, 1.0, 1.0),
+        ("S_ADD_NEG", 1.2, 1.0, -1.0),
+        ("S_SUB_POS", 0.9, 0.0, 1.0),
+        ("S_SUB_NEG", 0.9, 0.0, -1.0),
+    ):
+        terms = [
+            ProgramCombinationTerm(case_name="DEAD", scale_factor=d_f),
+            ProgramCombinationTerm(case_name="SDL", scale_factor=d_f),
+            ProgramCombinationTerm(case_name="EQX", scale_factor=e_f),
+        ]
+        if l_f:
+            terms.append(ProgramCombinationTerm(case_name="LIVE", scale_factor=l_f))
+        pref_rr.inventory.combinations.append(
+            ProgramCombination(name=cname, combo_type="Linear Add", terms=terms)
+        )
+    f_pref, nc_pref = check_mc08(pref_proj, pref_rr)
+    assert not any("rho" in nc.item for nc in nc_pref)
+    assert any(
+        f.severity == "info"
+        and "concrete design preferences (ACI 318-25)" in f.message
+        and "rho = 1" in f.message
+        for f in f_pref
+    )
+    assert any(
+        f.severity == "warning"
+        and "1.06" in f.message
+        and "0.5" in f.message
+        and "concrete design preferences (ACI 318-25)" in f.message
+        for f in f_pref
+    )
+    factor_warnings = [f for f in f_pref if f.objects]
+    assert len(factor_warnings) == 4
+    assert any("1.412" in f.message for f in factor_warnings)
+    assert any("0.688" in f.message for f in factor_warnings)
+
+
+# ── MC09 ─────────────────────────────────────────────────────────────────────
+
+def test_mc09_concrete_frames_gross_stiffness_with_lateral_loads():
+    # Gravity-only model with gross stiffness -> clean (no finding)
+    grav_proj, grav_rr = _clean_3d_project()
+    assert check_mc09(grav_proj, grav_rr) == ([], [])
+
+    # Model with lateral load pattern (even if loads were dropped) + gross concrete frames -> warning grouped by section
+    lat_proj, lat_rr = _clean_3d_project()
+    lat_rr.inventory.load_patterns.append(
+        ProgramLoadPattern(name="EQ16", program_type="Quake", self_weight_multiplier=0.0, auto_load="ASCE 7-16")
+    )
+    lat_rr.dropped_items.append(
+        DroppedItem(kind="load", label="Auto seismic pattern EQ16", object_ids=["EQ16"], reason="ASCE 7-16 not imported")
+    )
+    f_gross, nc_gross = check_mc09(lat_proj, lat_rr)
+    assert nc_gross == []
+    assert len(f_gross) == 1
+    assert f_gross[0].check_id == "MC09"
+    assert f_gross[0].severity == "warning"
+    assert f_gross[0].clause == "ASCE 7-22 §12.7.3; ACI 318-25 §6.6.3.1.1"
+    assert len(f_gross[0].objects) == 8  # all 8 COL frames
+    assert all(k == "frame" for k, _ in f_gross[0].objects)
+
+    # Cracked stiffness modifiers applied -> clean
+    cracked_proj, cracked_rr = _clean_3d_project()
+    cracked_rr.inventory.load_patterns.append(
+        ProgramLoadPattern(name="WIND", program_type="Wind", self_weight_multiplier=0.0)
+    )
+    for el in cracked_proj.model.elements:
+        el.stiffness_modifiers = {"I2": 0.7, "I3": 0.7}
+    assert check_mc09(cracked_proj, cracked_rr) == ([], [])
+
+    # Non-concrete elastic steel frames -> clean
+    steel_proj, steel_rr = _clean_3d_project()
+    steel_proj.model.materials = [ElasticMaterial(id="A992", name="Steel", E=200e6, nu=0.3)]
+    steel_proj.model.sections[0].material_id = "A992"
+    steel_proj.model.shell_sections[0].material_id = "A992"
+    steel_rr.inventory.load_patterns.append(
+        ProgramLoadPattern(name="WIND", program_type="Wind", self_weight_multiplier=0.0)
+    )
+    assert check_mc09(steel_proj, steel_rr) == ([], [])
+
+
+# ── MC10 ─────────────────────────────────────────────────────────────────────
+
+def test_mc10_rigid_diaphragm_eligibility_and_semi_rigid_inventory():
+    # 1. Rigid diaphragm on regular 5m x 4m concrete slab (span/depth = 1.25 <= 3) -> clean
+    proj, rr = _clean_3d_project()
+    proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z", rigidity="rigid")]
+    rr.inventory.diaphragms = [
+        ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=4)
+    ]
+    assert check_mc10(proj, rr) == ([], [])
+
+    # 2. Elongated rigid diaphragm (20m x 4m, L/W = 5.0 > 3.0) -> warning
+    elong_proj, elong_rr = _clean_3d_project()
+    for n in elong_proj.model.nodes:
+        if n.x > 1.0:
+            n.x = 20.0
+    elong_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z", rigidity="rigid")]
+    elong_rr.inventory.diaphragms = [
+        ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=4)
+    ]
+    f_elong, _ = check_mc10(elong_proj, elong_rr)
+    assert len(f_elong) == 1
+    assert f_elong[0].check_id == "MC10"
+    assert f_elong[0].severity == "warning"
+    assert f_elong[0].objects == [("diaphragm", "D1")]
+    assert "3.0" in f_elong[0].message
+
+    # 3. Semi-rigid diaphragms in inventory only -> 0 findings + NotChecked (check does not apply)
+    semi_proj, semi_rr = _clean_3d_project()
+    semi_rr.inventory.diaphragms = [
+        ProgramDiaphragm(name="D_SEMI", rigidity="semi_rigid", assigned_to="areas", assignment_count=1)
+    ]
+    f_semi, nc_semi = check_mc10(semi_proj, semi_rr)
+    assert f_semi == []
+    assert len(nc_semi) == 1
+    assert "D_SEMI" in nc_semi[0].item
+    assert "does not apply" in nc_semi[0].reason.lower()
+
+    # 4. Rule 8: dropped frame/area with rigid diaphragm -> NotChecked, no false finding
+    drop_proj, drop_rr = _clean_3d_project()
+    drop_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z", rigidity="rigid")]
+    drop_rr.inventory.diaphragms = [
+        ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=4)
+    ]
+    drop_rr.dropped_items.append(DroppedItem(kind="frame", label="Frame B1", object_ids=["B1"], reason="dropped"))
+    f_drp, nc_drp = check_mc10(drop_proj, drop_rr)
+    assert f_drp == []
+    assert len(nc_drp) == 1 and nc_drp[0].item == "MC10"
+
+
+def test_mc01_uses_structured_validation_issues_without_parsing():
+    from struct_core import ObjectGroup
+
+    proj, rr = _clean_3d_project()
+    proj.model.shell_elements.append(
+        ShellElement(id="S_BAD", node_ids=["5", "6", "MISSING_NODE"], section_id="SLAB")
+    )
+    proj.model.groups.append(ObjectGroup(id="G_BAD", element_ids=["C1", "MISSING_EL"]))
+    findings, _ = check_mc01(proj, rr)
+    assert any(
+        f.check_id == "MC01" and ("area", "S_BAD") in f.objects and ("joint", "MISSING_NODE") in f.objects
+        for f in findings
+    )
+    assert any(
+        f.check_id == "MC01" and ("group", "G_BAD") in f.objects and ("frame", "MISSING_EL") in f.objects
+        for f in findings
+    )
+
+
+def test_run_checks_reports_unclassified_dropped_table():
+    proj, rr = _clean_3d_project()
+    clean_nc = run_checks(proj, rr).not_checked
+    assert not any("unclassified" in nc.item.lower() or "not classified" in nc.reason.lower() for nc in clean_nc)
+
+    rr.dropped_items.append(
+        DroppedItem(
+            kind="unclassified",
+            label="CUSTOM MYSTERY TABLE",
+            object_ids=[],
+            reason="TABLE CUSTOM MYSTERY TABLE (3 rows) was not imported",
+        )
+    )
+    report = run_checks(proj, rr)
+    unclassified_nc = [nc for nc in report.not_checked if "CUSTOM MYSTERY TABLE" in nc.item]
+    assert len(unclassified_nc) == 1
+    assert "not read and is not classified" in unclassified_nc[0].reason
+    assert "may miss data it holds" in unclassified_nc[0].reason

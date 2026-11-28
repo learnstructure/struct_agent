@@ -6,6 +6,19 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **Model checker M3c cleanup (`struct_agent/MODEL_CHECK_PLAN.md` §6 M3c, 28 November 2026):**
+  - Split `struct_agent/model_check/checks.py` into focused modules (`common.py`, `joints.py`, `loads.py`, `mass.py`, `combinations.py`, `stiffness.py`, `registry.py`) keeping all functions <= 80 lines and preserving the public exports of `struct_agent.model_check` unchanged.
+  - Updated `check_mc01` (`joints.py`) to read structured `ValidationIssue` records from `struct_core.validate_structural_model_issues` directly, removing `_extract_mc01_objects` and `_parse_python_list_suffix`.
+  - Updated `run_checks` (`registry.py`) to emit one `NotChecked` entry for each `"unclassified"` dropped item stating that the table was not read and is not classified so checks may miss data it holds (`tests/test_model_check_rules.py`).
+
+### Added
+- **Model checks M3: structured dropped items, MC06 severity, and MC07–MC10 (`struct_agent/MODEL_CHECK_PLAN.md` §4 & §6 M3, 28 November 2026):**
+  - Replaced free-text `_dropped_*` helpers in `struct_agent/model_check/checks.py` with structured `DroppedItem.kind` filtering (`_dropped_by_kinds`), and updated `AgentRunner` (`llm/runner.py`) read-report serialization to include `dropped_counts_by_kind` and structured `dropped_items`.
+  - Updated `MC06` so floor live load included in a mass source without storage live patterns emits `severity="info"` rather than `"warning"`, noting §12.7.2 Item 1 and asking for confirmation.
+  - Added `COMBINATION_FACTOR_TOLERANCE = 0.01` (`struct_agent/defaults.py`, approved 28 November 2026) and implemented `MC07` (unrecognized/blank pattern types), `MC08` (ASCE 7-22 §2.3.1 / §2.3.6 / §12.4.2 load combinations via `generate_asce7_combinations`, checking stated `S_DS`/`rho` including design-preference `rho` fallback with explicit source reporting and conflicting `S_DS` warning per §12.4.2.2, and checking explicit design-preference automatic combination flags when no combinations exist without assuming defaults), `MC09` (concrete frames with gross stiffness in lateral-load models per ASCE 7-22 §12.7.3 / ACI 318-25 §6.6.3.1.1, grouped by section), and `MC10` (reusing `check_rigid_diaphragm_eligibility` per ASCE 7-22 §12.3.1.2 / Table 12.3-1, with `NotChecked` for semi-rigid diaphragms).
+  - Updated and expanded tests in `tests/test_model_check_rules.py` and `tests/test_model_check_tools.py`.
+
 ### Added
 - **Deterministic model checks MC01–MC06 and check registry (`struct_agent/MODEL_CHECK_PLAN.md` §4, M2, 27 November 2026):**
   - Added `COINCIDENT_TOLERANCE` (`0.001 m`, approved 27 November 2026) in `struct_agent/defaults.py`, converted to
