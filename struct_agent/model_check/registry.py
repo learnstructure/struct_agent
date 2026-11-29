@@ -104,6 +104,7 @@ def run_checks(
 
     findings: List[ModelCheckFinding] = []
     not_checked: List[NotChecked] = []
+    applied_local: List[AppliedDefault] = []
     for cid in selected_ids:
         spec = CHECK_REGISTRY[cid]
         if cid == "MC02":
@@ -111,19 +112,22 @@ def run_checks(
                 project,
                 read_report,
                 coincident_tolerance=coincident_tolerance,
-                defaults_applied=defaults_applied,
+                defaults_applied=applied_local,
             )
         elif cid == "MC08":
             c_findings, c_not_checked = check_mc08(
                 project,
                 read_report,
                 combination_factor_tolerance=combination_factor_tolerance,
-                defaults_applied=defaults_applied,
+                defaults_applied=applied_local,
             )
         else:
             c_findings, c_not_checked = spec.func(project, read_report)
         findings.extend(c_findings)
         not_checked.extend(c_not_checked)
+
+    if defaults_applied is not None:
+        defaults_applied.extend(applied_local)
 
     for item in _dropped_by_kinds(read_report.dropped_items, ("unclassified",)):
         not_checked.append(
@@ -140,4 +144,5 @@ def run_checks(
         read_report=read_report,
         findings=findings,
         not_checked=not_checked,
+        defaults_applied=applied_local,
     )

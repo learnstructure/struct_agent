@@ -80,11 +80,23 @@ struct_agent/
 |   |   +-- diaphragms.py     # ASCE 7-22 §12.3.1.2 eligibility checker & rigid Z-diaphragm generator
 |   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_lateral_loads, generate_load_combinations
 |   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
+|   |   +-- model_check.py    # import_open_model, check_model, describe_model, export_model_check_report
 |   |   +-- sizing.py         # preliminary_sizing
 |   |   +-- analysis.py       # run_analysis, inspect_analysis_results
 |   |   +-- dynamics.py       # run_time_history, inspect_dynamic_results
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
+|   +-- model_check/          # Deterministic CSI model checks (MC01–MC10), read-only queries, Markdown/HTML reports
+|   |   +-- common.py         # Shared constants, Rule 8 dropped-item helpers, geometry/material predicates
+|   |   +-- joints.py         # MC01–MC04 (integrity, coincident joints, orphan joints, restraints)
+|   |   +-- loads.py          # MC05, MC07 (self-weight patterns, recognized program load types)
+|   |   +-- mass.py           # MC06 (mass source and effective seismic weight W)
+|   |   +-- combinations.py   # MC08 (ASCE 7-22 §2.3.1, §2.3.6, §12.4.2 combinations)
+|   |   +-- stiffness.py      # MC09, MC10 (cracked-section modifiers, rigid diaphragm eligibility)
+|   |   +-- registry.py       # CHECK_REGISTRY and run_checks
+|   |   +-- queries.py        # Read-only topic queries (sections, load_patterns, cases, combinations, mass_source, materials, stories)
+|   |   +-- _query_helpers.py # Story assignment and load integration helpers
+|   |   +-- report.py         # render_markdown, render_html (self-contained), write_report
 |   +-- vision/               # Multimodal Drawing Ingestion & Deterministic Grid Compiler
 |   |   +-- schemas.py        # Pydantic schemas (FloorPlanDraft, GridLineDraft, StoryDraft, ColumnDraft, BeamDraft)
 |   |   +-- compiler.py       # Pure-Python deterministic grid compiler (draft -> struct_core.Project)
@@ -200,6 +212,10 @@ from struct_agent import (
     export_to_sap2000,        # Export Project model to SAP2000 .s2k
     import_from_etabs,         # Ingest ETABS .e2k file into Project
     export_to_etabs,          # Export Project model to ETABS .e2k
+    import_open_model,        # Attach to running SAP2000/ETABS and read open model without modifying it
+    check_model,              # Run deterministic model checks (MC01–MC10) on imported open model
+    describe_model,           # Read-only topic queries with program labels and story load totals
+    export_model_check_report,# Write ModelCheckReport as Markdown or self-contained HTML
     validate_model,           # struct_core schema validation
     run_analysis,             # 2D/3D FEM analysis via fem2d or fem3d (static / modal)
     inspect_analysis_results, # Structured force/displacement/modal summary
@@ -408,6 +424,14 @@ Builds the current frame model in SAP2000 or ETABS (live API), runs it, and comp
   - Compares primary load cases and first-order combinations. Combinations with ACI 318-25 §6.6.4 moment magnification are listed in `not_compared_cases` as `not compared: moment magnification (ACI 318-25 §6.6.4)`.
   - Refuses shell models, 2D models when `program="etabs"`, objects the selected CSI push refuses, programs other than `"sap2000"` and `"etabs"`, and a missing CSI installation, each with a clear error.
 - **Returns (`data`):** `overall_status`, `all_agreed`, `stiffness_basis`, `result_source`, `cases_compared`, `not_compared_cases`, `largest_differences`, `summary_table`, `notes`, `report`, and `modal_eigen_tol` / `condition_number` when present.
+
+#### Open CSI Model Checker (`import_open_model`, `check_model`, `describe_model`, `export_model_check_report`)
+Reads and checks a model already open in SAP2000 27 or ETABS 23 without modifying the model or closing the program.
+
+- **Never-refuse rule:** Real engineering models often include elements, auto-loads, or settings that `struct_core` does not represent. `import_open_model(program, process_id=None)` reads with `allow_partial_import=True`. It keeps every valid object, records unsupported items in `ModelReadReport.dropped_items` by structured kind, and never refuses a readable model. Checks run only on complete inputs for each rule and list skipped checks or items in `not_checked` with their reasons.
+- **`check_model(project, checks=None)`:** Runs checks `MC01`–`MC10` (model integrity, coincident unconnected joints within `coincident_tolerance = 0.001 m`, orphan joints, global translational restraints, self-weight patterns, ASCE 7-22 §12.7.2 mass source, recognized load types, ASCE 7-22 §2.3.1 / §2.3.6 / §12.4.2 load combinations within `combination_factor_tolerance = 0.01`, ACI 318-25 §6.6.3.1.1 cracked-section stiffness, and §12.3.1.2 rigid diaphragms) using `project.read_report`. Stores `ModelCheckReport` on `project.model_check_report` and returns severity counts, findings with program object labels, `not_checked`, and `defaults_applied`.
+- **`describe_model(project, topic)`:** Read-only queries for `sections` (counts by story), `load_patterns` (program type, import status, integrated joint/frame/shell/self-weight totals by story and global direction), `cases`, `combinations`, `mass_source` (both program-stated and mapped `struct_core`), `materials`, and `stories`. Every response uses program labels and lists what could not be included and why.
+- **`export_model_check_report(project, path, format)`:** Writes `project.model_check_report` to `path` in `format` (`"markdown"` or `"html"`, required with no default). The HTML output is one self-contained file with embedded styles and no external links or scripts. Both formats present model metadata, findings grouped by severity, `not_checked` items, dropped items by kind, and applied defaults.
 
 ---
 
@@ -839,6 +863,10 @@ pytest struct_agent/tests/ -v --csi
 | `test_fem3d_wiring.py` | Auto solver detection, 3D static and modal analysis, combination envelopes |
 | `test_dynamics.py` | Dynamic time-history analysis, ground motion integration, modal analysis, peak force enveloping to ACI 318 |
 | `test_link_tools.py` | SAP2000 & ETABS file import, export, and error handling |
+| `test_model_check_rules.py` | Deterministic model checks MC01–MC10 and Rule 8 guards |
+| `test_model_check_queries_report.py` | Read-only model queries (hand-checked load totals) and Markdown/HTML reports |
+| `test_model_check_tools.py` | Open-model checker tools (`import_open_model`, `check_model`, `describe_model`, `export_model_check_report`) |
+| `test_model_check_live.py` | Live `--csi` acceptance tests on raw-API seeded and clean models in SAP2000 27 and ETABS 23 |
 | `test_loads_integration.py` | Preliminary member sizing and ASCE 7 load generator tool integration |
 | `test_vision_compiler.py` | Deterministic grid snapping, column generation, perimeter/interior beam framing, and ASCE 7 load combinations |
 | `test_vision_agent.py` | Multimodal attachment encoding, pypdfium2 PDF rendering, and VLM multi-turn drafting |

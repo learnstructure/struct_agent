@@ -1,6 +1,6 @@
 # Model checker and model queries on the open SAP2000 or ETABS model
 
-Plan for `ROADMAP.md` §1c **Stage 1**. Written 27 November 2026. Status: planned.
+Plan for `ROADMAP.md` §1c **Stage 1**. Written 27 November 2026. Status: Stage 1 complete (29 November 2026).
 
 ## 1. Goal
 

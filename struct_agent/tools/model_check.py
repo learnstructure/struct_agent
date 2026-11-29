@@ -4,8 +4,12 @@ Model checking and open CSI model import tools for struct_agent.
 
 from __future__ import annotations
 
-from typing import Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Union
 
+from struct_core import ModelCheckReport, ModelReadReport
+
+from ..model_check import VALID_REPORT_FORMATS, VALID_TOPICS, describe_model_topic, run_checks, write_report
 from .base import AgentError, ToolResult
 from .link import _import_report
 
@@ -95,6 +99,10 @@ def import_open_model(
         if attached or session.is_connected():
             session.close()
 
+    if read_report is not None:
+        project.read_report = read_report
+    project.model_check_report = None
+
     model = project.model
     n_dropped = len(read_report.dropped_items) if read_report is not None else len(session.dropped_items)
     return ToolResult.success(
@@ -110,4 +118,201 @@ def import_open_model(
             **_import_report(session, model),
         },
         next_suggested_stage="MODEL_CREATED",
+    )
+
+
+def _require_read_report(tool_name: str, project: Any) -> Optional[ToolResult]:
+    if project is None or getattr(project, "model", None) is None:
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="missing_input",
+                message=f"No Project or StructuralModel provided to {tool_name}.",
+                possible_causes=["Call import_open_model first to read an open SAP2000 or ETABS model"],
+            ),
+        )
+    rr = getattr(project, "read_report", None)
+    if not isinstance(rr, ModelReadReport):
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="missing_input",
+                message=(
+                    f"{tool_name} requires the ModelReadReport stored by import_open_model; "
+                    "project.read_report is missing."
+                ),
+                possible_causes=["Call import_open_model('sap2000' | 'etabs') before calling this tool"],
+            ),
+        )
+    return None
+
+
+def _summarize_check_report(report: ModelCheckReport, checks_run: List[str]) -> Dict[str, Any]:
+    rr = report.read_report
+    return {
+        "program": rr.program,
+        "version": rr.version,
+        "model_file": rr.model_file,
+        "units": rr.units,
+        "read_time": rr.read_time,
+        "checks_run": checks_run,
+        "counts": {
+            "error": report.error_count,
+            "warning": report.warning_count,
+            "info": report.info_count,
+            "total_findings": len(report.findings),
+            "not_checked": len(report.not_checked),
+            "dropped_items": len(rr.dropped_items),
+        },
+        "findings": [
+            {
+                "check_id": f.check_id,
+                "severity": f.severity,
+                "objects": f.formatted_objects(rr),
+                "raw_objects": [[kind, oid] for kind, oid in f.objects],
+                "clause": f.clause,
+                "message": f.message,
+            }
+            for f in report.findings
+        ],
+        "not_checked": [{"item": nc.item, "reason": nc.reason} for nc in report.not_checked],
+        "defaults_applied": [d.model_dump(mode="json") for d in report.defaults_applied],
+    }
+
+
+def check_model(
+    project: Any,
+    checks: Optional[Sequence[str]] = None,
+) -> ToolResult:
+    """
+    Run deterministic model checks (all checks or the listed check IDs) on the imported open CSI model.
+
+    Uses the ``ModelReadReport`` stored on ``project.read_report`` by ``import_open_model`` and stores
+    the resulting ``ModelCheckReport`` on ``project.model_check_report``. Does not modify the program model.
+    """
+    missing = _require_read_report("check_model", project)
+    if missing is not None:
+        return missing
+
+    check_ids: Optional[List[str]] = None
+    if checks is not None:
+        if isinstance(checks, (str, bytes)) or not isinstance(checks, Sequence) or len(checks) == 0:
+            return ToolResult.failure(
+                "check_model",
+                AgentError(
+                    error_type="invalid_input",
+                    message="checks must be a non-empty list of check IDs (e.g. ['MC01', 'MC05']) or None.",
+                ),
+            )
+        check_ids = [str(c).strip().upper() for c in checks]
+
+    try:
+        report = run_checks(project, project.read_report, check_ids=check_ids)
+    except ValueError as exc:
+        return ToolResult.failure(
+            "check_model",
+            AgentError(error_type="invalid_input", message=str(exc)),
+        )
+
+    project.model_check_report = report
+    from ..model_check import CHECK_REGISTRY
+
+    ran = check_ids if check_ids is not None else list(CHECK_REGISTRY.keys())
+    return ToolResult.success("check_model", data=_summarize_check_report(report, ran))
+
+
+def describe_model(
+    project: Any,
+    topic: str,
+) -> ToolResult:
+    """
+    Return a read-only summary of one aspect of the imported CSI model (sections, load_patterns,
+    cases, combinations, mass_source, materials, or stories), using program labels and listing items
+    not included. Does not modify the program model.
+    """
+    missing = _require_read_report("describe_model", project)
+    if missing is not None:
+        return missing
+
+    if not isinstance(topic, str) or not topic.strip():
+        return ToolResult.failure(
+            "describe_model",
+            AgentError(
+                error_type="invalid_input",
+                message=f"topic must be a non-empty string in {list(VALID_TOPICS)}.",
+            ),
+        )
+
+    try:
+        payload = describe_model_topic(project, project.read_report, topic)
+    except ValueError as exc:
+        return ToolResult.failure(
+            "describe_model",
+            AgentError(error_type="invalid_input", message=str(exc)),
+        )
+
+    return ToolResult.success("describe_model", data=payload)
+
+
+def export_model_check_report(
+    project: Any,
+    path: Union[str, Path],
+    format: str,
+) -> ToolResult:
+    """
+    Write the stored ``ModelCheckReport`` (``project.model_check_report``) to ``path`` as
+    ``'markdown'`` or ``'html'`` (required, no default). Does not modify the program model.
+    """
+    missing = _require_read_report("export_model_check_report", project)
+    if missing is not None:
+        return missing
+
+    report = getattr(project, "model_check_report", None)
+    if not isinstance(report, ModelCheckReport):
+        return ToolResult.failure(
+            "export_model_check_report",
+            AgentError(
+                error_type="missing_input",
+                message="project.model_check_report is missing; call check_model before exporting the report.",
+                possible_causes=["check_model has not been run yet on this project"],
+            ),
+        )
+
+    if not isinstance(path, (str, Path)) or not str(path).strip():
+        return ToolResult.failure(
+            "export_model_check_report",
+            AgentError(error_type="invalid_input", message="path must be a non-empty file path."),
+        )
+    if not isinstance(format, str) or format.strip().lower() not in VALID_REPORT_FORMATS:
+        return ToolResult.failure(
+            "export_model_check_report",
+            AgentError(
+                error_type="invalid_input",
+                message=f"format must be 'markdown' or 'html', got {format!r}.",
+            ),
+        )
+
+    fmt_key = format.strip().lower()
+    try:
+        out_path = write_report(report, path, fmt_key)
+    except (ValueError, OSError) as exc:
+        return ToolResult.failure(
+            "export_model_check_report",
+            AgentError(error_type="export_failure", message=f"Failed to write model check report: {exc}"),
+        )
+
+    return ToolResult.success(
+        "export_model_check_report",
+        data={
+            "path": str(out_path),
+            "format": fmt_key,
+            "size_bytes": out_path.stat().st_size,
+            "counts": {
+                "error": report.error_count,
+                "warning": report.warning_count,
+                "info": report.info_count,
+                "not_checked": len(report.not_checked),
+                "dropped_items": len(report.read_report.dropped_items),
+            },
+        },
     )

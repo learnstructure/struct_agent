@@ -42,7 +42,12 @@ from .link import (
     export_to_etabs,
     verify_with_csi,
 )
-from .model_check import import_open_model
+from .model_check import (
+    check_model,
+    describe_model,
+    export_model_check_report,
+    import_open_model,
+)
 
 __all__ = [
     "ToolResult",
@@ -78,4 +83,7 @@ __all__ = [
     "export_to_etabs",
     "verify_with_csi",
     "import_open_model",
+    "check_model",
+    "describe_model",
+    "export_model_check_report",
 ]

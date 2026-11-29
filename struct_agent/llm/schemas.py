@@ -822,7 +822,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_open_model",
-            "description": "Attach to an already running SAP2000 or ETABS instance without opening or closing the model, read the open model with partial import enabled into a new struct_core Project and ModelReadReport (including dropped items, program inventory, and ETABS labels/stories), and detach cleanly leaving the CSI program and its model open and unchanged.",
+            "description": "Attach to an already running SAP2000 or ETABS instance without opening or closing the model, read the open model with partial import enabled into a new struct_core Project and ModelReadReport (including dropped items, program inventory, and ETABS labels/stories), and detach cleanly. The model in the program is not changed.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -837,6 +837,66 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                 },
                 "required": ["program"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_model",
+            "description": "Run deterministic model checks (MC01–MC10, or a selected subset) on the open SAP2000/ETABS model imported by import_open_model, returning severity counts, findings with program labels, not-checked items with reasons, and applied tolerances. Read-only: the model in the program is not changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "checks": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["MC01", "MC02", "MC03", "MC04", "MC05", "MC06", "MC07", "MC08", "MC09", "MC10"],
+                        },
+                        "description": "Optional list of check IDs to run (e.g. ['MC01', 'MC05']); omit to run all checks",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "describe_model",
+            "description": "Answer read-only questions about the open SAP2000/ETABS model imported by import_open_model (sections by story, load_patterns with load totals by story and global direction, analysis cases, combinations, mass_source, materials, or stories), using program object labels and listing anything not included. The model in the program is not changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "enum": ["sections", "load_patterns", "cases", "combinations", "mass_source", "materials", "stories"],
+                        "description": "Model topic to summarize",
+                    },
+                },
+                "required": ["topic"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "export_model_check_report",
+            "description": "Write the ModelCheckReport produced by check_model to a file in Markdown or self-contained HTML format (including metadata, findings grouped by severity, not-checked items, dropped items by kind, and applied defaults). Read-only: the model in the program is not changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Output file path for the report (e.g. 'model_check_report.html' or 'model_check_report.md')",
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["markdown", "html"],
+                        "description": "Report output format: 'markdown' or 'html' (required, no default)",
+                    },
+                },
+                "required": ["path", "format"],
             },
         },
     },

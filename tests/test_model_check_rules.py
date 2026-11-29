@@ -202,6 +202,7 @@ def test_registry_and_run_checks():
     assert report.findings == []
     assert any(nc.item == "MC04 (full mechanism check)" for nc in report.not_checked)
     assert len(applied) == 2
+    assert report.defaults_applied == applied
     assert applied[0].name == "coincident_tolerance"
     assert applied[0].value == pytest.approx(0.001)
     assert applied[0].unit == "m"

@@ -26,9 +26,12 @@ from ..tools import (
     apply_gravity_loads,
     apply_lateral_loads,
     apply_self_weight,
+    check_model,
     create_frame_model,
     create_model_from_plan_draft,
     create_project,
+    describe_model,
+    export_model_check_report,
     export_to_etabs,
     export_to_sap2000,
     generate_drawings,
@@ -223,6 +226,9 @@ class AgentRunner:
             "export_to_etabs": export_to_etabs,
             "verify_with_csi": verify_with_csi,
             "import_open_model": import_open_model,
+            "check_model": check_model,
+            "describe_model": describe_model,
+            "export_model_check_report": export_model_check_report,
         }
 
     def reset(self) -> None:

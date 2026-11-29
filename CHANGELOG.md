@@ -6,6 +6,16 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **Model checker M4: read-only queries, Markdown/HTML reports, agent tools, and live acceptance (`struct_agent/MODEL_CHECK_PLAN.md` §5, §6 M4, §7, 29 November 2026):**
+  - Added read-only model queries in `struct_agent/model_check/queries.py` (with helpers in `_query_helpers.py`) covering `sections`, `load_patterns` (integrated joint, frame, shell, and self-weight totals by story and global direction), `cases`, `combinations`, `mass_source` (program-stated and mapped `struct_core`), `materials`, and `stories`, naming objects with program labels and listing items not included with reasons.
+  - Added Markdown and self-contained HTML report writers in `struct_agent/model_check/report.py` (`render_markdown`, `render_html`, `write_report`), rendering model metadata, findings grouped by severity with program labels and clauses, `not_checked` entries, dropped items grouped by kind, and `defaults_applied`.
+  - Updated `run_checks` (`registry.py`) to record applied defaults on `ModelCheckReport.defaults_applied`.
+  - Added `check_model`, `describe_model`, and `export_model_check_report` in `struct_agent/tools/model_check.py`, exported from `struct_agent.tools` and `struct_agent`, registered in `AgentRunner` and `llm/schemas.py` (each stating the program model is not changed), and updated `import_open_model` to store `read_report` on `project.read_report`.
+  - Added one system-prompt line in `llm/prompts.py` on when to use `import_open_model` and `check_model`.
+  - Added offline tests in `tests/test_model_check_queries_report.py` and `tests/test_model_check_tools.py`, and live `--csi` acceptance tests in `tests/test_model_check_live.py` (raw-API seeded six-error and clean two-story frames in SAP2000 27 and ETABS 23).
+  - Updated `struct_agent/README.md`, root `README.md`, `ROADMAP.md`, and `struct_agent/MODEL_CHECK_PLAN.md`.
+
 ### Changed
 - **Model checker M3c cleanup (`struct_agent/MODEL_CHECK_PLAN.md` §6 M3c, 28 November 2026):**
   - Split `struct_agent/model_check/checks.py` into focused modules (`common.py`, `joints.py`, `loads.py`, `mass.py`, `combinations.py`, `stiffness.py`, `registry.py`) keeping all functions <= 80 lines and preserving the public exports of `struct_agent.model_check` unchanged.

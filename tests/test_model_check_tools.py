@@ -24,9 +24,16 @@ from struct_core import (
     Support,
     parse_units,
 )
-from struct_agent import AgentRunner, import_open_model
+from struct_agent import (
+    AgentRunner,
+    check_model,
+    describe_model,
+    export_model_check_report,
+    import_open_model,
+)
 from struct_agent.llm.providers import BaseLLMProvider, LLMResponse
 from struct_agent.llm.runner import _serialize_for_llm
+from struct_agent.llm.schemas import get_tool_schemas
 
 
 def _sample_project(title: str = "open_demo") -> Project:
@@ -125,11 +132,65 @@ def test_import_open_model_mocked_attach_read_detach_and_runner(monkeypatch):
     assert calls == [("attach", 4321), ("read_model", True), ("close", None)]
     assert runner.project is sample_proj
     assert runner.read_report is sample_report
+    assert sample_proj.read_report is sample_report
+    assert sample_proj.model_check_report is None
     assert res.data["n_dropped_items"] == 1
     serialized = _serialize_for_llm(res.data)
     assert serialized["read_report"]["object_label_counts"] == {"frame": 1}
     assert serialized["read_report"]["inventory_counts"]["load_patterns"] == 1
     assert serialized["read_report"]["dropped_counts_by_kind"] == {"load": 1}
+
+    # Chain check_model -> describe_model -> export_model_check_report via AgentRunner
+    chk_res = runner.apply_tool_call("check_model", {})
+    assert chk_res.ok, chk_res.error
+    assert "project" not in chk_res.data
+    assert sample_proj.model_check_report is not None
+    assert chk_res.data["counts"]["total_findings"] == len(sample_proj.model_check_report.findings)
+
+    desc_res = runner.apply_tool_call("describe_model", {"topic": "sections"})
+    assert desc_res.ok, desc_res.error
+    assert "project" not in desc_res.data
+    assert desc_res.data["sections"][0]["objects_by_story"]
+
+    # export_model_check_report works in both formats without mutating the project
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpd:
+        md_file = Path(tmpd) / "report.md"
+        html_file = Path(tmpd) / "report.html"
+        ex_md = runner.apply_tool_call("export_model_check_report", {"path": str(md_file), "format": "markdown"})
+        ex_html = runner.apply_tool_call("export_model_check_report", {"path": str(html_file), "format": "html"})
+        assert ex_md.ok and md_file.is_file()
+        assert ex_html.ok and html_file.is_file()
+        assert "project" not in ex_md.data
+        assert "C1 at Story1 (unique name F1)" in md_file.read_text(encoding="utf-8") or "ETABS" in md_file.read_text(encoding="utf-8")
+        assert "<script" not in html_file.read_text(encoding="utf-8").lower()
+
+
+def test_model_check_tools_validation_and_schemas(tmp_path: Path):
+    proj = _sample_project("missing_rr")
+    assert check_model(proj).error.error_type == "missing_input"
+    assert describe_model(proj, "sections").error.error_type == "missing_input"
+    assert export_model_check_report(proj, tmp_path / "r.md", "markdown").error.error_type == "missing_input"
+
+    proj.read_report = ModelReadReport(program="SAP2000", units="kip, ft")
+    assert export_model_check_report(proj, tmp_path / "r.md", "markdown").error.error_type == "missing_input"
+    assert check_model(proj, checks="MC01").error.error_type == "invalid_input"
+    assert check_model(proj, checks=["MC99"]).error.error_type == "invalid_input"
+    assert describe_model(proj, "bad_topic").error.error_type == "invalid_input"
+
+    chk = check_model(proj, checks=["MC01", "MC05"])
+    assert chk.ok
+    assert export_model_check_report(proj, tmp_path / "r.pdf", "pdf").error.error_type == "invalid_input"
+
+    by_name = {s["function"]["name"]: s["function"] for s in get_tool_schemas()}
+    for name in ("import_open_model", "check_model", "describe_model", "export_model_check_report"):
+        assert name in by_name
+        assert "not changed" in by_name[name]["description"].lower()
+    export_params = by_name["export_model_check_report"]["parameters"]
+    assert set(export_params["required"]) == {"path", "format"}
+    assert "default" not in export_params["properties"]["format"]
+    assert export_params["properties"]["format"]["enum"] == ["markdown", "html"]
 
 
 @pytest.mark.live
