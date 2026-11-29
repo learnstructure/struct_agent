@@ -1,6 +1,6 @@
 # Results questions on the open SAP2000 or ETABS model
 
-Plan for `ROADMAP.md` §1c **Stage 2**. Written 29 November 2026. Status: planned. It builds on Stage 1
+Plan for `ROADMAP.md` §1c **Stage 2**. Written 29 November 2026. Status: R1 complete (29 November 2026). It builds on Stage 1
 (`MODEL_CHECK_PLAN.md`), whose rules all apply here.
 
 ## 1. Goal
@@ -31,6 +31,10 @@ A suggested change is only text in Stage 2. Applying it is Stage 3 (edits with c
 4. **Results belong to the model that was read.** CSI deletes the results when the model is unlocked and changed.
    Verify this in the API documentation; if it holds, finished case status means current results, and the read
    report records the lock state and the read time.
+   Verified 29 November 2026 (decision A, approved by the user): the API pages are silent; the program manuals state
+   that the lock prevents changes that would invalidate the results (SAP2000 27 Getting Started p. 4-26, ETABS 23
+   User's Guide p. 11-4), and Model-Alive analysis keeps results on an unlocked model. Results are therefore read
+   only from a locked model; on an unlocked model every case and combination is "not read: the model is unlocked".
 
 ## 3. Where the code goes
 
@@ -71,7 +75,8 @@ mapping. The row of Table 12.12-1 (structure type) is not stated in the model: s
 | M | Scope | Tests |
 |---|---|---|
 | **R1** | **Reading results.** `ResultsReadReport`; case status; base reactions; joint displacements at story points; modal results; ETABS story drifts from the program and SAP2000 story drifts computed from joint displacements; `import_open_results`. | Live (`--csi`): a two-story frame built and analysed by raw API calls in the test; every value read equals the program's own table (base reactions, periods, ETABS story drifts); a case that was not run gives the not-checked entry. |
-| **R2** | **Checks RC01–RC05**, every clause verified in `references/standards` (page cited). | Offline per check: results built in with the problem, and without it. Live: seeded models with too few modes, an unscaled spectrum, a drift above the limit, and a torsional irregularity. |
+| **R2** | **Seismic inventory and checks RC01–RC03.** The inventory states the seismic values the checks need (auto seismic patterns: direction, eccentricity, R, Ω0, Cd, Ie, period option and values, S_DS, S_D1; response spectrum cases: modal case, directions, function, scale factors). One Table 12.12-1 function in `struct_load` with the four rows of the table. RC01–RC03, every clause verified in `references/standards` (page cited). | Offline per check: results built in with the problem, and without it. Live: seeded models with too few modes, an unscaled spectrum, and a drift above the limit. |
+| **R2b** | **Checks RC04 and RC05.** Reads of the story edge drifts and the story forces that the checks need. | Offline per check, with and without the problem. Live: a seeded torsional irregularity and a story with θ above θ_max. |
 | **R3** | **Design results and RC06.** Read the concrete frame design summary of both programs (only when design was run). | Live: a model designed in the test fixture with one member that fails; RC06 names it with the program's message. |
 | **R4** | **Queries, report, tools, documentation, acceptance.** `describe_results`, the results part of the report, tool schemas, one system-prompt line, README and CHANGELOG entries, `ROADMAP.md` §1c Stage 2 marked done. | Offline: queries on known results. Acceptance on the user's models after the user runs the analysis (and design) on copies in the programs. |
 
@@ -83,3 +88,7 @@ mapping. The row of Table 12.12-1 (structure type) is not stated in the model: s
 - **Q2. The user's models.** For the acceptance run of R4, the user runs the analysis (and, for RC06, the concrete
   design) in the programs on copies of the models in `references/csi_models/`, because the assistant never runs
   them.
+- **Q3 (open, before R2b). P_x and β of §12.8.7.** P_x is the vertical design load at and above the story per
+  §12.8.6.1 (expected gravity load, no load factor above 1.0; Eq. 12.8-18). The open points are which program
+  pattern types count as D and as L_0, and whether β = 1.0 (permitted as conservative by Eq. 12.8-19, not less
+  than 1.25/Ω0) is a reported default.

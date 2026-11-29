@@ -39,6 +39,7 @@ from ..tools import (
     import_from_etabs,
     import_from_sap2000,
     import_open_model,
+    import_open_results,
     inspect_analysis_results,
     inspect_design_results,
     inspect_detailing_results,
@@ -226,6 +227,7 @@ class AgentRunner:
             "export_to_etabs": export_to_etabs,
             "verify_with_csi": verify_with_csi,
             "import_open_model": import_open_model,
+            "import_open_results": import_open_results,
             "check_model": check_model,
             "describe_model": describe_model,
             "export_model_check_report": export_model_check_report,
@@ -297,6 +299,7 @@ class AgentRunner:
             "import_from_etabs",
             "import_from_sap2000",
             "import_open_model",
+            "import_open_results",
             "create_frame_model",
         })
 

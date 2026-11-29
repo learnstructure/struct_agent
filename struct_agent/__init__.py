@@ -74,6 +74,7 @@ from .tools.model_check import (
     describe_model,
     export_model_check_report,
     import_open_model,
+    import_open_results,
 )
 from .validation.model import validate_model
 from .llm import (
@@ -146,6 +147,7 @@ __all__ = [
     "export_to_etabs",
     "verify_with_csi",
     "import_open_model",
+    "import_open_results",
     "check_model",
     "describe_model",
     "export_model_check_report",

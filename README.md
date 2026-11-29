@@ -80,7 +80,7 @@ struct_agent/
 |   |   +-- diaphragms.py     # ASCE 7-22 §12.3.1.2 eligibility checker & rigid Z-diaphragm generator
 |   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_lateral_loads, generate_load_combinations
 |   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
-|   |   +-- model_check.py    # import_open_model, check_model, describe_model, export_model_check_report
+|   |   +-- model_check.py    # import_open_model, import_open_results, check_model, describe_model, export_model_check_report
 |   |   +-- sizing.py         # preliminary_sizing
 |   |   +-- analysis.py       # run_analysis, inspect_analysis_results
 |   |   +-- dynamics.py       # run_time_history, inspect_dynamic_results
@@ -213,6 +213,7 @@ from struct_agent import (
     import_from_etabs,         # Ingest ETABS .e2k file into Project
     export_to_etabs,          # Export Project model to ETABS .e2k
     import_open_model,        # Attach to running SAP2000/ETABS and read open model without modifying it
+    import_open_results,      # Also read the analysis results the program has (locked model only)
     check_model,              # Run deterministic model checks (MC01–MC10) on imported open model
     describe_model,           # Read-only topic queries with program labels and story load totals
     export_model_check_report,# Write ModelCheckReport as Markdown or self-contained HTML
@@ -431,6 +432,7 @@ Reads and checks a model already open in SAP2000 27 or ETABS 23 without modifyin
 - **Never-refuse rule:** Real engineering models often include elements, auto-loads, or settings that `struct_core` does not represent. `import_open_model(program, process_id=None)` reads with `allow_partial_import=True`. It keeps every valid object, records unsupported items in `ModelReadReport.dropped_items` by structured kind, and never refuses a readable model. Checks run only on complete inputs for each rule and list skipped checks or items in `not_checked` with their reasons.
 - **`check_model(project, checks=None)`:** Runs checks `MC01`–`MC10` (model integrity, coincident unconnected joints within `coincident_tolerance = 0.001 m`, orphan joints, global translational restraints, self-weight patterns, ASCE 7-22 §12.7.2 mass source, recognized load types, ASCE 7-22 §2.3.1 / §2.3.6 / §12.4.2 load combinations within `combination_factor_tolerance = 0.01`, ACI 318-25 §6.6.3.1.1 cracked-section stiffness, and §12.3.1.2 rigid diaphragms) using `project.read_report`. Stores `ModelCheckReport` on `project.model_check_report` and returns severity counts, findings with program object labels, `not_checked`, and `defaults_applied`.
 - **`describe_model(project, topic)`:** Read-only queries for `sections` (counts by story), `load_patterns` (program type, import status, integrated joint/frame/shell/self-weight totals by story and global direction), `cases`, `combinations`, `mass_source` (both program-stated and mapped `struct_core`), `materials`, and `stories`. Every response uses program labels and lists what could not be included and why.
+- **`import_open_results(program, process_id=None)`:** Reads the model (as `import_open_model`) and the analysis results the program already has, and stores a `ResultsReadReport` on `project.results_read_report`: the status of every case and combination, base reactions (`Results.BaseReact`), joint displacements at the story points, modal periods and participating mass ratios, and story drifts (ETABS `Results.StoryDrifts`; SAP2000 computed from the joint displacements by `model_check.results_drifts.computed_story_drifts`), in the model's units. It never runs an analysis or unlocks the model, and reads results only from a locked model; everything not read is listed with its reason. The tool result is a summary; the values stay on the project.
 - **`export_model_check_report(project, path, format)`:** Writes `project.model_check_report` to `path` in `format` (`"markdown"` or `"html"`, required with no default). The HTML output is one self-contained file with embedded styles and no external links or scripts. Both formats present the same content in the same order: model metadata, findings by severity (then check ID, then the natural order of the first object's name), `not_checked` items (entries with the same item and reason in one row), dropped items by kind, and applied defaults. Objects carry their program labels (ETABS "B1 at Story1 (unique name 25)", with the ETABS unique name only in a live read because an `.e2k` file states none; SAP2000 names as they are). Dropped items of one kind with the same reason are one row. An object list shows its count and at most `OBJECT_LIST_LIMIT` (10) names, and the full lists go in an appendix at the end of the report.
 
 ---
@@ -867,6 +869,8 @@ pytest struct_agent/tests/ -v --csi
 | `test_model_check_queries_report.py` | Read-only model queries (hand-checked load totals) and Markdown/HTML reports |
 | `test_model_check_tools.py` | Open-model checker tools (`import_open_model`, `check_model`, `describe_model`, `export_model_check_report`) |
 | `test_model_check_live.py` | Live `--csi` acceptance tests on raw-API seeded and clean models in SAP2000 27 and ETABS 23 |
+| `test_results_read_tools.py` | `import_open_results` with a mocked session, and computed SAP2000 story drifts against a hand calculation |
+| `test_results_read_live.py` | Live `--csi` results read in SAP2000 27 and ETABS 23 against the programs' tables |
 | `test_loads_integration.py` | Preliminary member sizing and ASCE 7 load generator tool integration |
 | `test_vision_compiler.py` | Deterministic grid snapping, column generation, perimeter/interior beam framing, and ASCE 7 load combinations |
 | `test_vision_agent.py` | Multimodal attachment encoding, pypdfium2 PDF rendering, and VLM multi-turn drafting |

@@ -843,6 +843,28 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "import_open_results",
+            "description": "Attach to an already running SAP2000 or ETABS instance, read the open model (as import_open_model) and the analysis results the program already has, and detach cleanly. Reads the status of every analysis case and combination, base reactions of finished cases and readable combinations, joint displacements at the story points, modal periods and participating mass ratios, and story drifts (ETABS: from the program; SAP2000: computed from the joint displacements), in the model's units, and lists everything not read with its reason. Results are read only from a locked model. Never runs an analysis or unlocks the model: the model in the program is not changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "program": {
+                        "type": "string",
+                        "enum": ["sap2000", "etabs"],
+                        "description": "CSI program currently running ('sap2000' or 'etabs')",
+                    },
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+                "required": ["program"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "check_model",
             "description": "Run deterministic model checks (MC01–MC10, or a selected subset) on the open SAP2000/ETABS model imported by import_open_model, returning severity counts, findings with program labels, not-checked items with reasons, and applied tolerances. Read-only: the model in the program is not changed.",
             "parameters": {

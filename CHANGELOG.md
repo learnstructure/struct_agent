@@ -6,6 +6,25 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **`import_open_results(program, process_id=None)` (`struct_agent/RESULTS_QUESTIONS_PLAN.md` R1, 29 November
+  2026):** attaches to the running SAP2000 or ETABS, reads the model (as `import_open_model`) and its results through
+  `CsiLiveSession.read_results()`, stores the `ResultsReadReport` on `project.results_read_report`, and detaches
+  without closing or changing anything. The tool result carries a summary (case status, counts, and the reasons of
+  everything not read); the values stay on the project. Registered in `AgentRunner` and `llm/schemas.py`, exported
+  from `struct_agent.tools` and `struct_agent`. The argument checks of `import_open_model` moved into the shared
+  helper `_attach_args`.
+  - SAP2000 story drifts are computed from the joint displacements by `computed_story_drifts` (new module
+    `struct_agent/model_check/results_drifts.py`), which reuses `tools.frame_stability.story_drifts` and
+    `struct_core.frame_stories`: the relative displacement of largest magnitude over the column lines of each story,
+    and its ratio to the story height. Response spectrum cases are listed as not computed, because the difference of
+    two envelope displacements is not the drift envelope.
+  - Tests: `tests/test_results_read_tools.py` (offline: drifts against a hand calculation, the tool with a mocked
+    session, the schema) and `tests/test_results_read_live.py` (`--csi`: a two-story frame built and analysed by raw
+    API calls in SAP2000 27 and ETABS 23; base reactions, periods, mass ratios, and ETABS story drifts equal the
+    program's display tables within their rounding; the SAP2000 drifts equal a hand calculation from the joint
+    displacements; a case left unrun gives its not-read entry; the model stays locked and unchanged).
+
 ### Changed
 - **Model checker M4c (`struct_agent/MODEL_CHECK_PLAN.md` §3.2, 29 November 2026):**
   - MC03 reads the joints that frame auto-meshing connects from `ModelReadReport.frame_mesh_joints`. The regex over

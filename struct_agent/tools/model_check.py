@@ -5,13 +5,58 @@ Model checking and open CSI model import tools for struct_agent.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from struct_core import ModelCheckReport, ModelReadReport
+from struct_core import ModelCheckReport, ModelReadReport, ResultsReadReport
 
 from ..model_check import VALID_REPORT_FORMATS, VALID_TOPICS, describe_model_topic, run_checks, write_report
+from ..model_check.results_drifts import computed_story_drifts
 from .base import AgentError, ToolResult
 from .link import _import_report
+
+
+def _attach_args(tool_name: str, program: Any, process_id: Any) -> Union[ToolResult, Tuple[str, Any, Any]]:
+    """Validate ``program`` and ``process_id`` of an open-model tool. Returns a failure ToolResult, or the program
+    key, a new (unconnected) live session, and the CSI error class to catch."""
+    if not isinstance(program, str) or not program.strip():
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="invalid_input",
+                message="program must be a non-empty string ('sap2000' or 'etabs').",
+            ),
+        )
+    prog_key = program.strip().lower()
+    if prog_key not in {"sap2000", "etabs"}:
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="invalid_input",
+                message=f"Unsupported CSI program {program!r}; expected 'sap2000' or 'etabs'.",
+            ),
+        )
+    if process_id is not None and (isinstance(process_id, bool) or not isinstance(process_id, int) or process_id <= 0):
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="invalid_input",
+                message=f"process_id must be a positive integer when provided, got {process_id!r}.",
+            ),
+        )
+
+    try:
+        from struct_link.backends.csi.com import CsiApiError
+        from struct_link.registry import get_live_session
+    except ImportError as exc:
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="dependency_error",
+                message=f"struct_link live CSI session is unavailable: {exc}",
+                possible_causes=["struct_link or pywin32/comtypes is not installed in the active environment"],
+            ),
+        )
+    return prog_key, get_live_session(prog_key), CsiApiError
 
 
 def import_open_model(
@@ -36,46 +81,10 @@ def import_open_model(
         Success ToolResult containing ``project``, ``read_report`` (:class:`struct_core.ModelReadReport`),
         and model/report summary counts.
     """
-    if not isinstance(program, str) or not program.strip():
-        return ToolResult.failure(
-            "import_open_model",
-            AgentError(
-                error_type="invalid_input",
-                message="program must be a non-empty string ('sap2000' or 'etabs').",
-            ),
-        )
-    prog_key = program.strip().lower()
-    if prog_key not in {"sap2000", "etabs"}:
-        return ToolResult.failure(
-            "import_open_model",
-            AgentError(
-                error_type="invalid_input",
-                message=f"Unsupported CSI program {program!r}; expected 'sap2000' or 'etabs'.",
-            ),
-        )
-    if process_id is not None and (isinstance(process_id, bool) or not isinstance(process_id, int) or process_id <= 0):
-        return ToolResult.failure(
-            "import_open_model",
-            AgentError(
-                error_type="invalid_input",
-                message=f"process_id must be a positive integer when provided, got {process_id!r}.",
-            ),
-        )
-
-    try:
-        from struct_link.backends.csi.com import CsiApiError
-        from struct_link.registry import get_live_session
-    except ImportError as exc:
-        return ToolResult.failure(
-            "import_open_model",
-            AgentError(
-                error_type="dependency_error",
-                message=f"struct_link live CSI session is unavailable: {exc}",
-                possible_causes=["struct_link or pywin32/comtypes is not installed in the active environment"],
-            ),
-        )
-
-    session = get_live_session(prog_key)
+    args = _attach_args("import_open_model", program, process_id)
+    if isinstance(args, ToolResult):
+        return args
+    prog_key, session, CsiApiError = args
     attached = False
     try:
         session.attach(pid=process_id)
@@ -117,6 +126,90 @@ def import_open_model(
             "n_dropped_items": n_dropped,
             **_import_report(session, model),
         },
+        next_suggested_stage="MODEL_CREATED",
+    )
+
+
+def _results_summary(report: ResultsReadReport) -> Dict[str, Any]:
+    """Counts, case status, and not-read reasons of a results read (the values stay on the project)."""
+    return {
+        "program": report.program,
+        "units": report.units,
+        "read_time": report.read_time,
+        "model_locked": report.model_locked,
+        "case_status": [{"name": s.name, "case_type": s.case_type, "status": s.status} for s in report.case_status],
+        "combinations": [c.name for c in report.combinations],
+        "n_base_reaction_rows": len(report.base_reactions),
+        "n_story_point_displacements": len(report.joint_displacements),
+        "modal_cases": {name: len(res.modes) for name, res in report.modal.items()},
+        "n_story_drifts": len(report.story_drifts),
+        "story_drift_source": sorted({d.source for d in report.story_drifts}),
+        "not_read": [entry.reason() for entry in report.not_read],
+    }
+
+
+def import_open_results(
+    program: str,
+    process_id: Optional[int] = None,
+) -> ToolResult:
+    """
+    Attach to a running SAP2000 or ETABS instance, read the open model (as ``import_open_model``) and the analysis
+    results the program has, and detach without closing or changing anything. Nothing is run or unlocked. Results are
+    read only from a locked model; on an unlocked model every case and combination is listed as not read.
+
+    Read: the status of every analysis case and combination; base reactions of each finished case and readable
+    combination (``Results.BaseReact``); joint displacements at the story points; modal periods and participating
+    mass ratios; story drifts (ETABS: ``Results.StoryDrifts``; SAP2000: computed from the joint displacements by
+    :func:`struct_agent.model_check.results_drifts.computed_story_drifts`). Values are in the model's units.
+
+    Parameters
+    ----------
+    program : str
+        CSI program name: ``"sap2000"`` or ``"etabs"``.
+    process_id : int, optional
+        OS process ID of the SAP2000.exe or ETABS.exe instance, when several are running.
+
+    Returns
+    -------
+    ToolResult
+        Success ToolResult with ``project`` (holding ``read_report`` and ``results_read_report``), ``read_report``,
+        and ``results`` (a summary: case status, counts, and the reasons of everything not read).
+    """
+    args = _attach_args("import_open_results", program, process_id)
+    if isinstance(args, ToolResult):
+        return args
+    prog_key, session, CsiApiError = args
+    try:
+        session.attach(pid=process_id)
+        project = session.read_model(allow_partial_import=True)
+        read_report = session.read_report
+        report, results = session.read_results()
+    except (CsiApiError, ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
+        return ToolResult.failure(
+            "import_open_results",
+            AgentError(
+                error_type="csi_attach_or_read_failure",
+                message=f"Failed to read the results of the open {prog_key.upper()} model: {exc}",
+                possible_causes=[
+                    f"No running {prog_key.upper()} instance is available to attach to",
+                    "In ETABS, the open model has never been saved to a .edb file",
+                ],
+            ),
+        )
+    finally:
+        if session.is_connected():
+            session.close()
+
+    if report.model_locked and not session.PROGRAM_STORY_DRIFTS:
+        drifts, not_computed = computed_story_drifts(project.model, results)
+        report.story_drifts.extend(drifts)
+        report.not_read.extend(not_computed)
+    project.read_report = read_report
+    project.results_read_report = report
+    project.model_check_report = None
+    return ToolResult.success(
+        "import_open_results",
+        data={"project": project, "read_report": read_report, "results": _results_summary(report)},
         next_suggested_stage="MODEL_CREATED",
     )
 
