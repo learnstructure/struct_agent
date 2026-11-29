@@ -84,7 +84,7 @@ def test_import_open_model_mocked_attach_read_detach_and_runner(monkeypatch):
             )
         ],
         messages=["Auto seismic pattern 'EQ16' (ASCE 7-16) was not imported."],
-        object_labels={"frame": {"F1": ProgramObjectLabel(label="C1", story="Story1")}},
+        object_labels={"frame": {"F1": ProgramObjectLabel(label="C1", story="Story1", unique_name="F1")}},
         inventory=ProgramInventory(
             load_patterns=[ProgramLoadPattern(name="DEAD", program_type="Dead", self_weight_multiplier=1.0)]
         ),

@@ -7,6 +7,16 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **Model checker M4c (`struct_agent/MODEL_CHECK_PLAN.md` §3.2, 29 November 2026):**
+  - MC03 reads the joints that frame auto-meshing connects from `ModelReadReport.frame_mesh_joints`. The regex over
+    the "AtJoints(...)" read messages is deleted (`update_rule.md` rule 13). The MC03 results on both user models are
+    unchanged.
+  - The report groups dropped items of one kind with the same reason into one row that lists their objects, for
+    example "8 dropped combinations" with "8 combinations: UDCON5, ..., UDCON12". The heading shows "N entries in M
+    rows" when rows are grouped.
+  - Tests: `test_report_groups_dropped_items_with_the_same_kind_and_reason`. The MC03 test now feeds the structured
+    record and checks that an "AtJoints" message is not read back. The fixtures that stand for ETABS live reads state
+    `unique_name`.
 - **Model checker M4b: a readable check report (`struct_agent/MODEL_CHECK_PLAN.md` §3.2, 29 November 2026).** Presentation
   and message text only. On both user models, every check gives the same findings (check, severity, objects, clause)
   and the same number of not-checked entries as before.

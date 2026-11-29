@@ -204,14 +204,14 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
     project = Project(units="kN, m", model=model)
 
     object_labels = {
-        "joint": {str(i): ProgramObjectLabel(label=f"P{i}", story="Base" if i <= 4 else ("Story1" if i <= 8 else "Story2")) for i in range(1, 13)},
+        "joint": {str(i): ProgramObjectLabel(label=f"P{i}", story="Base" if i <= 4 else ("Story1" if i <= 8 else "Story2"), unique_name=str(i)) for i in range(1, 13)},
         "frame": {
-            **{str(100 + i): ProgramObjectLabel(label=f"C{i}", story="Story1" if i <= 4 else "Story2") for i in range(1, 9)},
-            **{str(200 + i): ProgramObjectLabel(label=f"B{i}", story="Story1" if i <= 4 else "Story2") for i in range(1, 9)},
+            **{str(100 + i): ProgramObjectLabel(label=f"C{i}", story="Story1" if i <= 4 else "Story2", unique_name=str(100 + i)) for i in range(1, 9)},
+            **{str(200 + i): ProgramObjectLabel(label=f"B{i}", story="Story1" if i <= 4 else "Story2", unique_name=str(200 + i)) for i in range(1, 9)},
         },
         "area": {
-            "301": ProgramObjectLabel(label="F1", story="Story1"),
-            "302": ProgramObjectLabel(label="F2", story="Story2"),
+            "301": ProgramObjectLabel(label="F1", story="Story1", unique_name="301"),
+            "302": ProgramObjectLabel(label="F2", story="Story2", unique_name="302"),
         },
     }
     inventory = ProgramInventory(
@@ -473,11 +473,11 @@ def _flagged_frames_project() -> tuple[Project, ModelReadReport]:
     )
     labels = {
         "joint": {
-            **{str(i): ProgramObjectLabel(label=str(i + 1), story="Story1") for i in range(_N_FLAGGED + 1)},
-            "J_MID": ProgramObjectLabel(label="J1", story="Story1"),
-            "J_DUP": ProgramObjectLabel(label="J2", story="Story1"),
+            **{str(i): ProgramObjectLabel(label=str(i + 1), story="Story1", unique_name=str(i)) for i in range(_N_FLAGGED + 1)},
+            "J_MID": ProgramObjectLabel(label="J1", story="Story1", unique_name="J_MID"),
+            "J_DUP": ProgramObjectLabel(label="J2", story="Story1", unique_name="J_DUP"),
         },
-        "frame": {str(1000 + i): ProgramObjectLabel(label=f"B{i}", story="Story1") for i in range(1, _N_FLAGGED + 1)},
+        "frame": {str(1000 + i): ProgramObjectLabel(label=f"B{i}", story="Story1", unique_name=str(1000 + i)) for i in range(1, _N_FLAGGED + 1)},
     }
     # Inventory order D1, D10, D2, ... D9 (as a program may list them); the report lists them in natural order.
     diaph_names = ["D1", "D10"] + [f"D{i}" for i in range(2, 10)]
@@ -600,3 +600,25 @@ def test_report_findings_order_by_severity_check_and_natural_object_name():
     for text in (render_markdown(report), render_html(report)):
         positions = [text.index(msg) for msg in expected]
         assert positions == sorted(positions)
+
+
+def test_report_groups_dropped_items_with_the_same_kind_and_reason():
+    _project, rr = _known_two_story_project()
+    same = "The combination names an auto seismic pattern that was not imported, so the combination cannot be imported."
+    rr = rr.model_copy(
+        update={
+            "dropped_items": [
+                DroppedItem(kind="combination", label=f"Combination {c}", object_ids=[c], reason=same)
+                for c in ("UDCON10", "UDCON5", "UDCON9")
+            ]
+            + [DroppedItem(kind="combination", label="Combination ENV", object_ids=["ENV"], reason="Other reason.")]
+        }
+    )
+    report = ModelCheckReport(read_report=rr)
+    for text in (render_markdown(report), render_html(report)):
+        flat = " ".join(text.split())
+        assert flat.count(same) == 1  # one row for the three combinations ...
+        assert "3 dropped combinations" in flat
+        assert "3 combinations: UDCON5, UDCON9, UDCON10" in flat  # ... listed in natural order
+        assert "Combination ENV" in flat  # a different reason keeps its own row
+        assert "Combinations (4 entries in 2 rows)" in flat

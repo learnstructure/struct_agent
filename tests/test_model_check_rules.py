@@ -317,7 +317,7 @@ def test_mc02_coincident_joints_and_inches_conversion():
     assert in_applied[0].value == pytest.approx(defaults.COINCIDENT_TOLERANCE.in_units("kip, in"), rel=1e-5)
 
     # The message names the joints by their program labels (MODEL_CHECK_PLAN.md §3.2)
-    in_rr.object_labels["joint"] = {"5": ProgramObjectLabel(label="J5_LABEL", story="Story1")}
+    in_rr.object_labels["joint"] = {"5": ProgramObjectLabel(label="J5_LABEL", story="Story1", unique_name="5")}
     in_findings_lbl, _ = check_mc02(in_proj, in_rr)
     assert in_findings_lbl[0].message.startswith("Joint J5_LABEL at Story1 (unique name 5) and joint N_CLOSE are ")
 
@@ -369,8 +369,11 @@ def test_mc03_orphan_joints_auto_mesh_and_dropped_items():
     assert nc_mesh[0].objects == [("joint", "MID")]
     assert "frame B1" in nc_mesh[0].reason
 
-    # Same joint when AtJoints(MID) is reported in messages -> treated as connected (0 findings, 0 NotChecked)
+    # A message naming AtJoints(MID) is not read back (rule 13) ...
     mesh_rr.messages.append("ETABS auto-meshing subdivides 1 frame(s) (B1 (AtJoints(MID))).")
+    assert len(check_mc03(mesh_proj, mesh_rr)[1]) == 1
+    # ... the readers' structured record is: the joint is connected by auto-meshing (0 findings, 0 NotChecked)
+    mesh_rr.frame_mesh_joints = {"B1": ["MID"]}
     f_at, nc_at = check_mc03(mesh_proj, mesh_rr)
     assert f_at == []
     assert nc_at == []

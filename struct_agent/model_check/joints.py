@@ -5,7 +5,6 @@ Deterministic model checks MC01–MC04 (integrity, coincident joints, orphan joi
 from __future__ import annotations
 
 import math
-import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from struct_core import (
@@ -433,13 +432,8 @@ def _mc03_connected_and_geometry(model: Any, read_report: ModelReadReport) -> Tu
         if not node.added_mass.is_zero():
             connected_joints.add(str(node.id))
 
-    at_joints_reported: Set[str] = set()
-    for msg in read_report.messages:
-        for match in re.finditer(r"AtJoints\(([^)]+)\)", msg):
-            for tok in match.group(1).split(","):
-                cleaned = tok.strip()
-                if cleaned:
-                    at_joints_reported.add(cleaned)
+    # Joints that the program's frame auto-meshing at joints connects to a frame (recorded by the readers)
+    at_joints_reported: Set[str] = {str(j) for joints in read_report.frame_mesh_joints.values() for j in joints}
 
     coords = _node_coords_map(model)
     frame_segments = [
@@ -473,7 +467,7 @@ def _check_mc03_candidate_joint(
     ]
     if hit_frames:
         if nid in at_joints_reported:
-            # Reported in read_report.messages as connected by frame auto-meshing AtJoints.
+            # Connected by the program's frame auto-meshing at joints (read_report.frame_mesh_joints).
             return None, None
         if frame_mesh_dropped:
             return None, NotChecked(

@@ -173,23 +173,33 @@ def _not_checked_view(report: ModelCheckReport, appendix: _Appendix) -> List[Dic
     return rows
 
 
+def _entries_in_rows(n_entries: int, n_rows: int) -> str:
+    return f"{n_entries} entries in {n_rows} row{'' if n_rows == 1 else 's'}"
+
+
 def _dropped_view(rr: ModelReadReport, appendix: _Appendix) -> List[Dict[str, Any]]:
-    by_kind: Dict[str, List[Any]] = {}
+    """Dropped items by kind; items of one kind with the same reason are one row that lists their objects."""
+    by_kind: Dict[str, Dict[str, List[Any]]] = {}
     for item in rr.dropped_items:
-        by_kind.setdefault(str(item.kind), []).append(item)
+        by_kind.setdefault(str(item.kind), {}).setdefault(item.reason, []).append(item)
     groups_out: List[Dict[str, Any]] = []
     for kind in sorted(by_kind):
+        plural = object_kind_nouns(kind)[1]
         rows: List[Dict[str, Any]] = []
-        for item in by_kind[kind]:
+        for reason, items in by_kind[kind].items():
+            ids = [oid for item in items for oid in item.object_ids]
             if kind in _DROPPED_OBJECT_KINDS:
                 obj_kind = _DROPPED_OBJECT_KINDS[kind]
-                group: _NameGroup = (object_kind_nouns(obj_kind), program_names(rr, obj_kind, item.object_ids))
+                group: _NameGroup = (object_kind_nouns(obj_kind), program_names(rr, obj_kind, ids))
             else:
-                group = (None, sorted(dict.fromkeys(item.object_ids), key=natural_key))
-            cell, app_id = appendix.cell([group], f"Dropped item: {item.label}")
-            rows.append({"title": item.label, "objects": cell, "appendix": app_id, "text": item.reason})
-        title = object_kind_nouns(kind)[1]
-        groups_out.append({"kind": kind, "title": title[:1].upper() + title[1:], "items": rows})
+                group = (None, sorted(dict.fromkeys(ids), key=natural_key))
+            title = items[0].label if len(items) == 1 else f"{len(items)} dropped {plural}"
+            cell, app_id = appendix.cell([group], f"Dropped items: {title}")
+            rows.append({"title": title, "objects": cell, "appendix": app_id, "text": reason})
+        n_items = sum(len(items) for items in by_kind[kind].values())
+        heading = plural[:1].upper() + plural[1:]
+        count = f"{n_items}" if n_items == len(rows) else _entries_in_rows(n_items, len(rows))
+        groups_out.append({"kind": kind, "title": f"{heading} ({count})", "items": rows})
     return groups_out
 
 
@@ -267,13 +277,13 @@ def _md_body(view: Dict[str, Any]) -> List[str]:
     for group in view["findings_by_severity"]:
         lines.extend(["", f"### {group['title']} ({len(group['items'])})", ""])
         lines.extend(_md_rows(group["items"], clause=True) if group["items"] else ["None."])
-    lines.extend(["", f"## Not Checked ({c['not_checked']} entries in {len(view['not_checked'])} rows)", ""])
+    lines.extend(["", f"## Not Checked ({_entries_in_rows(c['not_checked'], len(view['not_checked']))})", ""])
     lines.extend(_md_rows(view["not_checked"], clause=False) if view["not_checked"] else ["None."])
     lines.extend(["", f"## Dropped Items by Kind ({c['dropped_items']})", ""])
     if not view["dropped_groups"]:
         lines.append("None.")
     for grp in view["dropped_groups"]:
-        lines.extend([f"### {grp['title']} ({len(grp['items'])})", ""])
+        lines.extend([f"### {grp['title']}", ""])
         lines.extend(_md_rows(grp["items"], clause=False))
         lines.append("")
     return lines
@@ -363,14 +373,14 @@ def _html_body(view: Dict[str, Any]) -> List[str]:
         out.append(f'<h3 class="sev-{_h(group["severity"])}">{_h(group["title"])} ({len(group["items"])})</h3>')
         out.extend(_html_table(group["items"], "Check", clause=True) if group["items"]
                    else ['<p class="muted">None.</p>'])
-    out.append(f"<h2>Not Checked ({c['not_checked']} entries in {len(view['not_checked'])} rows)</h2>")
+    out.append(f"<h2>Not Checked ({_entries_in_rows(c['not_checked'], len(view['not_checked']))})</h2>")
     out.extend(_html_table(view["not_checked"], "Item", clause=False) if view["not_checked"]
                else ['<p class="muted">None.</p>'])
     out.append(f"<h2>Dropped Items by Kind ({c['dropped_items']})</h2>")
     if not view["dropped_groups"]:
         out.append('<p class="muted">None.</p>')
     for grp in view["dropped_groups"]:
-        out.append(f"<h3>{_h(grp['title'])} ({len(grp['items'])})</h3>")
+        out.append(f"<h3>{_h(grp['title'])}</h3>")
         out.extend(_html_table(grp["items"], "Label", clause=False))
     return out
 
