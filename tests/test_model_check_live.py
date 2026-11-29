@@ -281,12 +281,16 @@ def _assert_seeded_findings_and_reports(
     md_text = md_path.read_text(encoding="utf-8")
     html_text = html_path.read_text(encoding="utf-8")
     assert "<script" not in html_text.lower()
+    rr = report.read_report
     for text in (md_text, html_text):
+        flat = " ".join(text.split())  # long text is wrapped at spaces
+        assert max(len(line) for line in text.splitlines()) <= 400
         for f in findings:
             assert f.check_id in text
-            assert f.message in text or "<" not in f.message
-            for obj_txt in f.formatted_objects(report.read_report):
-                assert obj_txt in text
+            if text is md_text:
+                assert f.message in flat
+            for kind, oid in f.objects:
+                assert rr.format_object(kind, oid) in flat
         assert "coincident_tolerance" in text
         assert "combination_factor_tolerance" in text
 

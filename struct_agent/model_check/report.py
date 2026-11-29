@@ -1,21 +1,28 @@
 """
 Markdown and self-contained HTML report writers for ModelCheckReport (MODEL_CHECK_PLAN.md §5 & §8 Q2).
 
-Both formats render the exact same content from one shared structured projection:
-- read metadata (program, version, model file, units, read time)
-- findings grouped by severity (error, warning, info) with program-labeled objects, clause, and message
-- not-checked list with reasons
-- dropped items grouped by kind
+Both formats render the same content, in the same order, from one structured view (``_report_view``):
+- read metadata (program, version, model file, units, read time) and counts
+- findings by severity (error, warning, info), then check ID, then the natural order of the first object's name
+- not-checked entries, those with the same item and reason grouped into one row that lists their objects
+- dropped items by kind
 - defaults applied (e.g. coincident_tolerance, combination_factor_tolerance)
+- an appendix with the full object list of every row whose list is cut at ``OBJECT_LIST_LIMIT`` names
+
+Objects are named through ``ModelReadReport.format_object`` (``names.py``). Long text is wrapped at word or name
+boundaries, so that no line of either format is very long.
 """
 
 from __future__ import annotations
 
 import html
+import textwrap
 from pathlib import Path
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from struct_core import ModelCheckReport
+from struct_core import ModelCheckFinding, ModelCheckReport, ModelReadReport, object_kind_nouns
+
+from .names import OBJECT_LIST_LIMIT, name_list_text, natural_key, objects_by_kind, program_names
 
 VALID_REPORT_FORMATS: Tuple[str, ...] = ("markdown", "html")
 
@@ -24,9 +31,35 @@ _SEVERITY_ORDER: Tuple[Tuple[str, str], ...] = (
     ("warning", "Warnings"),
     ("info", "Info"),
 )
+_SEVERITY_RANK: Dict[str, int] = {sev: rank for rank, (sev, _title) in enumerate(_SEVERITY_ORDER)}
+
+# Width of wrapped text lines in both formats (presentation only).
+_WRAP_WIDTH = 160
+
+# The object kind of the IDs of each dropped-item kind (closed mapping). The kinds left out ('load', 'design_data',
+# 'unclassified') hold IDs of mixed or no object kind; their names are shown as the reader recorded them.
+_DROPPED_OBJECT_KINDS: Dict[str, str] = {
+    "joint": "joint",
+    "frame": "frame",
+    "area": "area",
+    "restraint": "joint",
+    "joint_mass": "joint",
+    "frame_mesh": "frame",
+    "area_mesh": "area",
+    "frame_property": "frame",
+    "area_property": "area",
+    "material": "material",
+    "section": "section",
+    "load_pattern": "load_pattern",
+    "analysis_case": "analysis_case",
+    "combination": "combination",
+    "mass_source": "mass_source",
+    "diaphragm": "diaphragm",
+}
 
 _HTML_CSS = """
-body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 2rem auto; max-width: 1080px; color: #1b2430; line-height: 1.5; padding: 0 1rem; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 2rem auto;
+  max-width: 1080px; color: #1b2430; line-height: 1.5; padding: 0 1rem; }
 h1 { font-size: 1.65rem; border-bottom: 2px solid #2c3e50; padding-bottom: 0.4rem; }
 h2 { font-size: 1.25rem; margin-top: 2rem; color: #2c3e50; border-bottom: 1px solid #d5dce4; padding-bottom: 0.25rem; }
 h3 { font-size: 1.05rem; margin-top: 1.25rem; }
@@ -35,7 +68,8 @@ th, td { border: 1px solid #d0d7de; padding: 0.45rem 0.65rem; text-align: left; 
 th { background: #f3f6f9; font-weight: 600; }
 .meta td:first-child { width: 160px; font-weight: 600; background: #f8fafc; }
 .summary { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
-.badge { padding: 0.35rem 0.7rem; border-radius: 4px; border: 1px solid #d0d7de; background: #f8fafc; font-weight: 600; font-size: 0.9rem; }
+.badge { padding: 0.35rem 0.7rem; border-radius: 4px; border: 1px solid #d0d7de; background: #f8fafc;
+  font-weight: 600; font-size: 0.9rem; }
 .sev-error { border-left: 4px solid #c62828; padding-left: 0.6rem; color: #8e1c1c; }
 .sev-warning { border-left: 4px solid #d97706; padding-left: 0.6rem; color: #92400e; }
 .sev-info { border-left: 4px solid #1d4ed8; padding-left: 0.6rem; color: #1e3a8a; }
@@ -43,12 +77,120 @@ th { background: #f3f6f9; font-weight: 600; }
 code { background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 3px; font-size: 0.88em; }
 """
 
+# One list of names: its nouns ('frame', 'frames'), or None for names shown without a noun.
+_NameGroup = Tuple[Optional[Tuple[str, str]], List[str]]
+
 
 def _text_or_dash(value: Any) -> str:
     if value is None:
         return "Not reported"
     s = str(value).strip()
     return s if s else "Not reported"
+
+
+def _wrap(text: str, width: int = _WRAP_WIDTH) -> List[str]:
+    """Lines of ``text`` broken at spaces only (names and numbers are never split inside a word)."""
+    return textwrap.wrap(text, width=width, break_long_words=False, break_on_hyphens=False) or [""]
+
+
+def _wrap_names(names: Sequence[str], width: int = _WRAP_WIDTH) -> List[str]:
+    """Comma-separated lines of ``names``, each name kept whole on one line."""
+    lines: List[str] = []
+    current = ""
+    for idx, name in enumerate(names):
+        piece = name + ("," if idx < len(names) - 1 else "")
+        if current and len(current) + 1 + len(piece) > width:
+            lines.append(current)
+            current = piece
+        else:
+            current = f"{current} {piece}" if current else piece
+    if current:
+        lines.append(current)
+    return lines
+
+
+class _Appendix:
+    """Full object lists of the rows whose lists are cut in the report body, numbered A1, A2, ..."""
+
+    def __init__(self) -> None:
+        self.entries: List[Dict[str, Any]] = []
+
+    def cell(self, groups: Sequence[_NameGroup], heading: str) -> Tuple[str, Optional[str]]:
+        """The object cell of a row ('' if it has no objects) and its appendix ID if a list is cut."""
+        groups = [(nouns, names) for nouns, names in groups if names]
+        text = "; ".join(name_list_text(names, nouns) for nouns, names in groups)
+        if all(len(names) <= OBJECT_LIST_LIMIT for _nouns, names in groups):
+            return text, None
+        app_id = f"A{len(self.entries) + 1}"
+        lists = [(f"{len(names)} {nouns[1] if nouns else 'items'}", names) for nouns, names in groups]
+        self.entries.append({"id": app_id, "heading": f"{app_id}. {heading}", "lists": lists})
+        return text, app_id
+
+
+def _finding_groups(rr: ModelReadReport, finding: ModelCheckFinding) -> List[_NameGroup]:
+    return [(object_kind_nouns(kind), names) for kind, names in objects_by_kind(rr, finding.objects)]
+
+
+def _finding_sort_key(rr: ModelReadReport, finding: ModelCheckFinding) -> Tuple[Any, ...]:
+    groups = _finding_groups(rr, finding)
+    first = groups[0][1][0] if groups else ""
+    return (_SEVERITY_RANK[finding.severity], natural_key(finding.check_id), natural_key(first))
+
+
+def _findings_view(report: ModelCheckReport, appendix: _Appendix) -> List[Dict[str, Any]]:
+    rr = report.read_report
+    ordered = sorted(report.findings, key=lambda f: _finding_sort_key(rr, f))
+    sections: List[Dict[str, Any]] = []
+    for sev_key, sev_title in _SEVERITY_ORDER:
+        rows: List[Dict[str, Any]] = []
+        for f in (f for f in ordered if f.severity == sev_key):
+            heading = f"{sev_title}, item {len(rows) + 1} ({f.check_id})"
+            objects, app_id = appendix.cell(_finding_groups(rr, f), heading)
+            rows.append(
+                {
+                    "title": f.check_id,
+                    "clause": f.clause if f.clause else "—",
+                    "objects": objects,
+                    "appendix": app_id,
+                    "text": f.message,
+                }
+            )
+        sections.append({"severity": sev_key, "title": sev_title, "items": rows})
+    return sections
+
+
+def _not_checked_view(report: ModelCheckReport, appendix: _Appendix) -> List[Dict[str, Any]]:
+    """One row per (item, reason); the objects of the grouped entries are listed together."""
+    rr = report.read_report
+    grouped: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
+    for nc in report.not_checked:
+        grouped.setdefault((nc.item, nc.reason), []).extend(nc.objects)
+    rows: List[Dict[str, Any]] = []
+    for (item, reason), objects in grouped.items():
+        groups = [(object_kind_nouns(kind), names) for kind, names in objects_by_kind(rr, objects)]
+        cell, app_id = appendix.cell(groups, f"Not checked, item {len(rows) + 1} ({item})")
+        rows.append({"title": item, "objects": cell, "appendix": app_id, "text": reason})
+    return rows
+
+
+def _dropped_view(rr: ModelReadReport, appendix: _Appendix) -> List[Dict[str, Any]]:
+    by_kind: Dict[str, List[Any]] = {}
+    for item in rr.dropped_items:
+        by_kind.setdefault(str(item.kind), []).append(item)
+    groups_out: List[Dict[str, Any]] = []
+    for kind in sorted(by_kind):
+        rows: List[Dict[str, Any]] = []
+        for item in by_kind[kind]:
+            if kind in _DROPPED_OBJECT_KINDS:
+                obj_kind = _DROPPED_OBJECT_KINDS[kind]
+                group: _NameGroup = (object_kind_nouns(obj_kind), program_names(rr, obj_kind, item.object_ids))
+            else:
+                group = (None, sorted(dict.fromkeys(item.object_ids), key=natural_key))
+            cell, app_id = appendix.cell([group], f"Dropped item: {item.label}")
+            rows.append({"title": item.label, "objects": cell, "appendix": app_id, "text": item.reason})
+        title = object_kind_nouns(kind)[1]
+        groups_out.append({"kind": kind, "title": title[:1].upper() + title[1:], "items": rows})
+    return groups_out
 
 
 def _report_view(report: ModelCheckReport) -> Dict[str, Any]:
@@ -67,42 +209,10 @@ def _report_view(report: ModelCheckReport) -> Dict[str, Any]:
         "not_checked": len(report.not_checked),
         "dropped_items": len(rr.dropped_items),
     }
-
-    findings_by_severity: List[Dict[str, Any]] = []
-    for sev_key, sev_title in _SEVERITY_ORDER:
-        rows: List[Dict[str, Any]] = []
-        for f in report.findings:
-            if f.severity != sev_key:
-                continue
-            rows.append(
-                {
-                    "check_id": f.check_id,
-                    "objects": f.formatted_objects(rr),
-                    "clause": f.clause if f.clause else "—",
-                    "message": f.message,
-                }
-            )
-        findings_by_severity.append({"severity": sev_key, "title": sev_title, "items": rows})
-
-    dropped_map: Dict[str, List[Dict[str, Any]]] = {}
-    for item in rr.dropped_items:
-        obj_texts = [
-            rr.format_object(item.kind, oid) if item.kind in ("joint", "frame", "area") else str(oid)
-            for oid in item.object_ids
-        ]
-        dropped_map.setdefault(str(item.kind), []).append(
-            {
-                "label": item.label,
-                "objects": obj_texts,
-                "reason": item.reason,
-            }
-        )
-    dropped_groups = [
-        {"kind": kind, "items": dropped_map[kind]}
-        for kind in sorted(dropped_map.keys())
-    ]
-
-    not_checked_rows = [{"item": nc.item, "reason": nc.reason} for nc in report.not_checked]
+    appendix = _Appendix()
+    findings = _findings_view(report, appendix)
+    not_checked = _not_checked_view(report, appendix)
+    dropped = _dropped_view(rr, appendix)
     default_rows = [
         {
             "name": d.name,
@@ -116,15 +226,76 @@ def _report_view(report: ModelCheckReport) -> Dict[str, Any]:
     return {
         "metadata": metadata,
         "counts": counts,
-        "findings_by_severity": findings_by_severity,
-        "not_checked": not_checked_rows,
-        "dropped_groups": dropped_groups,
+        "findings_by_severity": findings,
+        "not_checked": not_checked,
+        "dropped_groups": dropped,
         "defaults_applied": default_rows,
+        "appendix": appendix.entries,
     }
 
 
-def _md_escape(text: str) -> str:
+# ── Markdown ──────────────────────────────────────────────────────────────────
+
+def _md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _md_bullet(indent: str, text: str) -> List[str]:
+    """A sub-item of a numbered item; ``indent`` is the width of the item's marker ('1. ', '10. ')."""
+    lines = _wrap(text)
+    return [f"{indent}- {lines[0]}"] + [f"{indent}  {ln}" for ln in lines[1:]]
+
+
+def _md_rows(rows: Sequence[Dict[str, Any]], *, clause: bool) -> List[str]:
+    """Numbered blocks: title (and clause), then the objects and the message or reason as sub-items."""
+    out: List[str] = []
+    for n, row in enumerate(rows, start=1):
+        marker = f"{n}. "
+        indent = " " * len(marker)
+        head = f"{marker}**{row['title']}**" + (f" ({row['clause']})" if clause and row["clause"] != "—" else "")
+        out.extend(_wrap(head))
+        if row["objects"]:
+            ref = f" (full list in Appendix {row['appendix']})" if row["appendix"] else ""
+            out.extend(_md_bullet(indent, f"Objects: {row['objects']}{ref}"))
+        out.extend(_md_bullet(indent, row["text"]))
+    return out
+
+
+def _md_body(view: Dict[str, Any]) -> List[str]:
+    c = view["counts"]
+    lines: List[str] = ["## Findings"]
+    for group in view["findings_by_severity"]:
+        lines.extend(["", f"### {group['title']} ({len(group['items'])})", ""])
+        lines.extend(_md_rows(group["items"], clause=True) if group["items"] else ["None."])
+    lines.extend(["", f"## Not Checked ({c['not_checked']} entries in {len(view['not_checked'])} rows)", ""])
+    lines.extend(_md_rows(view["not_checked"], clause=False) if view["not_checked"] else ["None."])
+    lines.extend(["", f"## Dropped Items by Kind ({c['dropped_items']})", ""])
+    if not view["dropped_groups"]:
+        lines.append("None.")
+    for grp in view["dropped_groups"]:
+        lines.extend([f"### {grp['title']} ({len(grp['items'])})", ""])
+        lines.extend(_md_rows(grp["items"], clause=False))
+        lines.append("")
+    return lines
+
+
+def _md_tail(view: Dict[str, Any]) -> List[str]:
+    lines = ["", f"## Defaults Applied ({len(view['defaults_applied'])})", ""]
+    if not view["defaults_applied"]:
+        lines.append("None.")
+    else:
+        lines.extend(["| Name | Value | Unit | Applies To | Source |", "|---|---|---|---|---|"])
+        for row in view["defaults_applied"]:
+            cells = (row["name"], row["value"], row["unit"], row["applies_to"], row["source"])
+            lines.append("| " + " | ".join(_md_cell(v) for v in cells) + " |")
+    if view["appendix"]:
+        lines.extend(["", "## Appendix: Full Object Lists"])
+        for entry in view["appendix"]:
+            lines.extend(["", f"### {entry['heading']}"])
+            for title, names in entry["lists"]:
+                lines.extend(["", f"{title}:", ""])
+                lines.extend(_wrap_names(names))
+    return lines
 
 
 def render_markdown(report: ModelCheckReport) -> str:
@@ -133,8 +304,7 @@ def render_markdown(report: ModelCheckReport) -> str:
     lines: List[str] = ["# Model Check Report", "", "## Model Metadata", ""]
     lines.extend(["| Field | Value |", "|---|---|"])
     for key, val in view["metadata"]:
-        lines.append(f"| {_md_escape(key)} | {_md_escape(val)} |")
-
+        lines.append(f"| {_md_cell(key)} | {_md_cell(val)} |")
     c = view["counts"]
     lines.extend(
         [
@@ -147,109 +317,83 @@ def render_markdown(report: ModelCheckReport) -> str:
             f"- Not checked: {c['not_checked']}",
             f"- Dropped items: {c['dropped_items']}",
             "",
-            "## Findings",
         ]
     )
-    for group in view["findings_by_severity"]:
-        lines.extend(["", f"### {group['title']} ({len(group['items'])})", ""])
-        if not group["items"]:
-            lines.append("None.")
-            continue
-        lines.extend(["| Check | Objects | Clause | Message |", "|---|---|---|---|"])
-        for row in group["items"]:
-            objs = ", ".join(row["objects"]) if row["objects"] else "—"
-            lines.append(
-                f"| {_md_escape(row['check_id'])} | {_md_escape(objs)} | "
-                f"{_md_escape(row['clause'])} | {_md_escape(row['message'])} |"
-            )
-
-    lines.extend(["", f"## Not Checked ({len(view['not_checked'])})", ""])
-    if not view["not_checked"]:
-        lines.append("None.")
-    else:
-        lines.extend(["| Item | Reason |", "|---|---|"])
-        for row in view["not_checked"]:
-            lines.append(f"| {_md_escape(row['item'])} | {_md_escape(row['reason'])} |")
-
-    lines.extend(["", f"## Dropped Items by Kind ({c['dropped_items']})", ""])
-    if not view["dropped_groups"]:
-        lines.append("None.")
-    else:
-        for grp in view["dropped_groups"]:
-            lines.extend([f"### {grp['kind']} ({len(grp['items'])})", ""])
-            lines.extend(["| Label | Objects | Reason |", "|---|---|---|"])
-            for item in grp["items"]:
-                objs = ", ".join(item["objects"]) if item["objects"] else "—"
-                lines.append(
-                    f"| {_md_escape(item['label'])} | {_md_escape(objs)} | {_md_escape(item['reason'])} |"
-                )
-            lines.append("")
-
-    lines.extend(["", f"## Defaults Applied ({len(view['defaults_applied'])})", ""])
-    if not view["defaults_applied"]:
-        lines.append("None.")
-    else:
-        lines.extend(["| Name | Value | Unit | Applies To | Source |", "|---|---|---|---|---|"])
-        for row in view["defaults_applied"]:
-            lines.append(
-                f"| {_md_escape(row['name'])} | {_md_escape(row['value'])} | {_md_escape(row['unit'])} | "
-                f"{_md_escape(row['applies_to'])} | {_md_escape(row['source'])} |"
-            )
+    lines.extend(_md_body(view))
+    lines.extend(_md_tail(view))
     return "\n".join(lines).rstrip() + "\n"
 
+
+# ── HTML ──────────────────────────────────────────────────────────────────────
 
 def _h(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _html_findings_section(groups: Sequence[Dict[str, Any]]) -> List[str]:
-    out = ["<h2>Findings</h2>"]
-    for group in groups:
-        sev = group["severity"]
-        items = group["items"]
-        out.append(f'<h3 class="sev-{_h(sev)}">{_h(group["title"])} ({len(items)})</h3>')
-        if not items:
-            out.append('<p class="muted">None.</p>')
-            continue
-        out.append("<table><thead><tr><th>Check</th><th>Objects</th><th>Clause</th><th>Message</th></tr></thead><tbody>")
-        for row in items:
-            objs = ", ".join(row["objects"]) if row["objects"] else "—"
-            out.append(
-                f"<tr><td><code>{_h(row['check_id'])}</code></td><td>{_h(objs)}</td>"
-                f"<td>{_h(row['clause'])}</td><td>{_h(row['message'])}</td></tr>"
-            )
-        out.append("</tbody></table>")
+def _html_text(text: str) -> str:
+    return "\n".join(_h(ln) for ln in _wrap(text))
+
+
+def _html_objects(row: Dict[str, Any]) -> str:
+    if not row["objects"]:
+        return "—"
+    out = _html_text(row["objects"])
+    if row["appendix"]:
+        out += f'\n(full list in <a href="#appendix-{row["appendix"].lower()}">Appendix {_h(row["appendix"])}</a>)'
     return out
 
 
-def _html_dropped_and_defaults_sections(view: Dict[str, Any]) -> List[str]:
-    out: List[str] = []
+def _html_table(rows: Sequence[Dict[str, Any]], first_col: str, *, clause: bool) -> List[str]:
+    heads = ["#", first_col, "Objects"] + (["Clause"] if clause else []) + ["Message" if clause else "Reason"]
+    out = ["<table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead><tbody>"]
+    for n, row in enumerate(rows, start=1):
+        out.extend(["<tr>", f"<td>{n}</td>", f"<td><code>{_h(row['title'])}</code></td>" if clause
+                    else f"<td>{_html_text(row['title'])}</td>", f"<td>{_html_objects(row)}</td>"])
+        if clause:
+            out.append(f"<td>{_html_text(row['clause'])}</td>")
+        out.extend([f"<td>{_html_text(row['text'])}</td>", "</tr>"])
+    out.append("</tbody></table>")
+    return out
+
+
+def _html_body(view: Dict[str, Any]) -> List[str]:
     c = view["counts"]
+    out = ["<h2>Findings</h2>"]
+    for group in view["findings_by_severity"]:
+        out.append(f'<h3 class="sev-{_h(group["severity"])}">{_h(group["title"])} ({len(group["items"])})</h3>')
+        out.extend(_html_table(group["items"], "Check", clause=True) if group["items"]
+                   else ['<p class="muted">None.</p>'])
+    out.append(f"<h2>Not Checked ({c['not_checked']} entries in {len(view['not_checked'])} rows)</h2>")
+    out.extend(_html_table(view["not_checked"], "Item", clause=False) if view["not_checked"]
+               else ['<p class="muted">None.</p>'])
     out.append(f"<h2>Dropped Items by Kind ({c['dropped_items']})</h2>")
     if not view["dropped_groups"]:
         out.append('<p class="muted">None.</p>')
-    else:
-        for grp in view["dropped_groups"]:
-            out.append(f"<h3><code>{_h(grp['kind'])}</code> ({len(grp['items'])})</h3>")
-            out.append("<table><thead><tr><th>Label</th><th>Objects</th><th>Reason</th></tr></thead><tbody>")
-            for item in grp["items"]:
-                objs = ", ".join(item["objects"]) if item["objects"] else "—"
-                out.append(
-                    f"<tr><td>{_h(item['label'])}</td><td>{_h(objs)}</td><td>{_h(item['reason'])}</td></tr>"
-                )
-            out.append("</tbody></table>")
+    for grp in view["dropped_groups"]:
+        out.append(f"<h3>{_h(grp['title'])} ({len(grp['items'])})</h3>")
+        out.extend(_html_table(grp["items"], "Label", clause=False))
+    return out
 
-    out.append(f"<h2>Defaults Applied ({len(view['defaults_applied'])})</h2>")
+
+def _html_tail(view: Dict[str, Any]) -> List[str]:
+    out = [f"<h2>Defaults Applied ({len(view['defaults_applied'])})</h2>"]
     if not view["defaults_applied"]:
         out.append('<p class="muted">None.</p>')
     else:
-        out.append("<table><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th>Applies To</th><th>Source</th></tr></thead><tbody>")
+        out.append("<table><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th>Applies To</th><th>Source</th>"
+                   "</tr></thead><tbody>")
         for row in view["defaults_applied"]:
             out.append(
                 f"<tr><td><code>{_h(row['name'])}</code></td><td>{_h(row['value'])}</td>"
                 f"<td>{_h(row['unit'])}</td><td>{_h(row['applies_to'])}</td><td>{_h(row['source'])}</td></tr>"
             )
         out.append("</tbody></table>")
+    if view["appendix"]:
+        out.append("<h2>Appendix: Full Object Lists</h2>")
+        for entry in view["appendix"]:
+            out.append(f'<h3 id="appendix-{entry["id"].lower()}">{_h(entry["heading"])}</h3>')
+            for title, names in entry["lists"]:
+                out.extend([f"<p><strong>{_h(title)}:</strong>"] + [_h(ln) for ln in _wrap_names(names)] + ["</p>"])
     return out
 
 
@@ -285,16 +429,8 @@ def render_html(report: ModelCheckReport) -> str:
             "</div>",
         ]
     )
-    parts.extend(_html_findings_section(view["findings_by_severity"]))
-    parts.append(f"<h2>Not Checked ({len(view['not_checked'])})</h2>")
-    if not view["not_checked"]:
-        parts.append('<p class="muted">None.</p>')
-    else:
-        parts.append("<table><thead><tr><th>Item</th><th>Reason</th></tr></thead><tbody>")
-        for row in view["not_checked"]:
-            parts.append(f"<tr><td>{_h(row['item'])}</td><td>{_h(row['reason'])}</td></tr>")
-        parts.append("</tbody></table>")
-    parts.extend(_html_dropped_and_defaults_sections(view))
+    parts.extend(_html_body(view))
+    parts.extend(_html_tail(view))
     parts.extend(["</body>", "</html>", ""])
     return "\n".join(parts)
 

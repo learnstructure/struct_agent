@@ -441,3 +441,162 @@ def test_report_markdown_and_self_contained_html(tmp_path: Path):
     assert html_path.read_text(encoding="utf-8") == html_text
     with pytest.raises(ValueError, match="Unsupported report format"):
         write_report(report, tmp_path / "out.pdf", "pdf")
+
+
+# ── M4b: readability of the report (update_rule.md rule 6) ─────────────────────
+
+_N_FLAGGED = 300
+
+
+def _flagged_frames_project() -> tuple[Project, ModelReadReport]:
+    """ETABS-labeled line of 300 concrete frames with gross stiffness and a wind pattern (MC09 flags all 300), an
+    unconnected joint J1 at mid-span of frame B1 and a joint J2 0.5 mm from joint 2 (on the span of frame B2), frame
+    auto-meshing dropped (so MC03 lists J1 and J2 as not checked), and ten semi-rigid diaphragms D1-D10 (MC10)."""
+    mat = ConcreteMaterial(id="C30", name="C30", E=25e6, nu=0.2, unit_weight=24.0, fc=30000.0)
+    sec = RectangularSection(id="B300", name="B300", material_id="C30", b=0.3, h=0.5, cover=0.04)
+    nodes = [Node(id=str(i), x=float(i), y=0.0, z=3.0) for i in range(_N_FLAGGED + 1)]
+    nodes += [Node(id="J_MID", x=0.5, y=0.0, z=3.0), Node(id="J_DUP", x=1.0005, y=0.0, z=3.0)]
+    frames = [
+        BeamElement(id=str(1000 + i), start_node=str(i - 1), end_node=str(i), section_id="B300")
+        for i in range(1, _N_FLAGGED + 1)
+    ]
+    model = StructuralModel(
+        dimension="3D",
+        vertical_axis="Z",
+        units="kN, m",
+        nodes=nodes,
+        elements=frames,
+        materials=[mat],
+        sections=[sec],
+        supports=[Support.fixed(str(i)) for i in range(_N_FLAGGED + 1)],
+        load_cases=[LoadCase(id="WX", load_type="wind", point_loads=[PointLoad(node_id="0", fx=1.0)])],
+    )
+    labels = {
+        "joint": {
+            **{str(i): ProgramObjectLabel(label=str(i + 1), story="Story1") for i in range(_N_FLAGGED + 1)},
+            "J_MID": ProgramObjectLabel(label="J1", story="Story1"),
+            "J_DUP": ProgramObjectLabel(label="J2", story="Story1"),
+        },
+        "frame": {str(1000 + i): ProgramObjectLabel(label=f"B{i}", story="Story1") for i in range(1, _N_FLAGGED + 1)},
+    }
+    # Inventory order D1, D10, D2, ... D9 (as a program may list them); the report lists them in natural order.
+    diaph_names = ["D1", "D10"] + [f"D{i}" for i in range(2, 10)]
+    rr = ModelReadReport(
+        program="ETABS",
+        version="23.3.2",
+        model_file="flagged_frames.EDB",
+        units="kN, m, s, kg, C",
+        read_time="2026-11-29T00:00:00+00:00",
+        dropped_items=[
+            DroppedItem(
+                kind="frame_mesh",
+                label="Frame auto-meshing",
+                object_ids=[str(1000 + i) for i in range(1, _N_FLAGGED + 1)],
+                reason="Frame auto-meshing was not read.",
+            )
+        ],
+        object_labels=labels,
+        inventory=ProgramInventory(
+            load_patterns=[ProgramLoadPattern(name="WX", program_type="Wind", self_weight_multiplier=0.0)],
+            diaphragms=[
+                ProgramDiaphragm(name=n, rigidity="semi_rigid", assigned_to="areas", assignment_count=15)
+                for n in diaph_names
+            ],
+        ),
+    )
+    return Project(units="kN, m", model=model), rr
+
+
+def _frame_name(i: int) -> str:
+    """Hand-written ETABS name of frame B<i> of the fixture (label at story, unique name)."""
+    return f"B{i} at Story1 (unique name {1000 + i})"
+
+
+def _report_messages(report: ModelCheckReport) -> list[str]:
+    rr = report.read_report
+    texts = [f.message for f in report.findings]
+    texts += [t for nc in report.not_checked for t in (nc.item, nc.reason)]
+    texts += [t for d in rr.dropped_items for t in (d.label, d.reason)]
+    return texts
+
+
+def test_report_300_flagged_frames_short_lines_and_appendix():
+    project, rr = _flagged_frames_project()
+    report = run_checks(project, rr)
+    mc09 = [f for f in report.findings if f.check_id == "MC09"]
+    assert len(mc09) == 1 and len(mc09[0].objects) == _N_FLAGGED
+
+    md_text = render_markdown(report)
+    html_text = render_html(report)
+    first_ten = ", ".join(_frame_name(i) for i in range(1, 11))
+    for text in (md_text, html_text):
+        assert max(len(line) for line in text.splitlines()) <= 400
+        flat = " ".join(text.split())
+        assert f"300 frames: {first_ten} and 290 more" in flat
+        assert "Appendix A1" in flat
+        # The appendix (after its heading) holds every flagged frame, each name whole on one line
+        appendix = text[text.index("Appendix: Full Object Lists"):]
+        assert all(_frame_name(i) in appendix for i in range(1, _N_FLAGGED + 1))
+    # A cut list names at most OBJECT_LIST_LIMIT (10) objects in the body
+    body = md_text[: md_text.index("## Appendix")]
+    assert _frame_name(11) not in body
+
+
+def test_report_messages_use_program_labels_and_no_python_syntax():
+    project, rr = _flagged_frames_project()
+    report = run_checks(project, rr)
+    for text in _report_messages(report):
+        assert not any(ch in text for ch in "[]{}"), text
+    md_text = render_markdown(report)
+    assert not any(ch in md_text for ch in "[]{}")
+
+    # ETABS labels in a finding (MC02) and in not-checked entries (MC03)
+    mc02 = [f for f in report.findings if f.check_id == "MC02"]
+    assert len(mc02) == 1
+    assert mc02[0].message.startswith(
+        "Joint 2 at Story1 (unique name 1) and joint J2 at Story1 (unique name J_DUP) are "
+    )
+    mc03 = {nc.objects[0][1]: nc for nc in report.not_checked if nc.item == "MC03 (joint on a frame span)"}
+    assert set(mc03) == {"J_MID", "J_DUP"}
+    assert "the span of frame B1 at Story1 (unique name 1001)" in mc03["J_MID"].reason
+    flat = " ".join(md_text.split())
+    assert "Objects: joint J1 at Story1 (unique name J_MID)" in flat
+
+
+def test_report_groups_not_checked_entries_with_the_same_reason():
+    project, rr = _flagged_frames_project()
+    report = run_checks(project, rr)
+    semi = [nc for nc in report.not_checked if nc.item == "MC10 (semi-rigid diaphragms)"]
+    assert len(semi) == 10  # ten entries in the data ...
+    md_text = render_markdown(report)
+    html_text = render_html(report)
+    d_list = "10 diaphragms: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10"
+    for text in (md_text, html_text):
+        assert text.count("MC10 (semi-rigid diaphragms)") == 1  # ... one row in the report
+        assert d_list in " ".join(text.split())
+    assert f"## Not Checked ({len(report.not_checked)} entries in" in md_text
+
+
+def test_report_findings_order_by_severity_check_and_natural_object_name():
+    _project, rr = _known_two_story_project()
+
+    def combo_finding(name: str) -> ModelCheckFinding:
+        return ModelCheckFinding(
+            check_id="MC08", severity="warning", objects=[("combination", name)], message=f"Combination {name}."
+        )
+
+    report = ModelCheckReport(
+        read_report=rr,
+        findings=[
+            ModelCheckFinding(check_id="MC09", severity="warning", objects=[("frame", "201")], message="Gross."),
+            combo_finding("UDCON10"),
+            ModelCheckFinding(check_id="MC08", severity="info", objects=[], message="Info note."),
+            combo_finding("UDCON5"),
+            ModelCheckFinding(check_id="MC05", severity="error", objects=[], message="Twice."),
+            combo_finding("UDCON9"),
+        ],
+    )
+    expected = ["Twice.", "Combination UDCON5.", "Combination UDCON9.", "Combination UDCON10.", "Gross.", "Info note."]
+    for text in (render_markdown(report), render_html(report)):
+        positions = [text.index(msg) for msg in expected]
+        assert positions == sorted(positions)

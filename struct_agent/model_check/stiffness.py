@@ -129,13 +129,23 @@ def _infer_rigid_slab_type(model: Any) -> Optional[str]:
     return "concrete_slab" if found_horizontal else None
 
 
+_ASSIGNED_TO_TEXT: Dict[str, str] = {
+    "joints": "assigned to joints",
+    "areas": "assigned to areas",
+    "both": "assigned to joints and areas",
+    "none": "not assigned to any object",
+}
+
+
 def _mc10_semi_rigid_not_checked(inv_diaphs: Sequence[Any]) -> List[NotChecked]:
+    """One entry per semi-rigid diaphragm; the same reason for all, so the report lists them in one row."""
     return [
         NotChecked(
-            item=f"MC10 (semi-rigid diaphragm {d.name})",
+            item="MC10 (semi-rigid diaphragms)",
+            objects=[("diaphragm", d.name)],
             reason=(
-                f"Diaphragm '{d.name}' is modeled explicitly as semi-rigid ({d.assignment_count} "
-                f"{d.assigned_to} assignment(s)); the ASCE 7-22 §12.3.1.2 rigid-diaphragm check does not apply."
+                f"Modeled in the program as semi-rigid and {_ASSIGNED_TO_TEXT[d.assigned_to]}; the ASCE 7-22 "
+                "§12.3.1.2 check of the rigid-diaphragm assumption does not apply."
             ),
         )
         for d in inv_diaphs

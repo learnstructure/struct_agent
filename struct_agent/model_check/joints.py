@@ -33,6 +33,11 @@ from .common import (
     _resolve_model_units,
     unit_label,
 )
+from .names import kind_names_text
+
+
+def _capitalized(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 _MC01_DROPPED_KINDS: Tuple[DroppedItemKind, ...] = (
     "joint",
@@ -74,10 +79,11 @@ def _classify_mc01_issue(
             return None, None
         if ref in inv_all_cases:
             return None, NotChecked(
-                item=f"MC01 (combination {cid})",
+                item="MC01 (combination references)",
+                objects=[("combination", cid), ("load_pattern", ref)],
                 reason=(
-                    f"Combination '{cid}' references '{ref}', which exists in the program inventory but "
-                    "was dropped on import; that reference was not checked."
+                    "The combination names a load pattern or case that the program defines but that was not "
+                    "imported; that reference was not checked."
                 ),
             )
 
@@ -90,10 +96,11 @@ def _classify_mc01_issue(
         mid, ref = issue.objects[0][1], issue.objects[1][1]
         if ref in inv_pattern_ids:
             return None, NotChecked(
-                item=f"MC01 (mass source {mid})",
+                item="MC01 (mass source references)",
+                objects=[("mass_source", mid), ("load_pattern", ref)],
                 reason=(
-                    f"Mass source '{mid}' references load pattern '{ref}', which exists in the program "
-                    "inventory but was dropped on import; that reference was not checked."
+                    "The mass source names a load pattern that the program defines but that was not imported; "
+                    "that reference was not checked."
                 ),
             )
 
@@ -178,8 +185,8 @@ def check_mc01(
             NotChecked(
                 item="MC01 (dropped objects)",
                 reason=(
-                    f"{len(dropped_objs)} dropped item(s) were not imported into StructuralModel and were not "
-                    f"checked for model integrity ({sample})."
+                    f"{len(dropped_objs)} dropped item(s) were not imported, so their integrity was not checked "
+                    f"({sample})."
                 ),
             )
         )
@@ -211,7 +218,7 @@ def _resolve_mc02_tolerance(
         tol_unit = unit_label(units, "length")
         rec = defaults.COINCIDENT_TOLERANCE.record(applies_to="MC02", model_units=units)
         _record_applied_default(project, rec, defaults_applied)
-        default_note = f" [default: {defaults.COINCIDENT_TOLERANCE.value:g} {defaults.COINCIDENT_TOLERANCE.unit}]"
+        default_note = f", the default {defaults.COINCIDENT_TOLERANCE.value:g} {defaults.COINCIDENT_TOLERANCE.unit}"
         return tol, tol_unit, default_note, None
 
     if (
@@ -242,6 +249,7 @@ def _connected_joint_pairs(model: Any) -> Set[Tuple[str, str]]:
 
 
 def _find_coincident_joint_findings(
+    read_report: ModelReadReport,
     nodes: Sequence[Any],
     connected_pairs: Set[Tuple[str, str]],
     tol: float,
@@ -289,7 +297,9 @@ def _find_coincident_joint_findings(
                                         objects=[("joint", pair_key[0]), ("joint", pair_key[1])],
                                         clause="Modeling error",
                                         message=(
-                                            f"Joints '{pair_key[0]}' and '{pair_key[1]}' are {dist:.6g} {tol_unit} "
+                                            f"{_capitalized(read_report.describe_object('joint', pair_key[0]))} "
+                                            f"and {read_report.describe_object('joint', pair_key[1])} are "
+                                            f"{dist:.6g} {tol_unit} "
                                             f"apart (closer than coincident_tolerance = {tol:.6g} {tol_unit}"
                                             f"{default_note}) and share no frame or shell element."
                                         ),
@@ -337,6 +347,7 @@ def check_mc02(
 
     model = project.model
     findings = _find_coincident_joint_findings(
+        read_report,
         list(model.nodes), _connected_joint_pairs(model), tol, tol_unit, default_note
     )
     not_checked: List[NotChecked] = []
@@ -445,6 +456,7 @@ def _mc03_connected_and_geometry(model: Any, read_report: ModelReadReport) -> Tu
 
 
 def _check_mc03_candidate_joint(
+    read_report: ModelReadReport,
     nid: str,
     pt: Tuple[float, float, float],
     *,
@@ -465,10 +477,11 @@ def _check_mc03_candidate_joint(
             return None, None
         if frame_mesh_dropped:
             return None, NotChecked(
-                item=f"MC03 (joint {nid})",
+                item="MC03 (joint on a frame span)",
+                objects=[("joint", nid)],
                 reason=(
-                    f"Joint '{nid}' lies on frame span(s) {hit_frames}, and frame auto-meshing was dropped "
-                    "on import; connectivity via auto-meshing was not checked."
+                    f"The joint lies on the span of {kind_names_text(read_report, 'frame', hit_frames)}, and "
+                    "frame auto-meshing was not read; whether auto-meshing connects them was not checked."
                 ),
             )
 
@@ -479,10 +492,11 @@ def _check_mc03_candidate_joint(
     ]
     if hit_shells and area_mesh_dropped:
         return None, NotChecked(
-            item=f"MC03 (joint {nid})",
+            item="MC03 (joint on an area)",
+            objects=[("joint", nid)],
             reason=(
-                f"Joint '{nid}' lies on shell element(s) {hit_shells}, and area auto-meshing was dropped "
-                "on import; connectivity via auto-meshing was not checked."
+                f"The joint lies on {kind_names_text(read_report, 'area', hit_shells)}, and area auto-meshing "
+                "was not read; whether auto-meshing connects them was not checked."
             ),
         )
 
@@ -492,7 +506,10 @@ def _check_mc03_candidate_joint(
             severity="warning",
             objects=[("joint", nid)],
             clause="Modeling error",
-            message=f"Joint '{nid}' has no frame or shell element, no support, and no added mass.",
+            message=(
+                f"{_capitalized(read_report.describe_object('joint', nid))} has no frame or shell element, "
+                "no support, and no added mass."
+            ),
         ),
         None,
     )
@@ -536,6 +553,7 @@ def check_mc03(
         if nid in connected_joints:
             continue
         finding, nc = _check_mc03_candidate_joint(
+            read_report,
             nid,
             coords[nid],
             frame_segments=frame_segments,

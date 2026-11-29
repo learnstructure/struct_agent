@@ -20,6 +20,7 @@ from struct_core import (
 )
 
 from ..tools.units_input import unit_label  # noqa: F401 - re-exported for check modules
+from .names import OBJECT_LIST_LIMIT
 
 _ZERO_TOL = 1e-12
 _GEOM_REL_TOL = 1e-6
@@ -48,11 +49,12 @@ def _dropped_by_kinds(
     return [item for item in dropped_items if item.kind in wanted]
 
 
-def _format_dropped_sample(items: Sequence[DroppedItem], limit: int = 5) -> str:
-    """Format a compact sample of dropped-item labels for NotChecked explanations."""
-    labels = [item.label for item in items]
-    head = "; ".join(labels[:limit])
-    return head + ("..." if len(labels) > limit else "")
+def _format_dropped_sample(items: Sequence[DroppedItem]) -> str:
+    """The labels of dropped items for NotChecked explanations: at most ``OBJECT_LIST_LIMIT``, then 'and N more'."""
+    labels = list(dict.fromkeys(item.label for item in items))
+    head = "; ".join(labels[:OBJECT_LIST_LIMIT])
+    rest = len(labels) - OBJECT_LIST_LIMIT
+    return head + (f"; and {rest} more" if rest > 0 else "")
 
 
 # ── Shared unit, default, geometry, support, material, and case helpers ────────

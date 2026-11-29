@@ -175,7 +175,10 @@ def _summarize_check_report(report: ModelCheckReport, checks_run: List[str]) -> 
             }
             for f in report.findings
         ],
-        "not_checked": [{"item": nc.item, "reason": nc.reason} for nc in report.not_checked],
+        "not_checked": [
+            {"item": nc.item, "objects": [rr.describe_object(kind, oid) for kind, oid in nc.objects], "reason": nc.reason}
+            for nc in report.not_checked
+        ],
         "defaults_applied": [d.model_dump(mode="json") for d in report.defaults_applied],
     }
 

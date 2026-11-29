@@ -316,10 +316,10 @@ def test_mc02_coincident_joints_and_inches_conversion():
     assert in_applied[0].unit == "in"
     assert in_applied[0].value == pytest.approx(defaults.COINCIDENT_TOLERANCE.in_units("kip, in"), rel=1e-5)
 
-    # Labels are NOT formatted into the finding message
+    # The message names the joints by their program labels (MODEL_CHECK_PLAN.md §3.2)
     in_rr.object_labels["joint"] = {"5": ProgramObjectLabel(label="J5_LABEL", story="Story1")}
     in_findings_lbl, _ = check_mc02(in_proj, in_rr)
-    assert "J5_LABEL" not in in_findings_lbl[0].message
+    assert in_findings_lbl[0].message.startswith("Joint J5_LABEL at Story1 (unique name 5) and joint N_CLOSE are ")
 
     # Rule 8: dropped frames/areas -> NotChecked, no finding
     in_rr_drop = in_rr.model_copy(
@@ -365,8 +365,9 @@ def test_mc03_orphan_joints_auto_mesh_and_dropped_items():
     f_mesh, nc_mesh = check_mc03(mesh_proj, mesh_rr)
     assert f_mesh == []
     assert len(nc_mesh) == 1
-    assert nc_mesh[0].item == "MC03 (joint MID)"
-    assert "B1" in nc_mesh[0].reason
+    assert nc_mesh[0].item == "MC03 (joint on a frame span)"
+    assert nc_mesh[0].objects == [("joint", "MID")]
+    assert "frame B1" in nc_mesh[0].reason
 
     # Same joint when AtJoints(MID) is reported in messages -> treated as connected (0 findings, 0 NotChecked)
     mesh_rr.messages.append("ETABS auto-meshing subdivides 1 frame(s) (B1 (AtJoints(MID))).")
@@ -383,8 +384,9 @@ def test_mc03_orphan_joints_auto_mesh_and_dropped_items():
     f_sh, nc_sh = check_mc03(sh_proj, sh_rr)
     assert f_sh == []
     assert len(nc_sh) == 1
-    assert nc_sh[0].item == "MC03 (joint SLAB_MID)"
-    assert "S1" in nc_sh[0].reason
+    assert nc_sh[0].item == "MC03 (joint on an area)"
+    assert nc_sh[0].objects == [("joint", "SLAB_MID")]
+    assert "area S1" in nc_sh[0].reason
 
     # Without auto-mesh dropped, a mid-span joint with no element/support/mass IS flagged
     no_mesh_proj, no_mesh_rr = _clean_3d_project()
@@ -876,7 +878,9 @@ def test_mc10_rigid_diaphragm_eligibility_and_semi_rigid_inventory():
     f_semi, nc_semi = check_mc10(semi_proj, semi_rr)
     assert f_semi == []
     assert len(nc_semi) == 1
-    assert "D_SEMI" in nc_semi[0].item
+    assert nc_semi[0].item == "MC10 (semi-rigid diaphragms)"
+    assert nc_semi[0].objects == [("diaphragm", "D_SEMI")]
+    assert "assigned to areas" in nc_semi[0].reason
     assert "does not apply" in nc_semi[0].reason.lower()
 
     # 4. Rule 8: dropped frame/area with rigid diaphragm -> NotChecked, no false finding

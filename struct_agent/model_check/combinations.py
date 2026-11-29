@@ -573,7 +573,12 @@ def _evaluate_mc08_expected_combo(
     check_seismic_factor: bool,
 ) -> Optional[ModelCheckFinding]:
     def _fmt_vec(vec: Dict[str, float]) -> str:
-        return ", ".join(f"{k}:{v:g}" for k, v in vec.items())
+        """'1.3 DEAD + 1 LIve - 1 EQx': the factored terms as an expression."""
+        parts: List[str] = []
+        for k, v in vec.items():
+            sign = "-" if v < 0 else "+"
+            parts.append(f"{v:g} {k}" if not parts else f"{sign} {abs(v):g} {k}")
+        return " ".join(parts)
 
     is_seismic_comb = any(cid in seismic_id_set for cid in exp_vec)
     has_live_one = any(cid in live_set and abs(exp_vec[cid] - 1.0) <= 1e-6 for cid in exp_vec)
@@ -610,8 +615,8 @@ def _evaluate_mc08_expected_combo(
             clause="ASCE 7-22 §2.3.1, §2.3.6, §12.4.2",
             message=(
                 f"Combination '{cname}' matches the load types and signs of ASCE 7-22 combination "
-                f"'{exp.name}' but differs in load factors (tolerance {tol:g}): found {{{_fmt_vec(avec)}}}, "
-                f"expected {{{_fmt_vec(exp_vec)}}}."
+                f"'{exp.name}' but differs in load factors (tolerance {tol:g}): found {_fmt_vec(avec)}; "
+                f"expected {_fmt_vec(exp_vec)}."
             ),
         )
     return ModelCheckFinding(
@@ -619,7 +624,7 @@ def _evaluate_mc08_expected_combo(
         severity="warning",
         objects=[],
         clause="ASCE 7-22 §2.3.1, §2.3.6, §12.4.2",
-        message=f"Missing ASCE 7-22 combination '{exp.name}' ({{{_fmt_vec(exp_vec)}}}) in program combinations.",
+        message=f"Missing ASCE 7-22 combination '{exp.name}' ({_fmt_vec(exp_vec)}) in program combinations.",
     )
 
 
@@ -695,7 +700,11 @@ def check_mc08(
         not_checked.append(
             NotChecked(
                 item="MC08 (unrecognized load patterns)",
-                reason=f"Load pattern(s) {buckets['unrecognized']} have unrecognized program types and were not included in expected ASCE 7-22 combinations.",
+                objects=[("load_pattern", name) for name in buckets["unrecognized"]],
+                reason=(
+                    "The load patterns have unrecognized program types and were not included in the expected "
+                    "ASCE 7-22 combinations."
+                ),
             )
         )
     if not buckets["dead"]:

@@ -6,6 +6,28 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **Model checker M4b: a readable check report (`struct_agent/MODEL_CHECK_PLAN.md` §3.2, 29 November 2026).** Presentation
+  and message text only. On both user models, every check gives the same findings (check, severity, objects, clause)
+  and the same number of not-checked entries as before.
+  - Added `struct_agent/model_check/names.py`: `OBJECT_LIST_LIMIT = 10` (presentation only), natural sort order, and the
+    object lists of messages and reports, built from (kind, ID) data through `ModelReadReport.format_object`.
+  - Rewrote `report.py`: findings are ordered by severity, check ID, and the natural order of the first object's name
+    (UDCON5 before UDCON10) in both formats. An object list shows its count and at most 10 names ("310 frames: 1, 2, …,
+    10 and 300 more"), and the full list goes in an appendix at the end. Not-checked entries with the same item and
+    reason are one row that lists their objects. Dropped items name their objects with program labels. Markdown
+    findings, not-checked entries, and dropped items are numbered blocks, so long text wraps at spaces and no line
+    exceeds 400 characters.
+  - Check messages name joints and frames with their program labels (MC02, MC03) and carry structured
+    `NotChecked.objects` (MC01 dropped references, MC03, MC08 unrecognized patterns, MC10 semi-rigid diaphragms). The
+    MC08 load factors read as expressions ("1.3 DEAD + 1 LIve - 1 EQx"), not dict syntax. The MC02 default note and the
+    MC01 dropped-objects reason no longer use brackets or internal type names. Dropped-item samples end with "and N
+    more", not "...".
+  - `check_model` returns the labeled objects of each not-checked entry.
+  - Added tests in `tests/test_model_check_queries_report.py`: a model with 300 flagged frames (line length, the appendix
+    holds every frame), no Python list or dict syntax in any message, ETABS labels in findings and not-checked entries,
+    grouped rows, and natural order. Updated `tests/test_model_check_rules.py` and `tests/test_model_check_live.py`.
+
 ### Added
 - **Model checker M4: read-only queries, Markdown/HTML reports, agent tools, and live acceptance (`struct_agent/MODEL_CHECK_PLAN.md` §5, §6 M4, §7, 29 November 2026):**
   - Added read-only model queries in `struct_agent/model_check/queries.py` (with helpers in `_query_helpers.py`) covering `sections`, `load_patterns` (integrated joint, frame, shell, and self-weight totals by story and global direction), `cases`, `combinations`, `mass_source` (program-stated and mapped `struct_core`), `materials`, and `stories`, naming objects with program labels and listing items not included with reasons.
