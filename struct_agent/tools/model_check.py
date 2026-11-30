@@ -149,6 +149,8 @@ def _results_summary(report: ResultsReadReport) -> Dict[str, Any]:
         "n_max_avg_drifts": len(report.max_avg_drifts),
         "n_diaphragm_displacements": len(report.diaphragm_displacements),
         "n_joint_masses": len(report.joint_masses),
+        "concrete_design_code": report.concrete_design_code,
+        "n_concrete_design_rows": len(report.concrete_design),
         "not_read": [entry.reason() for entry in report.not_read],
     }
 
@@ -168,7 +170,9 @@ def import_open_results(
     :func:`struct_agent.model_check.results_drifts.computed_story_drifts`); assembled joint masses
     (``Results.AssembledJointMass_1``); story forces and maximum over average edge drifts (ETABS: its display tables,
     with the diaphragm center of mass displacements; SAP2000: computed from the column end forces and the story point
-    displacements by :mod:`struct_agent.model_check.results_story_computed`). Values are in the model's units.
+    displacements by :mod:`struct_agent.model_check.results_story_computed`); the concrete frame design summary
+    (code, and per beam, column, and joint: section, design combinations, required steel areas, ratios, and the
+    program's error and warning text) where the design was run and is current. Values are in the model's units.
 
     Parameters
     ----------

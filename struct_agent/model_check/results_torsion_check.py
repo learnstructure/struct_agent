@@ -34,11 +34,16 @@ _ECCENTRIC = ("X+ECC", "X-ECC", "Y+ECC", "Y-ECC")
 
 def _diaphragm_reason(project: Project) -> Optional[str]:
     """None when the model states a rigid or semirigid diaphragm with assignments, else why TIR is not determined."""
-    stated = [d for d in project.read_report.inventory.diaphragms if d.assignment_count > 0]
-    if stated:
+    diaphragms = project.read_report.inventory.diaphragms
+    if any(d.assignment_count > 0 for d in diaphragms):
         return None
-    return ("the model states no rigid or semirigid diaphragm, so whether the diaphragms are flexible is not known; "
-            "§12.8.4.2.1 determines the irregularity with accidental torsion where diaphragms are not flexible")
+    missing = ("the model defines no diaphragm" if not diaphragms else
+               "the model assigns none of its diaphragms (" + ", ".join(f"'{d.name}'" for d in diaphragms)
+               + ") to joints or areas")
+    return (f"the model states no rigid or semirigid diaphragm ({missing}), so whether the diaphragms are flexible is "
+            "not known; §12.8.4.2.1 determines the irregularity with accidental torsion where diaphragms are not "
+            "flexible. To get this check, assign a rigid or semirigid diaphragm at the story levels: to the joints "
+            "or floor areas of each story (ETABS diaphragm assignment; SAP2000 diaphragm constraint of the joints)")
 
 
 def _ratios(rr: ResultsReadReport, case: str, axis: str) -> Tuple[Dict[str, float], Optional[str]]:

@@ -1,6 +1,6 @@
 # Results questions on the open SAP2000 or ETABS model
 
-Plan for `ROADMAP.md` §1c **Stage 2**. Written 29 November 2026. Status: R1, R2, and R2b complete (29 November 2026). It builds on Stage 1
+Plan for `ROADMAP.md` §1c **Stage 2**. Written 29 November 2026. Status: R1, R2, R2b, and R3 complete (29 November 2026). It builds on Stage 1
 (`MODEL_CHECK_PLAN.md`), whose rules all apply here.
 
 ## 1. Goal
@@ -77,7 +77,7 @@ mapping. The row of Table 12.12-1 (structure type) is not stated in the model: s
 | **R1** (done 29 November 2026) | **Reading results.** `ResultsReadReport`; case status; base reactions; joint displacements at story points; modal results; ETABS story drifts from the program and SAP2000 story drifts computed from joint displacements; `import_open_results`. | Live (`--csi`): a two-story frame built and analysed by raw API calls in the test; every value read equals the program's own table (base reactions, periods, ETABS story drifts); a case that was not run gives the not-checked entry. |
 | **R2** (done 29 November 2026) | **Seismic inventory and checks RC01–RC03.** The inventory states the seismic values the checks need (auto seismic patterns: direction, eccentricity, R, Ω0, Cd, Ie, period option and values, S_DS, S_D1; response spectrum cases: modal case, directions, function, scale factors). One Table 12.12-1 function in `struct_load` with the four rows of the table. RC01–RC03, every clause verified in `references/standards` (page cited). | Offline per check: results built in with the problem, and without it. Live: seeded models with too few modes, an unscaled spectrum, and a drift above the limit. |
 | **R2b** (done 29 November 2026) | **Checks RC04 and RC05.** Reads of the story edge drifts and the story forces that the checks need. | Offline per check, with and without the problem. Live: a seeded torsional irregularity and a story with θ above θ_max. |
-| **R3** | **Design results and RC06.** Read the concrete frame design summary of both programs (only when design was run). | Live: a model designed in the test fixture with one member that fails; RC06 names it with the program's message. |
+| **R3** (done 29 November 2026) | **Design results and RC06.** Read the concrete frame design summary of both programs (only when design was run). | Live: a model designed in the test fixture with one member that fails; RC06 names it with the program's message. |
 | **R4** | **Queries, report, tools, documentation, acceptance.** `describe_results`, the results part of the report, tool schemas, one system-prompt line, README and CHANGELOG entries, `ROADMAP.md` §1c Stage 2 marked done. | Offline: queries on known results. Acceptance on the user's models after the user runs the analysis (and design) on copies in the programs. |
 
 ## 7. Decisions (approved by the user on 29 November 2026)

@@ -94,6 +94,13 @@ def concrete_gate(inventory: ProgramInventory) -> CodeGate:
     return _gate([("the concrete design preferences", label)], SUPPORTED_CONCRETE_CODES, "ACI 318-25", "concrete design")
 
 
+def design_code_gate(program: str, label: Optional[str]) -> CodeGate:
+    """Gate of a check on the program's concrete frame design results, by the code the program states it designed to
+    (``DesignConcrete.GetCode``): ACI 318-19 or 318-25."""
+    return _gate([(f"the {program} concrete frame design (DesignConcrete.GetCode)", label)], SUPPORTED_CONCRETE_CODES,
+                 "ACI 318-25", "concrete design")
+
+
 def pattern_source(pattern: ProgramLoadPattern) -> CodeSource:
     return f"auto seismic pattern '{pattern.name}'", pattern.auto_load
 

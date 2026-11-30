@@ -28,6 +28,7 @@ from struct_core import (
     ProgramDesignPreferences,
     ProgramInventory,
     ProgramLoadPattern,
+    ProgramMassSource,
     ProgramResponseSpectrumLoad,
     Project,
     ResultsBaseReaction,
@@ -85,6 +86,21 @@ def _modes(ux: List[float], uy: List[float]) -> ModalResult:
                                         mass_participation_y=y) for k, (x, y) in enumerate(zip(ux, uy))])
 
 
+# The modal case of the response spectrum cases starts from zero initial conditions, so it uses the default mass
+# source MSSSRC1 (CSI Analysis Reference Manual §17.21.3, p. 17-13)
+_MODAL_CASE = ProgramAnalysisCase(name="MODAL", case_type="Modal", initial_condition="Zero")
+_MASS_SOURCES = [ProgramMassSource(name="MSSSRC1", include_elements=True, include_added_mass=True,
+                                   include_loads=False, is_default=True)]
+
+
+def sap2000_initial_conditions(project: Project) -> None:
+    """The cases as SAP2000 states them (the program that reports C_s): InitialCond Zero, so the auto seismic case
+    and the modal case use the default mass source."""
+    for case in project.read_report.inventory.analysis_cases:
+        if case.initial_condition == "PRESET":
+            case.initial_condition = "Zero"
+
+
 def _reaction(name: str, fx: float, step: str = "") -> ResultsBaseReaction:
     return ResultsBaseReaction(name=name, item="analysis_case", step_type=step, step_num=0.0, fx=fx, fy=0.0, fz=0.0,
                                mx=0.0, my=0.0, mz=0.0, point=(0.0, 0.0, 0.0))
@@ -104,7 +120,9 @@ def _project(
 ) -> Project:
     inventory = ProgramInventory(
         load_patterns=[_pattern()] if patterns is None else patterns,
-        analysis_cases=([_rs_case()] if cases is None else cases) + ([_static_case()] if static is None else static),
+        analysis_cases=[_MODAL_CASE.model_copy()] + ([_rs_case()] if cases is None else cases)
+        + ([_static_case()] if static is None else static),
+        mass_sources=[ms.model_copy() for ms in _MASS_SOURCES],
         design_preferences=ProgramDesignPreferences(concrete_seismic_design_category="D", concrete_rho=1.0)
         if prefs is None else prefs,
     )
@@ -261,9 +279,11 @@ def test_rc03_drift_scaling_of_12_9_1_4_2():
     # C_s W = 50.78125 > V_t = 40 -> factor 1.26953125. RSX Story2 0.003: 5.5 x 0.003 x 1.26953125 / 1.25 = 0.016758
     project = _project(patterns=[_pattern(s1=0.65, cs_used=0.1)], reactions={"EQX": 100.0, "RSX": 40.0},
                        drifts=[_drift("EQX", "Story1", 0.002), _drift("RSX", "Story2", 0.003)])
+    sap2000_initial_conditions(project)
     findings, _ = _run(project, ["RC03"])
     (f,) = findings
     assert "Story2 (0.01676)" in f.message and "factor 1.27" in f.message
+    assert "case 'EQX' uses mass source 'MSSSRC1' of modal case 'MODAL' (the default mass source" in f.message
     # 0.0025: 5.5 x 0.0025 x 1.26953125 / 1.25 = 0.013966 < 0.015
     project.results_read_report.story_drifts[1] = _drift("RSX", "Story2", 0.0025)
     assert _run(project, ["RC03"])[0] == []
@@ -274,7 +294,9 @@ def test_rc03_not_checked_paths():
     assert "type (USER) is not the ASCE 7-22 horizontal design spectrum" in nc[0].reason
     nc = _run(_project(patterns=[_pattern(s1=None)]), ["RC03"])[1]
     assert nc[0].objects == [("analysis_case", "RSX")] and "states no S1" in nc[0].reason
-    nc = _run(_project(patterns=[_pattern(s1=0.65)]), ["RC03"])[1]
+    project = _project(patterns=[_pattern(s1=0.65)])
+    project.read_report.inventory.mass_sources = []
+    nc = _run(project, ["RC03"])[1]
     # no C_s reported (ETABS) and no default mass source stated: W from the masses is not known (R2b)
     assert "S1 = 0.65 >= 0.6" in nc[0].reason and "no default mass source" in nc[0].reason
     nc = _run(_project(patterns=[_pattern(importance_factor=1.1)], cases=[]), ["RC03"])[1]

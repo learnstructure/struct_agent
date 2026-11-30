@@ -7,6 +7,29 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Results check RC06 (`RESULTS_QUESTIONS_PLAN.md` R3, 29 November 2026; `model_check/results_design_check.py`):**
+  the program's concrete frame design results. Error: a member with error text, or a PMM ratio (check option) or joint
+  shear ratio above 1.0. Warning: a member with warning text and no error. The beam/column capacity ratio is reported
+  but not judged, because the API documentation and the CSI design manual define it oppositely. Members are grouped
+  by design type, section, and the program's exact text. Each finding names them by program label, with the section,
+  the design combinations, the largest values, and the text, quoted verbatim. The clause is the program's design
+  code. Gated by `codes.design_code_gate` on the code the program states (ACI 318-19 or 318-25). Not checked where the
+  design was not run or the model is unlocked.
+- `import_open_results` reads the concrete design summary. Its summary gains `concrete_design_code` and
+  `n_concrete_design_rows`, and its schema description says so.
+
+### Changed
+- **RC03, W of §12.9.1.4.2 (R2b review):** W uses the mass source of the response spectrum case's modal case
+  (`results_common.modal_mass_source`, `case_mass_source`). That is the mass source the program states for the case.
+  Otherwise, by CSI Analysis Reference Manual §17.21.3, it is the default mass source for a case from zero initial
+  conditions, or the mass source of the case whose stiffness it uses. V / C_s is used only where the pattern's case
+  uses the same mass source (§17.21.4). The finding names the mass source. A mass source that the read does not
+  hold, a modal case of unknown mass source, or missing joint masses of that mass source gives "not checked" with
+  the reason.
+- **RC04 (R2b review):** without a stated rigid or semirigid diaphragm, the reason says whether the model defines no
+  diaphragm or assigns none, and how to get the check (a diaphragm assignment at the story levels).
+
+### Added
 - **Results checks RC04 and RC05 (`RESULTS_QUESTIONS_PLAN.md` R2b, 29 November 2026):** in the registry of
   `run_results_checks`, which gains `beta_stability`.
   - RC04 (`model_check/results_torsion_check.py`; ASCE 7-22 §12.3.2.1.1, Table 12.3-1, Table 12.3-1a, §12.8.4.2.1):

@@ -47,7 +47,7 @@ This is the engine of the assistant. The windows (`struct_gui` Phase A), the MCP
 |---|---|---|
 | Schemas | `struct_core` (new module `struct_core/model_check.py`, exported) | `ModelReadReport` (program, version, model file, units, read time, dropped items, read messages, the program labels of the objects, and the program inventory of §3.1), `ModelCheckFinding` (check ID, severity `error`/`warning`/`info`, objects as (kind, ID) pairs shown with their program labels, clause, message), `NotChecked` (item or check, the objects as (kind, ID) pairs, reason), `ModelCheckReport` (the read report, findings, not checked) |
 | Reading that never refuses | `struct_link` readers and live sessions | the `allow_partial_import=True` meaning of Rule 2; attach to a running instance by program and optional process ID |
-| Checks, queries, report writer | `struct_agent` (new package folder `struct_agent/model_check/`: `checks.py`, `queries.py`, `report.py`) | one function per check: `(project, read_report) -> (findings, not_checked)`; a registry of checks; Markdown and HTML writers |
+| Checks, queries, report writer | `struct_agent` (package folder `struct_agent/model_check/`: since M3c one module per group of checks, `joints.py`, `loads.py`, `mass.py`, `combinations.py`, `stiffness.py`, with shared helpers in `common.py`, the registry in `registry.py`, the code gate in `codes.py`, and `queries.py`, `report.py`, `names.py`) | one function per check: `(project, read_report) -> (findings, not_checked)`; a registry of checks; Markdown and HTML writers |
 | Agent tools | `struct_agent/tools/model_check.py`, schemas in `llm/schemas.py` | `import_open_model`, `check_model`, `describe_model`, `export_model_check_report` (§5) |
 
 The schemas live in `struct_core` because the GUI, the agent, and later the MCP server read them.
@@ -90,12 +90,14 @@ not read is listed as "not checked" with that reason.
 | MC09 | Concrete frames with gross stiffness in a model with lateral load patterns | warning | element `stiffness_modifiers` | ASCE 7-22 §12.7.3, ACI 318-25 §6.6.3.1.1 (verify) |
 | MC10 | Rigid diaphragm assumption: reuse the existing §12.3.1.2 checker where its inputs were read | warning | the §12.3.1.2 checker in `struct_agent` (grep for it) | ASCE 7-22 §12.3.1.2 |
 
-Not in Stage 1, listed in the report as "not checked" with these reasons:
-- the response spectrum scaled to the ELF base shear (ASCE 7-22 §12.9.1.4) and drifts: they need the program's
-  results, which is Stage 2 (results questions);
-- P-Δ settings: not read yet;
-- load totals against the pressures shown in the program: area loads are not read yet;
-- every object type the readers drop (for example area objects, rigid-zone offsets).
+Not in Stage 1 (updated 29 November 2026):
+- the response spectrum scaled to the ELF base shear (ASCE 7-22 §12.9.1.4), drifts, torsional irregularity, and
+  stability: they need the program's results and are the Stage 2 checks RC02–RC05 (`RESULTS_QUESTIONS_PLAN.md`);
+- P-Δ settings: read since Stage 2 R2b, where RC05 uses them;
+- load totals against the pressures shown in the program: area loads are read since M1b, and `describe_model`
+  topic `load_patterns` gives the totals by story, but no check compares them with the stated pressures (open);
+- every object type the readers drop (for example rigid-zone offsets) is listed in the report as a dropped item,
+  and the checks it affects are "not checked" by Rule 8.
 
 MC08 needs S_DS for the vertical seismic term and ρ for E (§12.4.2). If the model does not state them (for example in
 an auto seismic pattern), MC08 checks the structure of the combinations (which load types appear with which signs)
@@ -127,6 +129,7 @@ counts per tier, and questions. Never commit.
 | **M3c** | **Cleanup, no behaviour change** (rules 13 and 14 of `update_rule.md`, added 28 November 2026). Split `model_check/checks.py` (about 2,400 lines; `check_mc08` and `check_mc06` over 340 lines each) into modules by responsibility, with the Rule 8 helpers in one module. `struct_core` validation returns structured issues (kind, object IDs, message), so the MC01 message parser is deleted. The readers classify unread tables with an explicit map of the table names they know; an unknown table is `unclassified` and reported, never put in a harmless kind. | The findings and not-checked entries on both user models, and every test, are identical before and after. A test that every table name in the user models and the test fixtures is classified. |
 | **M4** | **Queries, report, tools, documentation, live acceptance.** `describe_model`, `export_model_check_report`, the tool schemas, one system-prompt line on when to use the checker, README and CHANGELOG entries, `ROADMAP.md` §1c Stage 1 marked done. | Offline: queries and report on a known model (totals by story equal to a hand sum). Live acceptance (`--csi`) in SAP2000 27 and ETABS 23 on test models with seeded errors (§7). |
 | **M4b** | **Readable report** (29 November 2026; presentation and message text only). Object lists show their count and at most `OBJECT_LIST_LIMIT` (10) names, with the full lists in an appendix. Every object is named through `ModelReadReport.format_object` (§3.2). Messages are built from structured data, with no Python list or dict syntax. Not-checked entries with the same item and reason are one row. Findings are ordered by severity, check ID, and the natural order of the first object's name. Dropped-item reasons are written for the engineer, and internal remedies stay in the read messages. | No line over 400 characters for a model with 300 flagged frames; no Python syntax in any message; ETABS labels in findings and not-checked entries; grouped rows; natural order; the appendix holds every object. Findings and not-checked counts of both user models unchanged. |
+| **M4c** | **Program names and mesh joints** (29 November 2026). ETABS objects are named by label, story, and the program's unique name (`ProgramObjectLabel.unique_name`), never by the `struct_core` ID. The readers record the joints that frame auto-meshing creates (`frame_mesh_joints`), and MC03 reads them instead of matching text. Dropped items are grouped by kind and reason in the report. | Offline and live: unique names in findings; a joint on an auto-meshed frame gives no MC03 finding; findings of both user models unchanged except the corrected MC03 entry. |
 
 ## 7. Acceptance models
 

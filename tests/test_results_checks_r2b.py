@@ -52,7 +52,9 @@ from struct_agent.model_check.codes import NO_CODE, UNCLASSIFIED, code_key
 from struct_agent.model_check.results_story_computed import computed_max_avg_drifts, computed_story_forces
 
 from test_model_check_rules import _clean_3d_project
-from test_results_checks import G, _drift, _modes, _pattern, _project, _rs_case, _run, _static_case
+from test_results_checks import (
+    G, _drift, _modes, _pattern, _project, _rs_case, _run, _static_case, sap2000_initial_conditions,
+)
 
 # ── builders ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -240,10 +242,14 @@ def test_w_from_the_assembled_joint_masses_where_no_cs_is_reported():
     w = G * 70.0
     factor = 0.5 * 0.65 / (8 / 1.25) * w / 20.0
     assert f.objects == [("analysis_case", "RSX")] and f"Story2 ({5.5 * 0.002 * factor / 1.25:.4g})" in f.message
-    assert f"W = g m = 9.807 x 70 = {w:.4g}" in f.message and "default mass source 'MsSrc1'" in f.message
+    assert f"W = g m = 9.807 x 70 = {w:.4g}" in f.message
+    assert ("of mass source 'MsSrc1' of modal case 'MODAL' (the default mass source: case 'MODAL' starts from zero "
+            "initial conditions") in f.message
     assert f"factor {factor:.4g}" in f.message
-    # SAP2000 reports C_s: W = V / C_s = 100 / 0.1 = 1000 (the masses are not used)
+    # SAP2000 reports C_s, and EQX (InitialCond Zero) uses the modal case's mass source: W = V / C_s = 100 / 0.1 = 1000
+    # (the masses are not used)
     project.read_report.inventory.load_patterns[0].cs_used = 0.1
+    sap2000_initial_conditions(project)
     (f,) = _run(project, ["RC03"])[0]
     assert "W = V / C_s = 100 / 0.1 = 1000 from the base shear of case 'EQX'" in f.message
 

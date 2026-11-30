@@ -17,9 +17,12 @@ Clauses, verified in ASCE 7-22 (``references/standards``):
 Cases checked: the linear static case of each auto seismic pattern, the case whose loads are the pattern alone at
 scale factor 1.0 (its elastic drifts are the drifts of §12.8.6), and the response spectrum cases with one load along X
 or Y whose function is the ASCE 7-22 design spectrum by its stated type. Each is checked in the directions it loads,
-only where the pattern and the function state ASCE 7-22 or no code (:mod:`.codes`). W of §12.9.1.4.2 is V / C_s where
-the program reports the C_s it used (SAP2000), else g times the program's assembled joint masses of the default mass
-source, restrained joints excluded (ETABS); the finding states which.
+only where the pattern and the function state ASCE 7-22 or no code (:mod:`.codes`). W of §12.9.1.4.2 is the weight of
+the mass source of the case's modal case (CSI Analysis Reference Manual §17.21.3, p. 17-13: a response spectrum case
+uses the mass source of its modal case; :func:`.results_common.modal_mass_source`): V / C_s where the program reports
+the C_s it used (SAP2000) and the pattern's case uses the same mass source (an automated lateral load uses the mass of
+the case that applies it, §17.21.4, p. 17-13 to 17-14), else g times the program's assembled joint masses of that mass
+source, restrained joints excluded; the finding names the mass source.
 """
 
 from __future__ import annotations
@@ -44,9 +47,11 @@ from .common import _record_applied_default
 from .codes import function_sources, pattern_source, seismic_gate
 from .results_common import (
     base_shear,
+    case_mass_source,
     case_results_reason,
     fmt,
     inventory_case,
+    modal_mass_source,
     pattern_axes,
     pattern_cases,
     positive,
@@ -102,42 +107,45 @@ def _pattern_basis(pattern: ProgramLoadPattern) -> Tuple[Optional[_DriftBasis], 
                        source=f"auto seismic pattern '{pattern.name}'", pattern=pattern), None
 
 
-def _weight_from_masses(project: Project, axis: str) -> Tuple[Optional[float], str]:
-    """(W, how it was found) from the program's assembled joint masses of the default mass source along ``axis``,
+def _weight_from_masses(project: Project, axis: str, source: str, source_text: str) -> Tuple[Optional[float], str]:
+    """(W, how it was found) from the program's assembled joint masses of mass source ``source`` along ``axis``,
     restrained joints excluded, times g; or (None, reason)."""
     rr: ResultsReadReport = project.results_read_report
-    defaults_ms = [ms.name for ms in project.read_report.inventory.mass_sources if ms.is_default]
-    if len(defaults_ms) != 1:
-        return None, ("the program reports no C_s, and the model states "
-                      + ("no default mass source" if not defaults_ms else f"{len(defaults_ms)} default mass sources")
-                      + " for W from the assembled joint masses")
-    source = defaults_ms[0]
     rows = [r for r in rr.joint_masses if r.mass_source.upper() == source.upper()]
     if not rows:
-        return None, f"the program reports no C_s and no assembled joint masses of mass source '{source}'"
+        return None, f"the program reports no assembled joint masses of {source_text}"
     restrained = {str(s.node_id) for s in project.model.supports if (s.ux if axis == "X" else s.uy)}
     mass = sum((r.u1 if axis == "X" else r.u2) for r in rows if r.joint_id not in restrained)
     g = parse_units(rr.units).gravity_acceleration
     return g * mass, (f"W = g m = {fmt(g)} x {fmt(mass)} = {fmt(g * mass)} from the assembled joint masses along "
-                      f"{axis} of the default mass source '{source}' (Results.AssembledJointMass_1), restrained joints "
-                      "excluded")
+                      f"{axis} of {source_text} (Results.AssembledJointMass_1), restrained joints excluded")
 
 
-def _seismic_weight(project: Project, pattern: ProgramLoadPattern, axis: str) -> Tuple[Optional[float], str]:
-    """(W, how it was found) for §12.9.1.4.2: V / C_s where the program reports the C_s it used (SAP2000), else the
-    program's masses; or (None, reason)."""
+def _seismic_weight(project: Project, pattern: ProgramLoadPattern, axis: str,
+                    rs_name: str) -> Tuple[Optional[float], str]:
+    """(W, how it was found) for §12.9.1.4.2 with the mass source of the modal case of ``rs_name``: V / C_s where the
+    program reports the C_s it used (SAP2000) and the pattern's case uses that mass source, else the program's
+    masses of that mass source; or (None, reason)."""
+    inventory = project.read_report.inventory
+    source, source_text = modal_mass_source(inventory, rs_name)
+    if source is None:
+        return None, source_text
     if not positive(pattern.cs_used):
-        return _weight_from_masses(project, axis)
+        return _weight_from_masses(project, axis, source, source_text)
     rr: ResultsReadReport = project.results_read_report
-    cases, why = pattern_cases(project.read_report.inventory, rr, pattern)
+    cases, why = pattern_cases(inventory, rr, pattern)
     if not cases:
         return None, why
+    case_source, _ = case_mass_source(inventory, cases[0])
+    if case_source is None or case_source.upper() != source.upper():
+        # V / C_s is the weight of the mass the pattern's case uses (CSI Analysis Reference Manual §17.21.4)
+        return _weight_from_masses(project, axis, source, source_text)
     v, why = base_shear(rr, cases[0], axis)
     if v is None:
         return None, why
     return v / pattern.cs_used, (f"W = V / C_s = {fmt(v)} / {fmt(pattern.cs_used)} = {fmt(v / pattern.cs_used)} from "
                                  f"the base shear of case '{cases[0]}' and the C_s the program reports for auto "
-                                 f"seismic pattern '{pattern.name}'")
+                                 f"seismic pattern '{pattern.name}'; case '{cases[0]}' uses {source_text}")
 
 
 def _drift_scaling(project: Project, name: str, axis: str, pattern: ProgramLoadPattern, ie: float,
@@ -150,7 +158,7 @@ def _drift_scaling(project: Project, name: str, axis: str, pattern: ProgramLoadP
     v_t, why = base_shear(project.results_read_report, name, axis)
     if v_t is None or not positive(v_t):
         return 1.0, "", need + f"V_t: {why or 'V_t is zero'}"
-    w, w_text = _seismic_weight(project, pattern, axis)
+    w, w_text = _seismic_weight(project, pattern, axis, name)
     if w is None:
         return 1.0, "", need + f"W: {w_text}"
     cs7 = 0.5 * pattern.s1 / (pattern.r_factor / ie)

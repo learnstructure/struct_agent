@@ -1,8 +1,9 @@
 """
-Results checks on the program's analysis results (``RESULTS_QUESTIONS_PLAN.md`` R2 and R2b): RC01 modal mass
-participation, RC02 response spectrum base shear against the ELF base shear, RC03 design story drift
-(:mod:`.results_drift_check`), RC04 torsional irregularity (:mod:`.results_torsion_check`), and RC05 stability
-coefficient (:mod:`.results_stability_check`), with a registry and :func:`run_results_checks`. Each check runs only on
+Results checks on the program's analysis and design results (``RESULTS_QUESTIONS_PLAN.md`` R2, R2b, and R3): RC01
+modal mass participation, RC02 response spectrum base shear against the ELF base shear, RC03 design story drift
+(:mod:`.results_drift_check`), RC04 torsional irregularity (:mod:`.results_torsion_check`), RC05 stability
+coefficient (:mod:`.results_stability_check`), and RC06 the program's concrete frame design
+(:mod:`.results_design_check`), with a registry and :func:`run_results_checks`. Each check runs only on
 values of a supported code (:mod:`.codes`), and finds the results of an auto seismic pattern through its linear static
 case (:func:`.results_common.pattern_cases`).
 
@@ -263,6 +264,7 @@ def check_rc02(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
 # ── registry and runner ────────────────────────────────────────────────────────────────────────────────────────────
 
 def _registry() -> Dict[str, ResultsCheckSpec]:
+    from .results_design_check import check_rc06
     from .results_drift_check import check_rc03
     from .results_stability_check import check_rc05
     from .results_torsion_check import check_rc04
@@ -277,10 +279,12 @@ def _registry() -> Dict[str, ResultsCheckSpec]:
         "RC04": ResultsCheckSpec("RC04", "Torsional irregularity from the edge drifts",
                                  "ASCE 7-22 §12.3.2.1.1, Table 12.3-1, Table 12.3-1a, §12.8.4.2.1", check_rc04),
         "RC05": ResultsCheckSpec("RC05", "Stability coefficient", "ASCE 7-22 §12.8.6.1, §12.8.7", check_rc05),
+        "RC06": ResultsCheckSpec("RC06", "Concrete frame design results of the program",
+                                 "the program's concrete design code (ACI 318-19 or 318-25)", check_rc06),
     }
 
 
-RESULTS_CHECK_IDS = ("RC01", "RC02", "RC03", "RC04", "RC05")
+RESULTS_CHECK_IDS = ("RC01", "RC02", "RC03", "RC04", "RC05", "RC06")
 
 
 def run_results_checks(
@@ -292,7 +296,7 @@ def run_results_checks(
     defaults_applied: Optional[List[AppliedDefault]] = None,
 ) -> ModelCheckReport:
     """
-    Run the results checks RC01-RC05 (or the listed IDs) on a project read by ``import_open_results``.
+    Run the results checks RC01-RC06 (or the listed IDs) on a project read by ``import_open_results``.
 
     ``drift_limit_structure_type`` is the row of ASCE 7-22 Table 12.12-1 for RC03 (struct_load
     ``DRIFT_LIMIT_STRUCTURE_TYPES``); None applies ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE``. ``beta_stability`` is

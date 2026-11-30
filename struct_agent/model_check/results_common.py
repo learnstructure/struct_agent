@@ -152,3 +152,62 @@ def story_label(row: Any) -> str:
 def sentence(text: str) -> str:
     """A reason as a sentence: first letter upper case, final period."""
     return text[0].upper() + text[1:] + ("" if text.endswith(".") else ".")
+
+
+# ── mass source of a case (RESULTS_QUESTIONS_PLAN.md R3, follow-up of R2b) ──────────────────────────────────────────
+
+def case_mass_source(inventory: ProgramInventory, name: str) -> Tuple[Optional[str], str]:
+    """(mass source, how it was found) of analysis case ``name``, or (None, reason).
+
+    The mass source the program states for the case (:attr:`ProgramAnalysisCase.mass_source`); else, by CSI Analysis
+    Reference Manual §17.21.3 (p. 17-13; SAP2000 27 and ETABS): the default mass source for a case that starts from
+    zero initial conditions, and the mass source of the case whose stiffness it uses otherwise."""
+    from struct_link.backends.csi.case_inventory import (
+        ETABS_PRESET_INITIAL_CONDITION,
+        ETABS_ZERO_INITIAL_CONDITION,
+        SAP_ZERO_INITIAL_CONDITION,
+    )
+
+    chain: List[str] = []
+    current = name
+    while True:
+        case = inventory_case(inventory, current)
+        via = f" (case '{name}' uses the stiffness of case '{current}')" if chain else ""
+        if case is None:
+            return None, f"case '{current}' is not among the analysis cases read{via}"
+        if case.mass_source:
+            return case.mass_source, f"the mass source the program states for case '{current}'{via}"
+        init = case.initial_condition
+        if init is None:
+            return None, f"case '{current}' states neither a mass source nor an initial condition{via}"
+        key = init.strip().upper()
+        if key in (SAP_ZERO_INITIAL_CONDITION, ETABS_ZERO_INITIAL_CONDITION):
+            defaults = [ms.name for ms in inventory.mass_sources if ms.is_default]
+            if len(defaults) != 1:
+                return None, (f"case '{current}' starts from zero initial conditions, and the model states "
+                              + ("no default mass source" if not defaults else f"{len(defaults)} default mass sources"))
+            return defaults[0], (f"the default mass source: case '{current}' starts from zero initial conditions "
+                                 f"(CSI Analysis Reference Manual §17.21.3){via}")
+        if key == ETABS_PRESET_INITIAL_CONDITION:
+            return None, (f"case '{current}' states no mass source and starts from the preset P-delta stiffness "
+                          f"(INITCOND PRESET), for which CSI Analysis Reference Manual §17.21.3 names no mass source")
+        chain.append(current)
+        if init in chain:
+            return None, f"the initial conditions of case '{name}' form a cycle ({' -> '.join(chain + [init])})"
+        current = init
+
+
+def modal_mass_source(inventory: ProgramInventory, name: str) -> Tuple[Optional[str], str]:
+    """(mass source, text naming it) of the modal case of response spectrum case ``name`` (§17.21.3: a response
+    spectrum case uses the mass source of its modal case), or (None, reason). A mass source that the read does not
+    hold is a reason."""
+    case = inventory_case(inventory, name)
+    if case is None or not case.modal_case:
+        return None, f"response spectrum case '{name}' states no modal case"
+    source, how = case_mass_source(inventory, case.modal_case)
+    if source is None:
+        return None, f"the mass source of modal case '{case.modal_case}' is not known: {how}"
+    if source.upper() not in {ms.name.upper() for ms in inventory.mass_sources}:
+        return None, (f"modal case '{case.modal_case}' uses mass source '{source}' ({how}), which is not among the "
+                      "mass sources read")
+    return source, f"mass source '{source}' of modal case '{case.modal_case}' ({how})"
