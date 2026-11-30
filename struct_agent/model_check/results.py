@@ -1,7 +1,10 @@
 """
-Results checks on the program's analysis results (``RESULTS_QUESTIONS_PLAN.md`` R2): RC01 modal mass participation,
-RC02 response spectrum base shear against the ELF base shear, and RC03 design story drift
-(:mod:`.results_drift_check`), with a registry and :func:`run_results_checks`.
+Results checks on the program's analysis results (``RESULTS_QUESTIONS_PLAN.md`` R2 and R2b): RC01 modal mass
+participation, RC02 response spectrum base shear against the ELF base shear, RC03 design story drift
+(:mod:`.results_drift_check`), RC04 torsional irregularity (:mod:`.results_torsion_check`), and RC05 stability
+coefficient (:mod:`.results_stability_check`), with a registry and :func:`run_results_checks`. Each check runs only on
+values of a supported code (:mod:`.codes`), and finds the results of an auto seismic pattern through its linear static
+case (:func:`.results_common.pattern_cases`).
 
 The checks read the program's results (``project.results_read_report``, from ``import_open_results``) and the
 seismic values the model states (``project.read_report.inventory``). A check that needs a value the model or the
@@ -27,6 +30,7 @@ from struct_core import (
     ModelCheckReport,
     NotChecked,
     ProgramLoadPattern,
+    ProgramResponseSpectrumLoad,
     Project,
     ResultsReadReport,
     conversion_factor,
@@ -34,14 +38,17 @@ from struct_core import (
     parse_units,
 )
 
+from .codes import function_sources, pattern_source, seismic_gate
 from .results_common import (
     base_shear,
     case_results_reason,
     fmt,
     inventory_case,
     load_axis,
+    pattern_cases,
     response_spectrum_cases,
     seismic_patterns,
+    sentence,
     single_axis_load,
 )
 
@@ -84,6 +91,10 @@ def check_rc01(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
                 f"The model does not state the {'modal case' if case is None or case.modal_case is None else 'loads'} "
                 f"of response spectrum case '{name}'.")))
             continue
+        gate = seismic_gate(function_sources(case))
+        if not gate.runs:
+            not_checked.append(NotChecked(item="RC01", objects=[_case_object(name)], reason=sentence(gate.reason)))
+            continue
         axes = sorted({ax for ax in (load_axis(ld) for ld in case.rs_loads) if ax is not None})
         if not axes:
             not_checked.append(NotChecked(item="RC01", objects=[_case_object(name)], reason=(
@@ -107,7 +118,7 @@ def check_rc01(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
                          f"{len(modal.modes)} mode{'' if len(modal.modes) == 1 else 's'}, whose summed mass "
                          f"participation is {sums_text}: below 0.90 in "
                          f"{' and '.join(low)}. §12.9.1.1 requires 100% of the mass, or by its exception at least 90% "
-                         "in each horizontal direction considered; add modes to the modal case."),
+                         f"in each horizontal direction considered; add modes to the modal case.{gate.note}"),
             ))
     return findings, not_checked
 
@@ -163,9 +174,64 @@ def period_basis(project: Project, pattern: ProgramLoadPattern) -> Tuple[str, bo
     return text + ".", False, None
 
 
+def _rc02_finding(
+    name: str, case_name: str, pattern: ProgramLoadPattern, load: ProgramResponseSpectrumLoad, axis: str,
+    v_t: float, v: float, basis: str, force: str, note: str,
+) -> ModelCheckFinding:
+    if v_t <= _ZERO_BASE_SHEAR * v:
+        ratio, fix = "", (f" The modes of '{name}' carry no base shear along {axis}, so no scale factor brings "
+                          "V_t to V (§12.9.1.4.1); check its modal case and load direction.")
+    else:
+        factor = v / v_t
+        ratio = f" (V/V_t = {fmt(factor)})"
+        fix = (f" §12.9.1.4.1 requires the forces of '{name}' to be multiplied by V/V_t = {fmt(factor)}, for "
+               f"example the scale factor {fmt(load.scale_factor)} times {fmt(factor)} = "
+               f"{fmt(load.scale_factor * factor)}." if v_t < v else "")
+    return ModelCheckFinding(
+        check_id="RC02", severity="warning", objects=[_case_object(name), _case_object(case_name)],
+        clause="ASCE 7-22 §12.9.1.4, §12.9.1.4.1",
+        message=(f"Base shear of response spectrum case '{name}' along {axis}: V_t = {fmt(v_t)} {force}; base shear "
+                 f"of case '{case_name}' (auto seismic pattern '{pattern.name}'): V = {fmt(v)} {force}{ratio}.{fix} "
+                 f"{basis}{note}"),
+    )
+
+
+def _rc02_pattern(
+    project: Project, name: str, load: ProgramResponseSpectrumLoad, axis: str, v_t: float,
+    pattern: ProgramLoadPattern,
+) -> Tuple[List[ModelCheckFinding], List[NotChecked]]:
+    """RC02 of response spectrum case ``name`` against the linear static case(s) of ``pattern``."""
+    rr: ResultsReadReport = project.results_read_report
+    inventory = project.read_report.inventory
+    objects = [_case_object(name), ("load_pattern", pattern.name)]
+    gate = seismic_gate(function_sources(inventory_case(inventory, name)) + [pattern_source(pattern)])
+    if not gate.runs:
+        return [], [NotChecked(item="RC02", objects=objects, reason=sentence(gate.reason))]
+    cases, why = pattern_cases(inventory, rr, pattern)
+    if not cases:
+        return [], [NotChecked(item="RC02", objects=objects, reason=sentence(why))]
+    findings: List[ModelCheckFinding] = []
+    not_checked: List[NotChecked] = []
+    basis, above_cap, cap_why = period_basis(project, pattern)
+    if cap_why is not None and pattern.period_option == "user":
+        not_checked.append(NotChecked(item="RC02", objects=[("load_pattern", pattern.name)], reason=(
+            f"User period of auto seismic pattern '{pattern.name}' against C_u T_a (§12.9.1.4.1): {cap_why}.")))
+    for case_name in cases:
+        v, why = base_shear(rr, case_name, axis)
+        if v is None:
+            not_checked.append(NotChecked(item="RC02", objects=[_case_object(name), _case_object(case_name)],
+                                          reason=f"V not read: {why}"))
+            continue
+        if v_t >= v and not above_cap:
+            continue
+        findings.append(_rc02_finding(name, case_name, pattern, load, axis, v_t, v, basis,
+                                      parse_units(rr.units).force, gate.note))
+    return findings, not_checked
+
+
 def check_rc02(project: Project) -> Tuple[List[ModelCheckFinding], List[NotChecked]]:
-    """RC02: base shear V_t of each response spectrum case below the base shear V of the auto seismic pattern in the
-    same direction (ASCE 7-22 §12.9.1.4 and §12.9.1.4.1, p. 128)."""
+    """RC02: base shear V_t of each response spectrum case below the base shear V of the linear static case of the
+    auto seismic pattern in the same direction (ASCE 7-22 §12.9.1.4 and §12.9.1.4.1, p. 128)."""
     rr: ResultsReadReport = project.results_read_report
     inventory = project.read_report.inventory
     findings: List[ModelCheckFinding] = []
@@ -173,11 +239,10 @@ def check_rc02(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
     rs_names = response_spectrum_cases(rr)
     if not rs_names:
         return [], [NotChecked(item="RC02", reason="The model has no response spectrum case.")]
-    force = parse_units(rr.units).force
     for name in rs_names:
         load, axis, why = single_axis_load(inventory_case(inventory, name), name)
         if why is not None:
-            not_checked.append(NotChecked(item="RC02", objects=[_case_object(name)], reason=why[0].upper() + why[1:] + "."))
+            not_checked.append(NotChecked(item="RC02", objects=[_case_object(name)], reason=sentence(why)))
             continue
         patterns = seismic_patterns(inventory, axis)
         if not patterns:
@@ -189,32 +254,9 @@ def check_rc02(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
             not_checked.append(NotChecked(item="RC02", objects=[_case_object(name)], reason=f"V_t not read: {why}"))
             continue
         for pattern in patterns:
-            v, why = base_shear(rr, pattern.name, axis)
-            objects = [_case_object(name), _case_object(pattern.name)]
-            if v is None:
-                not_checked.append(NotChecked(item="RC02", objects=objects, reason=f"V not read: {why}"))
-                continue
-            basis, above_cap, cap_why = period_basis(project, pattern)
-            if cap_why is not None and pattern.period_option == "user":
-                not_checked.append(NotChecked(item="RC02", objects=[("load_pattern", pattern.name)], reason=(
-                    f"User period of auto seismic pattern '{pattern.name}' against C_u T_a (§12.9.1.4.1): {cap_why}.")))
-            if v_t >= v and not above_cap:
-                continue
-            if v_t <= _ZERO_BASE_SHEAR * v:
-                ratio, fix = "", (f" The modes of '{name}' carry no base shear along {axis}, so no scale factor brings "
-                                  "V_t to V (§12.9.1.4.1); check its modal case and load direction.")
-            else:
-                factor = v / v_t
-                ratio = f" (V/V_t = {fmt(factor)})"
-                fix = (f" §12.9.1.4.1 requires the forces of '{name}' to be multiplied by V/V_t = {fmt(factor)}, for "
-                       f"example the scale factor {fmt(load.scale_factor)} times {fmt(factor)} = "
-                       f"{fmt(load.scale_factor * factor)}." if v_t < v else "")
-            findings.append(ModelCheckFinding(
-                check_id="RC02", severity="warning", objects=objects, clause="ASCE 7-22 §12.9.1.4, §12.9.1.4.1",
-                message=(f"Base shear of response spectrum case '{name}' along {axis}: V_t = {fmt(v_t)} {force}; "
-                         f"base shear of auto seismic pattern '{pattern.name}': V = {fmt(v)} {force}{ratio}.{fix} "
-                         f"{basis}"),
-            ))
+            p_findings, p_not_checked = _rc02_pattern(project, name, load, axis, v_t, pattern)
+            findings.extend(p_findings)
+            not_checked.extend(p_not_checked)
     return findings, not_checked
 
 
@@ -222,6 +264,8 @@ def check_rc02(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
 
 def _registry() -> Dict[str, ResultsCheckSpec]:
     from .results_drift_check import check_rc03
+    from .results_stability_check import check_rc05
+    from .results_torsion_check import check_rc04
 
     return {
         "RC01": ResultsCheckSpec("RC01", "Modal mass participation", "ASCE 7-22 §12.9.1.1", check_rc01),
@@ -230,10 +274,13 @@ def _registry() -> Dict[str, ResultsCheckSpec]:
         "RC03": ResultsCheckSpec("RC03", "Design story drift",
                                  "ASCE 7-22 §12.8.6, §12.9.1.2, §12.9.1.4.2, §12.12.1, §12.12.1.1, Table 12.12-1",
                                  check_rc03),
+        "RC04": ResultsCheckSpec("RC04", "Torsional irregularity from the edge drifts",
+                                 "ASCE 7-22 §12.3.2.1.1, Table 12.3-1, Table 12.3-1a, §12.8.4.2.1", check_rc04),
+        "RC05": ResultsCheckSpec("RC05", "Stability coefficient", "ASCE 7-22 §12.8.6.1, §12.8.7", check_rc05),
     }
 
 
-RESULTS_CHECK_IDS = ("RC01", "RC02", "RC03")
+RESULTS_CHECK_IDS = ("RC01", "RC02", "RC03", "RC04", "RC05")
 
 
 def run_results_checks(
@@ -241,14 +288,16 @@ def run_results_checks(
     checks: Optional[Sequence[str]] = None,
     *,
     drift_limit_structure_type: Optional[str] = None,
+    beta_stability: Optional[float] = None,
     defaults_applied: Optional[List[AppliedDefault]] = None,
 ) -> ModelCheckReport:
     """
-    Run the results checks RC01-RC03 (or the listed IDs) on a project read by ``import_open_results``.
+    Run the results checks RC01-RC05 (or the listed IDs) on a project read by ``import_open_results``.
 
     ``drift_limit_structure_type`` is the row of ASCE 7-22 Table 12.12-1 for RC03 (struct_load
-    ``DRIFT_LIMIT_STRUCTURE_TYPES``); None applies ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE`` and records it in
-    ``defaults_applied`` and on the project. On an unlocked model every check is "not checked".
+    ``DRIFT_LIMIT_STRUCTURE_TYPES``); None applies ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE``. ``beta_stability`` is
+    beta of ASCE 7-22 Eq. 12.8-19 for RC05; None applies ``defaults.BETA_STABILITY``. An applied default is recorded
+    in ``defaults_applied`` and on the project. On an unlocked model every check is "not checked".
     """
     rr = getattr(project, "results_read_report", None)
     if rr is None or project.read_report is None:
@@ -271,6 +320,8 @@ def run_results_checks(
         kwargs: Dict[str, Any] = {}
         if cid == "RC03":
             kwargs = {"drift_limit_structure_type": drift_limit_structure_type, "defaults_applied": applied}
+        elif cid == "RC05":
+            kwargs = {"beta_stability": beta_stability, "defaults_applied": applied}
         c_findings, c_not_checked = registry[cid].func(project, **kwargs)
         findings.extend(c_findings)
         not_checked.extend(c_not_checked)

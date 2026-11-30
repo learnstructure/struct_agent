@@ -14,16 +14,19 @@ Clauses, verified in ASCE 7-22 (``references/standards``):
   frames in SDC D, E, or F, Delta <= Delta_a / rho.
 - Table 1.5-2 (p. 5): I_e 1.00 for Risk Category I and II (one column of Table 12.12-1), 1.25 for III, 1.50 for IV.
 
-Cases checked: the auto seismic patterns (their elastic drifts are the drifts of §12.8.6), and the response spectrum
-cases with one load along X or Y whose function is the ASCE 7-22 design spectrum by its stated type. Each is checked
-in the directions it loads.
+Cases checked: the linear static case of each auto seismic pattern, the case whose loads are the pattern alone at
+scale factor 1.0 (its elastic drifts are the drifts of §12.8.6), and the response spectrum cases with one load along X
+or Y whose function is the ASCE 7-22 design spectrum by its stated type. Each is checked in the directions it loads,
+only where the pattern and the function state ASCE 7-22 or no code (:mod:`.codes`). W of §12.9.1.4.2 is V / C_s where
+the program reports the C_s it used (SAP2000), else g times the program's assembled joint masses of the default mass
+source, restrained joints excluded (ETABS); the finding states which.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from struct_core import (
     AppliedDefault,
@@ -38,17 +41,21 @@ from struct_core import (
 
 from .. import defaults
 from .common import _record_applied_default
+from .codes import function_sources, pattern_source, seismic_gate
 from .results_common import (
     base_shear,
     case_results_reason,
     fmt,
     inventory_case,
     pattern_axes,
+    pattern_cases,
     positive,
     response_spectrum_cases,
     seismic_patterns,
+    sentence,
     single_axis_load,
     stated_values,
+    story_label,
 )
 
 # Table 1.5-2 (p. 5): I_e -> (Risk Category column of Table 12.12-1, text for the finding)
@@ -73,6 +80,7 @@ class _DriftBasis:
     scale: float
     source: str          # the values' origin, for the finding
     pattern: ProgramLoadPattern
+    note: str = ""       # code note of the finding (RESULTS_QUESTIONS_PLAN.md §7 Q4)
 
 
 def _risk_category(ie: float) -> Optional[Tuple[str, str]]:
@@ -94,12 +102,80 @@ def _pattern_basis(pattern: ProgramLoadPattern) -> Tuple[Optional[_DriftBasis], 
                        source=f"auto seismic pattern '{pattern.name}'", pattern=pattern), None
 
 
+def _weight_from_masses(project: Project, axis: str) -> Tuple[Optional[float], str]:
+    """(W, how it was found) from the program's assembled joint masses of the default mass source along ``axis``,
+    restrained joints excluded, times g; or (None, reason)."""
+    rr: ResultsReadReport = project.results_read_report
+    defaults_ms = [ms.name for ms in project.read_report.inventory.mass_sources if ms.is_default]
+    if len(defaults_ms) != 1:
+        return None, ("the program reports no C_s, and the model states "
+                      + ("no default mass source" if not defaults_ms else f"{len(defaults_ms)} default mass sources")
+                      + " for W from the assembled joint masses")
+    source = defaults_ms[0]
+    rows = [r for r in rr.joint_masses if r.mass_source.upper() == source.upper()]
+    if not rows:
+        return None, f"the program reports no C_s and no assembled joint masses of mass source '{source}'"
+    restrained = {str(s.node_id) for s in project.model.supports if (s.ux if axis == "X" else s.uy)}
+    mass = sum((r.u1 if axis == "X" else r.u2) for r in rows if r.joint_id not in restrained)
+    g = parse_units(rr.units).gravity_acceleration
+    return g * mass, (f"W = g m = {fmt(g)} x {fmt(mass)} = {fmt(g * mass)} from the assembled joint masses along "
+                      f"{axis} of the default mass source '{source}' (Results.AssembledJointMass_1), restrained joints "
+                      "excluded")
+
+
+def _seismic_weight(project: Project, pattern: ProgramLoadPattern, axis: str) -> Tuple[Optional[float], str]:
+    """(W, how it was found) for §12.9.1.4.2: V / C_s where the program reports the C_s it used (SAP2000), else the
+    program's masses; or (None, reason)."""
+    if not positive(pattern.cs_used):
+        return _weight_from_masses(project, axis)
+    rr: ResultsReadReport = project.results_read_report
+    cases, why = pattern_cases(project.read_report.inventory, rr, pattern)
+    if not cases:
+        return None, why
+    v, why = base_shear(rr, cases[0], axis)
+    if v is None:
+        return None, why
+    return v / pattern.cs_used, (f"W = V / C_s = {fmt(v)} / {fmt(pattern.cs_used)} = {fmt(v / pattern.cs_used)} from "
+                                 f"the base shear of case '{cases[0]}' and the C_s the program reports for auto "
+                                 f"seismic pattern '{pattern.name}'")
+
+
+def _drift_scaling(project: Project, name: str, axis: str, pattern: ProgramLoadPattern, ie: float,
+                   k: float) -> Tuple[float, str, Optional[str]]:
+    """(factor of §12.9.1.4.2, text, None), or (1, '', reason) when it cannot be evaluated."""
+    if pattern.s1 < _S1_EQ_12_8_7:
+        return 1.0, (f"; S1 = {fmt(pattern.s1)} < 0.6, so Eq. 12.8-7 and the drift scaling of §12.9.1.4.2 do not "
+                     "apply"), None
+    need = f"S1 = {fmt(pattern.s1)} >= 0.6, so §12.9.1.4.2 needs "
+    v_t, why = base_shear(project.results_read_report, name, axis)
+    if v_t is None or not positive(v_t):
+        return 1.0, "", need + f"V_t: {why or 'V_t is zero'}"
+    w, w_text = _seismic_weight(project, pattern, axis)
+    if w is None:
+        return 1.0, "", need + f"W: {w_text}"
+    cs7 = 0.5 * pattern.s1 / (pattern.r_factor / ie)
+    v_t_scaled = v_t * k
+    factor = cs7 * w / v_t_scaled if v_t_scaled < cs7 * w else 1.0
+    return factor, (f"; §12.9.1.4.2: C_s (Eq. 12.8-7) W = {fmt(cs7)} x {fmt(w)} = {fmt(cs7 * w)} against V_t = "
+                    f"{fmt(v_t_scaled)} at that scale, factor {fmt(factor)}; {w_text}"), None
+
+
+def _rs_pattern(inventory: Any, name: str, axis: str) -> Tuple[Optional[ProgramLoadPattern], Optional[str]]:
+    patterns = seismic_patterns(inventory, axis)
+    values = {(p.r_factor, p.importance_factor, p.cd, p.s1) for p in patterns}
+    if len(values) != 1:
+        return None, (f"no auto seismic pattern along {axis} states R, I_e, C_d, and S1 for '{name}'" if not values
+                      else f"the auto seismic patterns along {axis} state different R, I_e, C_d, or S1")
+    return patterns[0], None
+
+
 def _rs_basis(project: Project, name: str) -> Tuple[Optional[_DriftBasis], Optional[str], Optional[str]]:
     """(basis, axis, None) of a response spectrum case whose drifts can be brought to the scale of §12.9.1.2 and
     §12.9.1.4.2, or (None, None, reason)."""
     rr: ResultsReadReport = project.results_read_report
     inventory = project.read_report.inventory
-    load, axis, why = single_axis_load(inventory_case(inventory, name), name)
+    case = inventory_case(inventory, name)
+    load, axis, why = single_axis_load(case, name)
     if why is not None:
         return None, None, why
     if load.design_spectrum is not True:
@@ -108,40 +184,27 @@ def _rs_basis(project: Project, name: str) -> Tuple[Optional[_DriftBasis], Optio
                 f"its type ({load.function_type or 'not stated'}) is not the ASCE 7-22 horizontal design spectrum in g")
         return None, None, (f"the drifts of '{name}' cannot be brought to the scale of §12.9.1.2 (spectrum divided by "
                             f"R/I_e): function '{load.function}': {kind}")
-    patterns = seismic_patterns(inventory, axis)
-    values = {(p.r_factor, p.importance_factor, p.cd, p.s1) for p in patterns}
-    if len(values) != 1:
-        return None, None, (f"no auto seismic pattern along {axis} states R, I_e, C_d, and S1 for '{name}'" if not values
-                            else f"the auto seismic patterns along {axis} state different R, I_e, C_d, or S1")
-    pattern = patterns[0]
+    pattern, why = _rs_pattern(inventory, name, axis)
+    if pattern is None:
+        return None, None, why
+    gate = seismic_gate(function_sources(case) + [pattern_source(pattern)])
+    if not gate.runs:
+        return None, None, gate.reason
     basis, why = _pattern_basis(pattern)
     if basis is None or not positive(pattern.r_factor) or not positive(load.scale_factor):
         return None, None, why or f"R of '{pattern.name}' or the scale factor of '{name}' is not positive"
-    g = parse_units(rr.units).gravity_acceleration
-    k = g * basis.ie / (pattern.r_factor * load.scale_factor)
-    note = (f"drifts of '{name}' multiplied by g I_e / (R SF) = {fmt(g)} x {fmt(basis.ie)} / ({fmt(pattern.r_factor)} x "
-            f"{fmt(load.scale_factor)}) = {fmt(k)} for the scale of §12.9.1.2")
     if pattern.s1 is None:
         return None, None, f"auto seismic pattern '{pattern.name}' states no S1, so §12.9.1.4.2 cannot be evaluated"
-    factor = 1.0
-    if pattern.s1 >= _S1_EQ_12_8_7:
-        v_t, why_t = base_shear(rr, name, axis)
-        v, why_v = base_shear(rr, pattern.name, axis)
-        if v_t is None or v is None or not positive(pattern.cs_used) or not positive(v_t):
-            return None, None, (f"S1 = {fmt(pattern.s1)} >= 0.6, so §12.9.1.4.2 needs W and V_t: "
-                                + (why_t or why_v or f"the program reports no C_s for '{pattern.name}', so W = V / C_s "
-                                   "is not known"))
-        w = v / pattern.cs_used
-        cs7 = 0.5 * pattern.s1 / (pattern.r_factor / basis.ie)
-        v_t_scaled = v_t * k
-        if v_t_scaled < cs7 * w:
-            factor = cs7 * w / v_t_scaled
-        note += (f"; §12.9.1.4.2: C_s (Eq. 12.8-7) W = {fmt(cs7)} x {fmt(w)} = {fmt(cs7 * w)} against V_t = "
-                 f"{fmt(v_t_scaled)} at that scale, factor {fmt(factor)}")
-    else:
-        note += f"; S1 = {fmt(pattern.s1)} < 0.6, so Eq. 12.8-7 and the drift scaling of §12.9.1.4.2 do not apply"
+    g = parse_units(rr.units).gravity_acceleration
+    k = g * basis.ie / (pattern.r_factor * load.scale_factor)
+    factor, scaling, why = _drift_scaling(project, name, axis, pattern, basis.ie, k)
+    if why is not None:
+        return None, None, why
     basis.scale = k * factor
-    basis.source = f"auto seismic pattern '{pattern.name}' ({note})"
+    basis.source = (f"auto seismic pattern '{pattern.name}' (drifts of '{name}' multiplied by g I_e / (R SF) = "
+                    f"{fmt(g)} x {fmt(basis.ie)} / ({fmt(pattern.r_factor)} x {fmt(load.scale_factor)}) = {fmt(k)} for "
+                    f"the scale of §12.9.1.2{scaling})")
+    basis.note = gate.note
     return basis, axis, None
 
 
@@ -181,17 +244,11 @@ def _lower_limit(project: Project, pattern: ProgramLoadPattern, rc_key: str) -> 
     return rho, f"{sdc_text}, rho = {fmt(rho)} (stated in {', '.join(places)})", None
 
 
-def _story_label(d: ResultsStoryDrift) -> str:
-    if d.story:
-        return d.story
-    return f"story from {fmt(d.bottom_elevation)} to {fmt(d.top_elevation)}"
-
-
 def _design_ratios(drifts: List[ResultsStoryDrift], basis: _DriftBasis) -> Dict[str, float]:
     """Largest design drift ratio C_d d scale / I_e of each story (over steps and points), in story order."""
     out: Dict[str, float] = {}
     for d in drifts:
-        label = _story_label(d)
+        label = story_label(d)
         value = basis.cd * abs(d.drift_ratio) * basis.scale / basis.ie
         out[label] = max(out[label], value) if label in out else value
     return out
@@ -245,7 +302,7 @@ def _check_case(
         findings.append(ModelCheckFinding(
             check_id="RC03", severity=severity, objects=objects,
             clause="ASCE 7-22 §12.12.1, §12.12.1.1, Table 12.12-1",
-            message=f"Design story drift ratio of case '{name}' along {axis} {head} at {listed}.{note}{tail}",
+            message=f"Design story drift ratio of case '{name}' along {axis} {head} at {listed}.{note}{tail}{basis.note}",
         ))
     return findings, not_checked
 
@@ -263,6 +320,23 @@ def _resolve_row(project: Project, row: Optional[str], applied: Optional[List[Ap
     return row, "drift_limit_structure_type as given"
 
 
+def _pattern_entries(
+    project: Project, pattern: ProgramLoadPattern,
+) -> Tuple[List[Tuple[str, str, Optional[_DriftBasis], Optional[str]]], List[NotChecked]]:
+    """(case, axis, basis, reason) of each linear static case of ``pattern`` and direction, or why none is checked."""
+    objects = [("load_pattern", pattern.name)]
+    gate = seismic_gate([pattern_source(pattern)])
+    if not gate.runs:
+        return [], [NotChecked(item="RC03", objects=objects, reason=sentence(gate.reason))]
+    names, why = pattern_cases(project.read_report.inventory, project.results_read_report, pattern)
+    if not names:
+        return [], [NotChecked(item="RC03", objects=objects, reason=sentence(why))]
+    basis, why = _pattern_basis(pattern)
+    if basis is not None:
+        basis.note = gate.note
+    return [(name, axis, basis, why) for name in names for axis in pattern_axes(pattern)], []
+
+
 def check_rc03(
     project: Project,
     *,
@@ -277,12 +351,13 @@ def check_rc03(
     not_checked: List[NotChecked] = []
     cases: List[Tuple[str, str, Optional[_DriftBasis], Optional[str]]] = []
     for pattern in seismic_patterns(project.read_report.inventory):
-        basis, why = _pattern_basis(pattern)
-        cases.extend((pattern.name, axis, basis, why) for axis in pattern_axes(pattern))
+        p_cases, p_not_checked = _pattern_entries(project, pattern)
+        cases.extend(p_cases)
+        not_checked.extend(p_not_checked)
     for name in response_spectrum_cases(rr):
         basis, axis, why = _rs_basis(project, name)
         cases.append((name, axis or "", basis, why))
-    if not cases:
+    if not cases and not not_checked:
         return [], [NotChecked(item="RC03", reason="The model has no auto seismic pattern and no response spectrum case.")]
     for name, axis, basis, why in cases:
         if basis is None:

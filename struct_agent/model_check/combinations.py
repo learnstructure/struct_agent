@@ -13,6 +13,7 @@ from struct_link.backends.csi.mapping import load_type_from_csi
 from struct_load.codes.asce7_combinations import generate_asce7_combinations
 
 from .. import defaults
+from .codes import model_seismic_gate
 from .common import (
     _ZERO_TOL,
     _dropped_by_kinds,
@@ -571,6 +572,7 @@ def _evaluate_mc08_expected_combo(
     seismic_id_set: Set[str],
     check_dead_in_seismic: bool,
     check_seismic_factor: bool,
+    seismic_note: str,
 ) -> Optional[ModelCheckFinding]:
     def _fmt_vec(vec: Dict[str, float]) -> str:
         """'1.3 DEAD + 1 LIve - 1 EQx': the factored terms as an expression."""
@@ -606,6 +608,7 @@ def _evaluate_mc08_expected_combo(
     )
     if exact_hit:
         return None
+    note = seismic_note if is_seismic_comb else ""
     if struct_hits:
         cname, avec = struct_hits[0]
         return ModelCheckFinding(
@@ -616,7 +619,7 @@ def _evaluate_mc08_expected_combo(
             message=(
                 f"Combination '{cname}' matches the load types and signs of ASCE 7-22 combination "
                 f"'{exp.name}' but differs in load factors (tolerance {tol:g}): found {_fmt_vec(avec)}; "
-                f"expected {_fmt_vec(exp_vec)}."
+                f"expected {_fmt_vec(exp_vec)}.{note}"
             ),
         )
     return ModelCheckFinding(
@@ -624,7 +627,7 @@ def _evaluate_mc08_expected_combo(
         severity="warning",
         objects=[],
         clause="ASCE 7-22 §2.3.1, §2.3.6, §12.4.2",
-        message=f"Missing ASCE 7-22 combination '{exp.name}' ({_fmt_vec(exp_vec)}) in program combinations.",
+        message=f"Missing ASCE 7-22 combination '{exp.name}' ({_fmt_vec(exp_vec)}) in program combinations.{note}",
     )
 
 
@@ -639,6 +642,7 @@ def _compare_mc08_combinations(
     seismic_id_set: Set[str],
     check_dead_in_seismic: bool,
     check_seismic_factor: bool,
+    seismic_note: str,
 ) -> List[ModelCheckFinding]:
     findings: List[ModelCheckFinding] = []
     seen_rsa_norm: Set[Tuple[Tuple[str, float], ...]] = set()
@@ -662,10 +666,28 @@ def _compare_mc08_combinations(
             seismic_id_set=seismic_id_set,
             check_dead_in_seismic=check_dead_in_seismic,
             check_seismic_factor=check_seismic_factor,
+            seismic_note=seismic_note,
         )
         if finding is not None:
             findings.append(finding)
     return findings
+
+
+def _gate_mc08_seismic(
+    read_report: ModelReadReport, buckets: Dict[str, List[str]], not_checked: List[NotChecked],
+) -> Tuple[Any, List[Any]]:
+    """The code gate of the seismic combinations (RESULTS_QUESTIONS_PLAN.md §7 Q4) and the analysis cases MC08 uses:
+    where a stated seismic code is not ASCE 7-22, the seismic patterns and response spectrum cases are left out (the
+    other combinations are still checked) and the reason is listed."""
+    gate = model_seismic_gate(read_report.inventory)
+    inv_cases = list(read_report.inventory.analysis_cases)
+    if gate.runs:
+        return gate, inv_cases
+    if buckets["seismic"] or any(_is_rsa_analysis_case(ac) for ac in inv_cases):
+        not_checked.append(NotChecked(item="MC08 (seismic combinations)", reason=(
+            gate.reason[0].upper() + gate.reason[1:] + ". The combinations without seismic load were checked.")))
+    buckets["seismic"] = []
+    return gate, [ac for ac in inv_cases if not _is_rsa_analysis_case(ac)]
 
 
 def check_mc08(
@@ -712,8 +734,9 @@ def check_mc08(
         return findings, not_checked
 
     actual_linear = _expand_linear_combinations(inv_combos)
+    gate, inv_cases = _gate_mc08_seismic(read_report, buckets, not_checked)
     primary_seismic_ids, extra_rsa_ids, seismic_ids, rsa_set = _select_mc08_seismic_ids(
-        buckets["seismic"], read_report.inventory.analysis_cases, actual_linear
+        buckets["seismic"], inv_cases, actual_linear
     )
     seismic_params = _extract_seismic_params(project, read_report)
     check_dead_in_seismic = seismic_params.sds is not None
@@ -739,6 +762,7 @@ def check_mc08(
             seismic_id_set=set(seismic_ids),
             check_dead_in_seismic=check_dead_in_seismic,
             check_seismic_factor=check_seismic_factor,
+            seismic_note=gate.note,
         )
     )
     return findings, not_checked

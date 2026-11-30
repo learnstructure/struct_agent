@@ -168,6 +168,7 @@ def run_analysis(
     )
     second_order_report = None
     stability_checks: list = []
+    drift_defaults: list = []  # defaults the drift checks applied (reported in the output)
 
     # -------------------------------------------------------------
     # Static Analysis with Linear Superposition & Enveloping
@@ -330,7 +331,7 @@ def run_analysis(
                 if cracked_sections and getattr(project, "seismic_basis", None) is not None \
                         and project.seismic_basis.procedure == "elf":
                     try:
-                        stability_checks = _elf_drift_checks(project, case_results)
+                        stability_checks = _elf_drift_checks(project, case_results, drift_defaults)
                     except Exception as exc:
                         return ToolResult.failure(
                             "run_analysis",
@@ -565,6 +566,8 @@ def run_analysis(
     }
     if second_order_report is not None:
         out_data["second_order"] = second_order_report.as_dict()["stories"]
+    if drift_defaults:
+        out_data["defaults_applied"] = [d.model_dump() for d in drift_defaults]
     if analysis_result.code_checks:
         worst = max(analysis_result.code_checks, key=lambda c: c.dcr)
         out_data["frame_checks"] = {
@@ -637,7 +640,7 @@ def _apply_second_order(project: Any, case_results: dict, combinations: list, fi
     return combos, report
 
 
-def _elf_drift_checks(project: Any, case_results: dict) -> list:
+def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list) -> list:
     """ASCE 7-22 story drift and stability checks from the ELF lateral cases of the seismic basis."""
     from struct_core import frame_stories
 
@@ -660,7 +663,7 @@ def _elf_drift_checks(project: Any, case_results: dict) -> list:
                 shears[key] = story_shear(model, cases[cid], story, direction)
     dead_ids, live_ids = _dead_and_live_ids(model)
     px = gravity_story_load(project, case_results, dead_ids, live_ids)
-    return drift_and_stability_checks(project, drifts, shears, px)
+    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied)
 
 
 def _reaction_summary(project: Any, result: Any, details: bool) -> dict:

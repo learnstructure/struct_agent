@@ -1,5 +1,5 @@
 """
-Shared helpers of the results checks RC01-RC03 (``RESULTS_QUESTIONS_PLAN.md`` R2): the program's results
+Shared helpers of the results checks RC01-RC05 (``RESULTS_QUESTIONS_PLAN.md`` R2 and R2b): the program's results
 (:class:`struct_core.ResultsReadReport`) and the seismic values of the inventory, looked up by case and direction.
 
 Every value comes from the results report or the inventory. A value that is missing gives a reason, which the
@@ -9,7 +9,7 @@ checks turn into a "not checked" entry (``MODEL_CHECK_PLAN.md`` §2 Rule 8); not
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from struct_core import (
     ProgramAnalysisCase,
@@ -83,6 +83,33 @@ def seismic_patterns(inventory: ProgramInventory, axis: Optional[str] = None) ->
             if p.seismic_directions and (axis is None or axis in pattern_axes(p))]
 
 
+LINEAR_STATIC = "LinearStatic"  # eLoadCaseType name of ResultsCaseStatus.case_type
+
+
+def pattern_cases(inventory: ProgramInventory, rr: ResultsReadReport,
+                  pattern: ProgramLoadPattern) -> Tuple[List[str], Optional[str]]:
+    """(names, None) of the linear static cases whose loads are ``pattern`` alone at scale factor 1.0 (the inventory's
+    case loads; the case type the program reports), or ([], reason)."""
+    linear = {s.name for s in rr.case_status if s.case_type == LINEAR_STATIC}
+    names: List[str] = []
+    unstated: List[str] = []
+    for case in inventory.analysis_cases:
+        if case.name not in linear:
+            continue
+        if case.loads is None:
+            unstated.append(case.name)
+            continue
+        if (len(case.loads) == 1 and case.loads[0].load_type == "load_pattern" and case.loads[0].name == pattern.name
+                and math.isclose(case.loads[0].scale_factor, 1.0, rel_tol=0.0, abs_tol=1e-9)):
+            names.append(case.name)
+    if names:
+        return names, None
+    why = f"no linear static case applies load pattern '{pattern.name}' alone at scale factor 1.0"
+    if unstated:
+        why += f" (the model does not state the loads of {', '.join(repr(n) for n in unstated)})"
+    return [], why
+
+
 def case_results_reason(rr: ResultsReadReport, name: str) -> str:
     """Why the results of case ``name`` are not in the report, from its structured not-read entry."""
     for entry in rr.not_read:
@@ -113,3 +140,15 @@ def stated_values(pairs: Sequence[Tuple[str, Optional[object]]]) -> Dict[object,
 
 def positive(value: Optional[float]) -> bool:
     return value is not None and math.isfinite(value) and value > 0.0
+
+
+def story_label(row: Any) -> str:
+    """The program's story name of a results row (ETABS), else its elevations (computed rows)."""
+    if row.story:
+        return row.story
+    return f"story from {fmt(row.bottom_elevation)} to {fmt(row.top_elevation)}"
+
+
+def sentence(text: str) -> str:
+    """A reason as a sentence: first letter upper case, final period."""
+    return text[0].upper() + text[1:] + ("" if text.endswith(".") else ".")

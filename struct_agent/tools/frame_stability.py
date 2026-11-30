@@ -538,6 +538,7 @@ def drift_and_stability_checks(
     drifts: Dict[Tuple[int, str], Tuple[float, float]],
     shears: Dict[Tuple[int, str], float],
     px: Dict[int, float],
+    defaults_applied: List[Any],
 ) -> List[CodeCheckResult]:
     """
     Story drift (ASCE 7-22 §12.12.1, Table 12.12-1, §12.12.1.1) and stability coefficient
@@ -545,7 +546,9 @@ def drift_and_stability_checks(
 
     ``drifts[(story, dir)]`` = (largest elastic story drift of the column lines, mean elastic story
     drift) under the seismic design forces; ``shears[(story, dir)]`` = seismic design story shear Vx.
-    Where 0.10 < theta <= theta_max, the drift is multiplied by 1/(1 - theta).
+    Where 0.10 < theta <= theta_max, the drift is multiplied by 1/(1 - theta). The row of Table 12.12-1
+    is ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE`` (the model states no structure type); its record is
+    appended to ``defaults_applied``, which the calling tool reports.
     """
     from struct_load import allowable_story_drift, max_stability_coefficient, stability_coefficient
 
@@ -555,6 +558,8 @@ def drift_and_stability_checks(
     model = project.model
     stories = {s.index: s for s in frame_stories(model)}
     theta_max = max_stability_coefficient(basis.cd)
+    if drifts:
+        defaults_applied.append(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.record(applies_to="ASCE 7-22 §12.12.1 story drift"))
     checks: List[CodeCheckResult] = []
     for (s_idx, direction), (delta_max, delta_mean) in sorted(drifts.items()):
         story = stories[s_idx]

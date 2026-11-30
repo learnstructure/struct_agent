@@ -134,6 +134,15 @@ DRIFT_LIMIT_STRUCTURE_TYPE = EngineeringDefault(
     None,
     "ASCE 7-22 Table 12.12-1 row 'all other structures'; RESULTS_QUESTIONS_PLAN.md §7 Q1 (approved 29 November 2026)",
 )
+# Results check RC05 (RESULTS_QUESTIONS_PLAN.md §7 Q3, approved 29 November 2026): beta of ASCE 7-22 Eq. 12.8-19, the
+# ratio of shear demand to design shear capacity, which a CSI model does not state
+BETA_STABILITY = EngineeringDefault(
+    "beta_stability",
+    1.0,
+    None,
+    "ASCE 7-22 §12.8.7 (Eq. 12.8-19): beta permitted to be conservatively taken as 1.0, not less than 1.25/Omega_0; "
+    "RESULTS_QUESTIONS_PLAN.md §7 Q3 (approved 29 November 2026)",
+)
 
 
 def concrete_modulus(fc: float, units: Any) -> float:

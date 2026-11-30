@@ -7,6 +7,49 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Results checks RC04 and RC05 (`RESULTS_QUESTIONS_PLAN.md` R2b, 29 November 2026):** in the registry of
+  `run_results_checks`, which gains `beta_stability`.
+  - RC04 (`model_check/results_torsion_check.py`; ASCE 7-22 §12.3.2.1.1, Table 12.3-1, Table 12.3-1a, §12.8.4.2.1):
+    TIR = Delta_max / Delta_avg of each story under the linear static case of each auto seismic pattern with
+    accidental torsion, the largest over the steps. Warning above 1.2 (Type 1 torsional irregularity) and above 1.4
+    (the further rows of Table 12.3-1a; ASCE 7-22 has no Types 1a and 1b). Not checked for a pattern without
+    eccentricity, or where the model states no rigid or semirigid diaphragm.
+  - RC05 (`model_check/results_stability_check.py`, inputs in `results_stability_inputs.py`; §12.8.6.1, §12.8.7,
+    Eqs. 12.8-18 and 12.8-19): theta = P_x (Delta_xe / h_sx) / V_x of each story against theta_max (error) and 0.10
+    (info). P_x = 1.0 D + 0.5 L with L = 0.8 L_0 or 0.4 L_0 by the intensity of each live pattern's uniform area loads
+    (above 100 psf and 4.79 kN/m2 or not); Dead and Super Dead as D, Live and Reducible Live as L_0, Roof Live left out
+    (plan §7 Q3), each pattern reported. Delta_xe at the center of mass (ETABS diaphragm displacements), else the
+    largest story drift (an upper bound, said so), and at the edges where TIR > 1.2 (§12.8.6.5). A case the program
+    ran with P-delta has theta divided by (1 + theta), and the finding states the P-delta of the case.
+  - `defaults.BETA_STABILITY` (1.0, plan §7 Q3, approved 29 November 2026): beta of Eq. 12.8-19, reported in
+    `defaults_applied`, checked against 1.25 / Omega_0 (not checked when Omega_0 is not stated).
+  - SAP2000 story forces (from the column end forces at the top of each story) and edge drifts (the extreme column
+    lines) computed by `model_check/results_story_computed.py` in `import_open_results` (source "computed"); not
+    computed where walls, braces, or dropped objects carry load across a story.
+- **Code gate (`model_check/codes.py`; plan §7 Q4, approved 29 November 2026):** one closed mapping `CODE_LABELS` from
+  the code labels of auto seismic patterns, spectrum function types, and concrete design preferences to a code key; a
+  label outside it is unclassified and unsupported. RC01-RC05 run only where the pattern and the spectrum function of
+  each case state ASCE 7-22 or no code; MC06, MC10, and the seismic combinations of MC08 only where every stated
+  seismic code is ASCE 7-22; MC09 only where the concrete code is ACI 318-19 or 318-25. Another code gives "not
+  checked" with the stated code; no stated code runs against ASCE 7-22 (ACI 318-25) and the finding says so.
+- Tests: `tests/test_results_checks_r2b.py` (offline: each gate, the case lookup, W from the masses, RC04, RC05, the
+  computed story results) and `tests/test_results_checks_r2b_live.py` (`--csi`: a torsionally irregular frame with
+  a heavy soft story and a clean frame in SAP2000 27 and ETABS 23, against a hand calculation and the programs'
+  tables); `tests/test_frame_stability.py` (the reported drift-row default).
+
+### Changed
+- **The case of an auto seismic pattern (R2b):** RC02 and RC03 find the results of a pattern through the linear static
+  case(s) whose loads are that pattern alone at scale factor 1.0 (`results_common.pattern_cases`), not by the
+  pattern's name; a pattern without such a case is not checked, with that reason.
+- **W of §12.9.1.4.2 (R2b):** where the program reports no C_s (ETABS), RC03 takes W from the program's assembled
+  joint masses of the default mass source, restrained joints excluded, times g; V / C_s is kept where SAP2000
+  reports C_s. The finding states which source gave W.
+- `tools/frame_stability.drift_and_stability_checks` takes the list of applied defaults and records
+  `DRIFT_LIMIT_STRUCTURE_TYPE` in it; `run_analysis` and `run_response_spectrum` report it in `defaults_applied`.
+- `import_open_results` and the `import_open_results` and `check_model` tool schemas describe the new reads and the
+  code gate.
+
+### Added
 - **Results checks RC01-RC03 (`RESULTS_QUESTIONS_PLAN.md` R2, 29 November 2026):** `run_results_checks(project,
   checks=None, *, drift_limit_structure_type=None, defaults_applied=None)` returns a `ModelCheckReport` of the checks
   on a project read by `import_open_results` (new modules `model_check/results.py`, `results_drift_check.py`, and

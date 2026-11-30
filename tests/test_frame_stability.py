@@ -82,6 +82,18 @@ def test_drift_check_matches_hand_calculation():
     assert check.demand == pytest.approx(expected * amplification, rel=1e-9)
 
 
+def test_drift_check_reports_the_table_12_12_1_row_default():
+    """The row of ASCE 7-22 Table 12.12-1 (the model states no structure type) is reported like the other applied
+    defaults (RESULTS_QUESTIONS_PLAN.md R2b, A4)."""
+    proj = _elf_frame()
+    res = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
+    assert res.ok, res.error
+    assert [(d["name"], d["value"], d["applies_to"]) for d in res.data["defaults_applied"]] == [
+        ("drift_limit_structure_type", "all_other", "ASCE 7-22 §12.12.1 story drift")]
+    # without the drift checks (gross sections) nothing is applied, so nothing is reported
+    assert "defaults_applied" not in run_analysis(_elf_frame(), analysis_case_id="env").data
+
+
 def test_cracked_stiffness_increases_drift():
     gross = _elf_frame()
     run_analysis(gross, analysis_case_id="env")

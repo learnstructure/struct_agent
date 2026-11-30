@@ -1769,6 +1769,7 @@ def run_response_spectrum(
             drift_checks = _rsa_drift_checks(
                 project, story_response, gravity_results, rsa_res_by_dir,
                 r_factor=float(r_factor), importance_factor=float(importance_factor), s1=s1,
+                defaults_applied=applied_defaults,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -1935,6 +1936,7 @@ def _rsa_drift_checks(
     r_factor: float,
     importance_factor: float,
     s1: Optional[float],
+    defaults_applied: List[Any],
 ) -> List[Any]:
     """
     ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response.
@@ -1960,7 +1962,7 @@ def _rsa_drift_checks(
             shears[(s_idx, direction)] = shear
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     px = gravity_story_load(project, gravity_results, dead_ids, [c for c in live_ids if c in gravity_results])
-    return drift_and_stability_checks(project, drifts, shears, px)
+    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied)
 
 
 def inspect_dynamic_results(project: Any, analysis_case_id: str) -> ToolResult:

@@ -11,6 +11,7 @@ from struct_core import ModelCheckReport, ModelReadReport, ResultsReadReport
 
 from ..model_check import VALID_REPORT_FORMATS, VALID_TOPICS, describe_model_topic, run_checks, write_report
 from ..model_check.results_drifts import computed_story_drifts
+from ..model_check.results_story_computed import computed_max_avg_drifts, computed_story_forces
 from .base import AgentError, ToolResult
 from .link import _import_report
 
@@ -144,6 +145,10 @@ def _results_summary(report: ResultsReadReport) -> Dict[str, Any]:
         "modal_cases": {name: len(res.modes) for name, res in report.modal.items()},
         "n_story_drifts": len(report.story_drifts),
         "story_drift_source": sorted({d.source for d in report.story_drifts}),
+        "n_story_forces": len(report.story_forces),
+        "n_max_avg_drifts": len(report.max_avg_drifts),
+        "n_diaphragm_displacements": len(report.diaphragm_displacements),
+        "n_joint_masses": len(report.joint_masses),
         "not_read": [entry.reason() for entry in report.not_read],
     }
 
@@ -160,7 +165,10 @@ def import_open_results(
     Read: the status of every analysis case and combination; base reactions of each finished case and readable
     combination (``Results.BaseReact``); joint displacements at the story points; modal periods and participating
     mass ratios; story drifts (ETABS: ``Results.StoryDrifts``; SAP2000: computed from the joint displacements by
-    :func:`struct_agent.model_check.results_drifts.computed_story_drifts`). Values are in the model's units.
+    :func:`struct_agent.model_check.results_drifts.computed_story_drifts`); assembled joint masses
+    (``Results.AssembledJointMass_1``); story forces and maximum over average edge drifts (ETABS: its display tables,
+    with the diaphragm center of mass displacements; SAP2000: computed from the column end forces and the story point
+    displacements by :mod:`struct_agent.model_check.results_story_computed`). Values are in the model's units.
 
     Parameters
     ----------
@@ -203,6 +211,14 @@ def import_open_results(
     if report.model_locked and not session.PROGRAM_STORY_DRIFTS:
         drifts, not_computed = computed_story_drifts(project.model, results)
         report.story_drifts.extend(drifts)
+        report.not_read.extend(not_computed)
+        dropped = any(d.kind in ("frame", "area") for d in read_report.dropped_items)
+        forces, not_computed = computed_story_forces(project.model, report.column_end_forces, results, dropped,
+                                                     report.messages)
+        report.story_forces.extend(forces)
+        report.not_read.extend(not_computed)
+        edges, not_computed = computed_max_avg_drifts(project.model, results, report.messages)
+        report.max_avg_drifts.extend(edges)
         report.not_read.extend(not_computed)
     project.read_report = read_report
     project.results_read_report = report

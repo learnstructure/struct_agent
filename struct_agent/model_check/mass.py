@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from struct_core import DroppedItem, ModelCheckFinding, ModelReadReport, NotChecked, Project
 from struct_link.backends.csi.mapping import load_type_from_csi
 
+from .codes import model_seismic_gate, with_note
 from .common import _ZERO_TOL, _dropped_by_kinds, _format_dropped_sample
 
 _MIN_STORAGE_LIVE_MASS_FACTOR = 0.25
@@ -323,6 +324,9 @@ def check_mc06(
     """
     # ASCE 7-22 §12.7.2 (p. 123; PDF p. 184): Effective seismic weight W includes dead load above the base plus
     # storage floor live load (>= 25%), partition weight, permanent equipment, snow (> 45 psf), roof gardens, fluids.
+    gate = model_seismic_gate(read_report.inventory)
+    if not gate.runs:
+        return [], [NotChecked(item="MC06", reason=gate.reason[0].upper() + gate.reason[1:] + ".")]
     dropped = read_report.dropped_items
     dropped_ms = [d for d in _dropped_by_kinds(dropped, ("mass_source",)) if "INCLUDELATERALMASS" not in d.label]
     active_ms, not_checked = _select_active_mass_source(read_report.inventory.mass_sources, dropped_ms)
@@ -385,4 +389,4 @@ def check_mc06(
         findings.extend(p_find)
         not_checked.extend(p_nc)
 
-    return findings, not_checked
+    return with_note(findings, gate.note), not_checked

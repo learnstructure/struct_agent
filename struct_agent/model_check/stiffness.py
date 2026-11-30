@@ -10,6 +10,7 @@ from struct_core import ModelCheckFinding, ModelReadReport, NotChecked, Project
 from struct_link.backends.csi.mapping import load_type_from_csi
 from struct_load.codes.asce7_diaphragm import check_rigid_diaphragm_eligibility
 
+from .codes import concrete_gate, model_seismic_gate, with_note
 from .common import (
     _dropped_by_kinds,
     _element_is_concrete,
@@ -61,6 +62,9 @@ def check_mc09(
     model = project.model
     if not _model_has_lateral_loads(model, read_report.inventory):
         return [], []
+    gate = concrete_gate(read_report.inventory)
+    if not gate.runs:
+        return [], [NotChecked(item="MC09", reason=gate.reason[0].upper() + gate.reason[1:] + ".")]
 
     not_checked: List[NotChecked] = []
     dropped = _dropped_by_kinds(read_report.dropped_items, ("frame", "material", "section", "frame_property"))
@@ -105,7 +109,7 @@ def check_mc09(
         )
         for sid, elems in gross_by_section.items()
     ]
-    return findings, not_checked
+    return with_note(findings, gate.note), not_checked
 
 
 def _infer_rigid_slab_type(model: Any) -> Optional[str]:
@@ -163,6 +167,9 @@ def check_mc10(
     # ASCE 7-22 §12.3.1.2 (p. 118; PDF p. 179) & Table 12.3-1 (p. 119; PDF p. 180).
     model = project.model
     inv_diaphs = read_report.inventory.diaphragms
+    gate = model_seismic_gate(read_report.inventory)
+    if not gate.runs:
+        return [], [NotChecked(item="MC10", reason=gate.reason[0].upper() + gate.reason[1:] + ".")]
     findings: List[ModelCheckFinding] = []
     not_checked = _mc10_semi_rigid_not_checked(inv_diaphs)
 
@@ -206,4 +213,4 @@ def check_mc10(
         elif status == "undetermined":
             not_checked.append(NotChecked(item=f"MC10 ({cond_name})", reason=detail))
 
-    return findings, not_checked
+    return with_note(findings, gate.note), not_checked

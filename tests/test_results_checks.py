@@ -4,7 +4,8 @@ Each check runs on results built in with the problem and without it, and on each
 are hand calculations (shown in the comments), never values of the code under test.
 
 Base model (kN, m): a two-story frame, stories 0-3 m and 3-7 m (h_n = 7 m). Auto seismic pattern EQX along X with
-R = 8, I_e = 1.25 (Risk Category III), C_d = 5.5, S1 = 0.5, S_DS = 1.0, S_D1 = 0.6. Response spectrum case RSX along
+R = 8, I_e = 1.25 (Risk Category III), C_d = 5.5, S1 = 0.5, S_DS = 1.0, S_D1 = 0.6, and its linear static case EQX
+(loads EQX x 1.0; R2b finds a pattern's results through it). Response spectrum case RSX along
 U1 with the ASCE 7-22 design spectrum and SF = g I_e / R = 9.80665 x 1.25 / 8 = 1.5322890625 m/s^2. Base reactions:
 EQX 100 kN, RSX 100 kN. Modal case MODAL: UX 0.80 + 0.00 + 0.12 = 0.92, UY 0.00 + 0.78 + 0.14 = 0.92.
 """
@@ -23,6 +24,7 @@ from struct_core import (
     ModelReadReport,
     Node,
     ProgramAnalysisCase,
+    ProgramCaseLoad,
     ProgramDesignPreferences,
     ProgramInventory,
     ProgramLoadPattern,
@@ -70,6 +72,13 @@ def _rs_case(name: str = "RSX", loads: Optional[List[ProgramResponseSpectrumLoad
                                rs_loads=[ProgramResponseSpectrumLoad(**values)] if loads is None else loads)
 
 
+def _static_case(name: str = "EQX", pattern: str = "EQX", scale_factor: float = 1.0) -> ProgramAnalysisCase:
+    """A linear static case of one load pattern (R2b: RC02-RC05 find a pattern's results through its case)."""
+    return ProgramAnalysisCase(name=name, case_type="Linear Static", initial_condition="PRESET", p_delta=False,
+                               loads=[ProgramCaseLoad(load_type="load_pattern", name=pattern,
+                                                      scale_factor=scale_factor)])
+
+
 def _modes(ux: List[float], uy: List[float]) -> ModalResult:
     return ModalResult(modes=[ModeShape(mode_number=k + 1, period=1.0 / (k + 1), frequency=float(k + 1),
                                         circular_frequency=6.283185 * (k + 1), mass_participation_x=x,
@@ -91,11 +100,11 @@ def _project(
     prefs: Optional[ProgramDesignPreferences] = None, reactions: Optional[Dict[str, float]] = None,
     drifts: Optional[List[ResultsStoryDrift]] = None, modal: Optional[ModalResult] = None,
     status: Optional[List[ResultsCaseStatus]] = None, not_read: Optional[List[ResultsNotRead]] = None,
-    locked: bool = True,
+    locked: bool = True, static: Optional[List[ProgramAnalysisCase]] = None,
 ) -> Project:
     inventory = ProgramInventory(
         load_patterns=[_pattern()] if patterns is None else patterns,
-        analysis_cases=[_rs_case()] if cases is None else cases,
+        analysis_cases=([_rs_case()] if cases is None else cases) + ([_static_case()] if static is None else static),
         design_preferences=ProgramDesignPreferences(concrete_seismic_design_category="D", concrete_rho=1.0)
         if prefs is None else prefs,
     )
@@ -266,7 +275,8 @@ def test_rc03_not_checked_paths():
     nc = _run(_project(patterns=[_pattern(s1=None)]), ["RC03"])[1]
     assert nc[0].objects == [("analysis_case", "RSX")] and "states no S1" in nc[0].reason
     nc = _run(_project(patterns=[_pattern(s1=0.65)]), ["RC03"])[1]
-    assert "S1 = 0.65 >= 0.6" in nc[0].reason and "W = V / C_s" in nc[0].reason
+    # no C_s reported (ETABS) and no default mass source stated: W from the masses is not known (R2b)
+    assert "S1 = 0.65 >= 0.6" in nc[0].reason and "no default mass source" in nc[0].reason
     nc = _run(_project(patterns=[_pattern(importance_factor=1.1)], cases=[]), ["RC03"])[1]
     assert "not a value of ASCE 7-22 Table 1.5-2" in nc[0].reason
     # results read, but the program gives no drift rows along X (a case with no response along X)
