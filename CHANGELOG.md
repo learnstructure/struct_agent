@@ -7,6 +7,29 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Results checks RC01-RC03 (`RESULTS_QUESTIONS_PLAN.md` R2, 29 November 2026):** `run_results_checks(project,
+  checks=None, *, drift_limit_structure_type=None, defaults_applied=None)` returns a `ModelCheckReport` of the checks
+  on a project read by `import_open_results` (new modules `model_check/results.py`, `results_drift_check.py`, and
+  `results_common.py`; a registry of `ResultsCheckSpec`). Every value comes from the results report or the inventory.
+  A check that lacks a value is "not checked" with the reason, and on an unlocked model every check is.
+  - RC01 (ASCE 7-22 §12.9.1.1, p. 127): summed modal mass participation of the modal case of each response spectrum
+    case, in each horizontal direction the case loads, below 0.90.
+  - RC02 (§12.9.1.4 and §12.9.1.4.1, p. 128): V_t of a response spectrum case below V of the auto seismic pattern in
+    the same direction, with V/V_t, the scale factor that brings V_t to V, and the period basis of V. A user period
+    above C_u T_a (Table 12.8-1 and Eq. 12.8-8, p. 125, from the stated C_t, x, S_D1, and the model height) is
+    reported, because V then does not follow §12.9.1.4.1.
+  - RC03 (§12.8.6.5, §12.9.1.2, §12.9.1.4.2, §12.12.1, §12.12.1.1, Table 12.12-1): C_d d / I_e against
+    Delta_a / h_sx, for the auto seismic patterns and for the response spectrum cases whose function is the ASCE 7-22
+    design spectrum. Their drifts are brought to the scale of §12.9.1.2 by g I_e / (R SF), and multiplied by
+    C_s W / V_t where S1 >= 0.6 (C_s of Eq. 12.8-7, p. 124). The Risk Category comes from I_e by Table 1.5-2 (p. 5),
+    and the finding says so. Where the SDC is D-F (stated, or from S_DS and S_D1 by
+    `determine_seismic_design_category`) and rho > 1, drifts between Delta_a / rho and Delta_a are a warning, because
+    the model does not state the system. SAP2000 response spectrum cases are not checked (no envelope drifts).
+- `defaults.DRIFT_LIMIT_STRUCTURE_TYPE` ("all_other", plan §7 Q1, approved 29 November 2026): the row of Table
+  12.12-1, reported in every RC03 finding and in `defaults_applied`. `tools/frame_stability.py` passes it to
+  `struct_load.allowable_story_drift`, so its results do not change.
+- Tests: `tests/test_results_checks.py` (offline: every check with and without its problem, and every not-checked
+  path) and `tests/test_results_checks_live.py` (`--csi`: seeded and clean models in SAP2000 27 and ETABS 23).
 - **`import_open_results(program, process_id=None)` (`struct_agent/RESULTS_QUESTIONS_PLAN.md` R1, 29 November
   2026):** attaches to the running SAP2000 or ETABS, reads the model (as `import_open_model`) and its results through
   `CsiLiveSession.read_results()`, stores the `ResultsReadReport` on `project.results_read_report`, and detaches

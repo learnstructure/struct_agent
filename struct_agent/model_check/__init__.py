@@ -1,5 +1,5 @@
 """
-Deterministic model checks (MC01–MC10), read-only queries, and report writers for imported CSI models.
+Deterministic model checks (MC01–MC10), results checks (RC01–RC03), read-only queries, and report writers for imported CSI models.
 """
 
 from .combinations import check_mc08
@@ -20,6 +20,8 @@ from .queries import (
     query_stories,
 )
 from .registry import CHECK_REGISTRY, run_checks
+from .results import RESULTS_CHECK_IDS, check_rc01, check_rc02, run_results_checks
+from .results_drift_check import check_rc03
 from .report import VALID_REPORT_FORMATS, render_html, render_markdown, write_report
 from .stiffness import check_mc09, check_mc10
 
@@ -27,6 +29,7 @@ __all__ = [
     "CHECK_REGISTRY",
     "CheckFn",
     "CheckSpec",
+    "RESULTS_CHECK_IDS",
     "STORY_ASSIGNMENT_RULE",
     "VALID_REPORT_FORMATS",
     "VALID_TOPICS",
@@ -40,6 +43,9 @@ __all__ = [
     "check_mc08",
     "check_mc09",
     "check_mc10",
+    "check_rc01",
+    "check_rc02",
+    "check_rc03",
     "describe_model_topic",
     "query_cases",
     "query_combinations",
@@ -51,5 +57,6 @@ __all__ = [
     "render_html",
     "render_markdown",
     "run_checks",
+    "run_results_checks",
     "write_report",
 ]

@@ -549,6 +549,8 @@ def drift_and_stability_checks(
     """
     from struct_load import allowable_story_drift, max_stability_coefficient, stability_coefficient
 
+    from .. import defaults
+
     basis = project.seismic_basis
     model = project.model
     stories = {s.index: s for s in frame_stories(model)}
@@ -563,6 +565,7 @@ def drift_and_stability_checks(
         allowable = allowable_story_drift(
             story.height,
             risk_category=basis.risk_category,
+            structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value),
             system_type=basis.system,
             seismic_design_category=basis.seismic_design_category,
             redundancy_factor=basis.redundancy_factor,

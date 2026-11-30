@@ -126,6 +126,14 @@ COMBINATION_FACTOR_TOLERANCE = EngineeringDefault(
     None,
     "MODEL_CHECK_PLAN.md §6 M3 (approved 28 November 2026)",
 )
+# Results checks R2 (RESULTS_QUESTIONS_PLAN.md §7 Q1, approved 29 November 2026): the row of ASCE 7-22 Table 12.12-1
+# (struct_load DRIFT_LIMIT_STRUCTURE_TYPES), which a CSI model does not state
+DRIFT_LIMIT_STRUCTURE_TYPE = EngineeringDefault(
+    "drift_limit_structure_type",
+    "all_other",
+    None,
+    "ASCE 7-22 Table 12.12-1 row 'all other structures'; RESULTS_QUESTIONS_PLAN.md §7 Q1 (approved 29 November 2026)",
+)
 
 
 def concrete_modulus(fc: float, units: Any) -> float:

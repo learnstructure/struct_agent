@@ -1,0 +1,115 @@
+"""
+Shared helpers of the results checks RC01-RC03 (``RESULTS_QUESTIONS_PLAN.md`` R2): the program's results
+(:class:`struct_core.ResultsReadReport`) and the seismic values of the inventory, looked up by case and direction.
+
+Every value comes from the results report or the inventory. A value that is missing gives a reason, which the
+checks turn into a "not checked" entry (``MODEL_CHECK_PLAN.md`` §2 Rule 8); nothing is assumed.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from struct_core import (
+    ProgramAnalysisCase,
+    ProgramInventory,
+    ProgramLoadPattern,
+    ProgramResponseSpectrumLoad,
+    ResultsReadReport,
+)
+
+# eLoadCaseType names of ResultsCaseStatus.case_type (struct_link.results_read.CASE_TYPES)
+RESPONSE_SPECTRUM = "ResponseSpectrum"
+
+# Program load direction of a response spectrum load -> global horizontal axis (U3 is vertical)
+_RS_AXES: Dict[str, str] = {"U1": "X", "U2": "Y"}
+
+
+def fmt(value: float) -> str:
+    """A number for messages: four significant digits."""
+    return f"{value:.4g}"
+
+
+def response_spectrum_cases(rr: ResultsReadReport) -> List[str]:
+    """Names of the response spectrum cases of the program, by the case type it reports."""
+    return [s.name for s in rr.case_status if s.case_type == RESPONSE_SPECTRUM]
+
+
+def inventory_case(inventory: ProgramInventory, name: str) -> Optional[ProgramAnalysisCase]:
+    for case in inventory.analysis_cases:
+        if case.name == name:
+            return case
+    return None
+
+
+def load_axis(load: ProgramResponseSpectrumLoad) -> Optional[str]:
+    """Global axis 'X' or 'Y' of a response spectrum load along U1 or U2 in global coordinates with no angle; None
+    for any other load (vertical, rotated, or in another coordinate system)."""
+    if load.direction not in _RS_AXES:
+        return None
+    if load.coordinate_system not in (None, "GLOBAL") or load.angle not in (None, 0.0):
+        return None
+    return _RS_AXES[load.direction]
+
+
+def single_axis_load(
+    case: Optional[ProgramAnalysisCase], name: str
+) -> Tuple[Optional[ProgramResponseSpectrumLoad], Optional[str], Optional[str]]:
+    """(load, axis, None) of a response spectrum case with exactly one load, along a global horizontal axis;
+    otherwise (None, None, reason)."""
+    if case is None or case.rs_loads is None:
+        return None, None, f"the model does not state the loads of response spectrum case '{name}'"
+    if len(case.rs_loads) != 1:
+        return None, None, (f"response spectrum case '{name}' has {len(case.rs_loads)} loads; the check compares a "
+                            "case with one load along a global horizontal axis")
+    load = case.rs_loads[0]
+    axis = load_axis(load)
+    if axis is None:
+        return None, None, (f"the load of response spectrum case '{name}' ({load.direction}, coordinate system "
+                            f"{load.coordinate_system or 'not stated'}, angle {load.angle if load.angle is not None else 'not stated'}) "
+                            "is not along global X or Y")
+    return load, axis, None
+
+
+def pattern_axes(pattern: ProgramLoadPattern) -> List[str]:
+    """Global axes ('X', 'Y') of an auto seismic pattern's directions (X, X+ECC, X-ECC load along X)."""
+    return sorted({d[0] for d in (pattern.seismic_directions or [])})
+
+
+def seismic_patterns(inventory: ProgramInventory, axis: Optional[str] = None) -> List[ProgramLoadPattern]:
+    """Auto seismic patterns (those that state their directions), all or those that load along ``axis``."""
+    return [p for p in inventory.load_patterns
+            if p.seismic_directions and (axis is None or axis in pattern_axes(p))]
+
+
+def case_results_reason(rr: ResultsReadReport, name: str) -> str:
+    """Why the results of case ``name`` are not in the report, from its structured not-read entry."""
+    for entry in rr.not_read:
+        if entry.item == "analysis_case" and entry.name == name:
+            return entry.reason()
+    if name not in {s.name for s in rr.case_status}:
+        return f"'{name}' is not an analysis case of the program"
+    return f"no results of case '{name}' were read"
+
+
+def base_shear(rr: ResultsReadReport, name: str, axis: str) -> Tuple[Optional[float], Optional[str]]:
+    """(largest magnitude of the base reaction of case ``name`` along ``axis`` over its rows, None) or (None, reason).
+    A response spectrum case has one row (its envelope); a multi-direction auto seismic pattern has one per step."""
+    rows = [b for b in rr.base_reactions if b.name == name and b.item == "analysis_case"]
+    if not rows:
+        return None, case_results_reason(rr, name)
+    return max(abs(b.fx if axis == "X" else b.fy) for b in rows), None
+
+
+def stated_values(pairs: Sequence[Tuple[str, Optional[object]]]) -> Dict[object, List[str]]:
+    """Distinct stated values with the places that state them (``pairs``: (place, value or None))."""
+    out: Dict[object, List[str]] = {}
+    for place, value in pairs:
+        if value is not None:
+            out.setdefault(value, []).append(place)
+    return out
+
+
+def positive(value: Optional[float]) -> bool:
+    return value is not None and math.isfinite(value) and value > 0.0
