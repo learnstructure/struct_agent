@@ -44,13 +44,13 @@ from .results_stability_inputs import gravity_patterns, story_drift_ratios, stor
 _THETA_P_DELTA = 0.10
 
 
-def _resolve_beta(project: Project, beta: Optional[float], applied: Optional[List[AppliedDefault]]) -> Tuple[float, str]:
+def _resolve_beta(beta: Optional[float]) -> Tuple[float, str, bool]:
+    """(beta, its note, whether it is the default)."""
     if beta is None:
-        _record_applied_default(project, defaults.BETA_STABILITY.record(applies_to="RC05"), applied)
-        return float(defaults.BETA_STABILITY.value), "the default beta_stability"
+        return float(defaults.BETA_STABILITY.value), "the default beta_stability", True
     if not positive(beta):
         raise ValueError(f"beta_stability must be positive (ASCE 7-22 §12.8.7 Eq. 12.8-19), got {beta!r}.")
-    return float(beta), "beta_stability as given"
+    return float(beta), "beta_stability as given", False
 
 
 def _theta_max(pattern: ProgramLoadPattern, beta: float, beta_note: str) -> Tuple[Optional[float], str, List[str]]:
@@ -89,10 +89,11 @@ def _p_delta_text(project: Project, case: str) -> Tuple[bool, str]:
 def _case_findings(
     project: Project, case: str, axis: str, pattern: ProgramLoadPattern, px: Dict[str, float], px_text: str,
     theta_max: float, theta_text: str, note: str,
-) -> Tuple[List[ModelCheckFinding], List[NotChecked]]:
+) -> Tuple[List[ModelCheckFinding], List[NotChecked], bool]:
+    """(findings, not checked, whether theta of a story was compared with theta_max)."""
     ratios, drift_text, why = story_drift_ratios(project, case, axis)
     if why is not None:
-        return [], [NotChecked(item="RC05", objects=[("analysis_case", case)], reason=sentence(why))]
+        return [], [NotChecked(item="RC05", objects=[("analysis_case", case)], reason=sentence(why))], False
     divided, pd_text = _p_delta_text(project, case)
     thetas: Dict[str, float] = {}
     missing: List[str] = []
@@ -124,38 +125,41 @@ def _case_findings(
                 check_id="RC05", severity=severity, objects=[("analysis_case", case)],
                 clause="ASCE 7-22 §12.8.7, Eqs. 12.8-18 and 12.8-19",
                 message=f"Stability coefficient of case '{case}' along {axis} at {listed} {head}.{tail}"))
-    return findings, not_checked
+    return findings, not_checked, bool(thetas)
 
 
 def _check_pattern(
     project: Project, pattern: ProgramLoadPattern, beta: float, beta_note: str, gravity: Any,
-) -> Tuple[List[ModelCheckFinding], List[NotChecked]]:
+) -> Tuple[List[ModelCheckFinding], List[NotChecked], bool]:
+    """(findings, not checked, whether a case of the pattern was compared with theta_max)."""
     rr: ResultsReadReport = project.results_read_report
     objects = [("load_pattern", pattern.name)]
     gate = seismic_gate([pattern_source(pattern)])
     if not gate.runs:
-        return [], [NotChecked(item="RC05", objects=objects, reason=sentence(gate.reason))]
+        return [], [NotChecked(item="RC05", objects=objects, reason=sentence(gate.reason))], False
     theta_max, theta_text, reasons = _theta_max(pattern, beta, beta_note)
     not_checked = [NotChecked(item="RC05", objects=objects, reason=sentence(r)) for r in reasons]
     if theta_max is None:
-        return [], not_checked
+        return [], not_checked, False
     terms, gravity_text, why = gravity
     if why is not None:
-        return [], not_checked + [NotChecked(item="RC05", objects=objects, reason=sentence(why))]
+        return [], not_checked + [NotChecked(item="RC05", objects=objects, reason=sentence(why))], False
     px, px_text, why = story_px(rr, terms, gravity_text)
     if why is not None:
-        return [], not_checked + [NotChecked(item="RC05", objects=objects, reason=sentence(why))]
+        return [], not_checked + [NotChecked(item="RC05", objects=objects, reason=sentence(why))], False
     cases, why = pattern_cases(project.read_report.inventory, rr, pattern)
     if not cases:
-        return [], not_checked + [NotChecked(item="RC05", objects=objects, reason=sentence(why))]
+        return [], not_checked + [NotChecked(item="RC05", objects=objects, reason=sentence(why))], False
     findings: List[ModelCheckFinding] = []
+    checked = False
     for case in cases:
         for axis in pattern_axes(pattern):
-            c_findings, c_not_checked = _case_findings(project, case, axis, pattern, px, px_text, theta_max,
-                                                       theta_text, gate.note)
+            c_findings, c_not_checked, c_checked = _case_findings(project, case, axis, pattern, px, px_text,
+                                                                  theta_max, theta_text, gate.note)
             findings.extend(c_findings)
             not_checked.extend(c_not_checked)
-    return findings, not_checked
+            checked = checked or c_checked
+    return findings, not_checked, checked
 
 
 def check_rc05(
@@ -166,12 +170,16 @@ def check_rc05(
     patterns = seismic_patterns(project.read_report.inventory)
     if not patterns:
         return [], [NotChecked(item="RC05", reason="The model has no auto seismic pattern.")]
-    beta, beta_note = _resolve_beta(project, beta_stability, defaults_applied)
+    beta, beta_note, beta_is_default = _resolve_beta(beta_stability)
     gravity = gravity_patterns(project)
     findings: List[ModelCheckFinding] = []
     not_checked: List[NotChecked] = []
+    checked = False  # the default is applied only where a case is compared with theta_max
     for pattern in patterns:
-        p_findings, p_not_checked = _check_pattern(project, pattern, beta, beta_note, gravity)
+        p_findings, p_not_checked, p_checked = _check_pattern(project, pattern, beta, beta_note, gravity)
         findings.extend(p_findings)
         not_checked.extend(p_not_checked)
+        checked = checked or p_checked
+    if checked and beta_is_default:
+        _record_applied_default(project, defaults.BETA_STABILITY.record(applies_to="RC05"), defaults_applied)
     return findings, not_checked

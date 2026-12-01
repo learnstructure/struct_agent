@@ -87,14 +87,15 @@ def check_rc01(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
         return [], [NotChecked(item="RC01", reason="The model has no response spectrum case.")]
     for name in rs_names:
         case = inventory_case(inventory, name)
+        # A function of another code is not checked for that reason first (RESULTS_QUESTIONS_PLAN.md §7 Q4)
+        gate = seismic_gate(function_sources(case))
+        if not gate.runs:
+            not_checked.append(NotChecked(item="RC01", objects=[_case_object(name)], reason=sentence(gate.reason)))
+            continue
         if case is None or case.modal_case is None or case.rs_loads is None:
             not_checked.append(NotChecked(item="RC01", objects=[_case_object(name)], reason=(
                 f"The model does not state the {'modal case' if case is None or case.modal_case is None else 'loads'} "
                 f"of response spectrum case '{name}'.")))
-            continue
-        gate = seismic_gate(function_sources(case))
-        if not gate.runs:
-            not_checked.append(NotChecked(item="RC01", objects=[_case_object(name)], reason=sentence(gate.reason)))
             continue
         axes = sorted({ax for ax in (load_axis(ld) for ld in case.rs_loads) if ax is not None})
         if not axes:
@@ -241,6 +242,11 @@ def check_rc02(project: Project) -> Tuple[List[ModelCheckFinding], List[NotCheck
     if not rs_names:
         return [], [NotChecked(item="RC02", reason="The model has no response spectrum case.")]
     for name in rs_names:
+        # A function of another code is not checked for that reason first (RESULTS_QUESTIONS_PLAN.md §7 Q4)
+        gate = seismic_gate(function_sources(inventory_case(inventory, name)))
+        if not gate.runs:
+            not_checked.append(NotChecked(item="RC02", objects=[_case_object(name)], reason=sentence(gate.reason)))
+            continue
         load, axis, why = single_axis_load(inventory_case(inventory, name), name)
         if why is not None:
             not_checked.append(NotChecked(item="RC02", objects=[_case_object(name)], reason=sentence(why)))

@@ -32,6 +32,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ### Fixed
 - RC03: a not-checked reason taken from a not-read entry ended with two periods ("drift envelope..") in the
   acceptance run on the SAP2000 user model. Both RC03 reasons now use `results_common.sentence`.
+- Results checks, code gate of a response spectrum case (`ROADMAP.md` §1c, Stage 2 follow-up (3), 1 December 2026):
+  RC03 of a case whose function states another code (ASCE 7-16) gave the reason of the §12.9.1.2 scale, because the
+  design spectrum test came before the code gate (`RESULTS_QUESTIONS_PLAN.md` §7 Q4). RC01, RC02, and RC03 now test
+  the code of the case's functions first; such a case gets the code-gate reason whatever else the check lacks.
+  RC02 and RC01 had the same order (a load not along X or Y, or no stated modal case, came first).
+- RC03 and RC05 recorded the defaults `drift_limit_structure_type` and `beta_stability` as applied even when no case
+  was compared with the limit (for example an ASCE 7-16 model, or no drift rows). They are now recorded only when at
+  least one case was compared with Delta_a (RC03) or with theta_max (RC05).
 
 ### Added
 - **Results check RC06 (`RESULTS_QUESTIONS_PLAN.md` R3, 29 November 2026; `model_check/results_design_check.py`):**

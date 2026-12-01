@@ -183,6 +183,10 @@ def _rs_basis(project: Project, name: str) -> Tuple[Optional[_DriftBasis], Optio
     rr: ResultsReadReport = project.results_read_report
     inventory = project.read_report.inventory
     case = inventory_case(inventory, name)
+    # A function of another code is not checked for that reason first (RESULTS_QUESTIONS_PLAN.md §7 Q4)
+    gate = seismic_gate(function_sources(case))
+    if not gate.runs:
+        return None, None, gate.reason
     load, axis, why = single_axis_load(case, name)
     if why is not None:
         return None, None, why
@@ -276,12 +280,13 @@ def _drift_rows(rr: ResultsReadReport, name: str, axis: str) -> Tuple[List[Resul
 
 def _check_case(
     project: Project, name: str, axis: str, basis: _DriftBasis, row: str, row_note: str,
-) -> Tuple[List[ModelCheckFinding], List[NotChecked]]:
+) -> Tuple[List[ModelCheckFinding], List[NotChecked], bool]:
+    """(findings, not checked, whether the case was compared with Delta_a)."""
     rr: ResultsReadReport = project.results_read_report
     objects = [("analysis_case", name)]
     drifts, why = _drift_rows(rr, name, axis)
     if why is not None:
-        return [], [NotChecked(item="RC03", objects=objects, reason=sentence(why))]
+        return [], [NotChecked(item="RC03", objects=objects, reason=sentence(why))], False
     from struct_load import allowable_story_drift_ratio
 
     limit = allowable_story_drift_ratio(row, basis.rc_key)
@@ -312,20 +317,20 @@ def _check_case(
             clause="ASCE 7-22 §12.12.1, §12.12.1.1, Table 12.12-1",
             message=f"Design story drift ratio of case '{name}' along {axis} {head} at {listed}.{note}{tail}{basis.note}",
         ))
-    return findings, not_checked
+    return findings, not_checked, True
 
 
-def _resolve_row(project: Project, row: Optional[str], applied: Optional[List[AppliedDefault]]) -> Tuple[str, str]:
+def _resolve_row(row: Optional[str]) -> Tuple[str, str, bool]:
+    """(row of Table 12.12-1, its note, whether it is the default)."""
     from struct_load import DRIFT_LIMIT_STRUCTURE_TYPES
 
     if row is None:
-        _record_applied_default(project, defaults.DRIFT_LIMIT_STRUCTURE_TYPE.record(applies_to="RC03"), applied)
         return str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value), (
-            "the default drift_limit_structure_type; the model does not state the structure type")
+            "the default drift_limit_structure_type; the model does not state the structure type"), True
     if row not in DRIFT_LIMIT_STRUCTURE_TYPES:
         raise ValueError(f"drift_limit_structure_type {row!r} is not a row of ASCE 7-22 Table 12.12-1; use one of "
                          f"{list(DRIFT_LIMIT_STRUCTURE_TYPES)}.")
-    return row, "drift_limit_structure_type as given"
+    return row, "drift_limit_structure_type as given", False
 
 
 def _pattern_entries(
@@ -354,7 +359,8 @@ def check_rc03(
     """RC03: design story drift of the auto seismic patterns and of the response spectrum cases at the scale of
     §12.9.1.2 against Delta_a of Table 12.12-1, and against Delta_a / rho where §12.12.1.1 may apply."""
     rr: ResultsReadReport = project.results_read_report
-    row, row_note = _resolve_row(project, drift_limit_structure_type, defaults_applied)
+    row, row_note, row_is_default = _resolve_row(drift_limit_structure_type)
+    checked = False  # the default is applied only where a case is compared with Delta_a
     findings: List[ModelCheckFinding] = []
     not_checked: List[NotChecked] = []
     cases: List[Tuple[str, str, Optional[_DriftBasis], Optional[str]]] = []
@@ -372,7 +378,11 @@ def check_rc03(
             not_checked.append(NotChecked(item="RC03", objects=[("analysis_case", name)],
                                           reason=sentence(why)))
             continue
-        c_findings, c_not_checked = _check_case(project, name, axis, basis, row, row_note)
+        c_findings, c_not_checked, c_checked = _check_case(project, name, axis, basis, row, row_note)
         findings.extend(c_findings)
         not_checked.extend(c_not_checked)
+        checked = checked or c_checked
+    if checked and row_is_default:
+        _record_applied_default(project, defaults.DRIFT_LIMIT_STRUCTURE_TYPE.record(applies_to="RC03"),
+                                defaults_applied)
     return findings, not_checked

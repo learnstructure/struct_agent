@@ -153,6 +153,47 @@ def test_code_gate_of_the_spectrum_rc01(function_type: str, runs: bool, text: Op
         assert findings == [] and text in nc[0].reason and "Response spectrum function 'F722' of case 'RSX'" in nc[0].reason
 
 
+@pytest.mark.parametrize("check, other_gap", [
+    ("RC01", {"modal_case": None}),   # the modal case is not stated
+    ("RC02", {"angle": 30.0}),        # the load is not along X or Y
+    ("RC03", {"angle": 30.0}),
+    ("RC03", {}),                     # an ASCE 7-16 spectrum is not the ASCE 7-22 design spectrum (§12.9.1.2 scale)
+])
+def test_code_gate_of_the_spectrum_comes_first(check: str, other_gap: Dict):
+    # A spectrum of another code gives the reason of the code gate (§7 Q4), whatever else the check lacks
+    modal_case = other_gap.pop("modal_case", "MODAL")
+    case = _rs_case(function_type="ASCE716", design_spectrum=False, modal_case=modal_case, **other_gap)
+    findings, nc = _run(_project(cases=[case], drifts=[_drift("EQX", "Story1", 0.002)]), [check])
+    rsx = [n.reason for n in nc if ("analysis_case", "RSX") in n.objects]
+    assert findings == [] and rsx == [
+        "Response spectrum function 'F722' of case 'RSX' uses ASCE 7-16; the ecosystem checks ASCE 7-22 only."]
+
+
+def _no_case_checked(check: str, gap: str) -> Project:
+    if check == "RC03" and gap == "code":    # an ASCE 7-16 pattern and spectrum
+        return _project(patterns=[_pattern(auto_load="ASCE 7-16")],
+                        cases=[_rs_case(function_type="ASCE716", design_spectrum=False)])
+    if check == "RC03":                      # no drift rows of the case
+        return _project(cases=[], drifts=[])
+    if gap == "code":                        # RC05: an ASCE 7-16 pattern
+        return _stability_project(pattern=_pattern(cd=3.0, auto_load="ASCE 7-16"))
+    project = _stability_project()           # RC05: no drift rows of the pattern's case
+    project.results_read_report.story_drifts = []
+    return project
+
+
+@pytest.mark.parametrize("check", ["RC03", "RC05"])
+@pytest.mark.parametrize("gap", ["code", "drifts"])
+def test_rc03_rc05_defaults_applied_only_when_a_case_is_checked(check: str, gap: str):
+    # The defaults are recorded where a case was compared (test_rc03_elf_drift_above_the_limit_and_the_default_row,
+    # test_rc05_error_and_info_with_the_default_beta), and only there
+    proj = _no_case_checked(check, gap)
+    applied: list = []
+    report = run_results_checks(proj, [check], defaults_applied=applied)
+    assert report.findings == [] and report.not_checked
+    assert applied == [] and report.defaults_applied == [] and proj.defaults_applied == []
+
+
 def test_code_gate_of_the_model_checks():
     # MC06, MC10: every stated seismic code must be ASCE 7-22; MC08 checks its combinations without seismic load
     proj, rr = _clean_3d_project()
