@@ -21,6 +21,17 @@ from .queries import (
 )
 from .registry import CHECK_REGISTRY, run_checks
 from .results import RESULTS_CHECK_IDS, check_rc01, check_rc02, run_results_checks
+from .results_queries import (
+    VALID_RESULTS_TOPICS,
+    describe_results_topic,
+    query_base_reactions,
+    query_case_status,
+    query_design_summary,
+    query_modal,
+    query_story_drifts,
+    query_story_forces,
+)
+from .results_report import ResultsPart
 from .results_design_check import check_rc06
 from .results_drift_check import check_rc03
 from .results_stability_check import check_rc05
@@ -33,8 +44,10 @@ __all__ = [
     "CheckFn",
     "CheckSpec",
     "RESULTS_CHECK_IDS",
+    "ResultsPart",
     "STORY_ASSIGNMENT_RULE",
     "VALID_REPORT_FORMATS",
+    "VALID_RESULTS_TOPICS",
     "VALID_TOPICS",
     "check_mc01",
     "check_mc02",
@@ -53,13 +66,20 @@ __all__ = [
     "check_rc05",
     "check_rc06",
     "describe_model_topic",
+    "describe_results_topic",
+    "query_base_reactions",
+    "query_case_status",
     "query_cases",
     "query_combinations",
+    "query_design_summary",
     "query_load_patterns",
     "query_mass_source",
     "query_materials",
+    "query_modal",
     "query_sections",
     "query_stories",
+    "query_story_drifts",
+    "query_story_forces",
     "render_html",
     "render_markdown",
     "run_checks",

@@ -281,7 +281,7 @@ def _check_case(
     objects = [("analysis_case", name)]
     drifts, why = _drift_rows(rr, name, axis)
     if why is not None:
-        return [], [NotChecked(item="RC03", objects=objects, reason=why[0].upper() + why[1:] + ".")]
+        return [], [NotChecked(item="RC03", objects=objects, reason=sentence(why))]
     from struct_load import allowable_story_drift_ratio
 
     limit = allowable_story_drift_ratio(row, basis.rc_key)
@@ -370,7 +370,7 @@ def check_rc03(
     for name, axis, basis, why in cases:
         if basis is None:
             not_checked.append(NotChecked(item="RC03", objects=[("analysis_case", name)],
-                                          reason=why[0].upper() + why[1:] + "."))
+                                          reason=sentence(why)))
             continue
         c_findings, c_not_checked = _check_case(project, name, axis, basis, row, row_note)
         findings.extend(c_findings)

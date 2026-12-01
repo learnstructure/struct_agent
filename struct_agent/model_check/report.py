@@ -7,6 +7,9 @@ Both formats render the same content, in the same order, from one structured vie
 - not-checked entries, those with the same item and reason grouped into one row that lists their objects
 - dropped items by kind
 - defaults applied (e.g. coincident_tolerance, combination_factor_tolerance)
+- where results were read and checked (``RESULTS_QUESTIONS_PLAN.md`` R4, :mod:`.results_report`): the results read,
+  the case status, what was not read, the findings and not-checked entries of RC01-RC06, and their applied defaults
+  (drift_limit_structure_type, beta_stability)
 - an appendix with the full object list of every row whose list is cut at ``OBJECT_LIST_LIMIT`` names
 
 Objects are named through ``ModelReadReport.format_object`` (``names.py``). Long text is wrapped at word or name
@@ -23,6 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from struct_core import ModelCheckFinding, ModelCheckReport, ModelReadReport, object_kind_nouns
 
 from .names import OBJECT_LIST_LIMIT, name_list_text, natural_key, objects_by_kind, program_names
+from .results_report import ResultsPart, case_status_rows, combination_names, not_read_rows, results_metadata
 
 VALID_REPORT_FORMATS: Tuple[str, ...] = ("markdown", "html")
 
@@ -203,8 +207,47 @@ def _dropped_view(rr: ModelReadReport, appendix: _Appendix) -> List[Dict[str, An
     return groups_out
 
 
-def _report_view(report: ModelCheckReport) -> Dict[str, Any]:
-    rr = report.read_report
+def _default_rows(defaults: Sequence[Any]) -> List[Dict[str, str]]:
+    return [
+        {
+            "name": d.name,
+            "value": f"{d.value:g}" if isinstance(d.value, float) else str(d.value),
+            "unit": d.unit if d.unit else "—",
+            "applies_to": d.applies_to if d.applies_to else "—",
+            "source": d.source,
+        }
+        for d in defaults
+    ]
+
+
+def _results_view(results: ResultsPart, appendix: _Appendix) -> Dict[str, Any]:
+    """Case status, what was not read, and the results checks (findings, not checked, defaults applied)."""
+    checks = results.checks
+    combo_rows: List[Dict[str, Any]] = []
+    for title, names in zip(("Results read", "Results not read"), combination_names(results.results)):
+        if names:
+            cell, app_id = appendix.cell([(object_kind_nouns("combination"), names)], f"Results: combinations, {title}")
+            combo_rows.append({"title": title, "objects": cell, "appendix": app_id,
+                               "text": f"{len(names)} combination{'' if len(names) == 1 else 's'}."})
+    return {
+        "metadata": results_metadata(results.results),
+        "cases": case_status_rows(results.results),
+        "combinations": combo_rows,
+        "combination_count": len(results.results.combinations),
+        "not_read": not_read_rows(results.results),
+        "counts": {"errors": checks.error_count, "warnings": checks.warning_count, "info": checks.info_count,
+                   "not_checked": len(checks.not_checked)},
+        "findings_by_severity": _findings_view(checks, appendix),
+        "not_checked": _not_checked_view(checks, appendix),
+        "defaults_applied": _default_rows(checks.defaults_applied),
+    }
+
+
+def _report_view(report: Optional[ModelCheckReport], results: Optional[ResultsPart]) -> Dict[str, Any]:
+    """The view of the model checks (``report``, None when check_model was not run) and of the results checks."""
+    if report is None and results is None:
+        raise ValueError("A model check report needs the model checks, the results checks, or both.")
+    rr = report.read_report if report is not None else results.checks.read_report
     metadata = [
         ("Program", _text_or_dash(rr.program)),
         ("Version", _text_or_dash(rr.version)),
@@ -213,33 +256,25 @@ def _report_view(report: ModelCheckReport) -> Dict[str, Any]:
         ("Read Time", _text_or_dash(rr.read_time)),
     ]
     counts = {
-        "errors": report.error_count,
-        "warnings": report.warning_count,
-        "info": report.info_count,
-        "not_checked": len(report.not_checked),
+        "errors": report.error_count if report is not None else None,
+        "warnings": report.warning_count if report is not None else None,
+        "info": report.info_count if report is not None else None,
+        "not_checked": len(report.not_checked) if report is not None else None,
         "dropped_items": len(rr.dropped_items),
     }
     appendix = _Appendix()
-    findings = _findings_view(report, appendix)
-    not_checked = _not_checked_view(report, appendix)
+    findings = _findings_view(report, appendix) if report is not None else None
+    not_checked = _not_checked_view(report, appendix) if report is not None else None
     dropped = _dropped_view(rr, appendix)
-    default_rows = [
-        {
-            "name": d.name,
-            "value": f"{d.value:g}" if isinstance(d.value, float) else str(d.value),
-            "unit": d.unit if d.unit else "—",
-            "applies_to": d.applies_to if d.applies_to else "—",
-            "source": d.source,
-        }
-        for d in report.defaults_applied
-    ]
+    results_view = _results_view(results, appendix) if results is not None else None
     return {
         "metadata": metadata,
         "counts": counts,
         "findings_by_severity": findings,
         "not_checked": not_checked,
+        "results": results_view,
         "dropped_groups": dropped,
-        "defaults_applied": default_rows,
+        "defaults_applied": _default_rows(report.defaults_applied) if report is not None else [],
         "appendix": appendix.entries,
     }
 
@@ -271,14 +306,35 @@ def _md_rows(rows: Sequence[Dict[str, Any]], *, clause: bool) -> List[str]:
     return out
 
 
+def _md_findings(groups: Sequence[Dict[str, Any]], level: str) -> List[str]:
+    lines: List[str] = []
+    for group in groups:
+        lines.extend(["", f"{level} {group['title']} ({len(group['items'])})", ""])
+        lines.extend(_md_rows(group["items"], clause=True) if group["items"] else ["None."])
+    return lines
+
+
+def _md_table(heads: Sequence[str], rows: Sequence[Sequence[Any]]) -> List[str]:
+    lines = ["| " + " | ".join(heads) + " |", "|" + "---|" * len(heads)]
+    return lines + ["| " + " | ".join(_md_cell(str(v)) for v in row) + " |" for row in rows]
+
+
+def _md_defaults(rows: Sequence[Dict[str, str]]) -> List[str]:
+    if not rows:
+        return ["None."]
+    return _md_table(("Name", "Value", "Unit", "Applies To", "Source"),
+                     [(r["name"], r["value"], r["unit"], r["applies_to"], r["source"]) for r in rows])
+
+
 def _md_body(view: Dict[str, Any]) -> List[str]:
     c = view["counts"]
     lines: List[str] = ["## Findings"]
-    for group in view["findings_by_severity"]:
-        lines.extend(["", f"### {group['title']} ({len(group['items'])})", ""])
-        lines.extend(_md_rows(group["items"], clause=True) if group["items"] else ["None."])
-    lines.extend(["", f"## Not Checked ({_entries_in_rows(c['not_checked'], len(view['not_checked']))})", ""])
-    lines.extend(_md_rows(view["not_checked"], clause=False) if view["not_checked"] else ["None."])
+    if view["findings_by_severity"] is None:
+        lines.extend(["", "The model checks (check_model) were not run."])
+    else:
+        lines.extend(_md_findings(view["findings_by_severity"], "###"))
+        lines.extend(["", f"## Not Checked ({_entries_in_rows(c['not_checked'], len(view['not_checked']))})", ""])
+        lines.extend(_md_rows(view["not_checked"], clause=False) if view["not_checked"] else ["None."])
     lines.extend(["", f"## Dropped Items by Kind ({c['dropped_items']})", ""])
     if not view["dropped_groups"]:
         lines.append("None.")
@@ -289,15 +345,33 @@ def _md_body(view: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def _md_results(rv: Dict[str, Any]) -> List[str]:
+    c = rv["counts"]
+    lines = ["", "## Results Checks", "", "### Results Read", ""]
+    lines.extend(_md_table(("Field", "Value"), rv["metadata"]))
+    lines.extend(["", f"### Case Status ({len(rv['cases'])} cases, {rv['combination_count']} combinations)", ""])
+    lines.extend(_md_table(("Case", "Type", "Status", "Results Read"),
+                           [(r["name"], r["case_type"], r["status"], r["read"]) for r in rv["cases"]])
+                 if rv["cases"] else ["No analysis cases."])
+    if rv["combinations"]:
+        lines.extend(["", "Combinations:", ""])
+        lines.extend(_md_rows(rv["combinations"], clause=False))
+    lines.extend(["", f"### Results Not Read ({len(rv['not_read'])})", ""])
+    lines.extend(_md_rows(rv["not_read"], clause=False) if rv["not_read"] else ["None."])
+    lines.extend(["", "### Results Findings"])
+    lines.extend(_md_findings(rv["findings_by_severity"], "####"))
+    lines.extend(["", f"### Results Not Checked ({_entries_in_rows(c['not_checked'], len(rv['not_checked']))})", ""])
+    lines.extend(_md_rows(rv["not_checked"], clause=False) if rv["not_checked"] else ["None."])
+    lines.extend(["", f"### Results Defaults Applied ({len(rv['defaults_applied'])})", ""])
+    lines.extend(_md_defaults(rv["defaults_applied"]))
+    return lines
+
+
 def _md_tail(view: Dict[str, Any]) -> List[str]:
     lines = ["", f"## Defaults Applied ({len(view['defaults_applied'])})", ""]
-    if not view["defaults_applied"]:
-        lines.append("None.")
-    else:
-        lines.extend(["| Name | Value | Unit | Applies To | Source |", "|---|---|---|---|---|"])
-        for row in view["defaults_applied"]:
-            cells = (row["name"], row["value"], row["unit"], row["applies_to"], row["source"])
-            lines.append("| " + " | ".join(_md_cell(v) for v in cells) + " |")
+    lines.extend(_md_defaults(view["defaults_applied"]))
+    if view["results"] is not None:
+        lines.extend(_md_results(view["results"]))
     if view["appendix"]:
         lines.extend(["", "## Appendix: Full Object Lists"])
         for entry in view["appendix"]:
@@ -308,27 +382,30 @@ def _md_tail(view: Dict[str, Any]) -> List[str]:
     return lines
 
 
-def render_markdown(report: ModelCheckReport) -> str:
-    """Render ``report`` as a structured Markdown document."""
-    view = _report_view(report)
+def _summary_lines(view: Dict[str, Any]) -> List[str]:
+    """The summary counts: the model checks (or that they were not run), the results checks, the dropped items."""
+    c = view["counts"]
+    if c["errors"] is None:
+        lines = ["Model checks: not run"]
+    else:
+        lines = [f"Errors: {c['errors']}", f"Warnings: {c['warnings']}", f"Info: {c['info']}",
+                 f"Not checked: {c['not_checked']}"]
+    if view["results"] is not None:
+        r = view["results"]["counts"]
+        lines.append(f"Results checks: {r['errors']} errors, {r['warnings']} warnings, {r['info']} info, "
+                     f"{r['not_checked']} not checked")
+    return lines + [f"Dropped items: {c['dropped_items']}"]
+
+
+def render_markdown(report: Optional[ModelCheckReport], results: Optional[ResultsPart] = None) -> str:
+    """Render ``report`` (the model checks; None when they were not run) and ``results`` (the results read and the
+    results checks, when they were run) as a structured Markdown document."""
+    view = _report_view(report, results)
     lines: List[str] = ["# Model Check Report", "", "## Model Metadata", ""]
     lines.extend(["| Field | Value |", "|---|---|"])
     for key, val in view["metadata"]:
         lines.append(f"| {_md_cell(key)} | {_md_cell(val)} |")
-    c = view["counts"]
-    lines.extend(
-        [
-            "",
-            "## Summary",
-            "",
-            f"- Errors: {c['errors']}",
-            f"- Warnings: {c['warnings']}",
-            f"- Info: {c['info']}",
-            f"- Not checked: {c['not_checked']}",
-            f"- Dropped items: {c['dropped_items']}",
-            "",
-        ]
-    )
+    lines.extend(["", "## Summary", ""] + [f"- {ln}" for ln in _summary_lines(view)] + [""])
     lines.extend(_md_body(view))
     lines.extend(_md_tail(view))
     return "\n".join(lines).rstrip() + "\n"
@@ -366,16 +443,45 @@ def _html_table(rows: Sequence[Dict[str, Any]], first_col: str, *, clause: bool)
     return out
 
 
+def _html_plain_table(heads: Sequence[str], rows: Sequence[Sequence[Any]], css: str) -> List[str]:
+    cls = f' class="{css}"' if css else ""
+    out = [f"<table{cls}><thead><tr>" + "".join(f"<th>{_h(h)}</th>" for h in heads) + "</tr></thead><tbody>"]
+    out.extend("<tr>" + "".join(f"<td>{_h(v)}</td>" for v in row) + "</tr>" for row in rows)
+    return out + ["</tbody></table>"]
+
+
+def _html_findings(groups: Sequence[Dict[str, Any]], tag: str) -> List[str]:
+    out: List[str] = []
+    for group in groups:
+        out.append(f'<{tag} class="sev-{_h(group["severity"])}">{_h(group["title"])} ({len(group["items"])})</{tag}>')
+        out.extend(_html_table(group["items"], "Check", clause=True) if group["items"]
+                   else ['<p class="muted">None.</p>'])
+    return out
+
+
+def _html_defaults(rows: Sequence[Dict[str, str]]) -> List[str]:
+    if not rows:
+        return ['<p class="muted">None.</p>']
+    out = ["<table><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th>Applies To</th><th>Source</th>"
+           "</tr></thead><tbody>"]
+    for row in rows:
+        out.append(
+            f"<tr><td><code>{_h(row['name'])}</code></td><td>{_h(row['value'])}</td>"
+            f"<td>{_h(row['unit'])}</td><td>{_h(row['applies_to'])}</td><td>{_h(row['source'])}</td></tr>"
+        )
+    return out + ["</tbody></table>"]
+
+
 def _html_body(view: Dict[str, Any]) -> List[str]:
     c = view["counts"]
     out = ["<h2>Findings</h2>"]
-    for group in view["findings_by_severity"]:
-        out.append(f'<h3 class="sev-{_h(group["severity"])}">{_h(group["title"])} ({len(group["items"])})</h3>')
-        out.extend(_html_table(group["items"], "Check", clause=True) if group["items"]
+    if view["findings_by_severity"] is None:
+        out.append('<p class="muted">The model checks (check_model) were not run.</p>')
+    else:
+        out.extend(_html_findings(view["findings_by_severity"], "h3"))
+        out.append(f"<h2>Not Checked ({_entries_in_rows(c['not_checked'], len(view['not_checked']))})</h2>")
+        out.extend(_html_table(view["not_checked"], "Item", clause=False) if view["not_checked"]
                    else ['<p class="muted">None.</p>'])
-    out.append(f"<h2>Not Checked ({_entries_in_rows(c['not_checked'], len(view['not_checked']))})</h2>")
-    out.extend(_html_table(view["not_checked"], "Item", clause=False) if view["not_checked"]
-               else ['<p class="muted">None.</p>'])
     out.append(f"<h2>Dropped Items by Kind ({c['dropped_items']})</h2>")
     if not view["dropped_groups"]:
         out.append('<p class="muted">None.</p>')
@@ -385,19 +491,32 @@ def _html_body(view: Dict[str, Any]) -> List[str]:
     return out
 
 
+def _html_results(rv: Dict[str, Any]) -> List[str]:
+    c = rv["counts"]
+    out = ["<h2>Results Checks</h2>", "<h3>Results Read</h3>"]
+    out.extend(_html_plain_table(("Field", "Value"), rv["metadata"], "meta"))
+    out.append(f"<h3>Case Status ({len(rv['cases'])} cases, {rv['combination_count']} combinations)</h3>")
+    out.extend(_html_plain_table(("Case", "Type", "Status", "Results Read"),
+                                 [(r["name"], r["case_type"], r["status"], r["read"]) for r in rv["cases"]], "")
+               if rv["cases"] else ['<p class="muted">No analysis cases.</p>'])
+    if rv["combinations"]:
+        out.extend(_html_table(rv["combinations"], "Combinations", clause=False))
+    out.append(f"<h3>Results Not Read ({len(rv['not_read'])})</h3>")
+    out.extend(_html_table(rv["not_read"], "Item", clause=False) if rv["not_read"] else ['<p class="muted">None.</p>'])
+    out.append("<h3>Results Findings</h3>")
+    out.extend(_html_findings(rv["findings_by_severity"], "h4"))
+    out.append(f"<h3>Results Not Checked ({_entries_in_rows(c['not_checked'], len(rv['not_checked']))})</h3>")
+    out.extend(_html_table(rv["not_checked"], "Item", clause=False) if rv["not_checked"]
+               else ['<p class="muted">None.</p>'])
+    out.append(f"<h3>Results Defaults Applied ({len(rv['defaults_applied'])})</h3>")
+    return out + _html_defaults(rv["defaults_applied"])
+
+
 def _html_tail(view: Dict[str, Any]) -> List[str]:
     out = [f"<h2>Defaults Applied ({len(view['defaults_applied'])})</h2>"]
-    if not view["defaults_applied"]:
-        out.append('<p class="muted">None.</p>')
-    else:
-        out.append("<table><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th>Applies To</th><th>Source</th>"
-                   "</tr></thead><tbody>")
-        for row in view["defaults_applied"]:
-            out.append(
-                f"<tr><td><code>{_h(row['name'])}</code></td><td>{_h(row['value'])}</td>"
-                f"<td>{_h(row['unit'])}</td><td>{_h(row['applies_to'])}</td><td>{_h(row['source'])}</td></tr>"
-            )
-        out.append("</tbody></table>")
+    out.extend(_html_defaults(view["defaults_applied"]))
+    if view["results"] is not None:
+        out.extend(_html_results(view["results"]))
     if view["appendix"]:
         out.append("<h2>Appendix: Full Object Lists</h2>")
         for entry in view["appendix"]:
@@ -407,10 +526,10 @@ def _html_tail(view: Dict[str, Any]) -> List[str]:
     return out
 
 
-def render_html(report: ModelCheckReport) -> str:
-    """Render ``report`` as a single self-contained HTML5 document (no external files or scripts)."""
-    view = _report_view(report)
-    c = view["counts"]
+def render_html(report: Optional[ModelCheckReport], results: Optional[ResultsPart] = None) -> str:
+    """Render ``report`` and ``results`` (as :func:`render_markdown`) as a single self-contained HTML5 document (no
+    external files or scripts)."""
+    view = _report_view(report, results)
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en">',
@@ -426,34 +545,25 @@ def render_html(report: ModelCheckReport) -> str:
     ]
     for key, val in view["metadata"]:
         parts.append(f"<tr><td>{_h(key)}</td><td>{_h(val)}</td></tr>")
-    parts.extend(
-        [
-            "</tbody></table>",
-            "<h2>Summary</h2>",
-            '<div class="summary">',
-            f'<span class="badge">Errors: {c["errors"]}</span>',
-            f'<span class="badge">Warnings: {c["warnings"]}</span>',
-            f'<span class="badge">Info: {c["info"]}</span>',
-            f'<span class="badge">Not checked: {c["not_checked"]}</span>',
-            f'<span class="badge">Dropped items: {c["dropped_items"]}</span>',
-            "</div>",
-        ]
-    )
+    parts.extend(["</tbody></table>", "<h2>Summary</h2>", '<div class="summary">']
+                 + [f'<span class="badge">{_h(ln)}</span>' for ln in _summary_lines(view)] + ["</div>"])
     parts.extend(_html_body(view))
     parts.extend(_html_tail(view))
     parts.extend(["</body>", "</html>", ""])
     return "\n".join(parts)
 
 
-def write_report(report: ModelCheckReport, path: Union[str, Path], fmt: str) -> Path:
-    """Write ``report`` to ``path`` in ``fmt`` (``'markdown'`` or ``'html'``; required, no default)."""
+def write_report(report: Optional[ModelCheckReport], path: Union[str, Path], fmt: str,
+                 results: Optional[ResultsPart] = None) -> Path:
+    """Write ``report`` and ``results`` (as :func:`render_markdown`) to ``path`` in ``fmt`` (``'markdown'`` or
+    ``'html'``; required, no default)."""
     if not isinstance(fmt, str) or not fmt.strip():
         raise ValueError(f"Report format must be one of {list(VALID_REPORT_FORMATS)}, got {fmt!r}.")
     fmt_key = fmt.strip().lower()
     if fmt_key == "markdown":
-        content = render_markdown(report)
+        content = render_markdown(report, results)
     elif fmt_key == "html":
-        content = render_html(report)
+        content = render_html(report, results)
     else:
         raise ValueError(f"Unsupported report format {fmt!r}; expected 'markdown' or 'html'.")
 

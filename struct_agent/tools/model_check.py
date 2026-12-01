@@ -4,12 +4,24 @@ Model checking and open CSI model import tools for struct_agent.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from struct_core import ModelCheckReport, ModelReadReport, ResultsReadReport
 
-from ..model_check import VALID_REPORT_FORMATS, VALID_TOPICS, describe_model_topic, run_checks, write_report
+from ..model_check import (
+    RESULTS_CHECK_IDS,
+    VALID_REPORT_FORMATS,
+    VALID_RESULTS_TOPICS,
+    VALID_TOPICS,
+    describe_model_topic,
+    describe_results_topic,
+    run_checks,
+    run_results_checks,
+    write_report,
+)
+from ..model_check.results_report import ResultsPart
 from ..model_check.results_drifts import computed_story_drifts
 from ..model_check.results_story_computed import computed_max_avg_drifts, computed_story_forces
 from .base import AgentError, ToolResult
@@ -227,6 +239,7 @@ def import_open_results(
     project.read_report = read_report
     project.results_read_report = report
     project.model_check_report = None
+    project.results_check_report = None
     return ToolResult.success(
         "import_open_results",
         data={"project": project, "read_report": read_report, "results": _results_summary(report)},
@@ -370,29 +383,123 @@ def describe_model(
     return ToolResult.success("describe_model", data=payload)
 
 
+def _require_results(tool_name: str, project: Any) -> Optional[ToolResult]:
+    missing = _require_read_report(tool_name, project)
+    if missing is not None:
+        return missing
+    if not isinstance(project.results_read_report, ResultsReadReport):
+        return ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="missing_input",
+                message=f"{tool_name} requires the ResultsReadReport stored by import_open_results; "
+                        "project.results_read_report is missing.",
+                possible_causes=["Call import_open_results('sap2000' | 'etabs') before calling this tool"],
+            ),
+        )
+    return None
+
+
+def _results_check_args(checks: Any, drift_limit_structure_type: Any, beta_stability: Any) -> Union[str, Any]:
+    """The check IDs (None for all), or an error message for an invalid argument."""
+    from struct_load import DRIFT_LIMIT_STRUCTURE_TYPES
+
+    if drift_limit_structure_type is not None and drift_limit_structure_type not in DRIFT_LIMIT_STRUCTURE_TYPES:
+        return (f"drift_limit_structure_type must be a row of ASCE 7-22 Table 12.12-1, one of "
+                f"{list(DRIFT_LIMIT_STRUCTURE_TYPES)}, got {drift_limit_structure_type!r}.")
+    if beta_stability is not None and (isinstance(beta_stability, bool) or not isinstance(beta_stability, (int, float))
+                                       or not math.isfinite(beta_stability) or beta_stability <= 0.0):
+        return f"beta_stability must be a positive number (ASCE 7-22 Eq. 12.8-19), got {beta_stability!r}."
+    if checks is None:
+        return None
+    if isinstance(checks, (str, bytes)) or not isinstance(checks, Sequence) or len(checks) == 0:
+        return f"checks must be a non-empty list of results check IDs from {list(RESULTS_CHECK_IDS)}, or None."
+    return [str(c).strip().upper() for c in checks]
+
+
+def check_results(
+    project: Any,
+    checks: Optional[Sequence[str]] = None,
+    drift_limit_structure_type: Optional[str] = None,
+    beta_stability: Optional[float] = None,
+) -> ToolResult:
+    """
+    Run the results checks RC01-RC06 (or the listed IDs) on the program's results read by ``import_open_results``,
+    and store the report on ``project.results_check_report``. Nothing is run in the program and the model is not
+    changed; results are read only from a locked model, so on an unlocked model every check is "not checked".
+
+    ``drift_limit_structure_type`` is the row of ASCE 7-22 Table 12.12-1 for RC03 (one of
+    ``struct_load.DRIFT_LIMIT_STRUCTURE_TYPES``); None applies ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE`` and reports it.
+    ``beta_stability`` is beta of Eq. 12.8-19 for RC05 (positive; RC05 also tests that it is not less than
+    1.25/Omega_0 of each pattern); None applies ``defaults.BETA_STABILITY`` and reports it.
+    """
+    missing = _require_results("check_results", project)
+    if missing is not None:
+        return missing
+    check_ids = _results_check_args(checks, drift_limit_structure_type, beta_stability)
+    if isinstance(check_ids, str):
+        return ToolResult.failure("check_results", AgentError(error_type="invalid_input", message=check_ids))
+    try:
+        report = run_results_checks(project, check_ids, drift_limit_structure_type=drift_limit_structure_type,
+                                    beta_stability=beta_stability)
+    except ValueError as exc:
+        return ToolResult.failure("check_results", AgentError(error_type="invalid_input", message=str(exc)))
+    project.results_check_report = report
+    rr = project.results_read_report
+    data = _summarize_check_report(report, check_ids if check_ids is not None else list(RESULTS_CHECK_IDS))
+    data.update({"results_read_time": rr.read_time, "model_locked": rr.model_locked,
+                 "concrete_design_code": rr.concrete_design_code})
+    return ToolResult.success("check_results", data=data)
+
+
+def describe_results(
+    project: Any,
+    topic: str,
+) -> ToolResult:
+    """
+    Answer a read-only question on the program's results read by ``import_open_results``: ``topic`` is one of
+    case_status, base_reactions, modal, story_drifts, story_forces, or design_summary. Values are the program's, in
+    the model's units, with program labels; what was not read is listed with its reason. The model is not changed.
+    """
+    missing = _require_results("describe_results", project)
+    if missing is not None:
+        return missing
+    try:
+        payload = describe_results_topic(project, topic)
+    except ValueError as exc:
+        return ToolResult.failure("describe_results", AgentError(error_type="invalid_input", message=str(exc)))
+    return ToolResult.success("describe_results", data=payload)
+
+
 def export_model_check_report(
     project: Any,
     path: Union[str, Path],
     format: str,
 ) -> ToolResult:
     """
-    Write the stored ``ModelCheckReport`` (``project.model_check_report``) to ``path`` as
-    ``'markdown'`` or ``'html'`` (required, no default). Does not modify the program model.
+    Write the stored model check report (``project.model_check_report``, from ``check_model``) and, when the results
+    were read and checked (``project.results_check_report``, from ``check_results``), its results part, to ``path`` as
+    ``'markdown'`` or ``'html'`` (required, no default). At least one of the two must exist. Does not modify the
+    program model.
     """
     missing = _require_read_report("export_model_check_report", project)
     if missing is not None:
         return missing
 
-    report = getattr(project, "model_check_report", None)
-    if not isinstance(report, ModelCheckReport):
+    report = project.model_check_report
+    checks = project.results_check_report
+    if not isinstance(report, ModelCheckReport) and not isinstance(checks, ModelCheckReport):
         return ToolResult.failure(
             "export_model_check_report",
             AgentError(
                 error_type="missing_input",
-                message="project.model_check_report is missing; call check_model before exporting the report.",
-                possible_causes=["check_model has not been run yet on this project"],
+                message="No check report to export: call check_model or check_results (or both) first.",
+                possible_causes=["Neither check_model nor check_results has been run on this project"],
             ),
         )
+    results = (ResultsPart(results=project.results_read_report, checks=checks)
+               if isinstance(checks, ModelCheckReport) and isinstance(project.results_read_report, ResultsReadReport)
+               else None)
 
     if not isinstance(path, (str, Path)) or not str(path).strip():
         return ToolResult.failure(
@@ -410,7 +517,7 @@ def export_model_check_report(
 
     fmt_key = format.strip().lower()
     try:
-        out_path = write_report(report, path, fmt_key)
+        out_path = write_report(report, path, fmt_key, results)
     except (ValueError, OSError) as exc:
         return ToolResult.failure(
             "export_model_check_report",
@@ -423,12 +530,18 @@ def export_model_check_report(
             "path": str(out_path),
             "format": fmt_key,
             "size_bytes": out_path.stat().st_size,
-            "counts": {
+            "counts": None if report is None else {
                 "error": report.error_count,
                 "warning": report.warning_count,
                 "info": report.info_count,
                 "not_checked": len(report.not_checked),
                 "dropped_items": len(report.read_report.dropped_items),
+            },
+            "results_counts": None if results is None else {
+                "error": checks.error_count,
+                "warning": checks.warning_count,
+                "info": checks.info_count,
+                "not_checked": len(checks.not_checked),
             },
         },
     )

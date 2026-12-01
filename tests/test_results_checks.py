@@ -307,7 +307,7 @@ def test_rc03_not_checked_paths():
     envelope = ResultsNotRead(item="story_drifts", name="RSX", reason_code="drift_of_envelope")
     project = _project(not_read=[envelope], drifts=[_drift("EQX", "Story1", 0.002)])
     nc = _run(project, ["RC03"])[1]
-    assert nc[0].reason == envelope.reason()[0].upper() + envelope.reason()[1:] + "."
+    assert nc[0].reason == envelope.reason()[0].upper() + envelope.reason()[1:]  # the reason ends with one period
     # SDC D stated without rho: the Delta_a check runs, §12.12.1.1 is not checked
     findings, nc = _run(_project(prefs=ProgramDesignPreferences(concrete_seismic_design_category="D")), ["RC03"])
     assert findings == [] and all("§12.12.1.1" in n.reason and "states no values of rho" not in n.reason

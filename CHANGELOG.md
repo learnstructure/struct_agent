@@ -7,6 +7,33 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Results queries, report, and tools (`RESULTS_QUESTIONS_PLAN.md` R4, 29 November 2026; Stage 2 complete):**
+  - `model_check/results_queries.py`: `describe_results_topic(project, topic)` with the topics `case_status`,
+    `base_reactions`, `modal`, `story_drifts`, `story_forces`, and `design_summary` (`VALID_RESULTS_TOPICS`; one
+    `query_*` function per topic). Every value is the program's, from the `ResultsReadReport`, in the model's units
+    (six significant digits), with program labels. Objects are named through `ModelReadReport.format_object`, and
+    name lists are cut at `OBJECT_LIST_LIMIT`. What was not read is listed with its reason. Results are reported
+    whatever code the model states; `design_summary` says whether RC06 checks that code. `design_summary` reuses the
+    RC06 grouping and names the member with the largest value of each quantity.
+  - The results part of the model check report (`model_check/results_report.py`, `ResultsPart`, rendered by
+    `report.py`): the results read, the case status table, the combinations read and not read, the entries not read
+    with their reasons, the findings of RC01-RC06 by severity, the grouped not-checked entries, and the applied
+    defaults (`drift_limit_structure_type`, `beta_stability`), in Markdown and HTML, with the M4b rules.
+    `render_markdown`, `render_html`, and `write_report` gain `results` (None: no results part). The model check
+    report may be None when only the results checks were run. The Stage 1 report is unchanged (byte-identical on
+    both user models).
+  - Agent tools `check_results(project, checks=None, drift_limit_structure_type=None, beta_stability=None)` (stores
+    `project.results_check_report`) and `describe_results(project, topic)`, with schemas, runner registration, and
+    one system-prompt line after the Stage 1 line. `check_results` refuses a row outside Table 12.12-1 and a beta
+    that is not a positive number. `export_model_check_report` writes the results part when `check_results` was run,
+    and needs `check_model`, `check_results`, or both. Its result gains `results_counts`. `import_open_results` resets
+    `results_check_report`.
+
+### Fixed
+- RC03: a not-checked reason taken from a not-read entry ended with two periods ("drift envelope..") in the
+  acceptance run on the SAP2000 user model. Both RC03 reasons now use `results_common.sentence`.
+
+### Added
 - **Results check RC06 (`RESULTS_QUESTIONS_PLAN.md` R3, 29 November 2026; `model_check/results_design_check.py`):**
   the program's concrete frame design results. Error: a member with error text, or a PMM ratio (check option) or joint
   shear ratio above 1.0. Warning: a member with warning text and no error. The beam/column capacity ratio is reported

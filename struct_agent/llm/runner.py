@@ -27,10 +27,12 @@ from ..tools import (
     apply_lateral_loads,
     apply_self_weight,
     check_model,
+    check_results,
     create_frame_model,
     create_model_from_plan_draft,
     create_project,
     describe_model,
+    describe_results,
     export_model_check_report,
     export_to_etabs,
     export_to_sap2000,
@@ -230,6 +232,8 @@ class AgentRunner:
             "import_open_results": import_open_results,
             "check_model": check_model,
             "describe_model": describe_model,
+            "check_results": check_results,
+            "describe_results": describe_results,
             "export_model_check_report": export_model_check_report,
         }
 

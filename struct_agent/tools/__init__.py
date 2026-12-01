@@ -44,7 +44,9 @@ from .link import (
 )
 from .model_check import (
     check_model,
+    check_results,
     describe_model,
+    describe_results,
     export_model_check_report,
     import_open_model,
     import_open_results,
@@ -86,6 +88,8 @@ __all__ = [
     "import_open_model",
     "import_open_results",
     "check_model",
+    "check_results",
     "describe_model",
+    "describe_results",
     "export_model_check_report",
 ]

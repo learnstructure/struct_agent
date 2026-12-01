@@ -903,8 +903,55 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "check_results",
+            "description": "Run deterministic results checks (RC01-RC06, or a selected subset) on the analysis and design results that import_open_results read from the open SAP2000/ETABS model: RC01 modal mass participation (ASCE 7-22 §12.9.1.1), RC02 response spectrum base shear against the ELF base shear with the scale factor V/V_t (§12.9.1.4), RC03 design story drift against Table 12.12-1 (§12.8.6, §12.12.1), RC04 torsional irregularity (Table 12.3-1), RC05 stability coefficient (§12.8.7), and RC06 the program's concrete frame design (members with errors, a demand over capacity ratio above 1.0, or warnings). Returns severity counts, findings with program labels and the program's numbers, not-checked items with reasons, and the applied defaults. Seismic checks run only where the model states ASCE 7-22 (or no code), and RC06 only for a design to ACI 318-19 or 318-25; another stated code gives a not-checked item. Results are read only from a locked model: on an unlocked model every check is not checked. Never runs an analysis or a design: the model in the program is not changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "checks": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["RC01", "RC02", "RC03", "RC04", "RC05", "RC06"],
+                        },
+                        "description": "Optional list of results check IDs to run (e.g. ['RC03', 'RC06']); omit to run all",
+                    },
+                    "drift_limit_structure_type": {
+                        "type": "string",
+                        "enum": ["four_stories_or_less", "masonry_cantilever_shear_wall", "other_masonry_shear_wall", "all_other"],
+                        "description": "Row of ASCE 7-22 Table 12.12-1 for RC03, which the model does not state; pass it only when the engineer states the structure type. Omitted: the reported default 'all_other' (all other structures)",
+                    },
+                    "beta_stability": {
+                        "type": "number",
+                        "description": "Beta of ASCE 7-22 Eq. 12.8-19 for RC05 (ratio of shear demand to shear capacity), positive and not less than 1.25/Omega_0; pass it only when the engineer states it. Omitted: the reported default 1.0 (permitted as conservative)",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "describe_results",
+            "description": "Answer read-only questions on the analysis and design results that import_open_results read from the open SAP2000/ETABS model: case_status (run status of every case and combination and whether its results were read), base_reactions (per case, combination, and step), modal (periods, frequencies, participating mass ratios and their sums), story_drifts (drift ratios by case, direction, and story; ETABS from the program, SAP2000 computed from the joint displacements; and the maximum over average edge drifts), story_forces (story axial force and shears), or design_summary (the program's concrete frame design: members with errors or warnings and the governing member of each quantity). Values are the program's, in the model's units, with program labels, whatever code the model states; anything not read is listed with its reason. Results are read only from a locked model. The model in the program is not changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "enum": ["case_status", "base_reactions", "modal", "story_drifts", "story_forces", "design_summary"],
+                        "description": "Results topic to summarize",
+                    },
+                },
+                "required": ["topic"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "export_model_check_report",
-            "description": "Write the ModelCheckReport produced by check_model to a file in Markdown or self-contained HTML format (including metadata, findings grouped by severity, not-checked items, dropped items by kind, and applied defaults). Read-only: the model in the program is not changed.",
+            "description": "Write the model check report to a file in Markdown or self-contained HTML format: the report of check_model (metadata, findings grouped by severity, not-checked items, dropped items by kind, and applied defaults) and, when check_results was run, its results part (case status, results not read, results findings by severity, not-checked items, and applied defaults). Needs check_model or check_results first. Read-only: the model in the program is not changed.",
             "parameters": {
                 "type": "object",
                 "properties": {
