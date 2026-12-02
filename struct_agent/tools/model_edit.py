@@ -6,20 +6,22 @@ host (``AgentRunner.confirm_edit``). No tool here applies or confirms an edit.
 
 from __future__ import annotations
 
-from typing import Any, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from struct_core import ModelCheckFinding
+from struct_link.backends.csi.com import COMError
 from struct_link.backends.csi.edits import model_identity, present_units
 
 from ..edits import EditRefused, change_list_lines, load_log, log_path, rsa_fix_change_list, undo_change_list
 from ..edits.attach import attach
+from ..edits.frame_proposals import frame_change_list
 from ..edits.log import same_file
 from ..edits.proposals import latest_undoable
 from .base import AgentError, ToolResult
 
-# Errors of the program calls (CsiApiError and EditRefused are RuntimeErrors) and of the inputs, as the open-model
-# tools of tools/model_check.py catch them
-_ERRORS = (RuntimeError, ValueError, KeyError, TypeError, OSError)
+# Errors of the program calls (CsiApiError and EditRefused are RuntimeErrors; COMError when the program is busy or
+# shows a dialog) and of the inputs, as the open-model tools of tools/model_check.py catch them
+_ERRORS = (RuntimeError, ValueError, KeyError, TypeError, OSError, COMError)
 
 WAITING = ("Waiting for the engineer's confirmation in the program window. This tool cannot apply the change list, "
            "and a reply in the chat is not a confirmation.")
@@ -87,6 +89,51 @@ def propose_fix(project: Any, check_id: str, objects: Optional[Sequence[str]] = 
             with present_units(session.sap_model, found[0].fix.units):
                 cl = rsa_fix_change_list(session.sap_model, found[0], program=rr.program, version=session.version,
                                          process_id=pid, model_file=str(ident.model_file), locked=ident.locked)
+        finally:
+            session.close()
+    except _ERRORS as exc:  # returned to the model with its reason; nothing was changed
+        return _failure(tool, exc)
+    return ToolResult.success(tool, data={"change_list": cl, "change_list_lines": change_list_lines(cl),
+                                          "status": WAITING})
+
+
+def propose_frame_edit(project: Any, selection: Dict[str, Any], section: Optional[str] = None,
+                       modifiers: Optional[Dict[str, Any]] = None, releases: Optional[Dict[str, Any]] = None,
+                       process_id: Optional[int] = None) -> ToolResult:
+    """
+    Propose a change of the section, the property modifiers, or the end releases of frame objects of the model open
+    in SAP2000 or ETABS. Reads the program, changes nothing, and returns a change list with one row per frame object
+    and change, which the engineer applies or rejects in the program window.
+
+    Parameters
+    ----------
+    selection : dict
+        Exactly one of ``{"frames": [names]}`` (SAP2000 names, ETABS unique names), ``{"group": name}``, or
+        ``{"story": name, "members": ["column", "beam", "brace"]}`` (ETABS stories; in SAP2000 the levels of the
+        read model, else refused).
+    section : str, optional
+        An existing frame section to assign.
+    modifiers : dict, optional
+        Unitless modifiers to set, by name (``area``, ``shear_area_2``, ``shear_area_3``, ``torsion``, ``i22``,
+        ``i33``, ``mass``, ``weight``); the others keep each frame's value.
+    releases : dict, optional
+        ``i_end`` and ``j_end`` (the released degrees of freedom, U1 to R3), optional ``i_fixity`` and ``j_fixity``
+        (springs of released degrees of freedom, in model units), and optional ``force_unit``, ``length_unit``.
+    process_id : int, optional
+        Process ID of SAP2000.exe or ETABS.exe, when several instances run.
+    """
+    tool = "propose_frame_edit"
+    try:
+        rr = _read_report(tool, project)
+        if rr.units is None:
+            raise EditRefused("The read report states no units; read the model again (import_open_model).")
+        session, pid = attach(rr.program, process_id)
+        try:
+            ident = _same_model(session, rr)
+            with present_units(session.sap_model, rr.units):
+                cl = frame_change_list(session.sap_model, project, rr, selection, section, modifiers, releases,
+                                       version=session.version, process_id=pid, model_file=str(ident.model_file),
+                                       locked=ident.locked)
         finally:
             session.close()
     except _ERRORS as exc:  # returned to the model with its reason; nothing was changed

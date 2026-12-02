@@ -78,7 +78,7 @@ from .tools.model_check import (
     import_open_model,
     import_open_results,
 )
-from .tools.model_edit import describe_edits, propose_fix, propose_undo
+from .tools.model_edit import describe_edits, propose_fix, propose_frame_edit, propose_undo
 from .validation.model import validate_model
 from .llm import (
     AgentRunner,
@@ -158,6 +158,7 @@ __all__ = [
     "describe_results",
     "export_model_check_report",
     "propose_fix",
+    "propose_frame_edit",
     "propose_undo",
     "describe_edits",
     "EditProposalEvent",

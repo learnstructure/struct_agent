@@ -42,7 +42,7 @@ from .link import (
     export_to_etabs,
     verify_with_csi,
 )
-from .model_edit import describe_edits, propose_fix, propose_undo
+from .model_edit import describe_edits, propose_fix, propose_frame_edit, propose_undo
 from .model_check import (
     check_model,
     check_results,
@@ -94,6 +94,7 @@ __all__ = [
     "describe_results",
     "export_model_check_report",
     "propose_fix",
+    "propose_frame_edit",
     "propose_undo",
     "describe_edits",
 ]

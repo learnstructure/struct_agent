@@ -1,6 +1,7 @@
 """
 The program calls of each edit kind (``MODEL_EDITS_PLAN.md`` §5), a closed mapping: a kind outside it is an error.
-E1 has one kind, the loads of a response spectrum case (the RC02 scale factor).
+E1: the loads of a response spectrum case (the RC02 scale factor). E2: the section, property modifiers, and end
+releases of a frame object.
 """
 
 from __future__ import annotations
@@ -8,7 +9,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict
 
-from struct_link.backends.csi.edits import read_rsa_loads, write_rsa_loads
+from struct_link.backends.csi.edits import (
+    read_frame_modifiers,
+    read_frame_releases,
+    read_frame_section,
+    read_rsa_loads,
+    write_frame_modifiers,
+    write_frame_releases,
+    write_frame_section,
+    write_rsa_loads,
+)
 
 
 @dataclass(frozen=True)
@@ -19,6 +29,9 @@ class KindCalls:
 
 KINDS: Dict[str, KindCalls] = {
     "rsa_scale_factor": KindCalls(read=read_rsa_loads, write=write_rsa_loads),
+    "frame_section": KindCalls(read=read_frame_section, write=write_frame_section),
+    "frame_modifiers": KindCalls(read=read_frame_modifiers, write=write_frame_modifiers),
+    "frame_releases": KindCalls(read=read_frame_releases, write=write_frame_releases),
 }
 
 

@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _UNPARSED_TOOL_CALL = re.compile(r"status 500:.*(?:XML syntax error|error parsing tool call)", re.I | re.S)
 
 from struct_core import Project
+from struct_link.backends.csi.com import COMError
 
 from ..state.project_state import ProjectState, StageTransitionError, WorkflowStage
 from ..tools import (
@@ -50,6 +51,7 @@ from ..tools import (
     modify_project,
     preliminary_sizing,
     propose_fix,
+    propose_frame_edit,
     propose_undo,
     run_analysis,
     run_time_history,
@@ -244,6 +246,7 @@ class AgentRunner:
             "describe_results": describe_results,
             "export_model_check_report": export_model_check_report,
             "propose_fix": propose_fix,
+            "propose_frame_edit": propose_frame_edit,
             "propose_undo": propose_undo,
             "describe_edits": describe_edits,
         }
@@ -555,7 +558,7 @@ class AgentRunner:
         try:
             self.edit_session.confirm(change_list_id, digest, host)
             entry = self.edit_session.apply(change_list_id)
-        except (RuntimeError, ValueError, OSError) as exc:  # EditRefused and CsiApiError are RuntimeErrors
+        except (RuntimeError, ValueError, OSError, COMError) as exc:  # EditRefused, CsiApiError: RuntimeErrors
             self._host_messages.append(
                 f"The engineer confirmed change list {change_list_id}, but it was not applied: {exc}")
             raise

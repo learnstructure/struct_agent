@@ -11,10 +11,10 @@ after the edit stays the engineer's action.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, List
+from typing import Any, List, Tuple
 
 from struct_core import ChangeList, ChangeRow, EditCopy, EditLog, EditLogEntry, RowOutcome
-from struct_link.backends.csi.com import CsiApiError
+from struct_link.backends.csi.com import CSI_CALL_ERRORS, CsiApiError
 from struct_link.backends.csi.edits import (
     case_status,
     copy_model_files,
@@ -78,7 +78,7 @@ def _restore(m: Any, row: ChangeRow, outcome: RowOutcome) -> RowOutcome:
     try:
         write_state(m, row.edit_kind, row.target.name, row.old_state)
         back = read_state(m, row.edit_kind, row.target.name)
-    except CsiApiError as exc:
+    except CSI_CALL_ERRORS as exc:  # a return code, or a COM error (the program busy or showing a dialog)
         return outcome.model_copy(update={"status": "failed", "message": f"{outcome.message}; restore failed: {exc}"})
     if back != row.old_state:
         return outcome.model_copy(update={"status": "failed", "read_back": back,
@@ -93,7 +93,7 @@ def apply_rows(m: Any, cl: ChangeList) -> List[RowOutcome]:
     for index, row in enumerate(cl.rows):
         try:
             outcome = _apply_row(m, row, index)
-        except CsiApiError as exc:
+        except CSI_CALL_ERRORS as exc:  # in the write or the read-back; the row may be half applied
             outcome = RowOutcome(index=index, status="failed", message=str(exc))
         outcomes.append(outcome)
         if outcome.status == "failed":
@@ -118,37 +118,55 @@ def _finish(m: Any, log: EditLog, entry: EditLogEntry, cl: ChangeList) -> None:
                 other.undone_by = cl.id
 
 
+def _log_and_apply(m: Any, cl: ChangeList, confirmed_by: str, confirmed_time: str,
+                   started: List[Tuple[EditLog, EditLogEntry]]) -> EditLogEntry:
+    """Check, log, copy, unlock, and apply ``cl`` in the present units of the list; ``started`` receives the log and
+    its entry once the entry is written."""
+    model_file = check_model(m, cl)
+    if cl.side_effects.save_and_copy:
+        try:  # refused before anything is logged or saved (MODEL_EDITS_PLAN.md §4.2 preconditions)
+            save_preconditions(m)
+        except CsiApiError as exc:
+            raise EditRefused(str(exc)) from exc
+    log = load_log(model_file)
+    entry = EditLogEntry(change_list=cl, confirmed_by=confirmed_by, confirmed_time=confirmed_time,
+                         status="in_progress", locked_before=cl.model_locked, case_status_before=case_status(m))
+    log.entries.append(entry)
+    entry = log.entries[-1]
+    write_log(log)
+    started.append((log, entry))
+    try:
+        if cl.side_effects.save_and_copy:
+            entry.copy_made = make_copy(m, cl, model_file)
+            write_log(log)
+        if cl.side_effects.unlock:
+            unlock(m)
+            entry.messages.append(f"Unlocked: the results of {len(cl.side_effects.results_deleted)} cases were "
+                                  "deleted by the program.")
+        entry.rows = apply_rows(m, cl)
+        _finish(m, log, entry, cl)
+    except (*CSI_CALL_ERRORS, EditRefused, OSError) as exc:
+        entry.status = "failed"
+        entry.finished_time = now_iso()
+        entry.messages.append(f"Stopped: {exc}")
+    finally:
+        write_log(log)
+    return entry
+
+
 def apply_change_list(session: Any, cl: ChangeList, confirmed_by: str, confirmed_time: str) -> EditLogEntry:
     """Apply ``cl`` through ``session`` (attached to ``cl.process_id`` by the caller), with the save and copy that
-    the list states. Returns the logged entry; a refusal before anything changed raises :class:`EditRefused`."""
+    the list states. Returns the logged entry; a refusal before anything changed raises :class:`EditRefused`, and a
+    program error before the entry is logged propagates (nothing was changed)."""
     m = session.sap_model
-    with present_units(m, cl.units):
-        model_file = check_model(m, cl)
-        if cl.side_effects.save_and_copy:
-            try:  # refused before anything is logged or saved (MODEL_EDITS_PLAN.md §4.2 preconditions)
-                save_preconditions(m)
-            except CsiApiError as exc:
-                raise EditRefused(str(exc)) from exc
-        log = load_log(model_file)
-        entry = EditLogEntry(change_list=cl, confirmed_by=confirmed_by, confirmed_time=confirmed_time,
-                             status="in_progress", locked_before=cl.model_locked, case_status_before=case_status(m))
-        log.entries.append(entry)
-        entry = log.entries[-1]
+    started: List[Tuple[EditLog, EditLogEntry]] = []
+    try:
+        with present_units(m, cl.units):
+            return _log_and_apply(m, cl, confirmed_by, confirmed_time, started)
+    except CSI_CALL_ERRORS as exc:  # only the restore of the engineer's units raises here once the entry is logged
+        if not started:
+            raise
+        log, entry = started[0]
+        entry.messages.append(f"The program's present units were not set back to the engineer's units: {exc}")
         write_log(log)
-        try:
-            if cl.side_effects.save_and_copy:
-                entry.copy_made = make_copy(m, cl, model_file)
-                write_log(log)
-            if cl.side_effects.unlock:
-                unlock(m)
-                entry.messages.append(f"Unlocked: the results of {len(cl.side_effects.results_deleted)} cases were "
-                                      "deleted by the program.")
-            entry.rows = apply_rows(m, cl)
-            _finish(m, log, entry, cl)
-        except (CsiApiError, EditRefused, OSError) as exc:
-            entry.status = "failed"
-            entry.finished_time = now_iso()
-            entry.messages.append(f"Stopped: {exc}")
-        finally:
-            write_log(log)
-    return entry
+        return entry

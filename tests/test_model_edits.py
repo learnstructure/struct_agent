@@ -31,6 +31,7 @@ from struct_agent.llm import (AgentRunner, BaseLLMProvider, EditProposalEvent, L
                               ToolResultEvent)
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools import describe_edits, propose_fix, propose_undo
+from struct_link.backends.csi.com import COMError
 
 from edit_fakes import FakeModel, install
 
@@ -290,3 +291,58 @@ def test_describe_edits_and_a_read_only_model(fake: FakeModel) -> None:
     finally:
         os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
     assert len(fake.changes) == 3 and len(load_log(path).entries) == 1  # nothing saved, changed, or logged
+
+
+# ── COM errors during an edit (E1 fix): the program busy or showing a dialog ──────────────────────────────────────
+
+def _runner_with_pending(fake: FakeModel) -> Any:
+    runner = AgentRunner(provider=_Scripted([]))
+    runner.project = _project(fake)
+    proposed = runner.apply_tool_call("propose_fix", {"check_id": "RC02"})
+    assert proposed.ok, proposed.error
+    return runner, proposed.data["change_list"]
+
+
+@pytest.mark.parametrize("call, count", [("SetLoads", 1), ("GetLoads", 2)])
+def test_a_com_error_in_the_write_or_read_back_restores_the_row(fake: FakeModel, call: str, count: int) -> None:
+    """GetLoads: call 1 is the check of the old state, call 2 the read-back after SetLoads wrote the new value."""
+    runner, cl = _runner_with_pending(fake)
+    fake.com_errors = {call: {count}}
+    entry = runner.confirm_edit(cl.id, cl.digest, "gui")
+    assert entry.status == "rolled_back" and entry.rows[0].status == "restored"
+    assert "rejected by callee" in entry.rows[0].message
+    assert fake.rsa["RSX"][0]["sf_m"] == 9.81
+    assert load_log(fake.folder / fake.name).entries[0].status == "rolled_back"
+    (message,) = runner._host_messages
+    assert "rolled_back" in message and cl.id in message
+
+
+def test_a_com_error_in_the_restore_leaves_the_entry_failed(fake: FakeModel) -> None:
+    runner, cl = _runner_with_pending(fake)
+    fake.com_errors = {"SetLoads": {1, 2}}  # the write and its restore
+    entry = runner.confirm_edit(cl.id, cl.digest, "gui")
+    assert entry.status == "failed" and entry.rows[0].status == "failed" and "restore failed" in entry.rows[0].message
+    assert load_log(fake.folder / fake.name).entries[0].status == "failed"
+    assert "failed" in runner._host_messages[0]
+
+
+def test_a_com_error_in_the_unlock_or_before_the_log(fake: FakeModel) -> None:
+    runner, cl = _runner_with_pending(fake)
+    fake.com_errors = {"SetModelIsLocked": {1}}
+    entry = runner.confirm_edit(cl.id, cl.digest, "gui")
+    assert entry.status == "failed" and any("rejected by callee" in m for m in entry.messages)
+    assert load_log(fake.folder / fake.name).entries[0].status == "failed" and "failed" in runner._host_messages[0]
+    runner, cl = _runner_with_pending(fake)  # the model is still locked, with its results
+    fake.com_errors = {"GetLoads": {1}}  # the check of the old state, before anything is logged
+    with pytest.raises(COMError):
+        runner.confirm_edit(cl.id, cl.digest, "gui")
+    assert "was not applied" in runner._host_messages[0] and len(load_log(fake.folder / fake.name).entries) == 1
+
+
+def test_a_com_error_when_the_units_are_set_back(fake: FakeModel) -> None:
+    runner, cl = _runner_with_pending(fake)
+    fake.com_errors = {"SetPresentUnits": {2}}  # 1: the list's units, 2: the engineer's units afterwards
+    entry = runner.confirm_edit(cl.id, cl.digest, "gui")
+    assert entry.status == "applied" and fake.rsa["RSX"][0]["sf_m"] == NEW_SF
+    assert any("not set back" in m for m in load_log(fake.folder / fake.name).entries[0].messages)
+    assert "applied" in runner._host_messages[0]

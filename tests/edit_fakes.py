@@ -8,12 +8,20 @@ test:
 - A response spectrum ``SetLoads`` on a locked model is accepted, keeps the lock, and deletes that case's results
   (P3a). ``SetModelIsLocked(False)`` deletes every result and the analysis files (P3b).
 - The scale factor is an acceleration in the present length unit (P4a): 9.81 m/s² reads 9810 in kN, mm.
+- Frames (E2): a frame assignment on a locked model is refused with return code 1 (P3a-1). ``GetModifiers`` with an
+  array that is not of 8 returns 1 (SAP2000 27, P6 run 3), and a frame without an assignment reads all ones.
+  ``GetNameListOnStory`` lists the columns below the level and the beams at it (P6). Partial fixity springs follow
+  the present units ([F/L] and [FL/rad]). ``SetReleases`` refuses the unstable sets of its API page.
+- ``com_errors``: call name -> the numbers (1 for the first call after it is set) of the calls that raise a COM
+  error (the program busy or showing a dialog) instead of running.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+from struct_link.backends.csi.com import COMError
 
 LENGTH_PER_M = {6: 1.0, 5: 1000.0}  # present units code (kN, m and kN, mm) -> length unit per metre
 FINISHED, NOT_RUN = 4, 1
@@ -23,7 +31,86 @@ class _Obj:
     pass
 
 
-class FakeModel:
+# ── frames (E2) ──────────────────────────────────────────────────────────────────────────────────────────────────
+# Two-story frame of 6 m bay and 3 m stories: columns C1, C2 (story 1), C3, C4 (story 2), beams B1 (z = 3), B2
+# (z = 6). ETABS unique names are the SAP2000 names; their labels are given below.
+FRAMES = ("C1", "C2", "C3", "C4", "B1", "B2")
+ETABS_LABELS = {"C1": ("C1", "Story1"), "C2": ("C2", "Story1"), "C3": ("C1", "Story2"), "C4": ("C2", "Story2"),
+                "B1": ("B1", "Story1"), "B2": ("B1", "Story2")}
+
+
+class _FrameApi:
+    """The frame calls of the fake model (E2)."""
+
+    def _init_frames(self) -> None:
+        self.frames = {n: {"section": "R40" if n.startswith("C") else "B30", "auto": "", "mods": None,
+                           "ii": [False] * 6, "jj": [False] * 6, "sv": [0.0] * 6, "ev": [0.0] * 6} for n in FRAMES}
+        self.props = ["R40", "R50", "B30", "B35", "AUTO1"]
+        self.groups = {"G1": [(2, "C1"), (2, "C2"), (1, "5")], "EMPTY": [(1, "5")]}
+        self.stories = {"Story1": ["C1", "C2", "B1"], "Story2": ["C3", "C4", "B2"]}
+
+    def _build_frame_api(self) -> None:
+        fake = self
+        fo = self.FrameObj = _Obj()
+        fo.GetNameList = lambda n, names: [len(fake.frames), list(fake.frames), 0]
+        fo.GetSection = lambda name, p, a: [fake.frames[name]["section"], fake.frames[name]["auto"], 0]
+        fo.SetSection = lambda name, prop, item=0, *a: fake._frame_set(name, "SetSection", section=prop)
+        fo.GetModifiers = lambda name, values: fake._get_mods(name, values)
+        fo.SetModifiers = lambda name, values, item=0: fake._frame_set(name, "SetModifiers", mods=list(values))
+        fo.DeleteModifiers = lambda name, item=0: fake._frame_set(name, "DeleteModifiers", mods=None)
+        fo.GetReleases = lambda name, *a: fake._get_releases(name)
+        fo.SetReleases = lambda name, ii, jj, sv, ev, item=0: fake._set_releases(name, ii, jj, sv, ev)
+        fo.GetLabelFromName = lambda name, l, s: [*ETABS_LABELS[name], 0]
+        fo.GetNameListOnStory = lambda story, n, names: [len(fake.stories[story]), list(fake.stories[story]), 0]
+        fo.GetDesignOrientation = lambda name, o: [1 if name.startswith("C") else 2, 0]
+        self.PropFrame = _Obj()
+        self.PropFrame.GetNameList = lambda n, names: [len(fake.props), list(fake.props), 0]
+        self.GroupDef = _Obj()
+        self.GroupDef.GetNameList = lambda n, names: [len(fake.groups), list(fake.groups), 0]
+        self.GroupDef.GetAssignments = lambda g, n, t, names: [len(fake.groups[g]), [x[0] for x in fake.groups[g]],
+                                                               [x[1] for x in fake.groups[g]], 0]
+        self.Story = _Obj()
+        self.Story.GetNameList = lambda n, names: [len(fake.stories), list(fake.stories), 0]
+
+    def _frame_set(self, name: str, call: str, **values: Any) -> int:
+        self._com(call)
+        if self.locked:
+            return 1  # P3a-1: a frame assignment on a locked model is refused
+        if "section" in values and values["section"] not in self.props:
+            return 1
+        self.changes.append((call, name, *values.values()))
+        self.frames[name].update(values)
+        if call == "SetSection":
+            self.frames[name]["auto"] = ""  # a section replaces an auto select list
+        return 0
+
+    def _get_mods(self, name: str, values: Any) -> List[Any]:
+        self._com("GetModifiers")
+        if len(values) != 8:
+            return [list(values), 1]  # SAP2000 27 refuses an array that is not of 8 (P6 run 3)
+        mods = self.frames[name]["mods"]
+        return [[1.0] * 8 if mods is None else list(mods), 0]
+
+    def _spring_factors(self) -> List[float]:
+        """Present-unit value per kN, m value: [F/L] x3 then [FL/rad] x3."""
+        k = LENGTH_PER_M[self.present]
+        return [1.0 / k] * 3 + [k] * 3
+
+    def _get_releases(self, name: str) -> List[Any]:
+        f, fr = self._spring_factors(), self.frames[name]
+        springs = [[v * c for v, c in zip(fr[end], f)] for end in ("sv", "ev")]
+        return [list(fr["ii"]), list(fr["jj"]), *springs, 0]
+
+    def _set_releases(self, name: str, ii: Any, jj: Any, sv: Any, ev: Any) -> int:
+        both = [a and b for a, b in zip(ii, jj)]
+        if any(both[:4]) or (both[4] and (ii[2] or jj[2])) or (both[5] and (ii[1] or jj[1])):
+            return 1  # unstable (SetReleases_{Frame_Object}.htm, Remarks)
+        f = self._spring_factors()
+        return self._frame_set(name, "SetReleases", ii=list(ii), jj=list(jj), sv=[v / c for v, c in zip(sv, f)],
+                               ev=[v / c for v, c in zip(ev, f)])
+
+
+class FakeModel(_FrameApi):
     """The open model: one response spectrum case RSX (one U1 load) and the linear static case EQX."""
 
     def __init__(self, folder: Path, name: str = "frame.sdb", text_suffix: str = ".$2k", locked: bool = True,
@@ -45,7 +132,11 @@ class FakeModel:
         self.units_log: List[int] = []             # present units of each SetLoads
         self.store_factor = 1.0                    # != 1: SetLoads stores another value (a failed read-back)
         self.selected: set = set()
+        self.com_errors: Dict[str, set] = {}
+        self.call_counts: Dict[str, int] = {}
+        self._init_frames()
         self._build_api()
+        self._build_frame_api()
 
     # ── general ──
     def GetModelFilename(self, include_path: bool = True) -> str:
@@ -58,6 +149,7 @@ class FakeModel:
         return self.locked
 
     def SetModelIsLocked(self, lock: bool) -> int:
+        self._com("SetModelIsLocked")
         self.changes.append(("SetModelIsLocked", lock))
         if not lock:
             self.locked = False
@@ -72,6 +164,7 @@ class FakeModel:
         return self.present
 
     def SetPresentUnits(self, code: int) -> int:
+        self._com("SetPresentUnits")
         self.present = code
         return 0
 
@@ -103,13 +196,22 @@ class FakeModel:
         self.File = _Obj()
         self.File.Save = lambda path="": fake._save(path)
 
+    def _com(self, call: str) -> None:
+        if call not in self.com_errors:
+            return
+        self.call_counts[call] = self.call_counts[call] + 1 if call in self.call_counts else 1
+        if self.call_counts[call] in self.com_errors[call]:
+            raise COMError(-2147418111, "Call was rejected by callee.", None)
+
     def _get_loads(self, case: str) -> List[Any]:
+        self._com("GetLoads")
         loads = self.rsa[case]
         k = LENGTH_PER_M[self.present]
         return [len(loads), [x["direction"] for x in loads], [x["function"] for x in loads],
                 [x["sf_m"] * k for x in loads], [x["csys"] for x in loads], [x["ang"] for x in loads], 0]
 
     def _set_loads(self, case: str, dirs: Any, funcs: Any, sfs: Any, csys: Any, angs: Any) -> int:
+        self._com("SetLoads")
         self.changes.append(("SetLoads", case, list(sfs)))
         self.units_log.append(self.present)
         k, factor = LENGTH_PER_M[self.present], self.store_factor

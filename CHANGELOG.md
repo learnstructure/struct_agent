@@ -7,6 +7,31 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Edits by prompt, milestone E2 (`MODEL_EDITS_PLAN.md`, 2 December 2026): frame edits in SAP2000 27 and ETABS 23.**
+  - Agent tool `propose_frame_edit(selection, section=None, modifiers=None, releases=None, process_id=None)`
+    (`tools/model_edit.py`, schema, one system prompt line). It only proposes, like the other edit tools.
+  - `edits/frame_proposals.py`: `expand_selection` (frame names, a group, or a story with `members` from
+    `MEMBER_ROLES`; ETABS stories by `GetNameListOnStory` and the design orientation; SAP2000 levels of the read
+    model, by the upper end of each frame, else refused with "SAP2000 has no stories; use a group or names"),
+    `modifier_updates`, `releases_state` (unstable sets refused by the rule of the `SetReleases` API pages; partial
+    fixity springs of released degrees of freedom, with `force_unit` and `length_unit` overrides), and
+    `frame_change_list` (one row per frame object and kind whose state changes; ETABS label and story; a missing
+    section and frames with an auto select list refused).
+  - Edit kinds `frame_section`, `frame_modifiers`, and `frame_releases` in the closed `KINDS` map.
+  - Tests: `tests/test_frame_edits.py` (fake program, every kind, the undo of all-ones modifiers, the story filter,
+    the SAP2000 story refusal, unstable releases, a failed row rolled back) and `tests/test_frame_edits_live.py`
+    (`--csi`, both programs).
+
+### Fixed
+- **A COM error during an edit (E1):** `check()` turns a nonzero return code into `CsiApiError`, but a comtypes
+  `COMError` (the program busy or showing a dialog) passed through `apply_rows`, `apply_change_list`, and
+  `AgentRunner.confirm_edit`. It left an applied row without its restore, the log entry `in_progress`, and no message
+  to the model. It is now handled like `CsiApiError` (`struct_link.backends.csi.com.CSI_CALL_ERRORS`): the row is
+  restored, the entry is logged as `rolled_back` or `failed`, and the host message is queued. A COM error when the
+  engineer's units are set back after an applied list is logged on the entry, which keeps its status. The edit tools
+  return a COM error as a failure.
+
+### Added
 - **Edits by prompt, milestone E1 (`MODEL_EDITS_PLAN.md`, 1 December 2026): the edit pipeline with the RC02 scale
   factor, end to end, in SAP2000 27 and ETABS 23.**
   - `edits/` package: `proposals.py` (`rsa_fix_change_list`: the scale factor of the RC02 finding's

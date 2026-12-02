@@ -999,6 +999,52 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "propose_frame_edit",
+            "description": "Propose a change of the section, the property modifiers, or the end releases of frame objects of the model open in SAP2000 or ETABS, selected by names, a group, or a story. Reads the program and changes nothing: returns a change list with one row per frame object and change (old value, new value), the save and copy before the edit, and the unlock that deletes the results of a locked model. Only the engineer applies or rejects it, in the program window; this tool cannot apply it, and a reply in the chat is not a confirmation. Needs import_open_model (or import_open_results) of the same model first. Give at least one of section, modifiers, releases.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "selection": {
+                        "type": "object",
+                        "description": "Exactly one of: frames (names: SAP2000 frame names, ETABS unique names), group (a group name), or story (a story name, with members). SAP2000 has no stories: a story is a level of the read model (describe_model topic 'stories'); without levels it is refused.",
+                        "properties": {
+                            "frames": {"type": "array", "items": {"type": "string"}, "description": "Frame object names"},
+                            "group": {"type": "string", "description": "Group name"},
+                            "story": {"type": "string", "description": "Story name: ETABS columns below the level and beams at it"},
+                            "members": {"type": "array", "items": {"type": "string", "enum": ["column", "beam", "brace"]}, "description": "Required with story: which frames of the story"},
+                        },
+                    },
+                    "section": {"type": "string", "description": "Name of an existing frame section to assign"},
+                    "modifiers": {
+                        "type": "object",
+                        "description": "Unitless property modifiers to set; the ones not given keep each frame's value",
+                        "properties": {name: {"type": "number"} for name in ("area", "shear_area_2", "shear_area_3", "torsion", "i22", "i33", "mass", "weight")},
+                    },
+                    "releases": {
+                        "type": "object",
+                        "description": "End releases of both ends, replacing the present ones. Unstable sets (U1, U2, U3, or R1 at both ends; R2 at both ends with U3; R3 at both ends with U2) are refused.",
+                        "properties": {
+                            "i_end": {"type": "array", "items": {"type": "string", "enum": ["U1", "U2", "U3", "R1", "R2", "R3"]}, "description": "Released degrees of freedom at the I end ([] for none). Required with releases"},
+                            "j_end": {"type": "array", "items": {"type": "string", "enum": ["U1", "U2", "U3", "R1", "R2", "R3"]}, "description": "Released degrees of freedom at the J end ([] for none). Required with releases"},
+                            "i_fixity": {"type": "object", "description": "Optional partial fixity springs of released degrees of freedom at the I end, e.g. {\"R3\": 5000}: force/length for U, force*length/rad for R, in model units"},
+                            "j_fixity": {"type": "object", "description": "Optional partial fixity springs at the J end, as i_fixity"},
+                            "force_unit": {"type": "string", "description": "Optional force unit of the springs when not the model's"},
+                            "length_unit": {"type": "string", "description": "Optional length unit of the springs when not the model's"},
+                        },
+                        "required": ["i_end", "j_end"],
+                    },
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+                "required": ["selection"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "propose_undo",
             "description": "Propose the undo of the latest edit applied to the model open in SAP2000 or ETABS, from the model's edit log. Each object must still hold the value read back after that edit; otherwise nothing is proposed, because the undo would overwrite a later change. Changes nothing: returns a change list that only the engineer applies or rejects in the program window.",
             "parameters": {
