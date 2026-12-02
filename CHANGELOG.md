@@ -7,6 +7,37 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Edits by prompt, milestone E3 (`MODEL_EDITS_PLAN.md`, 2 December 2026): loads, cases, and combinations in
+  SAP2000 27 and ETABS 23.**
+  - Agent tools `propose_load_edit(add_pattern=None, frame_loads=None, case_loads=None, process_id=None)` (exactly
+    one) and `propose_combination_edit(combination, terms, combo_type=None, process_id=None)` (`tools/model_edit.py`,
+    schemas, the system prompt line). They only propose, like the other edit tools.
+  - `edits/load_proposals.py`: `load_change_list` (an added pattern, with every argument required; the distributed
+    force load of one pattern on a selection of `expand_selection`, which replaces the pattern's loads on each frame,
+    in model units with `force_unit` and `length_unit` overrides; pattern loads of a linear static case set or added,
+    the others kept). `edits/combination_proposals.py`: `combination_change_list` (a new combination with
+    `combo_type`, or terms of an existing one changed or added; its type is never changed).
+  - Edit kinds `load_pattern`, `frame_distributed_loads`, `static_case_loads`, and `combination` in the closed
+    `KINDS` map. `kinds.deletion_users`: an added pattern, case, or combination is deleted by an undo only while
+    nothing names it; the undo proposal, the apply check, and the write each refuse otherwise and name the users.
+  - `tools/units_input.REALISTIC_RANGES["line_load"]`: a frame line load magnitude from 0.001 to 100 kip/ft (approved
+    by the user on 2 December 2026); a value outside it is refused as a unit slip. Moment loads are not proposed.
+  - Tests: `tests/test_load_edits.py` (fake program: every kind applied and undone, each undo refusal, the refusals
+    of each tool argument) and `tests/test_load_edits_live.py` (`--csi`, both programs, with a locked model).
+
+### Changed
+- **The rows of a frame modifier or section edit show the section's modifiers and the effective product** before and
+  after (`frame_proposals._Sections`, `PropFrame.GetModifiers`). SAP2000 and ETABS multiply the object modifiers by
+  those of the frame's section (CSI Analysis Reference Manual §7.8, p. 7-18); when a section modifier is not 1, a
+  note says so with an example of the effective value.
+- `kinds.read_state` and `write_state` take the row's `EditTarget` (and `write_state` the program), so that a kind
+  can use the target's load pattern.
+
+### Fixed
+- An unknown group or ETABS story in `propose_frame_edit` came back as `csi_attach_or_read_failure`; the proposal
+  layer now converts the `CsiApiError` to `edit_refused`.
+
+### Added
 - **Edits by prompt, milestone E2 (`MODEL_EDITS_PLAN.md`, 2 December 2026): frame edits in SAP2000 27 and ETABS 23.**
   - Agent tool `propose_frame_edit(selection, section=None, modifiers=None, releases=None, process_id=None)`
     (`tools/model_edit.py`, schema, one system prompt line). It only proposes, like the other edit tools.

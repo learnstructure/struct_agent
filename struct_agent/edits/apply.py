@@ -26,14 +26,15 @@ from struct_link.backends.csi.edits import (
 )
 
 from .attach import EditRefused
-from .kinds import read_state, write_state
+from .kinds import deletion_users, read_state, write_state
 from .log import load_log, same_file, write_log
 from .proposals import check_fix_basis, now_iso
 
 
 def check_model(m: Any, cl: ChangeList) -> Path:
-    """The model file, after checking that the open model is the list's (file and lock state) and that every
-    object holds the list's old state (MODEL_EDITS_PLAN.md §2 Rule 2)."""
+    """The model file, after checking that the open model is the list's (file and lock state), that every object
+    holds the list's old state (MODEL_EDITS_PLAN.md §2 Rule 2), and that nothing names an item a row deletes
+    (§4.5)."""
     ident = model_identity(m)
     if not same_file(ident.model_file, cl.model_file):
         raise EditRefused(f"The open model is {ident.model_file}, not {cl.model_file} of change list {cl.id}.")
@@ -41,10 +42,14 @@ def check_model(m: Any, cl: ChangeList) -> Path:
         raise EditRefused(f"The model is {'locked' if ident.locked else 'unlocked'} now, not as when change list "
                           f"{cl.id} was made; propose the edit again.")
     for row in cl.rows:
-        now = read_state(m, row.edit_kind, row.target.name)
+        now = read_state(m, row.edit_kind, row.target)
         if now != row.old_state:
             raise EditRefused(f"{row.target.kind.replace('_', ' ')} '{row.target.name}' changed after change list "
                               f"{cl.id} was made (now {now}, in the list {row.old_state}); propose the edit again.")
+        users = deletion_users(m, cl.program, row.edit_kind, row.target, row.new_state)
+        if users:
+            raise EditRefused(f"{row.target.kind.replace('_', ' ')} '{row.target.name}' is not deleted: "
+                              f"{'; '.join(users)} name it now.")
         if row.fix is not None:
             check_fix_basis(m, row.fix, ident.locked)
     return ident.model_file
@@ -64,20 +69,20 @@ def make_copy(m: Any, cl: ChangeList, model_file: Path) -> EditCopy:
     return EditCopy(folder=str(folder), files=copy_model_files(model_file, folder))
 
 
-def _apply_row(m: Any, row: ChangeRow, index: int) -> RowOutcome:
-    write_state(m, row.edit_kind, row.target.name, row.new_state)
-    back = read_state(m, row.edit_kind, row.target.name)
+def _apply_row(m: Any, program: str, row: ChangeRow, index: int) -> RowOutcome:
+    write_state(m, program, row.edit_kind, row.target, row.new_state)
+    back = read_state(m, row.edit_kind, row.target)
     if back != row.new_state:
         return RowOutcome(index=index, status="failed", read_back=back,
                           message=f"read back {back}, which is not the state written {row.new_state}")
     return RowOutcome(index=index, status="applied", read_back=back)
 
 
-def _restore(m: Any, row: ChangeRow, outcome: RowOutcome) -> RowOutcome:
+def _restore(m: Any, program: str, row: ChangeRow, outcome: RowOutcome) -> RowOutcome:
     """Write the row's old state back and check it (MODEL_EDITS_PLAN.md §9 Q8)."""
     try:
-        write_state(m, row.edit_kind, row.target.name, row.old_state)
-        back = read_state(m, row.edit_kind, row.target.name)
+        write_state(m, program, row.edit_kind, row.target, row.old_state)
+        back = read_state(m, row.edit_kind, row.target)
     except CSI_CALL_ERRORS as exc:  # a return code, or a COM error (the program busy or showing a dialog)
         return outcome.model_copy(update={"status": "failed", "message": f"{outcome.message}; restore failed: {exc}"})
     if back != row.old_state:
@@ -92,13 +97,13 @@ def apply_rows(m: Any, cl: ChangeList) -> List[RowOutcome]:
     outcomes: List[RowOutcome] = []
     for index, row in enumerate(cl.rows):
         try:
-            outcome = _apply_row(m, row, index)
+            outcome = _apply_row(m, cl.program, row, index)
         except CSI_CALL_ERRORS as exc:  # in the write or the read-back; the row may be half applied
             outcome = RowOutcome(index=index, status="failed", message=str(exc))
         outcomes.append(outcome)
         if outcome.status == "failed":
             for k in range(len(outcomes) - 1, -1, -1):
-                outcomes[k] = _restore(m, cl.rows[k], outcomes[k].model_copy(
+                outcomes[k] = _restore(m, cl.program, cl.rows[k], outcomes[k].model_copy(
                     update={"message": outcomes[k].message or f"row {index} failed"}))
             outcomes += [RowOutcome(index=k, status="not_applied") for k in range(index + 1, len(cl.rows))]
             break

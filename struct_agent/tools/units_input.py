@@ -30,6 +30,9 @@ def unit_label(model_units: Any, quantity: str) -> str:
     """The model's unit label for ``quantity`` (e.g. 'kPa' for kN, m stress)."""
     if quantity == "length":
         return str(getattr(parse_units(model_units), "length", "m"))
+    if quantity == "line_load":
+        units = parse_units(model_units)
+        return f"{units.force}/{units.length}"
     for label, pair in _TABLES[quantity].items():
         if abs(conversion_factor(pair, model_units, quantity) - 1.0) < 1e-12:
             return {"kpa": "kPa", "mpa": "MPa", "pa": "Pa", "kn/m3": "kN/m3", "n/m3": "N/m3"}.get(label, label)
@@ -48,6 +51,8 @@ REALISTIC_RANGES = {
     "allowable_bearing_pressure": ("allowable bearing pressure", "pressure", 0.5, 30.0, "kip, ft", "ksf"),
     "soil_depth": ("depth of soil above the footings", "length", 0.0, 4.0, "kN, m", "m"),
     "soil_unit_weight": ("soil unit weight", "weight_density", 10.0, 25.0, "kN, m", "kN/m^3"),
+    # magnitude of a frame distributed force load (approved by the user, 2 December 2026)
+    "line_load": ("frame line load magnitude", "line_load", 0.001, 100.0, "kip, ft", "kip/ft"),
 }
 
 

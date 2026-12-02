@@ -27,7 +27,7 @@ from struct_link.backends.csi.edits import base_shear, case_status, cases_with_r
 from ..defaults import SCALE_FACTOR_SIGNIFICANT_FIGURES
 from ..model_check.results_common import fmt
 from .attach import EditRefused
-from .kinds import read_state
+from .kinds import deletion_users, read_state
 
 
 def round_up(value: float, figures: int) -> float:
@@ -68,7 +68,8 @@ def check_fix_basis(m: Any, fix: SuggestedFix, locked: bool) -> None:
 
 
 def _rsa_row(m: Any, fix: SuggestedFix, figures: int) -> ChangeRow:
-    state = read_state(m, "rsa_scale_factor", fix.case)
+    target = EditTarget(kind="analysis_case", name=fix.case)
+    state = read_state(m, "rsa_scale_factor", target)
     loads = state["loads"]
     if len(loads) != 1:
         raise EditRefused(f"Response spectrum case '{fix.case}' has {len(loads)} loads now; RC02 and its fix apply "
@@ -82,7 +83,7 @@ def _rsa_row(m: Any, fix: SuggestedFix, figures: int) -> ChangeRow:
     new_state = copy.deepcopy(state)
     new_state["loads"][0]["scale_factor"] = new_sf
     return ChangeRow(
-        edit_kind="rsa_scale_factor", target=EditTarget(kind="analysis_case", name=fix.case),
+        edit_kind="rsa_scale_factor", target=target,
         field=f"scale factor of load {load['direction']} (function '{fix.function}')", old_value=old_sf,
         new_value=new_sf, unit=f"{parse_units(fix.units).length}/s²", old_state=state, new_state=new_state, fix=fix,
     )
@@ -131,21 +132,45 @@ def latest_undoable(log: EditLog) -> EditLogEntry:
     raise EditRefused(f"The edit log of {log.model_file} has no applied edit to undo.")
 
 
+# Limits of the undo of each kind that has one (MODEL_EDITS_PLAN.md §4.5), stated in the undo's change list
+UNDO_LIMITS = {
+    "load_pattern": "An added load pattern (and the linear static case added with it) is undone by deleting it "
+                    "(LoadCases.Delete, LoadPatterns.Delete). Nothing names it now: case loads, frame, joint, and area "
+                    "loads, mass sources, and, for the case, combinations were read.",
+    "combination": "An added combination is undone by deleting it (RespCombo.Delete). Nothing names it now: the other "
+                   "combinations and the design combinations were read.",
+    "frame_distributed_loads": "Replaced distributed loads are undone by setting the logged loads of the pattern "
+                               "again: the values are exact, but the program's internal load GUIDs change.",
+}
+
+
+def _limit(row: ChangeRow) -> Optional[str]:
+    """The key of :data:`UNDO_LIMITS` of an undo row, or None: a combination row has one only when it deletes."""
+    if row.edit_kind == "combination":
+        return "combination" if row.new_state["combination"] is None else None
+    return row.edit_kind if row.edit_kind in UNDO_LIMITS else None
+
+
 def undo_change_list(m: Any, log: EditLog, *, program: str, version: Optional[str], process_id: int,
                      locked: bool) -> ChangeList:
     """The change list that restores the latest applied edit. Each object must still hold the value read back after
-    the edit; otherwise it was changed since (by the engineer or a plugin) and nothing is proposed. ``m`` has the
-    present units of the edit."""
+    the edit; otherwise it was changed since (by the engineer or a plugin) and nothing is proposed. An added pattern,
+    case, or combination is deleted only while nothing else names it. ``m`` has the present units of the edit."""
     entry = latest_undoable(log)
     edit = entry.change_list
     rows: List[ChangeRow] = []
     for outcome in reversed(entry.rows):
         row = edit.rows[outcome.index]
-        now: Dict[str, Any] = read_state(m, row.edit_kind, row.target.name)
+        now: Dict[str, Any] = read_state(m, row.edit_kind, row.target)
         if now != outcome.read_back:
             raise EditRefused(f"{row.target.kind.replace('_', ' ')} '{row.target.name}' changed after edit {edit.id}: "
                               f"its {row.field} state is now {now}, after the edit it was {outcome.read_back}. The "
                               "undo would overwrite that change, so it is not proposed.")
+        users = deletion_users(m, program, row.edit_kind, row.target, row.old_state)
+        if users:
+            raise EditRefused(f"The undo of edit {edit.id} would delete {row.target.kind.replace('_', ' ')} "
+                              f"'{row.target.name}', but {'; '.join(users)} name it now. Remove those first, or keep "
+                              "the item; the undo is not proposed.")
         rows.append(row.model_copy(update={"old_value": row.new_value, "new_value": row.old_value,
                                            "old_state": now, "new_state": row.old_state, "fix": None}))
     return ChangeList(
@@ -154,5 +179,6 @@ def undo_change_list(m: Any, log: EditLog, *, program: str, version: Optional[st
         rows=rows, side_effects=_side_effects(m, locked),
         source=f"undo of change list {edit.id} (applied {entry.finished_time})",
         notes=[f"Restores the values of change list {edit.id} as they were before it; each object was checked to "
-               "hold the value read back after that edit."],
+               "hold the value read back after that edit."]
+        + [UNDO_LIMITS[k] for k in dict.fromkeys(_limit(r) for r in rows) if k is not None],
     )

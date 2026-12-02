@@ -5,7 +5,9 @@ pipeline that saves a copy, applies, reads back, and logs every edit so that it 
 """
 
 from .attach import EditRefused
+from .combination_proposals import combination_change_list
 from .frame_proposals import MEMBER_ROLES, expand_selection, frame_change_list, modifier_updates, releases_state
+from .load_proposals import load_change_list
 from .log import edit_folder, load_log, log_path, unsaved_edit_time
 from .proposals import round_up, rsa_fix_change_list, undo_change_list
 from .session import HOSTS, EditSession
@@ -17,10 +19,12 @@ __all__ = [
     "EditRefused",
     "EditSession",
     "change_list_lines",
+    "combination_change_list",
     "edit_folder",
     "entry_lines",
     "expand_selection",
     "frame_change_list",
+    "load_change_list",
     "load_log",
     "log_path",
     "modifier_updates",

@@ -17,6 +17,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from struct_core import ChangeList, ChangeRow, EditTarget, classify_frame_members, conversion_factor, parse_units
+from struct_link.backends.csi.com import CsiApiError
 from struct_link.backends.csi.edits import (
     MODIFIER_NAMES,
     RELEASE_DOFS,
@@ -24,6 +25,7 @@ from struct_link.backends.csi.edits import (
     frame_names,
     frame_section_names,
     group_frames,
+    read_section_modifiers,
     unstable_releases,
 )
 from struct_link.backends.csi.results_design import etabs_label_reader
@@ -103,10 +105,16 @@ def expand_selection(m: Any, project: Any, rr: Any, selection: Dict[str, Any]) -
     if kind == "frames":
         names, note = list(dict.fromkeys(value)), f"Frames named in the request: {len(set(value))}."
     elif kind == "group":
-        names = group_frames(m, value)
+        try:
+            names = group_frames(m, value)
+        except CsiApiError as exc:  # an unknown group, or its assignments not read: nothing is proposed
+            raise EditRefused(str(exc)) from exc
         note = f"Group {value!r}: {len(names)} frame objects (GroupDef.GetAssignments, object type 2)."
     elif rr.program == "ETABS":
-        listed = etabs_story_frames(m, value)
+        try:
+            listed = etabs_story_frames(m, value)
+        except CsiApiError as exc:  # an unknown story, or its frames not read: nothing is proposed
+            raise EditRefused(str(exc)) from exc
         names = [n for n, role in listed if role in members]
         left = sorted({role for _, role in listed if role not in members})
         note = (f"ETABS story {value!r}: {len(listed)} frames listed (FrameObj.GetNameListOnStory: the columns below "
@@ -219,8 +227,36 @@ def _modifier_text(values: Sequence[float], indices: Sequence[int]) -> str:
     return ", ".join(f"{MODIFIER_NAMES[k]} {fmt(values[k])}" for k in indices)
 
 
-def _section_row(m: Any, target: EditTarget, section: str) -> Optional[ChangeRow]:
-    old = read_state(m, "frame_section", target.name)
+class _Sections:
+    """The modifiers of each frame section (``PropFrame.GetModifiers``), read once per list, and the first example of
+    an effective modifier (object x section) where a section modifier is not 1."""
+
+    def __init__(self, m: Any) -> None:
+        self._m = m
+        self._mods: Dict[str, List[float]] = {}
+        self.example: Optional[str] = None
+
+    def mods(self, section: str) -> List[float]:
+        if section not in self._mods:
+            self._mods[section] = read_section_modifiers(self._m, section)
+        return self._mods[section]
+
+    def effect(self, frame: str, section: str, obj: Sequence[float], indices: Sequence[int]) -> str:
+        """'section S: ...; effective: ...' for ``indices``; records the first example where the section's modifier
+        is not 1."""
+        sec = self.mods(section)
+        eff = [o * s for o, s in zip(obj, sec)]
+        k = next((i for i in indices if sec[i] != 1.0), None)
+        if self.example is None and k is not None:
+            self.example = (f"frame {frame} with section {section}: {MODIFIER_NAMES[k]} {fmt(obj[k])} (object) x "
+                            f"{fmt(sec[k])} (section) = {fmt(eff[k])} (effective)")
+        if not indices:
+            return f"section {section}: all 1; effective: all 1"
+        return f"section {section}: {_modifier_text(sec, indices)}; effective: {_modifier_text(eff, indices)}"
+
+
+def _section_row(m: Any, target: EditTarget, section: str, sections: _Sections) -> Optional[ChangeRow]:
+    old = read_state(m, "frame_section", target)
     if old["auto_select"]:
         raise EditRefused(f"Frame {target.name} has the auto select list {old['auto_select']!r} (analysis section "
                           f"{old['section']!r}). Assigning the list again would start it at its starting section, so "
@@ -229,23 +265,32 @@ def _section_row(m: Any, target: EditTarget, section: str) -> Optional[ChangeRow
     new = {"section": section, "auto_select": ""}
     if new == old:
         return None
-    return ChangeRow(edit_kind="frame_section", target=target, field="section", old_value=old["section"],
-                     new_value=section, old_state=old, new_state=new)
+    obj = read_state(m, "frame_modifiers", target)["modifiers"]
+    old_sec, new_sec = sections.mods(old["section"]), sections.mods(section)
+    shown = [k for k in range(len(MODIFIER_NAMES)) if any(v != 1.0 for v in (old_sec[k], new_sec[k], obj[k]))]
+    after = sections.effect(target.name, section, obj, shown)  # first: the note's example is after the edit
+    return ChangeRow(edit_kind="frame_section", target=target, field="section",
+                     old_value=f"{old['section']} ({sections.effect(target.name, old['section'], obj, shown)})",
+                     new_value=f"{section} ({after})", old_state=old, new_state=new)
 
 
-def _modifiers_row(m: Any, target: EditTarget, mods: Dict[int, float]) -> Optional[ChangeRow]:
-    old = read_state(m, "frame_modifiers", target.name)
+def _modifiers_row(m: Any, target: EditTarget, mods: Dict[int, float], sections: _Sections) -> Optional[ChangeRow]:
+    old = read_state(m, "frame_modifiers", target)
     values = [mods[k] if k in mods else v for k, v in enumerate(old["modifiers"])]
     changed = [k for k in sorted(mods) if old["modifiers"][k] != values[k]]
     if not changed:
         return None
+    section = read_state(m, "frame_section", target)["section"]
+    after = sections.effect(target.name, section, values, changed)  # first: the note's example is after the edit
+    before = sections.effect(target.name, section, old["modifiers"], changed)
     return ChangeRow(edit_kind="frame_modifiers", target=target, field="property modifiers",
-                     old_value=_modifier_text(old["modifiers"], changed), new_value=_modifier_text(values, changed),
+                     old_value=f"{_modifier_text(old['modifiers'], changed)} ({before})",
+                     new_value=f"{_modifier_text(values, changed)} ({after})",
                      old_state=old, new_state={"modifiers": values})
 
 
 def _releases_row(m: Any, target: EditTarget, rel: Dict[str, List[Any]], fixity_unit: str) -> Optional[ChangeRow]:
-    old = read_state(m, "frame_releases", target.name)
+    old = read_state(m, "frame_releases", target)
     if rel == old:
         return None
     springs = any(old["i_fixity"] + old["j_fixity"] + rel["i_fixity"] + rel["j_fixity"])
@@ -254,8 +299,13 @@ def _releases_row(m: Any, target: EditTarget, rel: Dict[str, List[Any]], fixity_
                      new_state=rel)
 
 
-def _kind_notes(section: Optional[str], mods: Optional[Dict[int, float]], rel: Optional[Dict[str, Any]]) -> List[str]:
+def _kind_notes(section: Optional[str], mods: Optional[Dict[int, float]], rel: Optional[Dict[str, Any]],
+                example: Optional[str]) -> List[str]:
     notes = []
+    if example is not None:
+        notes.append("A frame section of this list has a property modifier other than 1. SAP2000 and ETABS multiply "
+                     "the modifiers of a frame object by those of its section (CSI Analysis Reference Manual, §7.8 "
+                     f"Property Modifiers, p. 7-18), so the rows show both and their product: {example}.")
     if section is not None:
         notes.append(f"Section {section!r} is a frame section of the model (PropFrame.GetNameList); it is assigned "
                      "to each frame object (FrameObj.SetSection, ItemType Object).")
@@ -287,9 +337,10 @@ def frame_change_list(m: Any, project: Any, rr: Any, selection: Dict[str, Any], 
     fixity_unit = f"{units.force}/{units.length} for U, {units.force}·{units.length}/rad for R"
     rows: List[ChangeRow] = []
     unchanged = 0
+    sections = _Sections(m)
     for target in targets:
-        found = [row for row in (_section_row(m, target, section) if section is not None else None,
-                                 _modifiers_row(m, target, mods) if mods is not None else None,
+        found = [row for row in (_section_row(m, target, section, sections) if section is not None else None,
+                                 _modifiers_row(m, target, mods, sections) if mods is not None else None,
                                  _releases_row(m, target, rel, fixity_unit) if rel is not None else None)
                  if row is not None]
         rows += found
@@ -297,7 +348,7 @@ def frame_change_list(m: Any, project: Any, rr: Any, selection: Dict[str, Any], 
     if not rows:
         raise EditRefused(f"All {len(targets)} selected frames hold these values already; nothing to change.")
     notes = [selection_note] + ([f"{unchanged} of the {len(targets)} selected frames hold the new values already "
-                                 "and have no row."] if unchanged else []) + _kind_notes(section, mods, rel)
+                                 "and have no row."] if unchanged else []) + _kind_notes(section, mods, rel, sections.example)
     return ChangeList(
         id=f"CL-{uuid.uuid4().hex[:8]}", purpose="edit", created_time=now_iso(), program=rr.program, version=version,
         process_id=process_id, model_file=model_file, units=rr.units, model_locked=locked, rows=rows,

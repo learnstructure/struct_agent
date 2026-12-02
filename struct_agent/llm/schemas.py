@@ -8,6 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from struct_link.backends.csi.edits import NEW_LOAD_DIRECTIONS, PATTERN_TYPE_LABELS
+from struct_link.backends.csi.results_read import COMBO_TYPES
+
+# Enumerations of the edit tools, from the closed maps of struct_link (MODEL_EDITS_PLAN.md §5)
+PATTERN_TYPES = [PATTERN_TYPE_LABELS[code] for code in sorted(PATTERN_TYPE_LABELS)]
+DIRECTIONS = list(NEW_LOAD_DIRECTIONS)
+COMBO_TYPE_NAMES = [COMBO_TYPES[code] for code in sorted(COMBO_TYPES)]
+
 _SEISMIC_WEIGHT_DESC = (
     "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
     "computed from the active mass source above the base: the dead load plus only the load cases the "
@@ -1039,6 +1047,108 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                 },
                 "required": ["selection"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_load_edit",
+            "description": "Propose one load edit of the model open in SAP2000 or ETABS: add a load pattern (add_pattern), replace the distributed loads of one pattern on selected frames (frame_loads), or set or add pattern loads of a linear static case (case_loads). Give exactly one. Reads the program and changes nothing: returns a change list (old and new values, the save and copy before the edit, and the unlock that deletes the results of a locked model). Only the engineer applies or rejects it, in the program window; this tool cannot apply it, and a reply in the chat is not a confirmation. Needs import_open_model (or import_open_results) of the same model first. Values are in the model's units.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "add_pattern": {
+                        "type": "object",
+                        "description": "A new load pattern. An undo deletes it (and its case), only while nothing else names it.",
+                        "properties": {
+                            "name": {"type": "string", "description": "New pattern name (not used by a pattern; with add_load_case, not by a case or combination)"},
+                            "pattern_type": {"type": "string", "enum": PATTERN_TYPES, "description": "Load pattern type"},
+                            "self_weight_multiplier": {"type": "number", "description": "Self weight multiplier, 0 or more (0: no self weight)"},
+                            "add_load_case": {"type": "boolean", "description": "True: the program also adds the linear static case of the same name"},
+                        },
+                        "required": ["name", "pattern_type", "self_weight_multiplier", "add_load_case"],
+                    },
+                    "frame_loads": {
+                        "type": "object",
+                        "description": "A distributed force load (force per length) of one pattern on selected frames. It replaces every distributed load of that pattern on each frame; the old ones are logged and an undo sets them again. Give value (uniform over the whole length) or values with relative_distances.",
+                        "properties": {
+                            "selection": {
+                                "type": "object",
+                                "description": "Exactly one of: frames (names: SAP2000 frame names, ETABS unique names), group (a group name), or story (a story name, with members), as in propose_frame_edit.",
+                                "properties": {
+                                    "frames": {"type": "array", "items": {"type": "string"}, "description": "Frame object names"},
+                                    "group": {"type": "string", "description": "Group name"},
+                                    "story": {"type": "string", "description": "Story name: ETABS columns below the level and beams at it"},
+                                    "members": {"type": "array", "items": {"type": "string", "enum": ["column", "beam", "brace"]}, "description": "Required with story: which frames of the story"},
+                                },
+                            },
+                            "pattern": {"type": "string", "description": "An existing load pattern"},
+                            "direction": {"type": "string", "enum": DIRECTIONS, "description": "Load direction; gravity acts along -Z"},
+                            "value": {"type": "number", "description": "Uniform load over the whole length, force per length in model units"},
+                            "values": {"type": "array", "items": {"type": "number"}, "description": "Start and end values of one linear segment, force per length in model units"},
+                            "relative_distances": {"type": "array", "items": {"type": "number"}, "description": "Start and end of the segment as fractions of the length (0 to 1); with values"},
+                            "force_unit": {"type": "string", "description": "Optional force unit of the values when not the model's"},
+                            "length_unit": {"type": "string", "description": "Optional length unit of the values when not the model's"},
+                        },
+                        "required": ["selection", "pattern", "direction"],
+                    },
+                    "case_loads": {
+                        "type": "object",
+                        "description": "Pattern loads of a linear static case to set or add; the case's other loads keep their values.",
+                        "properties": {
+                            "case": {"type": "string", "description": "An existing linear static case"},
+                            "loads": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "pattern": {"type": "string", "description": "An existing load pattern"},
+                                        "scale_factor": {"type": "number", "description": "Unitless scale factor, not zero"},
+                                    },
+                                    "required": ["pattern", "scale_factor"],
+                                },
+                            },
+                        },
+                        "required": ["case", "loads"],
+                    },
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_combination_edit",
+            "description": "Propose a new load combination, or a change of the terms of an existing one, in the model open in SAP2000 or ETABS. A new name adds the combination (combo_type required); an existing name sets or adds the given terms and keeps the others (its type is not changed). Reads the program and changes nothing: returns a change list that only the engineer applies or rejects in the program window; this tool cannot apply it, and a reply in the chat is not a confirmation. Needs import_open_model (or import_open_results) of the same model first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "combination": {"type": "string", "description": "Combination name: new to add one, existing to change it"},
+                    "terms": {
+                        "type": "array",
+                        "description": "Terms to set or add",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"type": "string", "enum": ["case", "combination"], "description": "An analysis case or another combination"},
+                                "name": {"type": "string", "description": "Name of an existing case or combination"},
+                                "scale_factor": {"type": "number", "description": "Unitless factor, not zero"},
+                            },
+                            "required": ["kind", "name", "scale_factor"],
+                        },
+                    },
+                    "combo_type": {"type": "string", "enum": COMBO_TYPE_NAMES, "description": "Required for a new combination; leave out for an existing one"},
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+                "required": ["combination", "terms"],
             },
         },
     },

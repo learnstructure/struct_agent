@@ -1,6 +1,7 @@
 # Edits by prompt on the open SAP2000 or ETABS model
 
-Plan for `ROADMAP.md` §1c **Stage 3**. Written 1 December 2026. Status: decisions of §9 approved (1 December 2026); E1 done (1 December 2026); E2 done (2 December 2026).
+Plan for `ROADMAP.md` §1c **Stage 3**. Written 1 December 2026. Status: decisions of §9 approved (1 December 2026); E1 done (1 December 2026); E2 done (2 December 2026); E3 done
+(2 December 2026).
 It builds on Stage 1 (`MODEL_CHECK_PLAN.md`) and Stage 2 (`RESULTS_QUESTIONS_PLAN.md`). Their rules apply here,
 except Rule 3 of Stage 1 and Rule 1 of Stage 2 (the model is never changed or unlocked). Stage 3 changes the model,
 but only through the pipeline of §4.
@@ -175,9 +176,11 @@ the engineer's action.
 - **Not exactly undoable, left out of Stage 3:** deleting an object (its name, label, and assignments cannot be
   recreated as they were), renaming, and any edit whose `Get` call does not return the complete state.
 - **Undone with a stated limit (marked in the change list):** an added load pattern, case, or combination is undone
-  by deleting it, and only while nothing else names it (combinations, case loads, frame loads, mass source). A
-  replaced set of frame distributed loads is undone by deleting the loads of that pattern on the frame and adding
-  the logged ones again: the values are exact, but SAP2000's internal load GUIDs change. Modifiers whose old state
+  by deleting it, and only while nothing else names it (combinations, case loads, frame, joint, and area loads, mass
+  sources, design combinations; joint and area loads added 2 December 2026 with the user's approval). A case of a
+  type whose loads are not read (outside linear and nonlinear static, modal, response spectrum) counts as a user.
+  A replaced set of frame distributed loads is undone by setting the logged loads of that pattern on the frame
+  again (the first with Replace): the values are exact, but SAP2000's internal load GUIDs change. Modifiers whose old state
   is all ones are undone with `DeleteModifiers`, because `GetModifiers` returns ones both for "no assignment" and
   for an assignment of ones (§8, P6).
 
@@ -193,10 +196,10 @@ type `cCombo`). Targets are program names: SAP2000 names, and ETABS unique names
 | Frame section of objects, a group, or a story (E2) | `FrameObj.GetSection` / `SetSection` (`Object_Model/Frame_Object/GetSection_{Frame_Object}.htm`, `SetSection.htm`; ETABS `cFrameObj.GetSection`, `SetSection`) / `SetSection` per object | not probed; handled by §4.3 | A group or story is expanded to its frames when the list is made (`GroupDef.GetAssignments`, object type 2: `Definitions/Groups/GetAssignments.htm`; ETABS `cGroup.GetAssignments`; ETABS `cFrameObj.GetNameListOnStory`) and applied per object (`ItemType` 0), so the list is what is applied. ETABS `GetNameListOnStory("Story1")` returns the columns below the level and the beams at it (P6), so columns and beams are told apart (ETABS `cFrameObj.GetDesignOrientation`; SAP2000 has no such call and uses the frame's direction). SAP2000 has no stories (Q7). The section must exist (`PropFrame.GetNameList`). `GetSection` also returns the auto-select list, which is logged and restored. |
 | Frame property modifiers (E2) | `FrameObj.GetModifiers` / `SetModifiers` / `DeleteModifiers` (`Object_Model/Frame_Object/...{Frame_Object}.htm`; ETABS `cFrameObj` same names) | refused, return code 1 (P3a) | SAP2000 27 `GetModifiers` returns code 1 when called with an empty array and works with an array of 8 (P6, run 3). "No assignment" reads as all ones (P6). The 8 values are unitless (area, shear areas, torsion, I22, I33, mass, weight). |
 | End releases (E2) | `FrameObj.GetReleases` / `SetReleases` (`GetReleases_{Frame_Object}.htm`, `SetReleases_{Frame_Object}.htm`; ETABS `cFrameObj.GetReleases`, `SetReleases`) | not probed; §4.3 | The program refuses unstable releases (for example U1 at both ends; ETABS page). Partial fixity values are in the present units and apply only to released DOFs. |
-| Load pattern added (E3) | `LoadPatterns.GetNameList` / `Add` / `Delete` (`Definitions/Load_Pattern/Add_{Load_Pattern}.htm`, `Delete_{Load_Pattern}.htm`; ETABS `cLoadPatterns.Add`, `Delete`) | not probed; §4.3 | `Add` with `AddLoadCase=True` also creates a linear static case, which the undo deletes too. A pattern type outside the closed map is refused. |
-| Frame distributed loads (E3) | `FrameObj.GetLoadDistributed` / `SetLoadDistributed` / `DeleteLoadDistributed` (`..._{Frame_Object}.htm`; ETABS `cFrameObj` same names) | not probed; §4.3 | `Replace=True` replaces every distributed load of the pattern on the frame, so the old list is logged in full. Values in [F/L] of the present units, distances relative or absolute as read, and the coordinate system as read. |
-| Static case loads (E3) | `LoadCases.StaticLinear.GetLoads` / `SetLoads` (`Definitions/Load_Case/Static_Linear/GetLoads_{Static_Linear}.htm`, `SetLoads_...`; ETABS `cCaseStaticLinear.GetLoads`, `SetLoads`) | probably accepted like P3a; probe in E3 | `SetLoads` replaces the list, as for the response spectrum case. |
-| Combinations (E3) | `RespCombo.GetCaseList` / `Add`, `SetCaseList`, `DeleteCase` / `Delete` (`Definitions/Combinations/...`; ETABS `cCombo` same names) | not probed; §4.3 | A term names a case or another combination (`CName` type). A combination named by another one, or used by design, is not deleted by an undo. |
+| Load pattern added (E3) | `LoadPatterns.GetNameList` / `Add` / `Delete` (`Definitions/Load_Pattern/Add_{Load_Pattern}.htm`, `Delete_{Load_Pattern}.htm`; ETABS `cLoadPatterns.Add`, `Delete`) | handled by §4.3 (Q4(a)) | `Add` with `AddLoadCase=True` also creates a linear static case with the load (Load, pattern, 1) (P7), which the undo deletes too (`LoadCases.Delete`). A pattern type outside the closed map (`mapping.CSI_LOAD_PATTERN_TYPES`) is refused. A name equal to an existing pattern, or with the case to an existing case or combination, is refused without regard to letter case (SAP2000 treats such names as equal, P7). |
+| Frame distributed loads (E3) | `FrameObj.GetLoadDistributed` / `SetLoadDistributed` / `DeleteLoadDistributed` (`..._{Frame_Object}.htm`; ETABS `cFrameObj` same names) | handled by §4.3 | `Replace=True` replaces every distributed load of the pattern on the frame, so the old list is logged in full. Values in [F/L] of the present units, relative distances (they read back exactly; the actual distances follow from them), and the coordinate system as read: SAP2000 reads Global back as 'GLOBAL', ETABS as 'Global'. ETABS stores a Z load as gravity with the opposite sign, so new loads take no Z or projected Z direction (P7). New loads are force loads only; their magnitude must lie within 0.001 to 100 kip/ft (approved 2 December 2026). |
+| Static case loads (E3) | `LoadCases.StaticLinear.GetLoads` / `SetLoads` (`Definitions/Load_Case/Static_Linear/GetLoads_{Static_Linear}.htm`, `SetLoads_...`; ETABS `cCaseStaticLinear.GetLoads`, `SetLoads`) | handled by §4.3 (Q4(a): no probe) | `SetLoads` replaces the list, as for the response spectrum case, so it is always called with the complete list. A case without loads is not edited. |
+| Combinations (E3) | `RespCombo.GetCaseList` / `Add`, `SetCaseList`, `DeleteCase` / `Delete` (`Definitions/Combinations/...`; ETABS `cCombo` same names) | handled by §4.3 | A term names a case or another combination (`CName` type). `SetCaseList` changes a term in place and adds a new one at the end (P7). ETABS has no `SetTypeOAPI`, so the type of an existing combination is not changed. A combination named by another one, or used by design, is not deleted by an undo. |
 
 Number-type fixes from findings (the `fix` field): RC02 (E1). MC09 (cracked-section modifiers) names 0.35 I_g for
 beams and 0.70 I_g for columns only in its message text, with no structured fix. A fix would need those values
@@ -232,7 +235,7 @@ their own process trees.
 |---|---|---|
 | **E1** (done 1 December 2026) | **The pipeline with one edit, the RC02 scale factor, end to end, in both programs.** `struct_core` schemas (§3) and `ModelCheckFinding.fix`, set by RC02. `struct_link` `edits/` with the response spectrum kind, `backup.py`, `lock.py`. `struct_agent` `EditSession` (confirmation, copy, unlock, apply, read-back, rollback, log, undo), `propose_fix`, `propose_undo`, `describe_edits`, the runner's `confirm_edit`, `reject_edit`, and `EditProposalEvent`. The ETABS read guard of §4.4. | Offline, with a fake `SapModel` that behaves as §8 records (lock, case status, units, file names): the change list rows and side effects; no Set call without the host's confirmation, also when the scripted model tries every tool (§4.1); a stale old value, another file, or another process refuses the apply; a read-back mismatch rolls back; units are set and restored; the log entry; undo restores, and refuses when the value changed after the edit; a never-saved model is refused. Live (`--csi`, SAP2000 27 and ETABS 23): a seeded unscaled spectrum gives RC02 with its `fix`. Then propose, confirm as the host, and check: the copy files and hashes, file name and folder unchanged, the unlock, the new scale factor read back, and the log. Then undo restores the old factor. Finally, after an apply, the test (as the engineer) runs the analysis, and RC02 gives no finding. |
 | **E2** (done 2 December 2026) | **Frame edits:** sections by objects, group, and story; modifiers; releases. Selection by group (both programs), story (ETABS, with the column and beam filter), and Q7 for SAP2000. | Offline per kind with the fake model. Live: a group and a story changed, read back, and undone in both programs, and a locked model with the unlock row. |
-| **E3** | **Loads, cases, and combinations:** add a load pattern, frame distributed loads, static case loads, add a combination or change or add a term. Probe each kind on a locked model first and record it in §8. | Offline per kind, including the undo refusal when an added item is named elsewhere. Live: each kind applied, read back, and undone in both programs. |
+| **E3** (done 2 December 2026) | **Loads, cases, and combinations:** add a load pattern, frame distributed loads, static case loads, add a combination or change or add a term. By Q4(a) a locked model is always unlocked as a confirmed row, so no probe on a locked model was needed; the probes of the calls are P7. With E3, two fixes of E2: the rows of a modifier or section edit show the section's modifiers and the effective product (CSI Analysis Reference Manual §7.8, p. 7-18), and an unknown group or story is an edit refusal. | Offline per kind, including the undo refusal when an added item is named elsewhere. Live: each kind applied, read back, and undone in both programs. |
 | **E4** | **Report, documentation, acceptance.** An "edits" part in the model check report (the log), README and CHANGELOG entries, and `ROADMAP.md` §1c Stage 3 marked done. Other number-type fixes only if approved then. | Acceptance on copies of the user's models in `references/csi_models/`: the user opens the copies, and the assistant proposes and the user confirms an RC02 fix and a section change, then an undo. Findings reviewed by the user, not asserted. |
 
 ## 8. Probe observations (1 December 2026)
@@ -264,6 +267,35 @@ The SAP2000 manual describes P3a and P3b (`SapStart.pdf`, p. 4-26) and the `.$2k
 The ETABS User's Guide (p. 11-4) states only that locking prevents changes that would invalidate the results. Each
 test instance replaced the recent-file list in `%LOCALAPPDATA%\Computers and Structures\ETABS 23\ETABS.ini` and
 `SAP2000 27\SAP2000v27.ini`. Both were backed up before the probes and restored afterwards.
+
+### P7. Calls of E3 (2 December 2026)
+
+Scratch scripts on test instances only (SAP2000 27.1.0, ETABS 23.3.2), each started, built from blank (kN, m; the
+frame of `tests/test_results_read_live.py`), and ended by the script. The user's running ETABS (process 62708) and
+SAP2000 (process 23032) were not touched. `ETABS.ini` and `SAP2000v27.ini` were preserved
+(`settings_files.preserved_settings_files`).
+
+| Call | SAP2000 27.1.0 | ETABS 23.3.2 |
+|---|---|---|
+| `LoadPatterns.Add("SDL", 2, 0, True)` | 0; case SDL added, linear static, loads (Load, SDL, 1) | the same |
+| `Add` of an existing name; of type 99 | 1; 1 | 1; 1 |
+| Pattern names | "Dead" given for the pattern DEAD is accepted (names are not case-sensitive) | the pattern is "Dead" |
+| `GetLoadDistributed` of a frame without loads | 0 items, return 0 | the same |
+| `SetLoadDistributed` Global, gravity (10) | reads back 'GLOBAL', 10 | reads back 'Global', 10 |
+| `SetLoadDistributed` Global, Z (6), -1 to -2 | reads back 6, -1 to -2 | reads back 10 (gravity), 1 to 2 |
+| Relative distances after delete and set again from RD | equal to the read values (0.22000000000000003) | equal (0.22) |
+| `DeleteLoadDistributed` with no load of the pattern | 0 | 0 |
+| `StaticLinear.SetLoads` (Load and Accel) | 0; read back as set | the same |
+| `SetCaseList` of an existing term; of a new term; of a missing name | in place; added at the end; 1 | the same |
+| `DeleteCase` | 0; the other terms keep their order | the same |
+| `RespCombo.Delete` of a combination named by another | 0, deleted | 0, deleted |
+| `LoadCases.Delete` of a case named by a combination | 0, deleted | 0, deleted |
+| Mass sources | `SourceMass.GetMassSource` | no `SourceMass` object; table 'Mass Source Definition' (field LoadPattern only when a source takes loads) |
+| Design combinations | `DesignConcrete.GetComboStrength`, `DesignSteel.GetComboStrength`, `GetComboDeflection` | `GetComboStrength` for steel and composite only; tables '... Design Load Combination Data' (field ComboName), available once a list has a combination |
+| `AreaObj.GetLoadUniform("ALL", Group)` | 1 when the model has no area object; 0 with areas | the same |
+
+The programs do not protect a case or combination that a combination names, so the undo of an added item first reads
+every place that can name it (`struct_link/.../edits/usage.py`) and is refused while one does.
 
 ## 9. Decisions (approved by the user on 1 December 2026)
 

@@ -6,7 +6,7 @@ host (``AgentRunner.confirm_edit``). No tool here applies or confirms an edit.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from struct_core import ModelCheckFinding
 from struct_link.backends.csi.com import COMError
@@ -14,7 +14,9 @@ from struct_link.backends.csi.edits import model_identity, present_units
 
 from ..edits import EditRefused, change_list_lines, load_log, log_path, rsa_fix_change_list, undo_change_list
 from ..edits.attach import attach
+from ..edits.combination_proposals import combination_change_list
 from ..edits.frame_proposals import frame_change_list
+from ..edits.load_proposals import load_change_list
 from ..edits.log import same_file
 from ..edits.proposals import latest_undoable
 from .base import AgentError, ToolResult
@@ -140,6 +142,83 @@ def propose_frame_edit(project: Any, selection: Dict[str, Any], section: Optiona
         return _failure(tool, exc)
     return ToolResult.success(tool, data={"change_list": cl, "change_list_lines": change_list_lines(cl),
                                           "status": WAITING})
+
+
+def _propose_in_model_units(tool: str, project: Any, process_id: Optional[int],
+                            build: Callable[..., Any]) -> ToolResult:
+    """Attach, check that the open model is the one read, and call ``build(m, rr, version=, process_id=, model_file=,
+    locked=)`` in the read report's units; the result is the change list, or the refusal."""
+    try:
+        rr = _read_report(tool, project)
+        if rr.units is None:
+            raise EditRefused("The read report states no units; read the model again (import_open_model).")
+        session, pid = attach(rr.program, process_id)
+        try:
+            ident = _same_model(session, rr)
+            with present_units(session.sap_model, rr.units):
+                cl = build(session.sap_model, rr, version=session.version, process_id=pid,
+                           model_file=str(ident.model_file), locked=ident.locked)
+        finally:
+            session.close()
+    except _ERRORS as exc:  # returned to the model with its reason; nothing was changed
+        return _failure(tool, exc)
+    return ToolResult.success(tool, data={"change_list": cl, "change_list_lines": change_list_lines(cl),
+                                          "status": WAITING})
+
+
+def propose_load_edit(project: Any, add_pattern: Optional[Dict[str, Any]] = None,
+                      frame_loads: Optional[Dict[str, Any]] = None, case_loads: Optional[Dict[str, Any]] = None,
+                      process_id: Optional[int] = None) -> ToolResult:
+    """
+    Propose one load edit of the model open in SAP2000 or ETABS: add a load pattern, replace the distributed loads of
+    one pattern on selected frames, or set or add pattern loads of a linear static case. Reads the program, changes
+    nothing, and returns a change list that the engineer applies or rejects in the program window.
+
+    Parameters
+    ----------
+    add_pattern : dict, optional
+        ``name``, ``pattern_type`` (Dead, Super Dead, Live, Reduce Live, Quake, Wind, Snow, Other, Temperature, Roof
+        Live), ``self_weight_multiplier`` (0 or more), ``add_load_case`` (true: the program adds the linear static case
+        of the same name).
+    frame_loads : dict, optional
+        ``selection`` (as in propose_frame_edit), ``pattern``, ``direction`` (local 1 to 3, X, Y, projected X or Y,
+        gravity, projected gravity), and ``value`` (force per length, uniform over the whole length) or ``values``
+        with ``relative_distances`` (one linear segment); optional ``force_unit``, ``length_unit``. The load replaces
+        every distributed load of the pattern on each frame.
+    case_loads : dict, optional
+        ``case`` (a linear static case) and ``loads``, a list of ``{pattern, scale_factor}`` to set or add; the case's
+        other loads are kept.
+    process_id : int, optional
+        Process ID of SAP2000.exe or ETABS.exe, when several instances run.
+    """
+    return _propose_in_model_units(
+        "propose_load_edit", project, process_id,
+        lambda m, rr, **kw: load_change_list(m, project, rr, add_pattern, frame_loads, case_loads, **kw))
+
+
+def propose_combination_edit(project: Any, combination: str, terms: List[Dict[str, Any]],
+                             combo_type: Optional[str] = None, process_id: Optional[int] = None) -> ToolResult:
+    """
+    Propose a new load combination, or a change of the terms of an existing one, in the model open in SAP2000 or
+    ETABS. Reads the program, changes nothing, and returns a change list that the engineer applies or rejects in the
+    program window.
+
+    Parameters
+    ----------
+    combination : str
+        Name of the combination: a new name adds it, an existing name changes it.
+    terms : list of dict
+        ``{kind: "case" or "combination", name, scale_factor}``: terms to set or add. Terms of an existing combination
+        that are not named keep their factors.
+    combo_type : str, optional
+        Required for a new combination (Linear Additive, Envelope, Absolute Additive, SRSS, Range Additive); refused for
+        an existing one, whose type is not changed.
+    process_id : int, optional
+        Process ID of SAP2000.exe or ETABS.exe, when several instances run.
+    """
+    return _propose_in_model_units(
+        "propose_combination_edit", project, process_id,
+        lambda m, rr, **kw: combination_change_list(m, rr, combination, combo_type, terms, **kw))
 
 
 def propose_undo(project: Any, process_id: Optional[int] = None) -> ToolResult:

@@ -104,7 +104,8 @@ def _rows(cl: Any) -> List[tuple]:
 
 def test_section_of_a_group_on_a_locked_model_with_its_undo(fake: FakeModel) -> None:
     cl = _propose(fake, selection={"group": "G1"}, section="R50")
-    assert _rows(cl) == [("frame_section", "C1", "R40", "R50"), ("frame_section", "C2", "R40", "R50")]  # no point 5
+    plain = ("R40 (section R40: all 1; effective: all 1)", "R50 (section R50: all 1; effective: all 1)")
+    assert _rows(cl) == [("frame_section", "C1", *plain), ("frame_section", "C2", *plain)]  # no point 5
     assert cl.rows[0].old_state == {"section": "R40", "auto_select": ""} and cl.units == "kN, m, C"
     assert cl.side_effects.unlock and sorted(cl.side_effects.results_deleted) == ["DEAD", "EQX", "MODAL", "RSX"]
     assert fake.changes == [] and fake.present == 5  # the proposal changed nothing
@@ -166,8 +167,9 @@ def test_modifiers_rows_apply_and_the_all_ones_undo(fake: FakeModel) -> None:
     fake.frames["C3"]["mods"] = list(cracked)  # holds the new values already
     fake.frames["C4"]["mods"] = [1.0, 1.0, 1.0, 0.1, 1.0, 1.0, 1.0, 1.0]
     cl = _propose(fake, selection={"frames": ["C1", "C3", "C4"]}, modifiers={"i22": 0.7, "i33": 0.7})
-    assert _rows(cl) == [("frame_modifiers", "C1", "i22 1, i33 1", "i22 0.7, i33 0.7"),
-                         ("frame_modifiers", "C4", "i22 1, i33 1", "i22 0.7, i33 0.7")]
+    old, new = ("i22 1, i33 1 (section R40: i22 1, i33 1; effective: i22 1, i33 1)",
+                "i22 0.7, i33 0.7 (section R40: i22 1, i33 1; effective: i22 0.7, i33 0.7)")
+    assert _rows(cl) == [("frame_modifiers", "C1", old, new), ("frame_modifiers", "C4", old, new)]
     assert cl.rows[1].new_state == {"modifiers": [1.0, 1.0, 1.0, 0.1, 0.7, 0.7, 1.0, 1.0]}  # torsion kept
     assert "1 of the 3 selected frames hold the new values already" in cl.notes[1]
     session = EditSession()
@@ -243,3 +245,44 @@ def test_apply_refused_when_a_frame_changed_after_the_proposal(fake: FakeModel) 
     with pytest.raises(Exception, match="changed after change list"):
         session.apply(cl.id)
     assert fake.changes == []
+
+
+# ── section modifiers and refusals of the selection (E2 fixes, 2 December 2026) ───────────────────────────────────
+
+def test_rows_show_the_section_modifiers_and_the_effective_product(fake: FakeModel) -> None:
+    """SAP2000 and ETABS multiply object and section modifiers (CSI Analysis Reference Manual §7.8, p. 7-18): a section
+    I33 modifier of 0.35 and an object I33 modifier of 0.35 give 0.35 x 0.35 = 0.1225."""
+    fake.section_mods["R40"] = [1.0, 1.0, 1.0, 1.0, 1.0, 0.35, 1.0, 1.0]
+    cl = _propose(fake, selection={"frames": ["C1"]}, modifiers={"i33": 0.35})
+    (row,) = cl.rows
+    assert row.old_value == "i33 1 (section R40: i33 0.35; effective: i33 0.35)"
+    assert row.new_value == "i33 0.35 (section R40: i33 0.35; effective: i33 0.1225)"
+    note = [n for n in cl.notes if "multiply" in n]
+    assert len(note) == 1 and "p. 7-18" in note[0]
+    assert "frame C1 with section R40: i33 0.35 (object) x 0.35 (section) = 0.1225 (effective)" in note[0]
+    assert row.new_state == {"modifiers": [1.0] * 5 + [0.35, 1.0, 1.0]}  # the object value; the product is shown only
+    assert _apply(EditSession(), cl).status == "applied" and fake.frames["C1"]["mods"][5] == 0.35
+    cl = _propose(fake, selection={"frames": ["C1"]}, section="R50")  # object i33 0.35 now; R50 has no modifiers
+    assert cl.rows[0].old_value == "R40 (section R40: i33 0.35; effective: i33 0.1225)"
+    assert cl.rows[0].new_value == "R50 (section R50: i33 1; effective: i33 0.35)"
+    # R50 has no modifier other than 1; the old section R40 has, so the note gives its example
+    assert any("i33 0.35 (object) x 0.35 (section) = 0.1225 (effective)" in n for n in cl.notes)
+
+
+def test_no_note_when_every_section_modifier_is_one(fake: FakeModel) -> None:
+    cl = _propose(fake, selection={"frames": ["C1"]}, modifiers={"i33": 0.35})
+    assert not any("multiply" in n for n in cl.notes)
+
+
+def _edit_refused(model: FakeModel, program: str, selection: Dict[str, Any]) -> str:
+    result = propose_frame_edit(_project(model, program), selection=selection, section="R50")
+    assert not result.ok and result.error.error_type == "edit_refused", result.error
+    return result.error.message
+
+
+def test_unknown_group_is_an_edit_refusal(fake: FakeModel) -> None:
+    assert "no group 'G9'" in _edit_refused(fake, "SAP2000", {"group": "G9"})
+
+
+def test_unknown_etabs_story_is_an_edit_refusal(etabs: FakeModel) -> None:
+    assert "no story 'Story9'" in _edit_refused(etabs, "ETABS", {"story": "Story9", "members": ["beam"]})

@@ -14,6 +14,7 @@ test:
   the present units ([F/L] and [FL/rad]). ``SetReleases`` refuses the unstable sets of its API page.
 - ``com_errors``: call name -> the numbers (1 for the first call after it is set) of the calls that raise a COM
   error (the program busy or showing a dialog) instead of running.
+- Loads, cases, and combinations (E3): ``edit_fakes_loads.py``.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from struct_link.backends.csi.com import COMError
+
+from edit_fakes_loads import _LoadApi
 
 LENGTH_PER_M = {6: 1.0, 5: 1000.0}  # present units code (kN, m and kN, mm) -> length unit per metre
 FINISHED, NOT_RUN = 4, 1
@@ -110,8 +113,9 @@ class _FrameApi:
                                ev=[v / c for v, c in zip(ev, f)])
 
 
-class FakeModel(_FrameApi):
-    """The open model: one response spectrum case RSX (one U1 load) and the linear static case EQX."""
+class FakeModel(_FrameApi, _LoadApi):
+    """The open model: one response spectrum case RSX (one U1 load), the linear static cases DEAD and EQX, and the
+    modal case MODAL; the load patterns DEAD and EQX (E3: ``edit_fakes_loads.py``)."""
 
     def __init__(self, folder: Path, name: str = "frame.sdb", text_suffix: str = ".$2k", locked: bool = True,
                  present: int = 6) -> None:
@@ -135,8 +139,10 @@ class FakeModel(_FrameApi):
         self.com_errors: Dict[str, set] = {}
         self.call_counts: Dict[str, int] = {}
         self._init_frames()
+        self._init_loads()
         self._build_api()
         self._build_frame_api()
+        self._build_load_api()
 
     # ── general ──
     def GetModelFilename(self, include_path: bool = True) -> str:
