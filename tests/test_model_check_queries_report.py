@@ -443,6 +443,21 @@ def test_report_markdown_and_self_contained_html(tmp_path: Path):
         write_report(report, tmp_path / "out.pdf", "pdf")
 
 
+def test_report_states_a_read_of_the_last_save():
+    # A live ETABS read of an attached model reads the .$et of the last save; the report header says so. A read of
+    # the open model itself (SAP2000, the .e2k file) has no such row.
+    _, rr = _known_two_story_project()
+    plain = ModelCheckReport(read_report=rr)
+    assert all("Saved State" not in text for text in (render_markdown(plain), render_html(plain)))
+    saved = rr.model_copy(update={"source_file": r"C:\m\known_two_story.$et",
+                                  "source_saved_time": "2026-11-29T09:00:00-08:00"})
+    note = ("Read from the model as last saved at 2026-11-29T09:00:00-08:00; changes made after that save are not "
+            "included.")
+    report = ModelCheckReport(read_report=saved)
+    assert f"| Saved State | {note} |" in render_markdown(report)
+    assert "Saved State" in render_html(report) and note in render_html(report)
+
+
 # ── M4b: readability of the report (update_rule.md rule 6) ─────────────────────
 
 _N_FLAGGED = 300

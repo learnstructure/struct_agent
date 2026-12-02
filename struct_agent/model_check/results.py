@@ -34,6 +34,7 @@ from struct_core import (
     ProgramResponseSpectrumLoad,
     Project,
     ResultsReadReport,
+    SuggestedFix,
     conversion_factor,
     frame_stories,
     parse_units,
@@ -178,8 +179,10 @@ def period_basis(project: Project, pattern: ProgramLoadPattern) -> Tuple[str, bo
 
 def _rc02_finding(
     name: str, case_name: str, pattern: ProgramLoadPattern, load: ProgramResponseSpectrumLoad, axis: str,
-    v_t: float, v: float, basis: str, force: str, note: str,
+    v_t: float, v: float, basis: str, units: str, note: str,
 ) -> ModelCheckFinding:
+    force = parse_units(units).force
+    suggested: Optional[SuggestedFix] = None
     if v_t <= _ZERO_BASE_SHEAR * v:
         ratio, fix = "", (f" The modes of '{name}' carry no base shear along {axis}, so no scale factor brings "
                           "V_t to V (§12.9.1.4.1); check its modal case and load direction.")
@@ -189,12 +192,20 @@ def _rc02_finding(
         fix = (f" §12.9.1.4.1 requires the forces of '{name}' to be multiplied by V/V_t = {fmt(factor)}, for "
                f"example the scale factor {fmt(load.scale_factor)} times {fmt(factor)} = "
                f"{fmt(load.scale_factor * factor)}." if v_t < v else "")
+        if v_t < v:
+            # The fix as data, read by the edit tools (MODEL_EDITS_PLAN.md §3; update_rule.md rule 13)
+            suggested = SuggestedFix(
+                fix_kind="rsa_scale_factor", case=name, direction=load.direction, function=load.function,
+                axis=axis, scale_factor=load.scale_factor, reference_case=case_name, v=v, v_t=v_t, factor=factor,
+                units=units,
+            )
     return ModelCheckFinding(
         check_id="RC02", severity="warning", objects=[_case_object(name), _case_object(case_name)],
         clause="ASCE 7-22 §12.9.1.4, §12.9.1.4.1",
         message=(f"Base shear of response spectrum case '{name}' along {axis}: V_t = {fmt(v_t)} {force}; base shear "
                  f"of case '{case_name}' (auto seismic pattern '{pattern.name}'): V = {fmt(v)} {force}{ratio}.{fix} "
                  f"{basis}{note}"),
+        fix=suggested,
     )
 
 
@@ -226,8 +237,7 @@ def _rc02_pattern(
             continue
         if v_t >= v and not above_cap:
             continue
-        findings.append(_rc02_finding(name, case_name, pattern, load, axis, v_t, v, basis,
-                                      parse_units(rr.units).force, gate.note))
+        findings.append(_rc02_finding(name, case_name, pattern, load, axis, v_t, v, basis, rr.units, gate.note))
     return findings, not_checked
 
 

@@ -24,6 +24,7 @@ from ..model_check import (
 from ..model_check.results_report import ResultsPart
 from ..model_check.results_drifts import computed_story_drifts
 from ..model_check.results_story_computed import computed_max_avg_drifts, computed_story_forces
+from ..edits import log_path, unsaved_edit_time
 from .base import AgentError, ToolResult
 from .link import _import_report
 
@@ -70,6 +71,24 @@ def _attach_args(tool_name: str, program: Any, process_id: Any) -> Union[ToolRes
             ),
         )
     return prog_key, get_live_session(prog_key), CsiApiError
+
+
+def _unsaved_edits(tool_name: str, prog_key: str, read_report: Any) -> Optional[ToolResult]:
+    """A failure when edits were applied to an ETABS model after its last save (MODEL_EDITS_PLAN.md §4.4): ETABS is
+    read from the .$et of the last save, which does not hold them, so the read would return the model before the
+    edits without notice. SAP2000 is read from its tables, which hold them."""
+    if prog_key != "etabs" or read_report is None or read_report.model_file is None:
+        return None  # no model file, so no edit log beside it
+    model_file = Path(read_report.model_file)
+    when = unsaved_edit_time(model_file)
+    if when is None:
+        return None
+    return ToolResult.failure(tool_name, AgentError(
+        error_type="csi_attach_or_read_failure",
+        message=(f"Edits were applied to {model_file} at {when} (edit log {log_path(model_file)}) after its last "
+                 "save, and ETABS is read from the .$et of the last save, which does not hold them. Save the model in "
+                 "ETABS, then read it again."),
+    ))
 
 
 def import_open_model(
@@ -121,6 +140,9 @@ def import_open_model(
         if attached or session.is_connected():
             session.close()
 
+    unsaved = _unsaved_edits("import_open_model", prog_key, read_report)
+    if unsaved is not None:
+        return unsaved
     if read_report is not None:
         project.read_report = read_report
     project.model_check_report = None
@@ -133,6 +155,7 @@ def import_open_model(
             "project": project,
             "read_report": read_report,
             "program": prog_key,
+            "saved_state": read_report.saved_state_note() if read_report is not None else None,
             "n_nodes": len(model.nodes),
             "n_elements": len(model.elements),
             "n_load_cases": len(getattr(model, "load_cases", [])),
@@ -224,6 +247,9 @@ def import_open_results(
         if session.is_connected():
             session.close()
 
+    unsaved = _unsaved_edits("import_open_results", prog_key, read_report)
+    if unsaved is not None:
+        return unsaved
     if report.model_locked and not session.PROGRAM_STORY_DRIFTS:
         drifts, not_computed = computed_story_drifts(project.model, results)
         report.story_drifts.extend(drifts)
@@ -242,7 +268,8 @@ def import_open_results(
     project.results_check_report = None
     return ToolResult.success(
         "import_open_results",
-        data={"project": project, "read_report": read_report, "results": _results_summary(report)},
+        data={"project": project, "read_report": read_report, "saved_state": read_report.saved_state_note(),
+              "results": _results_summary(report)},
         next_suggested_stage="MODEL_CREATED",
     )
 

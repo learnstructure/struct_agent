@@ -188,6 +188,11 @@ def test_rc02_vt_below_v():
     assert f.objects == [("analysis_case", "RSX"), ("analysis_case", "EQX")]
     assert "V_t = 80 kN" in f.message and "V = 100 kN" in f.message and "V/V_t = 1.25" in f.message
     assert "= 1.915." in f.message and "approximate period" in f.message
+    # the fix as data (MODEL_EDITS_PLAN.md §3), read by propose_fix instead of the message
+    fix = f.fix
+    assert (fix.fix_kind, fix.case, fix.reference_case, fix.axis) == ("rsa_scale_factor", "RSX", "EQX", "X")
+    assert (fix.v, fix.v_t, fix.factor, fix.scale_factor) == (100.0, 80.0, 1.25, SF_REDUCED)
+    assert (fix.direction, fix.function, fix.units) == ("U1", "F722", "kN, m, C")
 
 
 def test_rc02_zero_vt_gives_no_scale_factor():
@@ -195,6 +200,7 @@ def test_rc02_zero_vt_gives_no_scale_factor():
     findings, _ = _run(_project(reactions={"EQX": 100.0, "RSX": 1.5e-29}), ["RC02"])
     (f,) = findings
     assert "carry no base shear along X" in f.message and "V/V_t" not in f.message
+    assert f.fix is None
 
 
 def test_rc02_user_period_above_cu_ta_is_reported_even_when_vt_reaches_v():
@@ -205,6 +211,7 @@ def test_rc02_user_period_above_cu_ta_is_reported_even_when_vt_reaches_v():
     (f,) = findings
     assert f"{1.4 * ta:.4g} s" in f.message and "exceeds C_u T_a" in f.message and "T used = 0.9 s" in f.message
     assert "§12.9.1.4.1 requires" not in f.message  # V_t = V: no scale factor to give
+    assert f.fix is None
     # a user period below C_u T_a with V_t >= V: no finding
     findings, _ = _run(_project(patterns=[_pattern(period_option="user", user_period=0.3)]), ["RC02"])
     assert findings == []

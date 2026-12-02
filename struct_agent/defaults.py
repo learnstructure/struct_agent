@@ -144,6 +144,22 @@ BETA_STABILITY = EngineeringDefault(
     "RESULTS_QUESTIONS_PLAN.md §7 Q3 (approved 29 November 2026)",
 )
 
+# Edits by prompt (MODEL_EDITS_PLAN.md §9 Q5 and Q3, approved 1 December 2026)
+SCALE_FACTOR_SIGNIFICANT_FIGURES = EngineeringDefault(
+    "scale_factor_significant_figures",
+    4,
+    None,
+    "the RC02 scale factor SF x V/V_t rounded up to this many significant figures, so that round-off cannot leave "
+    "V_t below V (ASCE 7-22 §12.9.1.4.1); MODEL_EDITS_PLAN.md §9 Q5 (approved 1 December 2026)",
+)
+EDIT_FOLDER_NAME = EngineeringDefault(
+    "edit_folder_name",
+    "struct_agent_edits",
+    None,
+    "folder beside the model that holds the copies and the edit log; MODEL_EDITS_PLAN.md §9 Q3 (approved "
+    "1 December 2026)",
+)
+
 
 def concrete_modulus(fc: float, units: Any) -> float:
     """Ec = 57,000 sqrt(f'c [psi]) (ACI 318-25 §19.2.2.1, normal-weight concrete), for ``fc`` and the result in the

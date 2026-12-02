@@ -4,6 +4,7 @@ struct_agent.llm: Cognitive orchestration and tool calling layer for LLMs.
 
 from .events import (
     CompleteEvent,
+    EditProposalEvent,
     ErrorEvent,
     EventType,
     LLMEvent,
@@ -35,6 +36,7 @@ __all__ = [
     "TextChunkEvent",
     "ErrorEvent",
     "CompleteEvent",
+    "EditProposalEvent",
     "DEFAULT_SYSTEM_PROMPT",
     "build_system_prompt",
     "get_tool_schemas",

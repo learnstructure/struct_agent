@@ -41,3 +41,16 @@ def pytest_collection_modifyitems(config, items) -> None:
     for item in items:
         if "live" in item.keywords:
             item.add_marker(skip_live)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _csi_settings_files(request):
+    """With ``--csi``, restore the engineer's ``ETABS.ini`` and ``SAP2000v27.ini`` after the live tests, whose program
+    instances rewrite their recent-file lists (ROADMAP.md §1c, P3 item)."""
+    if not request.config.getoption("--csi"):
+        yield
+        return
+    from struct_link.backends.csi.settings_files import preserved_settings_files
+
+    with preserved_settings_files():
+        yield

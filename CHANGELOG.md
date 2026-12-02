@@ -7,6 +7,33 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Edits by prompt, milestone E1 (`MODEL_EDITS_PLAN.md`, 1 December 2026): the edit pipeline with the RC02 scale
+  factor, end to end, in SAP2000 27 and ETABS 23.**
+  - `edits/` package: `proposals.py` (`rsa_fix_change_list`: the scale factor of the RC02 finding's
+    `ModelCheckFinding.fix` times V/V_t, rounded up by `round_up` to `defaults.SCALE_FACTOR_SIGNIFICANT_FIGURES`;
+    `undo_change_list`; `check_fix_basis` reads V_t and V again through the API and requires the finding's numbers),
+    `session.py` (`EditSession`: one pending change list per model, `register`, `confirm` only by a host control
+    `gui` or `cli` with the digest shown, `apply` only of a confirmed list, `reject`), `apply.py` (model file, lock,
+    and old states checked; save to its own name and copy of the model's files; unlock; each row applied and read
+    back exactly; rollback of the list when a row fails; the log written after each step), `log.py` (one log per
+    model, `<model folder>/struct_agent_edits/<stem>_edit_log.json`; `unsaved_edit_time`), `kinds.py` (closed map
+    of edit kinds to program calls), `attach.py` (`EditRefused`; attach by process ID, or the only instance), and
+    `summary.py` (text of change lists and log entries for the host and the model).
+  - Agent tools `propose_fix`, `propose_undo`, and `describe_edits` (`tools/model_edit.py`, schemas, one system
+    prompt line). They only propose: no tool applies or confirms an edit.
+  - `AgentRunner.edit_session`, `confirm_edit(change_list_id, digest, host)`, and `reject_edit(change_list_id)` for
+    the host; `EditProposalEvent` after a `propose_*` result.
+  - `import_open_model` and `import_open_results` refuse an ETABS model with edits applied after its last save,
+    because the `.$et` of the last save does not hold them.
+  - Defaults `SCALE_FACTOR_SIGNIFICANT_FIGURES` (4) and `EDIT_FOLDER_NAME` (`struct_agent_edits`), approved
+    1 December 2026 (`MODEL_EDITS_PLAN.md` §9 Q5, Q3), reported in every change list.
+  - RC02 findings carry `fix` (`SuggestedFix`) where V_t is below V.
+  - Tests: `test_model_edits.py` (offline, with the fake program of `edit_fakes.py`, including a scripted model
+    that calls every tool and invented names and gives no Set call), `test_model_edits_live.py` (`--csi`), and the
+    RC02 `fix` in `test_results_checks.py`. With `--csi`, the test session restores `ETABS.ini` and
+    `SAP2000v27.ini` (conftest).
+
+### Added
 - **Results queries, report, and tools (`RESULTS_QUESTIONS_PLAN.md` R4, 29 November 2026; Stage 2 complete):**
   - `model_check/results_queries.py`: `describe_results_topic(project, topic)` with the topics `case_status`,
     `base_reactions`, `modal`, `story_drifts`, `story_forces`, and `design_summary` (`VALID_RESULTS_TOPICS`; one
@@ -30,6 +57,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `results_check_report`.
 
 ### Fixed
+- `import_open_model` and `import_open_results` no longer change the engineer's ETABS model (`ROADMAP.md` §1c,
+  1 December 2026; `struct_link/CHANGELOG.md`): an ETABS model is read from the `.$et` of its last save. Both tools
+  return `saved_state` ("Read from the model as last saved at <time>; changes made after that save are not
+  included."; None for SAP2000), and the model check report shows it in its header as "Saved State". Tests:
+  `tests/test_model_check_queries_report.py` (the report row) and `tests/test_etabs_saved_text_live.py` (`--csi`).
 - RC03: a not-checked reason taken from a not-read entry ended with two periods ("drift envelope..") in the
   acceptance run on the SAP2000 user model. Both RC03 reasons now use `results_common.sentence`.
 - Results checks, code gate of a response spectrum case (`ROADMAP.md` §1c, Stage 2 follow-up (3), 1 December 2026):

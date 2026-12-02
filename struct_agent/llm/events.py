@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 
 class EventType(str, Enum):
@@ -21,6 +21,7 @@ class EventType(str, Enum):
     STATE_UPDATE = "state_update"
     TEXT_CHUNK = "text_chunk"
     ERROR = "error"
+    EDIT_PROPOSAL = "edit_proposal"
     COMPLETE = "complete"
 
 
@@ -85,6 +86,21 @@ class ToolResultEvent(LLMEvent):
         self.data = data
         self.error_message = error_message
         self.next_stage = next_stage
+
+
+@dataclass
+class EditProposalEvent(LLMEvent):
+    """A change list a ``propose_*`` tool made, pending the engineer's confirmation (MODEL_EDITS_PLAN.md §4.1). The
+    host shows ``lines`` with *Apply* and *Reject*; *Apply* calls ``AgentRunner.confirm_edit(change_list.id,
+    change_list.digest, host)``."""
+
+    change_list: Any = None
+    lines: List[str] = field(default_factory=list)
+
+    def __init__(self, change_list: Any, lines: List[str]):
+        super().__init__(event_type=EventType.EDIT_PROPOSAL)
+        self.change_list = change_list
+        self.lines = list(lines)
 
 
 @dataclass

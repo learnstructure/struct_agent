@@ -31,6 +31,7 @@ from ..tools import (
     create_frame_model,
     create_model_from_plan_draft,
     create_project,
+    describe_edits,
     describe_model,
     describe_results,
     export_model_check_report,
@@ -48,6 +49,8 @@ from ..tools import (
     inspect_project,
     modify_project,
     preliminary_sizing,
+    propose_fix,
+    propose_undo,
     run_analysis,
     run_time_history,
     run_response_spectrum,
@@ -56,11 +59,13 @@ from ..tools import (
     set_project_units,
     verify_with_csi,
 )
+from ..edits import EditSession, change_list_lines, entry_lines
 from ..tools.base import AgentError, ToolResult
 from ..validation.model import validate_model
 from ..vision.encoding import build_multimodal_message
 from .events import (
     CompleteEvent,
+    EditProposalEvent,
     ErrorEvent,
     LLMEvent,
     StateUpdateEvent,
@@ -193,6 +198,9 @@ class AgentRunner:
         self.project = None
         self.read_report = None
         self.state = ProjectState()
+        # Change lists of the edit tools, applied only through confirm_edit (MODEL_EDITS_PLAN.md §4.1)
+        self.edit_session = EditSession()
+        self._host_messages: List[str] = []  # outcomes of confirm_edit and reject_edit, for the model's next turn
 
         self.messages = [
             {"role": "system", "content": self.system_prompt}
@@ -235,12 +243,17 @@ class AgentRunner:
             "check_results": check_results,
             "describe_results": describe_results,
             "export_model_check_report": export_model_check_report,
+            "propose_fix": propose_fix,
+            "propose_undo": propose_undo,
+            "describe_edits": describe_edits,
         }
 
     def reset(self) -> None:
         self.project = None
         self.read_report = None
         self.state = ProjectState()
+        self.edit_session = EditSession()
+        self._host_messages = []
         self.messages = [
             {"role": "system", "content": self.system_prompt}
         ]
@@ -263,6 +276,12 @@ class AgentRunner:
             status="success" if result.ok else "failed",
             payload=result.data if result.ok else None,
         )
+
+        if result.ok and isinstance(result.data, dict) and "change_list" in result.data:
+            # Held as pending; only the host applies it, after a person confirms (confirm_edit)
+            change_list = self.edit_session.register(result.data["change_list"])
+            result.data["change_list"] = change_list
+            result.data["change_list_lines"] = change_list_lines(change_list)
 
         if result.ok and isinstance(result.data, dict) and "project" in result.data:
             self.project = result.data["project"]
@@ -377,6 +396,7 @@ class AgentRunner:
 
         while turn_count < self.max_turns:
             turn_count += 1
+            self._flush_host_messages()
 
             gen_kwargs = {
                 "messages": self.messages,
@@ -457,6 +477,9 @@ class AgentRunner:
                     next_stage=result.next_suggested_stage,
                 )
 
+                if result.ok and isinstance(result.data, dict) and "change_list" in result.data:
+                    yield EditProposalEvent(result.data["change_list"], result.data["change_list_lines"])
+
                 if self.project is not None:
                     yield StateUpdateEvent(
                         project=self.project,
@@ -486,6 +509,7 @@ class AgentRunner:
                 })
 
         if not concluded:
+            self._flush_host_messages()
             self.messages.append({
                 "role": "user",
                 "content": (
@@ -521,6 +545,35 @@ class AgentRunner:
         )
 
         return final_answer
+
+    # ── host side of edits (MODEL_EDITS_PLAN.md §4.1): called by the GUI button or the command-line prompt ──
+
+    def confirm_edit(self, change_list_id: str, digest: str, host: str) -> Any:
+        """A person confirmed change list ``change_list_id`` (with the ``digest`` the host showed) through ``host``
+        ('gui' or 'cli'): apply it and tell the model the outcome. Returns the logged entry; raises
+        :class:`struct_agent.edits.EditRefused` (or the program's error) when nothing was applied. Never a tool."""
+        try:
+            self.edit_session.confirm(change_list_id, digest, host)
+            entry = self.edit_session.apply(change_list_id)
+        except (RuntimeError, ValueError, OSError) as exc:  # EditRefused and CsiApiError are RuntimeErrors
+            self._host_messages.append(
+                f"The engineer confirmed change list {change_list_id}, but it was not applied: {exc}")
+            raise
+        self._host_messages.append("\n".join(entry_lines(entry)))
+        return entry
+
+    def reject_edit(self, change_list_id: str) -> Any:
+        """A person rejected a pending change list: it is dropped, and the model is told. Never a tool."""
+        change_list = self.edit_session.reject(change_list_id)
+        self._host_messages.append(f"The engineer rejected change list {change_list_id}; nothing was changed.")
+        return change_list
+
+    def _flush_host_messages(self) -> None:
+        """Give the model the host's outcomes before its next turn: after the tool messages of the turn in which the
+        host acted, because a message between a tool call and its result breaks the conversation's order."""
+        for text in self._host_messages:
+            self.messages.append({"role": "user", "content": f"[host] {text}"})
+        self._host_messages = []
 
     def run(self, user_prompt: str) -> str:
         generator = self.run_stream(user_prompt)

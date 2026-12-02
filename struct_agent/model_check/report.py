@@ -255,6 +255,9 @@ def _report_view(report: Optional[ModelCheckReport], results: Optional[ResultsPa
         ("Units", _text_or_dash(rr.units)),
         ("Read Time", _text_or_dash(rr.read_time)),
     ]
+    note = rr.saved_state_note()
+    if note is not None:  # a read of the last save (live ETABS read of an attached model)
+        metadata.append(("Saved State", note))
     counts = {
         "errors": report.error_count if report is not None else None,
         "warnings": report.warning_count if report is not None else None,

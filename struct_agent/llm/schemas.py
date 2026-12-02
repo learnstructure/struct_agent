@@ -969,6 +969,57 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_fix",
+            "description": "Propose the fix that a finding of check_results or check_model states as a number, for the model open in SAP2000 or ETABS. Today: RC02, the response spectrum case's scale factor multiplied by V/V_t (ASCE 7-22 §12.9.1.4.1), rounded up to 4 significant figures. Reads the program and changes nothing: returns a change list (object, old value, new value, the save and copy before the edit, and the unlock that deletes the results of a locked model). Only the engineer applies or rejects it, in the program window; this tool cannot apply it, and a reply in the chat is not a confirmation. Needs import_open_results and check_results (RC checks) or import_open_model and check_model (MC checks) first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "check_id": {
+                        "type": "string",
+                        "enum": ["RC02"],
+                        "description": "The check whose finding is fixed",
+                    },
+                    "objects": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional names of objects of the finding (e.g. the response spectrum case 'RSX'), needed when the check has several findings with a fix",
+                    },
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+                "required": ["check_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_undo",
+            "description": "Propose the undo of the latest edit applied to the model open in SAP2000 or ETABS, from the model's edit log. Each object must still hold the value read back after that edit; otherwise nothing is proposed, because the undo would overwrite a later change. Changes nothing: returns a change list that only the engineer applies or rejects in the program window.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "describe_edits",
+            "description": "List the edits applied to the model that was read (its edit log beside the model file): each change list, whether it was applied, rolled back, or undone, and the copy made before the first edit. Read-only.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
