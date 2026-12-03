@@ -11,7 +11,7 @@ from .load_proposals import load_change_list
 from .log import edit_folder, load_log, log_path, unsaved_edit_time
 from .proposals import round_up, rsa_fix_change_list, undo_change_list
 from .session import HOSTS, EditSession
-from .summary import change_list_lines, entry_lines
+from .summary import change_list_lines, entry_lines, target_label
 
 __all__ = [
     "HOSTS",
@@ -31,6 +31,7 @@ __all__ = [
     "releases_state",
     "round_up",
     "rsa_fix_change_list",
+    "target_label",
     "undo_change_list",
     "unsaved_edit_time",
 ]

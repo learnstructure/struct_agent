@@ -18,7 +18,7 @@ from struct_link.backends.csi.com import CsiApiError
 from struct_link.backends.csi.edits import (
     case_users,
     combination_users,
-    pattern_users,
+    load_pattern_deletion_users,
     read_combination,
     read_frame_distributed_loads,
     read_frame_modifiers,
@@ -42,13 +42,13 @@ State = Dict[str, Any]
 
 @dataclass(frozen=True)
 class KindCalls:
-    read: Callable[[Any, EditTarget], State]            # (sap_model, target) -> complete state
-    write: Callable[[Any, EditTarget, State], None]     # (sap_model, target, complete state)
+    read: Callable[[Any, EditTarget], State]                # (sap_model, target) -> complete state
+    write: Callable[[Any, EditTarget, State, str], None]    # (sap_model, target, complete state, program)
 
 
 def _by_name(read: Callable[[Any, str], State], write: Callable[[Any, str, State], None]) -> KindCalls:
     """The calls of a kind whose state belongs to the target's program name alone."""
-    return KindCalls(read=lambda m, t: read(m, t.name), write=lambda m, t, s: write(m, t.name, s))
+    return KindCalls(read=lambda m, t: read(m, t.name), write=lambda m, t, s, _p: write(m, t.name, s))
 
 
 def _pattern(target: EditTarget) -> str:
@@ -62,10 +62,12 @@ KINDS: Dict[str, KindCalls] = {
     "frame_section": _by_name(read_frame_section, write_frame_section),
     "frame_modifiers": _by_name(read_frame_modifiers, write_frame_modifiers),
     "frame_releases": _by_name(read_frame_releases, write_frame_releases),
-    "load_pattern": _by_name(read_load_pattern, write_load_pattern),
+    "load_pattern": KindCalls(
+        read=lambda m, t: read_load_pattern(m, t.name),
+        write=lambda m, t, s, program: write_load_pattern(m, t.name, s, program)),
     "frame_distributed_loads": KindCalls(
         read=lambda m, t: read_frame_distributed_loads(m, t.name, _pattern(t)),
-        write=lambda m, t, s: write_frame_distributed_loads(m, t.name, _pattern(t), s)),
+        write=lambda m, t, s, _p: write_frame_distributed_loads(m, t.name, _pattern(t), s)),
     "static_case_loads": _by_name(read_static_loads, write_static_loads),
     "combination": _by_name(read_combination, write_combination),
 }
@@ -87,11 +89,12 @@ def deletion_users(m: Any, program: str, edit_kind: str, target: EditTarget, sta
     nothing or nothing names it."""
     if edit_kind == "load_pattern":
         now = read_load_pattern(m, target.name)
-        if state["pattern"] is not None or now["pattern"] is None:
+        if state["pattern"] is not None:
             return []
         deletes_case = state["linear_static_case"] is None and now["linear_static_case"] is not None
-        users = case_users(m, target.name) if deletes_case else []
-        return users + pattern_users(m, program, target.name, target.name if deletes_case else None)
+        if now["pattern"] is not None:
+            return load_pattern_deletion_users(m, program, target.name, deletes_case)
+        return case_users(m, target.name) if deletes_case else []
     if edit_kind == "combination":
         if state["combination"] is not None or read_combination(m, target.name)["combination"] is None:
             return []
@@ -101,8 +104,9 @@ def deletion_users(m: Any, program: str, edit_kind: str, target: EditTarget, sta
 
 def write_state(m: Any, program: str, edit_kind: str, target: EditTarget, state: State) -> None:
     """Write ``state``; a write that would delete an item that something names raises :class:`CsiApiError`."""
-    users = deletion_users(m, program, edit_kind, target, state)
-    if users:
-        raise CsiApiError(f"{target.kind.replace('_', ' ')} '{target.name}' is not deleted: {'; '.join(users)} "
-                          "name it.")
-    _calls(edit_kind).write(m, target, state)
+    if edit_kind != "load_pattern":  # write_load_pattern checks load_pattern_deletion_users itself
+        users = deletion_users(m, program, edit_kind, target, state)
+        if users:
+            raise CsiApiError(f"{target.kind.replace('_', ' ')} '{target.name}' is not deleted: {'; '.join(users)} "
+                              "name it.")
+    _calls(edit_kind).write(m, target, state, program)

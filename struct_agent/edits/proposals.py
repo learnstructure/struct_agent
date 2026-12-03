@@ -135,8 +135,9 @@ def latest_undoable(log: EditLog) -> EditLogEntry:
 # Limits of the undo of each kind that has one (MODEL_EDITS_PLAN.md §4.5), stated in the undo's change list
 UNDO_LIMITS = {
     "load_pattern": "An added load pattern (and the linear static case added with it) is undone by deleting it "
-                    "(LoadCases.Delete, LoadPatterns.Delete). Nothing names it now: case loads, frame, joint, and area "
-                    "loads, mass sources, and, for the case, combinations were read.",
+                    "(LoadCases.Delete, LoadPatterns.Delete). Nothing names it now: case loads, auto-load "
+                    "definitions, every available database display table with a load-pattern field, mass sources, "
+                    "and, for the case, combinations were read.",
     "combination": "An added combination is undone by deleting it (RespCombo.Delete). Nothing names it now: the other "
                    "combinations and the design combinations were read.",
     "frame_distributed_loads": "Replaced distributed loads are undone by setting the logged loads of the pattern "

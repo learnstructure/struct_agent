@@ -119,7 +119,7 @@ def _refused_undo(runner: AgentRunner, pid: int, user: str) -> None:
     assert not refused.ok and refused.error.error_type == "edit_refused" and user in refused.error.message, refused
 
 
-def _undos(runner: AgentRunner, m: Any, pid: int, members: Dict[str, Dict[int, List[str]]], dead: str) -> None:
+def _undos(runner: AgentRunner, m: Any, pid: int, members: Dict[str, Dict[int, List[str]]], dead: str, etabs: bool) -> None:
     beams, column = members["beam"][2], members["column"][1][0]
     _confirm(runner, "propose_undo", {"process_id": pid}, 1)
     assert _terms(m, "U1") == [(0, dead, 1.2)]
@@ -137,8 +137,27 @@ def _undos(runner: AgentRunner, m: Any, pid: int, members: Dict[str, Dict[int, L
     assert _dist(m, beams[0], dead) == OLD_DEAD and _dist(m, beams[1], dead) == []
     check(m.FrameObj.SetLoadDistributed(column, "SDL", 1, 4, 0.0, 1.0, 1.0, 1.0, "Global", True, True, 0),
           f"SetLoadDistributed({column}, SDL)")
-    _refused_undo(runner, pid, f"frame distributed loads of 1 objects ({column})")
+    dist_table = "Frame Loads Assignments - Distributed" if etabs else "Frame Loads - Distributed"
+    _refused_undo(runner, pid, dist_table)
     check(m.FrameObj.DeleteLoadDistributed(column, "SDL", 0), f"DeleteLoadDistributed({column}, SDL)")
+    if etabs:
+        joint = _names(check(m.PointObj.GetNameList(0, []), "PointObj.GetNameList"))[0]
+        check(m.PointObj.SetLoadDispl(joint, "SDL", [0.0, 0.0, -0.01, 0.0, 0.0, 0.0], True, "Global", 0),
+              f"SetLoadDispl({joint}, SDL)")
+        _refused_undo(runner, pid, "Joint Loads Assignments - Ground Displacement")
+        check(m.PointObj.DeleteLoadDispl(joint, "SDL", 0), f"DeleteLoadDispl({joint}, SDL)")
+    else:
+        check(m.FrameObj.SetLoadGravity(column, "SDL", 0.0, 0.0, -1.0, True, "Global", 0),
+              f"SetLoadGravity({column}, SDL)")
+        _refused_undo(runner, pid, "Frame Loads - Gravity")
+        check(m.FrameObj.DeleteLoadGravity(column, "SDL", 0), f"DeleteLoadGravity({column}, SDL)")
+        area_name = check(m.AreaObj.AddByCoord(4, [0.0, 1.0, 1.0, 0.0], [0.0, 0.0, 1.0, 1.0],
+                                               [3.5, 3.5, 3.5, 3.5], "", "Default", "A1", "Global"),
+                          "AreaObj.AddByCoord")[3]
+        check(m.AreaObj.SetLoadUniformToFrame(area_name, "SDL", 2.0, 10, 2, True, "Global", 0),
+              f"SetLoadUniformToFrame({area_name}, SDL)")
+        _refused_undo(runner, pid, "Area Loads - Uniform To Frame")
+        check(m.AreaObj.DeleteLoadUniformToFrame(area_name, "SDL", 0), f"DeleteLoadUniformToFrame({area_name}, SDL)")
     _confirm(runner, "propose_undo", {"process_id": pid}, 1)
     assert "SDL" not in _names(m.LoadPatterns.GetNameList(0, []))
     assert "SDL" not in _names(m.LoadCases.GetNameList(0, []))
@@ -170,7 +189,7 @@ def _live(session_cls: type, program: str, etabs: bool, tmp_path: Path) -> None:
             upper = levels[2]
             _section_modifier_shown(runner, pid, members["column"][1][0])
         _edits(runner, m, pid, members, dead, upper)
-        _undos(runner, m, pid, members, dead)
+        _undos(runner, m, pid, members, dead, etabs)
         assert len(_all(members)) == 16
     finally:
         sess.close()

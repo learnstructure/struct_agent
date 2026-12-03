@@ -1,7 +1,6 @@
 # Edits by prompt on the open SAP2000 or ETABS model
 
-Plan for `ROADMAP.md` §1c **Stage 3**. Written 1 December 2026. Status: decisions of §9 approved (1 December 2026); E1 done (1 December 2026); E2 done (2 December 2026); E3 done
-(2 December 2026).
+Plan for `ROADMAP.md` §1c **Stage 3**. Written 1 December 2026. Status: decisions of §9 approved (1 December 2026); E1 done (1 December 2026); E2 done (2 December 2026); E3 done (2 December 2026; Part 0 pattern-usage fix 2 December 2026); E4 report and docs done (2 December 2026, awaiting user acceptance run on model copies).
 It builds on Stage 1 (`MODEL_CHECK_PLAN.md`) and Stage 2 (`RESULTS_QUESTIONS_PLAN.md`). Their rules apply here,
 except Rule 3 of Stage 1 and Rule 1 of Stage 2 (the model is never changed or unlocked). Stage 3 changes the model,
 but only through the pipeline of §4.
@@ -176,9 +175,11 @@ the engineer's action.
 - **Not exactly undoable, left out of Stage 3:** deleting an object (its name, label, and assignments cannot be
   recreated as they were), renaming, and any edit whose `Get` call does not return the complete state.
 - **Undone with a stated limit (marked in the change list):** an added load pattern, case, or combination is undone
-  by deleting it, and only while nothing else names it (combinations, case loads, frame, joint, and area loads, mass
-  sources, design combinations; joint and area loads added 2 December 2026 with the user's approval). A case of a
-  type whose loads are not read (outside linear and nonlinear static, modal, response spectrum) counts as a user.
+  by deleting it, and only while nothing else names it (combinations, case loads, auto-load definitions, every available
+  database display table with a load-pattern field from `SAP2000_PATTERN_FIELDS` / `ETABS_PATTERN_FIELDS`, mass
+  sources, and design combinations; updated 2 December 2026 in Part 0 to scan all load-pattern display tables and
+  refuse whenever any place cannot be read). A case of a type whose loads are not read (outside linear and nonlinear
+  static, modal, response spectrum) counts as a user.
   A replaced set of frame distributed loads is undone by setting the logged loads of that pattern on the frame
   again (the first with Replace): the values are exact, but SAP2000's internal load GUIDs change. Modifiers whose old state
   is all ones are undone with `DeleteModifiers`, because `GetModifiers` returns ones both for "no assignment" and
@@ -236,7 +237,7 @@ their own process trees.
 | **E1** (done 1 December 2026) | **The pipeline with one edit, the RC02 scale factor, end to end, in both programs.** `struct_core` schemas (§3) and `ModelCheckFinding.fix`, set by RC02. `struct_link` `edits/` with the response spectrum kind, `backup.py`, `lock.py`. `struct_agent` `EditSession` (confirmation, copy, unlock, apply, read-back, rollback, log, undo), `propose_fix`, `propose_undo`, `describe_edits`, the runner's `confirm_edit`, `reject_edit`, and `EditProposalEvent`. The ETABS read guard of §4.4. | Offline, with a fake `SapModel` that behaves as §8 records (lock, case status, units, file names): the change list rows and side effects; no Set call without the host's confirmation, also when the scripted model tries every tool (§4.1); a stale old value, another file, or another process refuses the apply; a read-back mismatch rolls back; units are set and restored; the log entry; undo restores, and refuses when the value changed after the edit; a never-saved model is refused. Live (`--csi`, SAP2000 27 and ETABS 23): a seeded unscaled spectrum gives RC02 with its `fix`. Then propose, confirm as the host, and check: the copy files and hashes, file name and folder unchanged, the unlock, the new scale factor read back, and the log. Then undo restores the old factor. Finally, after an apply, the test (as the engineer) runs the analysis, and RC02 gives no finding. |
 | **E2** (done 2 December 2026) | **Frame edits:** sections by objects, group, and story; modifiers; releases. Selection by group (both programs), story (ETABS, with the column and beam filter), and Q7 for SAP2000. | Offline per kind with the fake model. Live: a group and a story changed, read back, and undone in both programs, and a locked model with the unlock row. |
 | **E3** (done 2 December 2026) | **Loads, cases, and combinations:** add a load pattern, frame distributed loads, static case loads, add a combination or change or add a term. By Q4(a) a locked model is always unlocked as a confirmed row, so no probe on a locked model was needed; the probes of the calls are P7. With E3, two fixes of E2: the rows of a modifier or section edit show the section's modifiers and the effective product (CSI Analysis Reference Manual §7.8, p. 7-18), and an unknown group or story is an edit refusal. | Offline per kind, including the undo refusal when an added item is named elsewhere. Live: each kind applied, read back, and undone in both programs. |
-| **E4** | **Report, documentation, acceptance.** An "edits" part in the model check report (the log), README and CHANGELOG entries, and `ROADMAP.md` §1c Stage 3 marked done. Other number-type fixes only if approved then. | Acceptance on copies of the user's models in `references/csi_models/`: the user opens the copies, and the assistant proposes and the user confirms an RC02 fix and a section change, then an undo. Findings reviewed by the user, not asserted. |
+| **E4** (report and docs 2 December 2026; awaiting user acceptance) | **Report, documentation, acceptance.** An "edits" part in the model check report (the log), README and CHANGELOG entries, and `ROADMAP.md` §1c Stage 3 marked done. Other number-type fixes only if approved then. | Acceptance on copies of the user's models in `references/csi_models/`: the user opens the copies, and the assistant proposes and the user confirms an RC02 fix and a section change, then an undo. Findings reviewed by the user, not asserted. |
 
 ## 8. Probe observations (1 December 2026)
 

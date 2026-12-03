@@ -7,6 +7,34 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Edits by prompt, milestone E4 (`MODEL_EDITS_PLAN.md` §7, 2 December 2026): "Edits" part of the model check
+  report and documentation.**
+  - `model_check/edits_report.py`: `edits_view` builds the structured edits section directly from `EditLog`, with
+    log metadata, summary counts, and per-entry tables (purpose, status, undo state, confirmation, copy folder, lock
+    transitions, change list rows with object labels/old/new/status, messages, and defaults applied).
+  - `model_check/report.py`: `render_markdown`, `render_html`, and `write_report` accept `edits: Optional[EditLog] = None`
+    and render `## Edits` (plus the `Edits:` summary line/badge) reusing the existing table and default helpers.
+  - `tools/model_check.py` (`export_model_check_report`) and `llm/schemas.py`: automatically loads the model's edit
+    log (`edits.load_log`) when present beside `read_report.model_file`, passes it to `write_report`, and returns
+    `edit_entries` in the tool output.
+  - `edits/summary.py`: extracted shared `target_label` helper (exported in `edits/__init__.py`) reused by both
+    `change_list_lines` and `edits_report.py`.
+  - Tests: `tests/test_edits_report.py` (Markdown/HTML rendering, empty logs, `export_model_check_report` with and
+    without an edit log, corrupt-log failure, schema check).
+
+### Fixed
+- **Part 0 fix to E3 (`MODEL_EDITS_PLAN.md` §4.5, 2 December 2026): complete load-pattern usage check across all
+  deletion paths.**
+  - `edits/kinds.py`: `deletion_users` and `write_state` pass `program` and call `struct_link`'s canonical
+    `load_pattern_deletion_users` (used at proposal, pre-apply check, and write).
+  - `edits/proposals.py` and `edits/load_proposals.py`: updated undo limit and proposal notes to reflect the full
+    database-table, auto-load, case-load, mass-source, and combination check.
+  - Tests: updated `tests/edit_fakes_loads.py`, `tests/test_load_edits.py` (area uniform-to-frame, frame gravity,
+    joint displacement, notional base patterns, ETABS shell uniform load sets and P-Delta, and unread-place refusals),
+    and `tests/test_load_edits_live.py` (`--csi`, live SAP2000 frame gravity and area uniform-to-frame refusals and
+    ETABS joint ground displacement refusal).
+
+### Added
 - **Edits by prompt, milestone E3 (`MODEL_EDITS_PLAN.md`, 2 December 2026): loads, cases, and combinations in
   SAP2000 27 and ETABS 23.**
   - Agent tools `propose_load_edit(add_pattern=None, frame_loads=None, case_loads=None, process_id=None)` (exactly

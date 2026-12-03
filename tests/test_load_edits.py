@@ -126,12 +126,18 @@ USERS: Dict[str, Callable[[FakeModel], Any]] = {
     "the loads of case 'MODAL'": lambda f: f.modal_loads.append("SDL"),
     "case 'TH1' of type LinearHistory, whose loads are not read": lambda f: (
         f.case_types.update({"TH1": "LinearHistory"}), f.status.update({"TH1": 1})),
-    "frame distributed loads of 1 objects (C1)": lambda f: f.dist.append(
+    "table 'Frame Loads - Distributed' (1 object: C1)": lambda f: f.dist.append(
         {"frame": "C1", "pattern": "SDL", "type": 1, "csys": "GLOBAL", "dir": 10, "rd1": 0.0, "rd2": 1.0, "v1": 1.0,
          "v2": 1.0}),
-    "frame point loads of 1 objects (B1)": lambda f: f.point_loads.append(("B1", "SDL")),
-    "joint force loads of 1 objects (3)": lambda f: f.joint_loads.append(("3", "SDL")),
-    "area uniform loads of 1 objects (A1)": lambda f: (f.areas.append("A1"), f.area_loads.append(("A1", "SDL"))),
+    "table 'Frame Loads - Point' (1 object: B1)": lambda f: f.point_loads.append(("B1", "SDL")),
+    "table 'Frame Loads - Gravity' (1 object: C1)": lambda f: f.frame_gravity.append(("C1", "SDL")),
+    "table 'Joint Loads - Force' (1 object: 3)": lambda f: f.joint_loads.append(("3", "SDL")),
+    "table 'Joint Loads - Ground Displacement' (1 object: 3)": lambda f: f.joint_displ.append(("3", "SDL")),
+    "table 'Area Loads - Uniform' (1 object: A1)": lambda f: (f.areas.append("A1"), f.area_loads.append(("A1", "SDL"))),
+    "table 'Area Loads - Uniform To Frame' (1 object: A1)": lambda f: (
+        f.areas.append("A1"), f.area_to_frame.append(("A1", "SDL"))),
+    "table 'Load Pattern Definitions' (1 object: NOT1)": lambda f: (
+        f.patterns.update({"NOT1": (12, 0.0)}), f.notional.append(("NOT1", "SDL"))),
     "mass source 'MSSSRC1'": lambda f: f.mass_sources.update({"MSSSRC1": ["SDL"]}),
 }
 
@@ -145,15 +151,54 @@ def test_undo_of_an_added_pattern_refused_while_something_names_it(fake: FakeMod
     message = _undo_refused(fake)
     assert user in message and "would delete load pattern 'SDL'" in message
     assert fake.changes == before
+    assert fake.selected_patterns == ["DEAD"]
 
 
-def test_etabs_mass_source_table_names_the_pattern(etabs: FakeModel) -> None:
+def test_etabs_tables_notional_load_sets_and_pdelta_name_the_pattern(etabs: FakeModel) -> None:
     session = EditSession()
     assert _apply(session, _load(etabs, "ETABS", add_pattern=SDL)).status == "applied"
     etabs.mass_sources["MsSrc1"] = ["SDL"]
     assert "mass source 'MsSrc1'" in _undo_refused(etabs, "ETABS")
     etabs.mass_sources["MsSrc1"] = []
+    etabs.notional.append(("NL_SDL", "SDL"))
+    assert "Load Pattern Definitions - Auto Notional Loads" in _undo_refused(etabs, "ETABS")
+    etabs.notional.clear()
+    etabs.shell_load_sets.append(("SET1", "SDL"))
+    assert "Shell Uniform Load Sets" in _undo_refused(etabs, "ETABS") and "SET1" in _undo_refused(etabs, "ETABS")
+    etabs.shell_load_sets.clear()
+    etabs.pdelta_patterns.append("SDL")
+    assert "P-Delta Option Definition" in _undo_refused(etabs, "ETABS")
+    etabs.pdelta_patterns.clear()
     assert _undo(etabs, session, "ETABS").status == "applied" and "SDL" not in etabs.patterns
+
+
+def test_unread_places_refuse_pattern_undo(fake: FakeModel) -> None:
+    session = EditSession()
+    assert _apply(session, _load(fake, add_pattern=SDL)).status == "applied"
+    fake.extra_tables["Area Loads - Wind Pressure Coefficients"] = (["Area", "LoadPat"], [["A1", "DEAD"]])
+    fake.unreadable_fields.add("Area Loads - Wind Pressure Coefficients")
+    assert "Area Loads - Wind Pressure Coefficients', whose fields were not read" in _undo_refused(fake)
+    fake.unreadable_fields.clear()
+
+    fake.unreadable_rows.add("Area Loads - Wind Pressure Coefficients")
+    assert "Area Loads - Wind Pressure Coefficients', whose rows were not read" in _undo_refused(fake)
+    fake.unreadable_rows.clear()
+
+    fake.omit_pattern_field.add("Area Loads - Wind Pressure Coefficients")
+    assert "omit pattern field LoadPat" in _undo_refused(fake)
+    fake.omit_pattern_field.clear()
+    fake.extra_tables.clear()
+
+    fake.fail_get_selected_patterns = True
+    assert "GetLoadPatternsSelectedForDisplay failed" in _undo_refused(fake)
+    assert fake.selected_patterns == ["DEAD"]
+    fake.fail_get_selected_patterns = False
+
+    fake.fail_select_patterns = True
+    assert "SetLoadPatternsSelectedForDisplay failed" in _undo_refused(fake)
+    assert fake.selected_patterns == ["DEAD"]
+    fake.fail_select_patterns = False
+    assert _undo(fake, session).status == "applied"
 
 
 def test_a_user_added_after_the_undo_was_proposed_refuses_the_apply(fake: FakeModel) -> None:

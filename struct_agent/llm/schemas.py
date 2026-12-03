@@ -959,7 +959,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_model_check_report",
-            "description": "Write the model check report to a file in Markdown or self-contained HTML format: the report of check_model (metadata, findings grouped by severity, not-checked items, dropped items by kind, and applied defaults) and, when check_results was run, its results part (case status, results not read, results findings by severity, not-checked items, and applied defaults). Needs check_model or check_results first. Read-only: the model in the program is not changed.",
+            "description": "Write the model check report to a file in Markdown or self-contained HTML format: the report of check_model (metadata, findings grouped by severity, not-checked items, dropped items by kind, and applied defaults), when check_results was run, its results part (case status, results not read, results findings by severity, not-checked items, and applied defaults), and, when the model has an edit log, its edits part (each confirmed change list with its rows, status, copy folder, and undo state). Needs check_model or check_results first. Read-only: the model in the program is not changed.",
             "parameters": {
                 "type": "object",
                 "properties": {

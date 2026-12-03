@@ -10,6 +10,8 @@ Both formats render the same content, in the same order, from one structured vie
 - where results were read and checked (``RESULTS_QUESTIONS_PLAN.md`` R4, :mod:`.results_report`): the results read,
   the case status, what was not read, the findings and not-checked entries of RC01-RC06, and their applied defaults
   (drift_limit_structure_type, beta_stability)
+- where the model has an edit log (``MODEL_EDITS_PLAN.md`` §7, E4, :mod:`.edits_report`): each confirmed change
+  list with its rows, status, copy folder, and undo state
 - an appendix with the full object list of every row whose list is cut at ``OBJECT_LIST_LIMIT`` names
 
 Objects are named through ``ModelReadReport.format_object`` (``names.py``). Long text is wrapped at word or name
@@ -23,8 +25,9 @@ import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from struct_core import ModelCheckFinding, ModelCheckReport, ModelReadReport, object_kind_nouns
+from struct_core import EditLog, ModelCheckFinding, ModelCheckReport, ModelReadReport, object_kind_nouns
 
+from .edits_report import edits_view
 from .names import OBJECT_LIST_LIMIT, name_list_text, natural_key, objects_by_kind, program_names
 from .results_report import ResultsPart, case_status_rows, combination_names, not_read_rows, results_metadata
 
@@ -243,8 +246,9 @@ def _results_view(results: ResultsPart, appendix: _Appendix) -> Dict[str, Any]:
     }
 
 
-def _report_view(report: Optional[ModelCheckReport], results: Optional[ResultsPart]) -> Dict[str, Any]:
-    """The view of the model checks (``report``, None when check_model was not run) and of the results checks."""
+def _report_view(report: Optional[ModelCheckReport], results: Optional[ResultsPart],
+                 edits: Optional[EditLog] = None) -> Dict[str, Any]:
+    """The view of the model checks (``report``, None when check_model was not run), results checks, and edits."""
     if report is None and results is None:
         raise ValueError("A model check report needs the model checks, the results checks, or both.")
     rr = report.read_report if report is not None else results.checks.read_report
@@ -270,12 +274,14 @@ def _report_view(report: Optional[ModelCheckReport], results: Optional[ResultsPa
     not_checked = _not_checked_view(report, appendix) if report is not None else None
     dropped = _dropped_view(rr, appendix)
     results_view = _results_view(results, appendix) if results is not None else None
+    edits_data = edits_view(edits, _default_rows) if edits is not None else None
     return {
         "metadata": metadata,
         "counts": counts,
         "findings_by_severity": findings,
         "not_checked": not_checked,
         "results": results_view,
+        "edits": edits_data,
         "dropped_groups": dropped,
         "defaults_applied": _default_rows(report.defaults_applied) if report is not None else [],
         "appendix": appendix.entries,
@@ -370,11 +376,33 @@ def _md_results(rv: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def _md_edits(ev: Dict[str, Any]) -> List[str]:
+    lines = ["", "## Edits", ""]
+    lines.extend(_md_table(("Field", "Value"), ev["metadata"]))
+    if not ev["entries"]:
+        return lines + ["", "None."]
+    for entry in ev["entries"]:
+        lines.extend(["", f"### {entry['heading']}", ""])
+        lines.extend(_md_table(("Field", "Value"), entry["metadata"]))
+        lines.extend(["", "Change list rows:", ""])
+        lines.extend(_md_table(("#", "Object", "Field", "Old Value", "New Value", "Status"),
+                               [(r["index"], r["object"], r["field"], r["old_value"], r["new_value"], r["status"])
+                                for r in entry["rows"]]))
+        if entry["messages"]:
+            lines.extend(["", "Messages:", ""] + [f"- {ln}" for m in entry["messages"] for ln in _wrap(m)])
+        if entry["defaults_applied"]:
+            lines.extend(["", f"Defaults applied ({len(entry['defaults_applied'])}):", ""])
+            lines.extend(_md_defaults(entry["defaults_applied"]))
+    return lines
+
+
 def _md_tail(view: Dict[str, Any]) -> List[str]:
     lines = ["", f"## Defaults Applied ({len(view['defaults_applied'])})", ""]
     lines.extend(_md_defaults(view["defaults_applied"]))
     if view["results"] is not None:
         lines.extend(_md_results(view["results"]))
+    if view["edits"] is not None:
+        lines.extend(_md_edits(view["edits"]))
     if view["appendix"]:
         lines.extend(["", "## Appendix: Full Object Lists"])
         for entry in view["appendix"]:
@@ -397,13 +425,18 @@ def _summary_lines(view: Dict[str, Any]) -> List[str]:
         r = view["results"]["counts"]
         lines.append(f"Results checks: {r['errors']} errors, {r['warnings']} warnings, {r['info']} info, "
                      f"{r['not_checked']} not checked")
+    if view["edits"] is not None:
+        e = view["edits"]["counts"]
+        lines.append(f"Edits: {e['total']} entries ({e['applied']} applied, {e['undone']} undone, "
+                     f"{e['rolled_back']} rolled back, {e['failed']} failed)")
     return lines + [f"Dropped items: {c['dropped_items']}"]
 
 
-def render_markdown(report: Optional[ModelCheckReport], results: Optional[ResultsPart] = None) -> str:
-    """Render ``report`` (the model checks; None when they were not run) and ``results`` (the results read and the
-    results checks, when they were run) as a structured Markdown document."""
-    view = _report_view(report, results)
+def render_markdown(report: Optional[ModelCheckReport], results: Optional[ResultsPart] = None,
+                    edits: Optional[EditLog] = None) -> str:
+    """Render ``report`` (the model checks; None when they were not run), ``results`` (when run), and ``edits``
+    (the edit log, when present) as a structured Markdown document."""
+    view = _report_view(report, results, edits)
     lines: List[str] = ["# Model Check Report", "", "## Model Metadata", ""]
     lines.extend(["| Field | Value |", "|---|---|"])
     for key, val in view["metadata"]:
@@ -515,11 +548,34 @@ def _html_results(rv: Dict[str, Any]) -> List[str]:
     return out + _html_defaults(rv["defaults_applied"])
 
 
+def _html_edits(ev: Dict[str, Any]) -> List[str]:
+    out = ["<h2>Edits</h2>"]
+    out.extend(_html_plain_table(("Field", "Value"), ev["metadata"], "meta"))
+    if not ev["entries"]:
+        return out + ['<p class="muted">None.</p>']
+    for entry in ev["entries"]:
+        out.append(f"<h3>{_h(entry['heading'])}</h3>")
+        out.extend(_html_plain_table(("Field", "Value"), entry["metadata"], "meta"))
+        out.extend(_html_plain_table(
+            ("#", "Object", "Field", "Old Value", "New Value", "Status"),
+            [(r["index"], r["object"], r["field"], r["old_value"], r["new_value"], r["status"]) for r in entry["rows"]],
+            "",
+        ))
+        if entry["messages"]:
+            out.extend(["<ul>"] + [f"<li>{_html_text(m)}</li>" for m in entry["messages"]] + ["</ul>"])
+        if entry["defaults_applied"]:
+            out.append(f"<h4>Defaults Applied ({len(entry['defaults_applied'])})</h4>")
+            out.extend(_html_defaults(entry["defaults_applied"]))
+    return out
+
+
 def _html_tail(view: Dict[str, Any]) -> List[str]:
     out = [f"<h2>Defaults Applied ({len(view['defaults_applied'])})</h2>"]
     out.extend(_html_defaults(view["defaults_applied"]))
     if view["results"] is not None:
         out.extend(_html_results(view["results"]))
+    if view["edits"] is not None:
+        out.extend(_html_edits(view["edits"]))
     if view["appendix"]:
         out.append("<h2>Appendix: Full Object Lists</h2>")
         for entry in view["appendix"]:
@@ -529,10 +585,11 @@ def _html_tail(view: Dict[str, Any]) -> List[str]:
     return out
 
 
-def render_html(report: Optional[ModelCheckReport], results: Optional[ResultsPart] = None) -> str:
-    """Render ``report`` and ``results`` (as :func:`render_markdown`) as a single self-contained HTML5 document (no
-    external files or scripts)."""
-    view = _report_view(report, results)
+def render_html(report: Optional[ModelCheckReport], results: Optional[ResultsPart] = None,
+                edits: Optional[EditLog] = None) -> str:
+    """Render ``report``, ``results``, and ``edits`` (as :func:`render_markdown`) as a single self-contained HTML5
+    document (no external files or scripts)."""
+    view = _report_view(report, results, edits)
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en">',
@@ -557,16 +614,16 @@ def render_html(report: Optional[ModelCheckReport], results: Optional[ResultsPar
 
 
 def write_report(report: Optional[ModelCheckReport], path: Union[str, Path], fmt: str,
-                 results: Optional[ResultsPart] = None) -> Path:
-    """Write ``report`` and ``results`` (as :func:`render_markdown`) to ``path`` in ``fmt`` (``'markdown'`` or
-    ``'html'``; required, no default)."""
+                 results: Optional[ResultsPart] = None, edits: Optional[EditLog] = None) -> Path:
+    """Write ``report``, ``results``, and ``edits`` (as :func:`render_markdown`) to ``path`` in ``fmt``
+    (``'markdown'`` or ``'html'``; required, no default)."""
     if not isinstance(fmt, str) or not fmt.strip():
         raise ValueError(f"Report format must be one of {list(VALID_REPORT_FORMATS)}, got {fmt!r}.")
     fmt_key = fmt.strip().lower()
     if fmt_key == "markdown":
-        content = render_markdown(report, results)
+        content = render_markdown(report, results, edits)
     elif fmt_key == "html":
-        content = render_html(report, results)
+        content = render_html(report, results, edits)
     else:
         raise ValueError(f"Unsupported report format {fmt!r}; expected 'markdown' or 'html'.")
 

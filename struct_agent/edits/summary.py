@@ -7,11 +7,17 @@ from __future__ import annotations
 
 from typing import List
 
-from struct_core import ChangeList, EditLogEntry
+from struct_core import ChangeList, EditLogEntry, EditTarget
 
 
 def _value(value: object) -> str:
     return repr(value) if isinstance(value, float) else str(value)
+
+
+def target_label(target: EditTarget) -> str:
+    """Program object label for display: SAP2000 name, or ETABS label, story, and unique name."""
+    where = target.name if target.label is None else f"{target.label} at {target.story} (unique name {target.name})"
+    return f"{target.kind.replace('_', ' ')} {where}"
 
 
 def change_list_lines(cl: ChangeList) -> List[str]:
@@ -19,10 +25,8 @@ def change_list_lines(cl: ChangeList) -> List[str]:
     head = "Undo" if cl.purpose == "undo" else "Edit"
     lines = [f"{head} {cl.id} of {cl.program} model {cl.model_file} (values in {cl.units}):"]
     for row in cl.rows:
-        where = row.target.name if row.target.label is None else (
-            f"{row.target.label} at {row.target.story} (unique name {row.target.name})")
         unit = f" {row.unit}" if row.unit else ""
-        lines.append(f"- {row.target.kind.replace('_', ' ')} {where}: {row.field}: {_value(row.old_value)}{unit} -> "
+        lines.append(f"- {target_label(row.target)}: {row.field}: {_value(row.old_value)}{unit} -> "
                      f"{_value(row.new_value)}{unit}")
     fx = cl.side_effects
     if fx.save_and_copy:

@@ -36,11 +36,12 @@ class _Obj:
 
 
 class _LoadApi:
-    """Patterns, cases, combinations, frame distributed loads, and the users of an item (E3)."""
+    """Patterns, cases, combinations, frame distributed loads, and the users of an item (E3 / Part 0)."""
 
     def _init_loads(self) -> None:
         self.etabs = self.name.lower().endswith(".edb")
         self.patterns: Dict[str, Tuple[int, float]] = {"DEAD": (1, 1.0), "EQX": (5, 0.0)}
+        self.selected_patterns: List[str] = ["DEAD"]  # deliberately omits newly added patterns until selected
         self.case_types: Dict[str, str] = {"DEAD": "LinearStatic", "MODAL": "Modal", "EQX": "LinearStatic",
                                            "RSX": "ResponseSpectrum"}
         self.static: Dict[str, List[Tuple[str, str, float]]] = {"DEAD": [("Load", "DEAD", 1.0)],
@@ -49,12 +50,25 @@ class _LoadApi:
         self.combos: Dict[str, Dict[str, Any]] = {}           # name -> {"type": code, "terms": [(kind, name, sf)]}
         self.dist: List[Dict[str, Any]] = []                  # distributed loads, values in kN/m
         self.point_loads: List[Tuple[str, str]] = []          # (frame, pattern)
+        self.frame_gravity: List[Tuple[str, str]] = []        # (frame, pattern)
         self.joint_loads: List[Tuple[str, str]] = []          # (joint, pattern)
+        self.joint_displ: List[Tuple[str, str]] = []          # (joint, pattern)
         self.area_loads: List[Tuple[str, str]] = []           # (area, pattern)
+        self.area_to_frame: List[Tuple[str, str]] = []        # (area, pattern)
+        self.notional: List[Tuple[str, str]] = []             # (notional_pattern, base_pattern)
+        self.shell_load_sets: List[Tuple[str, str]] = []      # (set_name, pattern)
+        self.pdelta_patterns: List[str] = []
+        self.auto_codes: Dict[str, str] = {}
         self.areas: List[str] = []                            # area objects (none: area load reads return 1)
         self.mass_sources: Dict[str, List[str]] = {"MSSSRC1": []}
         self.design: Dict[str, List[str]] = {k: [] for k in (ETABS_DESIGN if self.etabs else SAP2000_DESIGN)}
         self.section_mods: Dict[str, List[float]] = {}
+        self.extra_tables: Dict[str, Tuple[List[str], List[List[Any]]]] = {}
+        self.unreadable_fields: set = set()
+        self.unreadable_rows: set = set()
+        self.omit_pattern_field: set = set()
+        self.fail_get_selected_patterns: bool = False
+        self.fail_select_patterns: bool = False
 
     def _build_load_api(self) -> None:
         fake = self
@@ -62,6 +76,9 @@ class _LoadApi:
         lp.GetNameList = lambda n, names: [len(fake.patterns), list(fake.patterns), 0]
         lp.GetLoadType = lambda name, t: [fake.patterns[name][0], 0]
         lp.GetSelfWTMultiplier = lambda name, x: [fake.patterns[name][1], 0]
+        lp.GetAutoSeismicCode = lambda name, c="": [fake.auto_codes[name] if name in fake.auto_codes else "", 0]
+        lp.GetAutoWindCode = lambda name, c="": [fake.auto_codes[name] if name in fake.auto_codes else "", 0]
+        lp.GetAutoWaveCode = lambda name, c="": [fake.auto_codes[name] if name in fake.auto_codes else "", 0]
         lp.Add = lambda name, code, sw=0.0, add_case=True: fake._add_pattern(name, code, sw, add_case)
         lp.Delete = lambda name: fake._delete_pattern(name)
         lc = self.LoadCases
@@ -99,11 +116,15 @@ class _LoadApi:
             fake._object_loads(fake.area_loads, 6) if fake.areas else [0, [], [], [], [], [], 1])
         self.PropFrame.GetModifiers = lambda name, values: [
             list(fake.section_mods[name]) if name in fake.section_mods else [1.0] * 8, 0]
-        if self.etabs:
-            self.DatabaseTables = _Obj()
-            self.DatabaseTables.GetAvailableTables = lambda *a: fake._available_tables()
-            self.DatabaseTables.GetTableForDisplayArray = lambda key, *a: fake._table(key)
-        else:
+        self.DatabaseTables = _Obj()
+        self.DatabaseTables.GetLoadPatternsSelectedForDisplay = lambda *a: (
+            [0, [], 1] if fake.fail_get_selected_patterns
+            else [len(fake.selected_patterns), list(fake.selected_patterns), 0])
+        self.DatabaseTables.SetLoadPatternsSelectedForDisplay = lambda pats: fake._set_selected_patterns(pats)
+        self.DatabaseTables.GetAvailableTables = lambda *a: fake._available_tables()
+        self.DatabaseTables.GetAllFieldsInTable = lambda key, *a: fake._all_fields(key)
+        self.DatabaseTables.GetTableForDisplayArray = lambda key, *a: fake._table(key)
+        if not self.etabs:
             self.SourceMass = _Obj()
             self.SourceMass.GetNameList = lambda n, names: [len(fake.mass_sources), list(fake.mass_sources), 0]
             self.SourceMass.GetMassSource = lambda ms, *a: [False, False, bool(fake.mass_sources[ms]), True,
@@ -116,6 +137,12 @@ class _LoadApi:
                 setattr(getattr(self, obj), call, lambda n, names, k=key: [len(fake.design[k]), list(fake.design[k]), 0])
 
     # ── patterns and cases ──
+    def _set_selected_patterns(self, pats: Any) -> int:
+        if self.fail_select_patterns:
+            return 1
+        self.selected_patterns = [str(p) for p in pats if p]
+        return 0
+
     def _add_pattern(self, name: str, code: int, sw: float, add_case: bool) -> int:
         self.changes.append(("LoadPatterns.Add", name, code, sw, add_case))
         if any(p.casefold() == name.casefold() for p in self.patterns) or not 1 <= code <= 39:
@@ -133,7 +160,7 @@ class _LoadApi:
             return 1  # Delete_{Load_Pattern}.htm: refused while a load case names it
         del self.patterns[name]
         self.dist = [x for x in self.dist if x["pattern"] != name]
-        for store in ("point_loads", "joint_loads", "area_loads"):
+        for store in ("point_loads", "frame_gravity", "joint_loads", "joint_displ", "area_loads", "area_to_frame"):
             setattr(self, store, [x for x in getattr(self, store) if x[1] != name])
         return 0
 
@@ -234,19 +261,115 @@ class _LoadApi:
         n = len(store)
         return [n, [o for o, _ in store], [p for _, p in store]] + [[0] * n] * (width - 3) + [0]
 
-    # ── ETABS tables ──
+    # ── database tables (SAP2000 and ETABS) ──
+    def _table_data(self, key: str) -> Tuple[List[str], List[List[Any]]]:
+        sel = set(self.selected_patterns)
+        if self.etabs:
+            if key == "Load Pattern Definitions":
+                return ["Name", "Type"], [[p, str(t)] for p, (t, _) in self.patterns.items()]
+            if key == "Load Pattern Definitions - Auto Notional Loads":
+                return ["LoadPattern", "BasePattern"], [[n, b] for n, b in self.notional]
+            if key == "Frame Loads Assignments - Distributed":
+                return ["UniqueName", "LoadPattern"], [
+                    [x["frame"], x["pattern"]] for x in self.dist if x["pattern"] in sel]
+            if key == "Frame Loads Assignments - Point":
+                return ["UniqueName", "LoadPattern"], [[o, p] for o, p in self.point_loads if p in sel]
+            if key == "Joint Loads Assignments - Force":
+                return ["UniqueName", "LoadPattern"], [[o, p] for o, p in self.joint_loads if p in sel]
+            if key == "Joint Loads Assignments - Ground Displacement":
+                return ["UniqueName", "LoadPattern"], [[o, p] for o, p in self.joint_displ if p in sel]
+            if key == "Area Load Assignments - Uniform":
+                return ["UniqueName", "LoadPattern"], [[o, p] for o, p in self.area_loads if p in sel]
+            if key == "Shell Uniform Load Sets":
+                return ["Name", "LoadPattern"], [[s, p] for s, p in self.shell_load_sets]
+            if key == "P-Delta Option Definition":
+                return ["LoadPattern"], [[p] for p in self.pdelta_patterns]
+            if key == "Mass Source Definition":
+                loads = any(self.mass_sources.values())
+                fields = ["Name", "IsDefault", "SourceLoads"] + (["LoadPattern", "Multiplier"] if loads else [])
+                rows = [[ms, "Yes", "Yes" if pats else "No"] + ([pat or "", "1"] if loads else [])
+                        for ms, pats in self.mass_sources.items() for pat in pats or [None]]
+                return fields, rows
+            if key in self.design:
+                return ["ComboType", "ComboName"], [["Strength", c] for c in self.design[key]]
+        else:
+            if key == "Load Pattern Definitions":
+                has_not = bool(self.notional)
+                fields = ["LoadPat", "DesignType", "SelfWtMult"] + (["NotBasePat"] if has_not else [])
+                not_map = {n: b for n, b in self.notional}
+                rows = [[p, str(t), str(sw)] + ([not_map[p] if p in not_map else ""] if has_not else [])
+                        for p, (t, sw) in self.patterns.items()]
+                return fields, rows
+            if key == "Frame Loads - Distributed":
+                return ["Frame", "LoadPat"], [[x["frame"], x["pattern"]] for x in self.dist if x["pattern"] in sel]
+            if key == "Frame Loads - Point":
+                return ["Frame", "LoadPat"], [[o, p] for o, p in self.point_loads if p in sel]
+            if key == "Frame Loads - Gravity":
+                return ["Frame", "LoadPat"], [[o, p] for o, p in self.frame_gravity if p in sel]
+            if key == "Joint Loads - Force":
+                return ["Joint", "LoadPat"], [[o, p] for o, p in self.joint_loads if p in sel]
+            if key == "Joint Loads - Ground Displacement":
+                return ["Joint", "LoadPat"], [[o, p] for o, p in self.joint_displ if p in sel]
+            if key == "Area Loads - Uniform":
+                return ["Area", "LoadPat"], [[o, p] for o, p in self.area_loads if p in sel]
+            if key == "Area Loads - Uniform To Frame":
+                return ["Area", "LoadPat"], [[o, p] for o, p in self.area_to_frame if p in sel]
+        if key in self.extra_tables:
+            return self.extra_tables[key]
+        return [], []
+
     def _available_tables(self) -> List[Any]:
-        keys = ["Mass Source Definition"] + [k for k in ETABS_DESIGN if self.design[k]]
+        if self.etabs:
+            keys = ["Load Pattern Definitions", "Mass Source Definition"]
+            if self.notional:
+                keys.append("Load Pattern Definitions - Auto Notional Loads")
+            if self.dist:
+                keys.append("Frame Loads Assignments - Distributed")
+            if self.point_loads:
+                keys.append("Frame Loads Assignments - Point")
+            if self.joint_loads:
+                keys.append("Joint Loads Assignments - Force")
+            if self.joint_displ:
+                keys.append("Joint Loads Assignments - Ground Displacement")
+            if self.area_loads:
+                keys.append("Area Load Assignments - Uniform")
+            if self.shell_load_sets:
+                keys.append("Shell Uniform Load Sets")
+            if self.pdelta_patterns:
+                keys.append("P-Delta Option Definition")
+            keys += [k for k in ETABS_DESIGN if self.design[k]]
+        else:
+            keys = ["Load Pattern Definitions"]
+            if self.dist:
+                keys.append("Frame Loads - Distributed")
+            if self.point_loads:
+                keys.append("Frame Loads - Point")
+            if self.frame_gravity:
+                keys.append("Frame Loads - Gravity")
+            if self.joint_loads:
+                keys.append("Joint Loads - Force")
+            if self.joint_displ:
+                keys.append("Joint Loads - Ground Displacement")
+            if self.area_loads:
+                keys.append("Area Loads - Uniform")
+            if self.area_to_frame:
+                keys.append("Area Loads - Uniform To Frame")
+        keys += [k for k in self.extra_tables if k not in keys]
         return [len(keys), keys, keys, [0] * len(keys), 0]
 
+    def _all_fields(self, key: str) -> List[Any]:
+        if key in self.unreadable_fields:
+            return [1, 0, [], [], [], [], [], 1]
+        fields, _ = self._table_data(key)
+        return [1, len(fields), fields, fields, fields, [""] * len(fields), [True] * len(fields), 0]
+
     def _table(self, key: str) -> List[Any]:
-        if key == "Mass Source Definition":
-            loads = any(self.mass_sources.values())
-            fields = ["Name", "IsDefault", "SourceLoads"] + (["LoadPattern", "Multiplier"] if loads else [])
-            rows = []
-            for ms, pats in self.mass_sources.items():
-                for pat in pats or [None]:
-                    rows.append([ms, "Yes", "Yes" if pats else "No"] + ([pat or "", "1"] if loads else []))
-        else:
-            fields, rows = ["ComboType", "ComboName"], [["Strength", c] for c in self.design[key]]
+        if key in self.unreadable_rows:
+            return [[], 1, [], 0, [], 1]
+        fields, rows = self._table_data(key)
+        if key in self.omit_pattern_field:
+            drop = {"LoadPat", "NotBasePat", "LoadPattern", "BasePattern"}
+            keep_idx = [i for i, f in enumerate(fields) if f not in drop]
+            fields = [fields[i] for i in keep_idx]
+            rows = [[r[i] for i in keep_idx] for r in rows]
         return [[], 1, fields, len(rows), [v for r in rows for v in r], 0]

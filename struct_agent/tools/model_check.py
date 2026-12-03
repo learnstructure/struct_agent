@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from struct_core import ModelCheckReport, ModelReadReport, ResultsReadReport
+from struct_core import EditLog, ModelCheckReport, ModelReadReport, ResultsReadReport
 
 from ..model_check import (
     RESULTS_CHECK_IDS,
@@ -24,7 +24,7 @@ from ..model_check import (
 from ..model_check.results_report import ResultsPart
 from ..model_check.results_drifts import computed_story_drifts
 from ..model_check.results_story_computed import computed_max_avg_drifts, computed_story_forces
-from ..edits import log_path, unsaved_edit_time
+from ..edits import load_log, log_path, unsaved_edit_time
 from .base import AgentError, ToolResult
 from .link import _import_report
 
@@ -498,15 +498,24 @@ def describe_results(
     return ToolResult.success("describe_results", data=payload)
 
 
+def _load_model_edits(project: Any) -> Optional[EditLog]:
+    """Load the model's edit log when present and non-empty, else None."""
+    if not project.read_report.model_file:
+        return None
+    loaded = load_log(Path(project.read_report.model_file))
+    return loaded if loaded.entries else None
+
+
 def export_model_check_report(
     project: Any,
     path: Union[str, Path],
     format: str,
 ) -> ToolResult:
     """
-    Write the stored model check report (``project.model_check_report``, from ``check_model``) and, when the results
-    were read and checked (``project.results_check_report``, from ``check_results``), its results part, to ``path`` as
-    ``'markdown'`` or ``'html'`` (required, no default). At least one of the two must exist. Does not modify the
+    Write the stored model check report (``project.model_check_report``, from ``check_model``), when the results were
+    read and checked (``project.results_check_report``, from ``check_results``), its results part, and when the model
+    has an edit log beside its file, its edits part, to ``path`` as ``'markdown'`` or ``'html'`` (required, no
+    default). At least one of ``model_check_report`` and ``results_check_report`` must exist. Does not modify the
     program model.
     """
     missing = _require_read_report("export_model_check_report", project)
@@ -544,7 +553,8 @@ def export_model_check_report(
 
     fmt_key = format.strip().lower()
     try:
-        out_path = write_report(report, path, fmt_key, results)
+        edits = _load_model_edits(project)
+        out_path = write_report(report, path, fmt_key, results, edits)
     except (ValueError, OSError) as exc:
         return ToolResult.failure(
             "export_model_check_report",
@@ -570,5 +580,6 @@ def export_model_check_report(
                 "info": checks.info_count,
                 "not_checked": len(checks.not_checked),
             },
+            "edit_entries": len(edits.entries) if edits is not None else 0,
         },
     )

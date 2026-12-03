@@ -114,7 +114,8 @@ def pattern_row(m: Any, request: Dict[str, Any]) -> Tuple[ChangeRow, List[str]]:
              f"{add_case})" + (": the program also adds the linear static case of the same name with the load of the "
                                "pattern times 1." if add_case else "."),
              "An undo deletes the pattern" + (" and its case" if add_case else "") + ", and only while nothing else "
-             "names it (case loads, object loads, mass sources" + (", combinations" if add_case else "") + ")."]
+             "names it (case loads, auto-load definitions, all available load/definition tables, mass sources"
+             + (", combinations" if add_case else "") + ")."]
     return row, notes
 
 
