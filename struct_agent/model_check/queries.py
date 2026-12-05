@@ -264,7 +264,9 @@ def query_cases(project: Project, read_report: ModelReadReport) -> Dict[str, Any
 
 
 def query_combinations(project: Project, read_report: ModelReadReport) -> Dict[str, Any]:
-    """List every load combination exactly as the program states it."""
+    """List every load combination exactly as the program states it. ``generated_by_design`` is True for a
+    combination the program generates for design (ETABS IsAuto), False for one the engineer defined, and None where
+    the program does not state it."""
     model = project.model
     imported_upper = {str(c.id).upper() for c in model.load_combinations}
     entries: List[Dict[str, Any]] = []
@@ -280,6 +282,7 @@ def query_combinations(project: Project, read_report: ModelReadReport) -> Dict[s
                 "terms": terms,
                 "expression": " + ".join(f"{t['scale_factor']:g}*{t['case_name']}" for t in terms),
                 "imported": combo.name.upper() in imported_upper,
+                "generated_by_design": combo.generated_by_design,
             }
         )
 
@@ -293,6 +296,7 @@ def query_combinations(project: Project, read_report: ModelReadReport) -> Dict[s
                     "terms": terms,
                     "expression": " + ".join(f"{t['scale_factor']:g}*{t['case_name']}" for t in terms),
                     "imported": True,
+                    "generated_by_design": None,
                 }
             )
 

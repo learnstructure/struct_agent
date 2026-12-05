@@ -573,6 +573,7 @@ def _evaluate_mc08_expected_combo(
     check_dead_in_seismic: bool,
     check_seismic_factor: bool,
     seismic_note: str,
+    report_missing: bool,
 ) -> Optional[ModelCheckFinding]:
     def _fmt_vec(vec: Dict[str, float]) -> str:
         """'1.3 DEAD + 1 LIve - 1 EQx': the factored terms as an expression."""
@@ -622,6 +623,8 @@ def _evaluate_mc08_expected_combo(
                 f"expected {_fmt_vec(exp_vec)}.{note}"
             ),
         )
+    if not report_missing:
+        return None  # the read did not see every combination (check_mc08 lists it as not checked)
     return ModelCheckFinding(
         check_id="MC08",
         severity="warning",
@@ -643,6 +646,7 @@ def _compare_mc08_combinations(
     check_dead_in_seismic: bool,
     check_seismic_factor: bool,
     seismic_note: str,
+    report_missing: bool,
 ) -> List[ModelCheckFinding]:
     findings: List[ModelCheckFinding] = []
     seen_rsa_norm: Set[Tuple[Tuple[str, float], ...]] = set()
@@ -667,6 +671,7 @@ def _compare_mc08_combinations(
             check_dead_in_seismic=check_dead_in_seismic,
             check_seismic_factor=check_seismic_factor,
             seismic_note=seismic_note,
+            report_missing=report_missing,
         )
         if finding is not None:
             findings.append(finding)
@@ -688,6 +693,20 @@ def _gate_mc08_seismic(
             gate.reason[0].upper() + gate.reason[1:] + ". The combinations without seismic load were checked.")))
     buckets["seismic"] = []
     return gate, [ac for ac in inv_cases if not _is_rsa_analysis_case(ac)]
+
+
+def _combinations_not_seen(inv_combos: Sequence[Any], dropped: Sequence[DroppedItem]) -> List[DroppedItem]:
+    """Dropped combination items that name no combination of the inventory: combinations the read did not see (the
+    generated combinations of an ETABS .e2k read). A missing combination is then not reported (rule 8 of
+    MODEL_CHECK_PLAN.md §2)."""
+    inv_names = {c.name for c in inv_combos}
+    return [d for d in _dropped_by_kinds(dropped, ("combination",)) if not set(d.object_ids) & inv_names]
+
+
+def _missing_not_checked(unseen: Sequence[DroppedItem]) -> NotChecked:
+    return NotChecked(item="MC08 (missing combinations)", reason=(
+        "The read could not see every combination of the model, so whether ASCE 7-22 combinations are missing was "
+        f"not checked; the combinations it read were checked ({_format_dropped_sample(unseen)}: {unseen[0].reason})"))
 
 
 def check_mc08(
@@ -717,6 +736,7 @@ def check_mc08(
 
     findings: List[ModelCheckFinding] = []
     not_checked: List[NotChecked] = []
+    unseen = _combinations_not_seen(inv_combos, dropped)
     buckets = _classify_mc08_patterns(inv_patterns)
     if buckets["unrecognized"]:
         not_checked.append(
@@ -763,6 +783,9 @@ def check_mc08(
             check_dead_in_seismic=check_dead_in_seismic,
             check_seismic_factor=check_seismic_factor,
             seismic_note=gate.note,
+            report_missing=not unseen,
         )
     )
+    if unseen:
+        not_checked.append(_missing_not_checked(unseen))
     return findings, not_checked

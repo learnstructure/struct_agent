@@ -6,6 +6,21 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- **MC08 and `describe_model` did not see the combinations ETABS generates for design (`ROADMAP.md` §1c, found 5
+  December 2026):** the live ETABS read now takes them from the API (`struct_link` changelog), so MC08 checks them
+  instead of reporting "No load combinations are defined in the model". `describe_model` topic `combinations` gives
+  `generated_by_design` for each combination (True, False, or None where the program does not state it). MC08 reports
+  a missing ASCE 7-22 combination only when the read saw every combination: a dropped combination item that names no
+  combination of the inventory (the generated combinations of an `.e2k` read without ETABS) gives the not-checked
+  item "MC08 (missing combinations)" instead, and the combinations that were read are still checked (rule 8 of
+  `MODEL_CHECK_PLAN.md` §2). The seismic code gate is unchanged.
+- `struct_agent.testing`: the fake model has `RespCombo.GetCaseList_1` and the ETABS table 'Load Combination
+  Definitions' (field IsAuto, from `auto_combos`), as probed in ETABS 23.3.2.
+- Tests: `tests/test_model_check_api_combinations.py` (offline, with the fake: combinations only in the API, in both,
+  differing, only in the text, and the `.e2k` read); `tests/test_etabs_generated_combinations_live.py` (`--csi`: a
+  model the test builds, whose generated combinations reach the project, `describe_model`, and MC08).
+
 ### Added
 - **For the assistant window's trial fixes (`struct_gui` IMPLEMENTATION_PLAN.md Phase A, A3, 5 December 2026).**
   - `llm/runner.py`: `AgentRunner.queue_host_note(text)` puts a host note on the queue of the confirm and reject

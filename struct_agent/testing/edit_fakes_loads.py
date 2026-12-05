@@ -15,6 +15,10 @@ The load, case, and combination calls of the fake ``SapModel`` (MODEL_EDITS_PLAN
   LoadPattern only when a mass source takes loads). ``AreaObj.GetLoadUniform`` of group ALL returns 1 when the model
   has no area object (probe 3). Design combinations: SAP2000 ``Design*.GetCombo*``; ETABS the
   tables '... Design Load Combination Data' (field ComboName), listed as available only when they have rows.
+- ETABS ``RespCombo.GetCaseList_1`` gives each term's mode (0: the whole case). The table 'Load Combination
+  Definitions' (ETABS 23.3.2, probe of 5 December 2026 cited in ``struct_link.backends.csi.etabs.api_combinations``)
+  has the fields Name, Type, IsAuto, LoadName, and SF; the first row of a combination states its Type and IsAuto
+  ('Yes' for a combination in ``auto_combos``, which the design generated), its other rows leave them blank.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ class _LoadApi:
                                                                  "EQX": [("Load", "EQX", 1.0)]}
         self.modal_loads: List[str] = []                      # patterns named by the loads of MODAL (eigen)
         self.combos: Dict[str, Dict[str, Any]] = {}           # name -> {"type": code, "terms": [(kind, name, sf)]}
+        self.auto_combos: set = set()                         # combinations the design generated (IsAuto = Yes)
         self.dist: List[Dict[str, Any]] = []                  # distributed loads, values in kN/m
         self.point_loads: List[Tuple[str, str]] = []          # (frame, pattern)
         self.frame_gravity: List[Tuple[str, str]] = []        # (frame, pattern)
@@ -97,6 +102,7 @@ class _LoadApi:
         rc.GetNameList = lambda *a: [len(fake.combos), list(fake.combos), 0]
         rc.GetTypeOAPI = lambda name, t: [fake.combos[name]["type"], 0]
         rc.GetCaseList = lambda name, *a: fake._case_list(name)
+        rc.GetCaseList_1 = lambda name, *a: fake._case_list_1(name)
         rc.Add = lambda name, code: fake._add_combo(name, code)
         rc.SetCaseList = lambda name, kind, cname, sf: fake._set_term(name, kind, cname, sf)
         rc.DeleteCase = lambda name, kind, cname: fake._delete_term(name, kind, cname)
@@ -190,6 +196,20 @@ class _LoadApi:
             return [0, [], [], [], 1]
         terms = self.combos[name]["terms"]
         return [len(terms), [k for k, _, _ in terms], [n for _, n, _ in terms], [s for _, _, s in terms], 0]
+
+    def _case_list_1(self, name: str) -> List[Any]:
+        n, kinds, names, sfs, ret = self._case_list(name)
+        return [n, kinds, names, [0] * n, sfs, ret]
+
+    def _combination_rows(self) -> List[List[Any]]:
+        types = {0: "Linear Add", 1: "Envelope", 2: "Absolute Add", 3: "SRSS", 4: "Range Add"}
+        rows = []
+        for name, combo in self.combos.items():
+            for i, (_, cname, sf) in enumerate(combo["terms"]):
+                first = i == 0
+                rows.append([name, types[combo["type"]] if first else None,
+                             ("Yes" if name in self.auto_combos else "No") if first else None, cname, f"{sf:g}"])
+        return rows
 
     def _add_combo(self, name: str, code: int) -> int:
         self.changes.append(("RespCombo.Add", name, code))
@@ -292,6 +312,8 @@ class _LoadApi:
                 return fields, rows
             if key in self.design:
                 return ["ComboType", "ComboName"], [["Strength", c] for c in self.design[key]]
+            if key == "Load Combination Definitions":
+                return ["Name", "Type", "IsAuto", "LoadName", "SF"], self._combination_rows()
         else:
             if key == "Load Pattern Definitions":
                 has_not = bool(self.notional)
@@ -338,6 +360,8 @@ class _LoadApi:
             if self.pdelta_patterns:
                 keys.append("P-Delta Option Definition")
             keys += [k for k in ETABS_DESIGN if self.design[k]]
+            if self.combos:
+                keys.append("Load Combination Definitions")
         else:
             keys = ["Load Pattern Definitions"]
             if self.dist:
