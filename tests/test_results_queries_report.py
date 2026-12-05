@@ -38,6 +38,7 @@ from struct_agent.model_check import (
 )
 from struct_agent.llm.schemas import get_tool_schemas
 
+from test_results_checks import _project as _rc02_project
 from test_results_checks_r2b import _stability_project
 from test_results_checks_r3 import _EULER, _column, _design_rows
 from test_results_read_tools import _Provider
@@ -172,6 +173,16 @@ def test_check_results_stores_the_report_and_its_defaults():
     assert res.data["checks_run"] == list(RESULTS_CHECK_IDS) and res.data["model_locked"] is True
     assert [d["name"] for d in res.data["defaults_applied"]] == ["drift_limit_structure_type", "beta_stability"]
     assert {f["check_id"] for f in res.data["findings"]} >= {"RC05", "RC06"}
+
+
+def test_each_finding_row_states_whether_it_has_a_fix():
+    """``has_fix`` is ``ModelCheckFinding.fix is not None``: RC02 with V_t below V states its fix (V/V_t = 100/80 =
+    1.25, test_results_checks.py); RC05 and RC06 state none."""
+    res = check_results(_rc02_project(reactions={"EQX": 100.0, "RSX": 80.0}), checks=["RC02"])
+    assert res.ok, res.error
+    assert [(f["check_id"], f["has_fix"]) for f in res.data["findings"]] == [("RC02", True)]
+    res = check_results(_results_project())
+    assert {f["has_fix"] for f in res.data["findings"]} == {False}
 
 
 @pytest.mark.parametrize("kwargs, text", [

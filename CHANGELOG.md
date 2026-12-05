@@ -7,6 +7,21 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **For the assistant window's trial fixes (`struct_gui` IMPLEMENTATION_PLAN.md Phase A, A3, 5 December 2026).**
+  - `llm/runner.py`: `AgentRunner.queue_host_note(text)` puts a host note on the queue of the confirm and reject
+    outcomes (`_host_messages`), given as one `[host]` message at the start of the model's next turn. The assistant
+    window uses it to tell the chat the findings of its check buttons, which run outside the conversation. Empty
+    text is refused. Not a tool.
+  - `tools/model_check.py`: each finding row of `check_model` and `check_results` has `has_fix`
+    (`ModelCheckFinding.fix is not None`), so that a host enables *Propose fix* from data, not from the check ID.
+  - `testing/edit_fakes.py`: the fake program has `View.RefreshWindow(0)` and `View.RefreshView(0, zoom)`, which
+    record the call and the selection at each redraw (`refreshed_selections`), for the display call that
+    `struct_link` `select_objects` now makes. As ETABS 23 did, `RefreshWindow` of an ETABS fake returns -99.
+  - `tools/selection.py`: `select_objects` passes the read model's program to `struct_link` `select_objects`, which
+    now needs it to choose the redraw call.
+  - Tests: `tests/test_model_edits.py` (a host note reaches the next turn once, after the prompt),
+    `tests/test_results_queries_report.py` (`has_fix` of RC02 and of RC05/RC06), `tests/test_selection_tool.py`
+    (the redraw after the selection, and no call but identity reads, selection calls, and that display call).
 - **Selection in the program and the rows of the items not imported, for the assistant mode (`struct_gui`
   IMPLEMENTATION_PLAN.md Phase A, A2, 5 December 2026).**
   - `tools/selection.py`: the tool `select_objects(objects, process_id=None)` clears the selection of the program

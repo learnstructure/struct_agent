@@ -82,7 +82,7 @@ def select_objects(project: Any, objects: List[Dict[str, Any]], process_id: Opti
         session, pid = attach(rr.program, process_id)
         try:
             _same_model(session, rr)
-            selected = select_program_objects(session.sap_model, names)
+            selected = select_program_objects(session.sap_model, names, rr.program)
         finally:
             session.close()
     except _ERRORS as exc:  # returned with its reason; nothing but the selection was changed

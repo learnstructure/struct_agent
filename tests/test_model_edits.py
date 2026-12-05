@@ -162,6 +162,27 @@ def test_host_confirmation_during_the_stream_keeps_the_message_order(fake: FakeM
     assert fake.rsa["RSX"][0]["sf_m"] == NEW_SF
 
 
+def test_a_host_note_reaches_the_next_turn_after_the_prompt(fake: FakeModel) -> None:
+    """``queue_host_note`` uses the queue of the confirm and reject outcomes: one ``[host]`` message, given before the
+    model's first generation of the next turn, and only once."""
+    seen: List[List[Dict[str, Any]]] = []
+
+    class _Recording(_Scripted):
+        def generate(self, messages, tools=None, temperature=0.0, **kwargs) -> LLMResponse:
+            seen.append([dict(m) for m in messages])
+            return super().generate(messages, tools, temperature, **kwargs)
+
+    runner = AgentRunner(provider=_Recording([]))
+    runner.queue_host_note("The window shows 1 finding: RC02 warning.")
+    runner.run("what is wrong?")
+    assert [(m["role"], m["content"]) for m in seen[0][1:]] == [
+        ("user", "what is wrong?"), ("user", "[host] The window shows 1 finding: RC02 warning.")]
+    runner.run("and now?")
+    assert sum(m["content"].startswith("[host] ") for m in seen[1]) == 1  # given once
+    with pytest.raises(ValueError, match="needs text"):
+        runner.queue_host_note(" ")
+
+
 def test_apply_needs_a_person_and_the_digest_shown(fake: FakeModel) -> None:
     session = EditSession()
     cl = _proposed(fake, session)

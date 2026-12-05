@@ -18,7 +18,10 @@ E1) and of the hosts on it (``struct_gui``). Its behaviour is the one probed in 
 - The selection (``struct_gui`` Phase A, item 5): ``SelectObj.ClearSelection`` deselects all objects;
   ``PointObj``, ``FrameObj``, and ``AreaObj.SetSelected(name, True, 0)`` select one existing object (else 1);
   ``SelectObj.GetSelected`` lists the selection with the object types 1 (point), 2 (frame), and 5 (area) (the API
-  pages cited in ``struct_link.backends.csi.selection``). ``program_selection`` holds it.
+  pages cited in ``struct_link.backends.csi.selection``). ``program_selection`` holds it. ``View.RefreshWindow(0)``
+  and ``View.RefreshView(0, zoom)`` redraw all windows and return zero, except ``RefreshWindow`` of an ETABS fake,
+  which returns -99 as ETABS 23 did (probe cited in ``struct_link.backends.csi.selection``). ``refreshed_selections``
+  holds the call and the selection at each redraw.
 - ``api_calls``: set to a list, and every call made through the session's ``sap_model`` is recorded in it by its
   dotted path (``CallRecorder``), e.g. ``"FrameObj.SetSelected"``.
 """
@@ -145,6 +148,7 @@ class FakeModel(_FrameApi, _LoadApi):
         self.com_errors: Dict[str, set] = {}
         self.call_counts: Dict[str, int] = {}
         self.program_selection: List[Tuple[int, str]] = []  # (object type, name) selected in the program
+        self.refreshed_selections: List[Tuple[str, List[Tuple[int, str]]]] = []  # View call, selection at redraw
         self.api_calls: Optional[List[str]] = None          # a list: the calls through FakeSession.sap_model
         self._init_frames()
         self._init_loads()
@@ -222,6 +226,16 @@ class FakeModel(_FrameApi, _LoadApi):
         for api, code in (("PointObj", 1), ("FrameObj", 2), ("AreaObj", 5)):
             getattr(self, api).SetSelected = lambda name, sel, item=0, code=code: fake._select(
                 code, name, sel, item, existing[code]())
+        etabs = self.named_file == self.text_file  # an ETABS fake names its .$et file
+        self.View = _Obj()
+        self.View.RefreshWindow = lambda window=0: -99 if etabs else fake._refresh("RefreshWindow", window)
+        self.View.RefreshView = lambda window=0, zoom=True: fake._refresh("RefreshView", window)
+
+    def _refresh(self, call: str, window: int) -> int:
+        if window != 0:  # the fake has one window, number 0 is all windows
+            return 1
+        self.refreshed_selections.append((call, list(self.program_selection)))
+        return 0
 
     def _select(self, code: int, name: str, selected: bool, item: int, existing: List[str]) -> int:
         if name not in existing or item != 0 or selected is not True:

@@ -205,7 +205,8 @@ class AgentRunner:
         self.state = ProjectState()
         # Change lists of the edit tools, applied only through confirm_edit (MODEL_EDITS_PLAN.md §4.1)
         self.edit_session = EditSession()
-        self._host_messages: List[str] = []  # outcomes of confirm_edit and reject_edit, for the model's next turn
+        # outcomes of confirm_edit and reject_edit, and the host's notes (queue_host_note), for the model's next turn
+        self._host_messages: List[str] = []
 
         self.messages = [
             {"role": "system", "content": self.system_prompt}
@@ -576,6 +577,15 @@ class AgentRunner:
         change_list = self.edit_session.reject(change_list_id)
         self._host_messages.append(f"The engineer rejected change list {change_list_id}; nothing was changed.")
         return change_list
+
+    def queue_host_note(self, text: str) -> None:
+        """A note from the host for the model's next turn, e.g. what the host's window shows that no tool result of
+        the conversation holds (``struct_gui`` assistant window: the findings of its Check buttons and the finding
+        the engineer selected). It joins the confirm and reject outcomes and is given as one ``[host]`` message.
+        Call it only while no turn runs. Never a tool."""
+        if not text.strip():
+            raise ValueError("A host note needs text.")
+        self._host_messages.append(text)
 
     def _flush_host_messages(self) -> None:
         """Give the model the host's outcomes before its next turn: after the tool messages of the turn in which the

@@ -1,8 +1,9 @@
 """
 Offline tests of the ``select_objects`` tool (struct_gui IMPLEMENTATION_PLAN.md Phase A, item 5) on the fake program
 of ``struct_agent.testing.edit_fakes``, which records every call made through the attached session. The tool may make
-the model-identity reads of the edit tools (the open model must be the one read) and the selection calls of
-``struct_link.backends.csi.selection``, and nothing else; the model is not changed.
+the model-identity reads of the edit tools (the open model must be the one read), the selection calls of
+``struct_link.backends.csi.selection``, and its display call (``View.RefreshWindow`` in SAP2000, ``View.RefreshView``
+in ETABS), and nothing else; the model is not changed.
 
 Names: the SAP2000 name is the read report's label; the ETABS name is its unique name (``ProgramObjectLabel``).
 """
@@ -23,6 +24,7 @@ from struct_agent.tools import select_objects
 IDENTITY_READS = {"GetModelFilename", "GetModelFilepath", "GetModelIsLocked"}
 SELECTION_CALLS = {"SelectObj.ClearSelection", "SelectObj.GetSelected", "PointObj.SetSelected",
                    "FrameObj.SetSelected", "AreaObj.SetSelected"}
+DISPLAY_CALLS = {"View.RefreshWindow", "View.RefreshView"}
 
 
 @pytest.fixture
@@ -58,9 +60,11 @@ def test_selects_joints_and_frames_with_selection_calls_only(fake: FakeModel) ->
     assert result.data["not_selectable"] == [{"kind": "load_pattern", "id": "DEAD", "object": "load pattern DEAD"}]
     assert result.data["summary"] == ("Selected in SAP2000 (process 4242): frame C1; joint 1. Not objects that can be "
                                       "selected: load pattern DEAD.")
-    assert set(fake.api_calls) <= IDENTITY_READS | SELECTION_CALLS
-    assert [c for c in fake.api_calls if c in SELECTION_CALLS] == [
-        "SelectObj.ClearSelection", "FrameObj.SetSelected", "PointObj.SetSelected", "SelectObj.GetSelected"]
+    assert set(fake.api_calls) <= IDENTITY_READS | SELECTION_CALLS | DISPLAY_CALLS
+    assert [c for c in fake.api_calls if c in SELECTION_CALLS | DISPLAY_CALLS] == [
+        "SelectObj.ClearSelection", "FrameObj.SetSelected", "PointObj.SetSelected", "View.RefreshWindow",
+        "SelectObj.GetSelected"]
+    assert fake.refreshed_selections == [("RefreshWindow", [(2, "C1"), (1, "1")])]  # redrawn after the selection
     assert fake.changes == [] and fake.locked  # the model, its lock, and its results are untouched
 
 
@@ -68,6 +72,7 @@ def test_etabs_objects_are_selected_by_unique_name(fake: FakeModel) -> None:
     result = select_objects(_project(fake, "ETABS"), _objects("frame:C3", "joint:1"))
     assert result.ok, result.error
     assert fake.program_selection == [(2, "C3"), (1, "1")]
+    assert fake.refreshed_selections == [("RefreshView", [(2, "C3"), (1, "1")])]  # ETABS refuses RefreshWindow
     assert result.data["summary"] == ("Selected in ETABS (process 4242): frame C1 at Story2 (unique name C3); joint J1 "
                                       "at Story1 (unique name 1).")
 

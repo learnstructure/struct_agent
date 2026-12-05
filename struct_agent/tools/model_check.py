@@ -326,6 +326,7 @@ def _summarize_check_report(report: ModelCheckReport, checks_run: List[str]) -> 
                 "raw_objects": [[kind, oid] for kind, oid in f.objects],
                 "clause": f.clause,
                 "message": f.message,
+                "has_fix": f.fix is not None,  # propose_fix can propose it (MODEL_EDITS_PLAN.md §3)
             }
             for f in report.findings
         ],
