@@ -193,6 +193,30 @@ def test_model_check_tools_validation_and_schemas(tmp_path: Path):
     assert export_params["properties"]["format"]["enum"] == ["markdown", "html"]
 
 
+def test_check_model_lists_each_dropped_item_by_kind_with_program_names():
+    """The rows of a host's "not imported" list: one per dropped item, kinds in natural order, objects by program
+    name (ETABS label, story, and unique name from the read report), and the reason as the reader recorded it."""
+    proj = _sample_project("dropped")
+    proj.read_report = ModelReadReport(
+        program="ETABS", units="kip, ft",
+        object_labels={"frame": {"77": ProgramObjectLabel(label="B7", story="Story1", unique_name="77")}},
+        dropped_items=[
+            DroppedItem(kind="unclassified", label="table X", reason="Table X is not in the reader's map."),
+            DroppedItem(kind="frame", label="frame 77", object_ids=["77"], reason="Nonprismatic section."),
+            DroppedItem(kind="load_pattern", label="WIND", object_ids=["WIND"], reason="Auto wind load."),
+        ],
+    )
+    chk = check_model(proj, checks=["MC01"])
+    assert chk.ok
+    assert chk.data["dropped_items"] == [
+        {"kind": "frame", "item": "frame 77", "objects": ["B7 at Story1 (unique name 77)"],
+         "reason": "Nonprismatic section."},
+        {"kind": "load_pattern", "item": "WIND", "objects": ["WIND"], "reason": "Auto wind load."},
+        {"kind": "unclassified", "item": "table X", "objects": [], "reason": "Table X is not in the reader's map."},
+    ]
+    assert chk.data["counts"]["dropped_items"] == 3
+
+
 @pytest.mark.live
 def test_import_open_model_live_sap2000_leaves_program_running(tmp_path: Path):
     from struct_link.backends.csi.live_session import program_pids

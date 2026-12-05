@@ -36,7 +36,7 @@ from .results_design_check import check_rc06
 from .results_drift_check import check_rc03
 from .results_stability_check import check_rc05
 from .results_torsion_check import check_rc04
-from .report import VALID_REPORT_FORMATS, render_html, render_markdown, write_report
+from .report import VALID_REPORT_FORMATS, dropped_item_rows, render_html, render_markdown, write_report
 from .stiffness import check_mc09, check_mc10
 
 __all__ = [
@@ -67,6 +67,7 @@ __all__ = [
     "check_rc06",
     "describe_model_topic",
     "describe_results_topic",
+    "dropped_item_rows",
     "query_base_reactions",
     "query_case_status",
     "query_cases",

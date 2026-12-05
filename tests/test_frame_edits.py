@@ -1,6 +1,6 @@
 """
 Offline tests of frame edits (MODEL_EDITS_PLAN.md E2): sections, property modifiers, and end releases of frames
-selected by names, a group, or a story, with the fake program of ``edit_fakes.py`` (the probed behaviour of
+selected by names, a group, or a story, with the fake program of ``struct_agent.testing.edit_fakes`` (the probed behaviour of
 SAP2000 27 and ETABS 23, §8).
 
 Expected values are hand values: the fake two-story frame has columns C1, C2 (story 1, z 0 to 3 m), C3, C4 (story 2,
@@ -30,7 +30,7 @@ from struct_core import (
 from struct_agent.edits import EditSession, load_log
 from struct_agent.tools import propose_frame_edit, propose_undo
 
-from edit_fakes import FRAMES, FakeModel, install
+from struct_agent.testing.edit_fakes import FRAMES, FakeModel, install
 
 KIP_FT = 4.4482216152605 * 0.3048
 KIP_PER_IN = 4.4482216152605 / 0.0254

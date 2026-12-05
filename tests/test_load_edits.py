@@ -1,6 +1,6 @@
 """
 Offline tests of load, case, and combination edits (MODEL_EDITS_PLAN.md E3) with the fake program of
-``edit_fakes.py`` and ``edit_fakes_loads.py`` (the behaviour probed in SAP2000 27.1.0 and ETABS 23.3.2).
+``struct_agent.testing.edit_fakes`` and ``edit_fakes_loads`` (the behaviour probed in SAP2000 27.1.0 and ETABS 23.3.2).
 
 The fake model has the load patterns DEAD and EQX, the linear static cases DEAD and EQX (each with its own pattern
 times 1), the modal case MODAL, and the response spectrum case RSX. Hand values: 1 kip/ft = 4.4482216152605 kN /
@@ -22,7 +22,7 @@ from struct_agent.edits import EditRefused, EditSession, load_log
 from struct_agent.edits.kinds import KINDS
 from struct_agent.tools import propose_combination_edit, propose_load_edit, propose_undo
 
-from edit_fakes import FakeModel, install
+from struct_agent.testing.edit_fakes import FakeModel, install
 from test_frame_edits import _apply, _project, _undo
 
 KIP_PER_FT = 4.4482216152605 / 0.3048

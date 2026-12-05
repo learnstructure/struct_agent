@@ -1,7 +1,7 @@
 """
 Offline tests of the edit pipeline (MODEL_EDITS_PLAN.md E1): the RC02 scale factor fix, its change list, the
 confirmation that only a host control gives, the saved copy, the unlock, the read-back, the rollback, the log, and
-the undo. The program is the fake of ``edit_fakes.py``, which behaves as SAP2000 27 and ETABS 23 did in the probes
+the undo. The program is the fake of ``struct_agent.testing.edit_fakes``, which behaves as SAP2000 27 and ETABS 23 did in the probes
 of MODEL_EDITS_PLAN.md §8.
 
 Expected values are hand calculations: V = 1000 kN, V_t = 800 kN, V/V_t = 1.25; the scale factor 9.81 m/s² times
@@ -33,7 +33,7 @@ from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools import describe_edits, propose_fix, propose_undo
 from struct_link.backends.csi.com import COMError
 
-from edit_fakes import FakeModel, install
+from struct_agent.testing.edit_fakes import FakeModel, install
 
 NEW_SF = 12.27
 

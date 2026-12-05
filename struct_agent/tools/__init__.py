@@ -50,6 +50,7 @@ from .model_edit import (
     propose_load_edit,
     propose_undo,
 )
+from .selection import select_objects
 from .model_check import (
     check_model,
     check_results,
@@ -106,4 +107,5 @@ __all__ = [
     "propose_combination_edit",
     "propose_undo",
     "describe_edits",
+    "select_objects",
 ]

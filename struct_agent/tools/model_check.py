@@ -17,6 +17,7 @@ from ..model_check import (
     VALID_TOPICS,
     describe_model_topic,
     describe_results_topic,
+    dropped_item_rows,
     run_checks,
     run_results_checks,
     write_report,
@@ -332,6 +333,7 @@ def _summarize_check_report(report: ModelCheckReport, checks_run: List[str]) -> 
             {"item": nc.item, "objects": [rr.describe_object(kind, oid) for kind, oid in nc.objects], "reason": nc.reason}
             for nc in report.not_checked
         ],
+        "dropped_items": dropped_item_rows(rr),
         "defaults_applied": [d.model_dump(mode="json") for d in report.defaults_applied],
     }
 

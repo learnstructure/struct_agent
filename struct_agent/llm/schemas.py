@@ -1176,6 +1176,35 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "select_objects",
+            "description": "Show objects to the engineer in SAP2000 or ETABS: clear the program's selection and select the given joints, frames, and areas of the model that was read (import_open_model or import_open_results). Changes only the selection, never the model, its lock, or its results. Objects of other kinds (load patterns, cases, stories) are listed as not selectable.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "objects": {
+                        "type": "array",
+                        "description": "The objects, by the IDs of the read model, as a finding's raw_objects give them",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"type": "string", "description": "Object kind of the read model, e.g. 'joint', 'frame', 'area'"},
+                                "id": {"type": "string", "description": "Object ID of the read model (the second item of a raw_objects pair)"},
+                            },
+                            "required": ["kind", "id"],
+                        },
+                    },
+                    "process_id": {
+                        "type": "integer",
+                        "description": "Optional Windows process ID of the SAP2000.exe or ETABS.exe instance when multiple instances are running",
+                    },
+                },
+                "required": ["objects"],
+            },
+        },
+    },
 ]
 
 

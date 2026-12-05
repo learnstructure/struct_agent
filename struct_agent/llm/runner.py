@@ -58,6 +58,7 @@ from ..tools import (
     run_analysis,
     run_time_history,
     run_response_spectrum,
+    select_objects,
     inspect_dynamic_results,
     run_design,
     set_project_units,
@@ -253,6 +254,7 @@ class AgentRunner:
             "propose_combination_edit": propose_combination_edit,
             "propose_undo": propose_undo,
             "describe_edits": describe_edits,
+            "select_objects": select_objects,
         }
 
     def reset(self) -> None:

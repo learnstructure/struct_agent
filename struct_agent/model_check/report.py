@@ -246,6 +246,20 @@ def _results_view(results: ResultsPart, appendix: _Appendix) -> Dict[str, Any]:
     }
 
 
+def dropped_item_rows(rr: ModelReadReport) -> List[Dict[str, Any]]:
+    """One row per item the read could not import, by kind (kinds in order): the kind, the item's label, its objects
+    by program name, and the reason. The rows of the "not imported" list of a host (struct_gui)."""
+    rows: List[Dict[str, Any]] = []
+    for item in sorted(rr.dropped_items, key=lambda d: natural_key(str(d.kind))):
+        kind = str(item.kind)
+        if kind in _DROPPED_OBJECT_KINDS:
+            objects = program_names(rr, _DROPPED_OBJECT_KINDS[kind], item.object_ids)
+        else:
+            objects = sorted(dict.fromkeys(item.object_ids), key=natural_key)
+        rows.append({"kind": kind, "item": item.label, "objects": objects, "reason": item.reason})
+    return rows
+
+
 def _report_view(report: Optional[ModelCheckReport], results: Optional[ResultsPart],
                  edits: Optional[EditLog] = None) -> Dict[str, Any]:
     """The view of the model checks (``report``, None when check_model was not run), results checks, and edits."""

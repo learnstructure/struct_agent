@@ -86,6 +86,7 @@ from .tools.model_edit import (
     propose_load_edit,
     propose_undo,
 )
+from .tools.selection import select_objects
 from .validation.model import validate_model
 from .llm import (
     AgentRunner,
@@ -170,5 +171,6 @@ __all__ = [
     "propose_combination_edit",
     "propose_undo",
     "describe_edits",
+    "select_objects",
     "EditProposalEvent",
 ]

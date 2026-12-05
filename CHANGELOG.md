@@ -7,6 +7,27 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Selection in the program and the rows of the items not imported, for the assistant mode (`struct_gui`
+  IMPLEMENTATION_PLAN.md Phase A, A2, 5 December 2026).**
+  - `tools/selection.py`: the tool `select_objects(objects, process_id=None)` clears the selection of the program
+    that holds the read model and selects its joints, frames, and areas (`{kind, id}` with the IDs of the read model,
+    as a finding's `raw_objects` give them), through `struct_link.backends.csi.selection.select_objects`. It changes
+    only the selection. Objects of other kinds are returned as `not_selectable`; none to select, an unknown ID, an
+    ETABS object without a unique name, or another open model is refused before any selection call.
+    `program_object_name` gives the program's own name (SAP2000 name, ETABS unique name) from the read report.
+    Schema in `llm/schemas.py`, one line in the system prompt, and the runner's tool map.
+  - `model_check/report.py`: `dropped_item_rows(read_report)`, one row per item the read could not import (kind,
+    label, objects by program name, reason), kinds in order. `check_model` and `check_results` return them as
+    `dropped_items`.
+  - `struct_agent.testing` (shipped): the fake SAP2000/ETABS program of the offline edit tests, moved from
+    `tests/edit_fakes.py` and `tests/edit_fakes_loads.py` to `struct_agent/testing/edit_fakes.py` and
+    `edit_fakes_loads.py`, so that hosts (`struct_gui`) test against it without this repository's test folder. It
+    gains the selection calls (`SelectObj.ClearSelection`, `GetSelected`, and `SetSelected` of points, frames, and
+    areas, as their API pages state) and `CallRecorder`, which records every call made through the session when
+    `FakeModel.api_calls` is a list.
+  - Tests: `tests/test_selection_tool.py` (selection calls only, ETABS unique names, refusals before any call, the
+    runner and schema) and `tests/test_model_check_tools.py` (the dropped-item rows). The edit tests import the fake
+    from `struct_agent.testing.edit_fakes`.
 - **Edits by prompt, milestone E4 (`MODEL_EDITS_PLAN.md` §7, 2 December 2026): "Edits" part of the model check
   report and documentation.**
   - `model_check/edits_report.py`: `edits_view` builds the structured edits section directly from `EditLog`, with

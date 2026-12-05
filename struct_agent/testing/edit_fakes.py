@@ -1,7 +1,7 @@
 """
 A fake SAP2000/ETABS ``SapModel`` and live session for the offline tests of the edit pipeline (MODEL_EDITS_PLAN.md
-E1). Its behaviour is the one probed in SAP2000 27.1.0 and ETABS 23.3.2 (MODEL_EDITS_PLAN.md §8), not the code under
-test:
+E1) and of the hosts on it (``struct_gui``). Its behaviour is the one probed in SAP2000 27.1.0 and ETABS 23.3.2
+(MODEL_EDITS_PLAN.md §8), not the code under test:
 
 - ``File.Save()`` writes the model file and keeps the name, the lock, and the results (P2a); ``File.Save(path)`` is a
   Save As that makes the copy the open model (P1).
@@ -15,16 +15,22 @@ test:
 - ``com_errors``: call name -> the numbers (1 for the first call after it is set) of the calls that raise a COM
   error (the program busy or showing a dialog) instead of running.
 - Loads, cases, and combinations (E3): ``edit_fakes_loads.py``.
+- The selection (``struct_gui`` Phase A, item 5): ``SelectObj.ClearSelection`` deselects all objects;
+  ``PointObj``, ``FrameObj``, and ``AreaObj.SetSelected(name, True, 0)`` select one existing object (else 1);
+  ``SelectObj.GetSelected`` lists the selection with the object types 1 (point), 2 (frame), and 5 (area) (the API
+  pages cited in ``struct_link.backends.csi.selection``). ``program_selection`` holds it.
+- ``api_calls``: set to a list, and every call made through the session's ``sap_model`` is recorded in it by its
+  dotted path (``CallRecorder``), e.g. ``"FrameObj.SetSelected"``.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from struct_link.backends.csi.com import COMError
 
-from edit_fakes_loads import _LoadApi
+from .edit_fakes_loads import _LoadApi
 
 LENGTH_PER_M = {6: 1.0, 5: 1000.0}  # present units code (kN, m and kN, mm) -> length unit per metre
 FINISHED, NOT_RUN = 4, 1
@@ -138,11 +144,14 @@ class FakeModel(_FrameApi, _LoadApi):
         self.selected: set = set()
         self.com_errors: Dict[str, set] = {}
         self.call_counts: Dict[str, int] = {}
+        self.program_selection: List[Tuple[int, str]] = []  # (object type, name) selected in the program
+        self.api_calls: Optional[List[str]] = None          # a list: the calls through FakeSession.sap_model
         self._init_frames()
         self._init_loads()
         self._build_api()
         self._build_frame_api()
         self._build_load_api()
+        self._build_selection_api()
 
     # ── general ──
     def GetModelFilename(self, include_path: bool = True) -> str:
@@ -202,6 +211,25 @@ class FakeModel(_FrameApi, _LoadApi):
         self.File = _Obj()
         self.File.Save = lambda path="": fake._save(path)
 
+    def _build_selection_api(self) -> None:
+        fake = self
+        self.SelectObj = _Obj()
+        self.SelectObj.ClearSelection = lambda: (fake.program_selection.clear(), 0)[1]
+        self.SelectObj.GetSelected = lambda n, types, names: [
+            len(fake.program_selection), [c for c, _ in fake.program_selection],
+            [x for _, x in fake.program_selection], 0]
+        existing = {1: lambda: [str(k) for k in range(1, 7)], 2: lambda: list(fake.frames), 5: lambda: fake.areas}
+        for api, code in (("PointObj", 1), ("FrameObj", 2), ("AreaObj", 5)):
+            getattr(self, api).SetSelected = lambda name, sel, item=0, code=code: fake._select(
+                code, name, sel, item, existing[code]())
+
+    def _select(self, code: int, name: str, selected: bool, item: int, existing: List[str]) -> int:
+        if name not in existing or item != 0 or selected is not True:
+            return 1
+        if (code, name) not in self.program_selection:
+            self.program_selection.append((code, name))
+        return 0
+
     def _com(self, call: str) -> None:
         if call not in self.com_errors:
             return
@@ -244,6 +272,20 @@ class FakeModel(_FrameApi, _LoadApi):
         return 0
 
 
+class CallRecorder:
+    """Forwards to a fake API object and records the dotted path of every call made through it."""
+
+    def __init__(self, target: Any, calls: List[str], path: str = "") -> None:
+        self._target, self._calls, self._path = target, calls, path
+
+    def __getattr__(self, name: str) -> Any:
+        return CallRecorder(getattr(self._target, name), self._calls, f"{self._path}.{name}" if self._path else name)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self._calls.append(self._path)
+        return self._target(*args, **kwargs)
+
+
 class FakeSession:
     """The part of ``CsiLiveSession`` the edit pipeline uses."""
 
@@ -259,8 +301,10 @@ class FakeSession:
         self.attached_pid, self.connected = pid, True
 
     @property
-    def sap_model(self) -> FakeModel:
+    def sap_model(self) -> Any:
         assert self.connected, "the pipeline used the session before attaching"
+        if self._fake.api_calls is not None:
+            return CallRecorder(self._fake, self._fake.api_calls)
         return self._fake
 
     @property
