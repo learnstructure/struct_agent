@@ -38,6 +38,11 @@ def _rigid_z_diaphragms(model: Any) -> list[Any]:
     return [d for d in model.diaphragms if d.axis == "Z"]
 
 
+def _given(**target_ids: Optional[str]) -> dict[str, str]:
+    """The target pattern IDs the caller gave; omitted ones are left to the generator's own IDs."""
+    return {name: cid for name, cid in target_ids.items() if cid is not None}
+
+
 _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE = (
     "Accidental torsion (ASCE 7-22 §12.8.4.2) was not applied because the model has no horizontal rigid diaphragm."
 )
@@ -55,6 +60,9 @@ def apply_gravity_loads(
     two_way: Optional[bool] = None,
     partition_weight: Optional[float] = None,
     allow_partial_floor: bool = False,
+    dead_case_id: Optional[str] = None,
+    live_case_id: Optional[str] = None,
+    partition_case_id: Optional[str] = None,
 ) -> ToolResult:
     """
     Apply code-compliant Dead and Live gravity loads to a Project's structural model.
@@ -83,7 +91,11 @@ def apply_gravity_loads(
         Partition weight for the effective seismic weight (ASCE 7-22 §12.7.2 item 2), model pressure
         unit. Defaults to the 10 psf (0.48 kPa) minimum for occupancies with a partition allowance;
         with ``custom_live_load`` it must be given to be included. Stored as the seismic-weight-only
-        case 'PartitionWeight'.
+        case ``partition_case_id``.
+    dead_case_id, live_case_id, partition_case_id : str, optional
+        Target load patterns, as in ``struct_load.LoadGenerator.apply_gravity_loads`` (its IDs 'Dead',
+        'Live', and 'PartitionWeight' when omitted). A new ID creates the pattern; an existing pattern
+        is replaced and must have the same load type (dead loads may go into a 'super_dead' pattern).
 
     Every value is in the model's units (one unit rule: no tool takes a unit argument).
     Pressures above 50 kPa (about 1,040 psf) are rejected: no floor load is that large, so such a value
@@ -130,6 +142,7 @@ def apply_gravity_loads(
                 message=(f"{name} = {value:g} {unit} ({abs(value) * to_kpa:,.0f} kPa) is not a floor pressure. Values "
                          f"must strictly be given in the model pressure unit ({unit}).")))
 
+    targets = _given(dead_case_id=dead_case_id, live_case_id=live_case_id, partition_case_id=partition_case_id)
     try:
         generator = LoadGenerator(units=model_units)
         dead_case, live_case = generator.apply_gravity_loads(
@@ -143,6 +156,7 @@ def apply_gravity_loads(
             two_way=two_way,
             partition_weight=partition_weight,
             allow_partial_floor=allow_partial_floor,
+            **targets,
         )
     except Exception as exc:
         return ToolResult.failure(
@@ -153,7 +167,7 @@ def apply_gravity_loads(
             ),
         )
 
-    partition_case_id = next((lc.id for lc in project.model.load_cases if lc.id == "PartitionWeight"), None)
+    partition_case_id = generator.partition_case.id if generator.partition_case is not None else None
     totals = {
         "total_dead_load": _case_total(project, dead_case.id),
         "total_live_load": _case_total(project, live_case.id),
@@ -222,6 +236,8 @@ def apply_lateral_loads(
     partition_cases: Optional[list[str]] = None,
     snow_cases: Optional[list[str]] = None,
     flat_roof_snow_pressure: float = 0.0,
+    seismic_case_id: Optional[str] = None,
+    wind_case_id: Optional[str] = None,
 ) -> ToolResult:
     """
     Calculate and apply ASCE 7 seismic (ELF) and/or wind (MWFRS) lateral forces to the structural model.
@@ -234,6 +250,10 @@ def apply_lateral_loads(
     ``seismic_base_shear`` and ``seismic_story_forces`` are always returned as directional dictionaries
     (``{"X": ...}`` in 2D or single-direction X, ``{"Y": ...}`` for single-direction Y, ``{"X": ..., "Y": ...}``
     in 3D ``direction="both"``).
+    ``seismic_case_id`` and ``wind_case_id`` name the target patterns, as in ``struct_load.LoadGenerator``
+    (``EQ_X``/``EQ_Y`` and ``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the
+    suffixes ``_X`` and ``_Y``). An existing pattern with a target ID is replaced and must have the same load
+    type; seismic and wind targets that coincide are refused before any load is applied.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -369,9 +389,15 @@ def apply_lateral_loads(
                 snow_cases=snow_cases,
                 flat_roof_snow_pressure=flat_roof_snow_pressure,
                 include_accidental_torsion=include_torsion,
+                **_given(seismic_case_id=seismic_case_id),
             )
             if include_torsion:
                 seismic_kwargs["eccentricity_ratio"] = eff_ecc
+            if wind_speed is not None and wind_speed > 0:
+                generator.check_lateral_targets(
+                    project, direction=direction, seismic_case_id=seismic_case_id, wind_case_id=wind_case_id,
+                    include_accidental_torsion=include_torsion,
+                )
             eq_result, elf_res = generator.apply_lateral_seismic(project, **seismic_kwargs)
             eq_cases = eq_result if isinstance(eq_result, list) else [eq_result]
             if isinstance(eq_result, list):
@@ -423,6 +449,7 @@ def apply_lateral_loads(
                     "eccentricity_ratio": eccentricity_ratio,
                     "storage_live_cases": storage_live_cases, "partition_cases": partition_cases,
                     "snow_cases": snow_cases, "flat_roof_snow_pressure": flat_roof_snow_pressure,
+                    "seismic_case_id": seismic_case_id,
                 }
                 own = {str(c.seismic_params["direction"]).lower() for c in eq_cases}
                 earlier = set(basis.directions) - own  # directions of earlier calls kept in the basis
@@ -445,6 +472,7 @@ def apply_lateral_loads(
                 exposure_category=exposure_category,
                 tributary_width=tributary_width,
                 direction=direction,
+                **_given(wind_case_id=wind_case_id),
             )
             if isinstance(w_result, list):
                 results_data["wind_case_ids"] = [c.id for c in w_result]
@@ -488,6 +516,8 @@ def apply_roof_loads(
     exposure_factor_ce: float = 1.0,
     thermal_factor_ct: float = 1.0,
     risk_category: Optional[str] = None,
+    snow_case_id: Optional[str] = None,
+    roof_live_case_id: Optional[str] = None,
 ) -> ToolResult:
     """
     Calculate and apply ASCE 7-22 Snow and/or Roof Live loads to roof framing beams (every value in the model's
@@ -498,6 +528,9 @@ def apply_roof_loads(
     for 3D frames, specify ``one_way_span`` ('x' or 'y') or ``two_way=True``.
     Without ``roof_live_load`` the minimum Lr is reduced for ``tributary_area`` (model area unit) only when
     it is given (ASCE 7-22 Eq. 4.8-1).
+    ``snow_case_id`` and ``roof_live_case_id`` name the target patterns, as in
+    ``struct_load.LoadGenerator.apply_roof_loads`` ('Snow' and 'RoofLive' when omitted); an existing pattern
+    with a target ID is replaced and must have the same load type.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -540,6 +573,7 @@ def apply_roof_loads(
             exposure_factor_ce=exposure_factor_ce,
             thermal_factor_ct=thermal_factor_ct,
             risk_category=risk_category,
+            **_given(snow_case_id=snow_case_id, roof_live_case_id=roof_live_case_id),
         )
     except Exception as exc:
         return ToolResult.failure(

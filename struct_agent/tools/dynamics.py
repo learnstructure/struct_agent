@@ -229,7 +229,7 @@ def _rsa_design_envelope(
     from struct_core.analysis_result import envelope_results, superpose_results
     from struct_load import generate_asce7_combinations
 
-    from .analysis import run_analysis
+    from .analysis import _dead_and_live_ids, run_analysis
     from .frame_stability import (
         SecondOrderReport,
         aci_cracked_stiffness_modifiers,
@@ -238,22 +238,13 @@ def _rsa_design_envelope(
         pattern_flexibility,
     )
 
-    dead_ids = []
-    live_id = None
-    for lc in project.model.load_cases:
-        cid = lc.id
-        l_type = (getattr(lc, "load_type", None) or "").lower()
-        cid_str = str(cid).lower()
-        if l_type in ("dead", "sdl", "superimposed_dead", "self_weight", "gravity") or any(tag in cid_str for tag in ("dead", "sdl", "gravity")):
-            dead_ids.append(cid)
-        elif l_type in ("live", "occupancy") or ("live" in cid_str and "roof" not in cid_str):
-            if live_id is None:
-                live_id = cid
+    # Gravity patterns by load type (struct_core.classify_load_case), whatever their IDs
+    dead_ids, live_ids = _dead_and_live_ids(project.model)
     if not dead_ids:
         return None, {}, None
 
     gravity: Dict[str, AnalysisResult] = {}
-    for cid in dead_ids + ([live_id] if live_id else []):
+    for cid in dead_ids + live_ids:
         res = run_analysis(
             project, analysis_case_id=cid, load_case_id=cid, solver=solver,
             include_shear_deformation=include_shear_deformation, cracked_sections=cracked_sections,
@@ -284,7 +275,7 @@ def _rsa_design_envelope(
         }
         combos = generate_asce7_combinations(
             dead_case_id=dead_ids[0],
-            live_case_id=live_id,
+            live_case_id=live_ids or None,
             seismic_case_id=centered_by_dir["x"].analysis_case_id if has_x else None,
             seismic_y_case_id=centered_by_dir["y"].analysis_case_id if has_y else None,
             seismic_x_torsion_id=static_torsion_by_dir["x"].analysis_case_id if has_x else None,
@@ -302,7 +293,7 @@ def _rsa_design_envelope(
         case_results = {**gravity, **{r.analysis_case_id: r for r in directional.values()}}
         combos = generate_asce7_combinations(
             dead_case_id=dead_ids[0],
-            live_case_id=live_id,
+            live_case_id=live_ids or None,
             seismic_case_id=spectral_ids[0],
             seismic_y_case_id=spectral_ids[1] if len(spectral_ids) > 1 else None,
             orthogonal_combinations=len(spectral_ids) > 1,

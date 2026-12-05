@@ -6,7 +6,24 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **Target pattern IDs in the load tools (`ROADMAP.md` §2, 5 December 2026):** `apply_gravity_loads` takes
+  `dead_case_id`, `live_case_id`, and `partition_case_id`; `apply_lateral_loads` takes `seismic_case_id` and
+  `wind_case_id`; `apply_roof_loads` takes `snow_case_id` and `roof_live_case_id`. The names are those of
+  `struct_load.LoadGenerator`, and omitted IDs leave the generator's own (`Dead`, `Live`, `PartitionWeight`,
+  `EQ_X`/`EQ_Y`, `Wind_X`/`Wind_Y`, `Snow`, `RoofLive`). A target that names an existing pattern of another load type
+  (or another direction), and two targets with the same ID, are refused before any load is applied; for
+  `apply_lateral_loads` the seismic and wind targets are checked together. The LLM schemas of `apply_gravity_loads`
+  and `apply_lateral_loads` expose the new arguments (without defaults). The stored ELF inputs
+  (`seismic_basis.elf_inputs`) include `seismic_case_id`, so a member resize regenerates the ELF loads into the same
+  patterns. Tests: `tests/test_load_target_patterns.py`.
+
 ### Fixed
+- `apply_gravity_loads` reported the partition case by looking for the ID `PartitionWeight` in the model; it now
+  reports the case the call created (`LoadGenerator.partition_case`), or None.
+- The design envelope of `run_response_spectrum` found the gravity patterns by ID keywords ("dead", "sdl", "live")
+  and missed patterns such as a `super_dead` pattern named `Finishes`. It classifies them by load type
+  (`_dead_and_live_ids`, as `run_analysis` does) and combines every live pattern, not only the first.
 - **MC08 and `describe_model` did not see the combinations ETABS generates for design (`ROADMAP.md` §1c, found 5
   December 2026):** the live ETABS read now takes them from the API (`struct_link` changelog), so MC08 checks them
   instead of reporting "No load combinations are defined in the model". `describe_model` topic `combinations` gives

@@ -1,0 +1,206 @@
+"""
+Optional target pattern IDs of the load tools (ROADMAP §2): apply_gravity_loads (dead_case_id,
+live_case_id, partition_case_id), apply_lateral_loads (seismic_case_id, wind_case_id), and
+apply_roof_loads (snow_case_id, roof_live_case_id). Loads go into the named patterns, the generator's
+own IDs apply when omitted, colliding targets are refused, and later stages use the named patterns.
+
+Expected combinations follow ASCE 7-22 §2.3.1 (1a 1.4D, 2a 1.2D + 1.6L, 3a 1.2D + 1.6Lr + L,
+5a 0.9D + 1.0W) and §2.3.6 (7. 0.9D - Ev + Eh, Ev = 0.2 SDS D by §12.4.2.2).
+"""
+
+from struct_core import LoadCase, PointLoad
+
+from struct_agent import apply_gravity_loads, apply_lateral_loads, apply_roof_loads, generate_load_combinations
+from struct_agent.llm.schemas import get_tool_schemas
+from struct_agent.tools.model import _refresh_seismic_loads
+
+from test_loads_integration import _build_3d_frame, _build_bare_frame
+
+_SEISMIC = dict(sds=0.75, sd1=0.40, system_type="rc_smf")
+
+
+def _factor_sets(project) -> list:
+    return [{f.load_case_id: f.factor for f in c.factors} for c in project.model.load_combinations]
+
+
+def _types(project) -> dict:
+    return {lc.id: lc.load_type for lc in project.model.load_cases}
+
+
+# ── apply_gravity_loads ────────────────────────────────────────────────────────
+
+def test_gravity_tool_loads_custom_patterns_and_combinations_use_them():
+    project = _build_bare_frame()
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              dead_case_id="SDL", live_case_id="LL", partition_case_id="PW")
+    assert res.ok, res.error
+    assert (res.data["dead_case_id"], res.data["live_case_id"], res.data["partition_weight_case_id"]) == (
+        "SDL", "LL", "PW")
+    assert res.data["total_dead_load"] > 0 and res.data["total_partition_weight"] > 0
+    assert _types(project) == {"SDL": "dead", "LL": "live", "PW": "partition"}
+
+    combos = generate_load_combinations(project)
+    assert combos.ok, combos.error
+    factor_sets = _factor_sets(project)
+    assert {"SDL": 1.4} in factor_sets
+    assert {"SDL": 1.2, "LL": 1.6} in factor_sets
+
+
+def test_gravity_tool_default_ids_when_omitted():
+    project = _build_bare_frame()
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+    assert res.ok, res.error
+    assert (res.data["dead_case_id"], res.data["live_case_id"], res.data["partition_weight_case_id"]) == (
+        "Dead", "Live", "PartitionWeight")
+
+
+def test_gravity_tool_reports_no_partition_case_when_none_is_created():
+    """Regression: the partition case was found by the fixed ID 'PartitionWeight', not from the call."""
+    project = _build_bare_frame()
+    project.model.load_cases.append(LoadCase(id="PartitionWeight", load_type="partition"))
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              custom_live_load=3.0, partition_case_id="PW")
+    assert res.ok, res.error
+    assert res.data["partition_weight_case_id"] is None
+    assert "total_partition_weight" not in res.data
+
+
+def test_gravity_tool_refuses_a_target_of_another_load_type():
+    project = _build_bare_frame()
+    project.model.load_cases.append(LoadCase(id="EQ", load_type="seismic", point_loads=[PointLoad(node_id=2, fx=5.0)]))
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              dead_case_id="EQ")
+    assert not res.ok
+    assert "load type 'seismic'" in res.error.message
+    assert [lc.id for lc in project.model.load_cases] == ["EQ"]
+
+
+def test_gravity_tool_refuses_duplicate_targets():
+    project = _build_bare_frame()
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              live_case_id="Q", partition_case_id="Q")
+    assert not res.ok
+    assert "name the same load pattern" in res.error.message
+    assert project.model.load_cases == []
+
+
+# ── apply_lateral_loads ────────────────────────────────────────────────────────
+
+def test_lateral_tool_loads_custom_patterns_and_combinations_use_them():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    res = apply_lateral_loads(project, **_SEISMIC, seismic_case_id="E", wind_speed=40.0, tributary_width=5.0,
+                              wind_case_id="W")
+    assert res.ok, res.error
+    assert res.data["seismic_case_ids"] == ["E_X", "E_Y"]
+    assert res.data["wind_case_ids"] == ["W_X", "W_Y"]
+    assert project.seismic_basis.lateral_case_ids == ["E_X", "E_Y"]
+
+    assert generate_load_combinations(project).ok
+    factor_sets = _factor_sets(project)
+    for wind in ("W_X", "W_Y"):
+        assert {"Dead": 0.9, wind: 1.0} in factor_sets  # 5a
+    for seismic in ("E_X", "E_Y"):
+        # 7. 0.9D - Ev + Eh with Ev = 0.2 SDS D (§12.4.2.2, SDS = 0.75 from the recorded basis): 0.75 D
+        assert {"Dead": 0.75, seismic: 1.0} in factor_sets
+
+
+def test_lateral_tool_default_ids_when_omitted():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    res = apply_lateral_loads(project, **_SEISMIC, wind_speed=40.0, tributary_width=5.0)
+    assert res.ok, res.error
+    assert res.data["seismic_case_ids"] == ["EQ_X", "EQ_Y"]
+    assert res.data["wind_case_ids"] == ["Wind_X", "Wind_Y"]
+
+
+def test_lateral_tool_refuses_a_target_of_another_load_type():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    res = apply_lateral_loads(project, **_SEISMIC, direction="x", seismic_case_id="Live")
+    assert not res.ok
+    assert "load type 'live'" in res.error.message
+    assert project.seismic_basis is None
+
+
+def test_lateral_tool_refuses_seismic_and_wind_in_one_pattern_before_applying_either():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    res = apply_lateral_loads(project, **_SEISMIC, seismic_case_id="LAT", wind_speed=40.0, tributary_width=5.0,
+                              wind_case_id="LAT")
+    assert not res.ok
+    assert "name the same load pattern" in res.error.message
+    assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight"]
+    assert project.seismic_basis is None
+
+
+def test_member_resize_regenerates_elf_into_the_custom_patterns():
+    """The stored ELF inputs replay into the engineer's patterns, not into EQ_X and EQ_Y."""
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    assert apply_lateral_loads(project, **_SEISMIC, seismic_case_id="E").ok
+    assert project.seismic_basis.elf_inputs["seismic_case_id"] == "E"
+    refreshed = _refresh_seismic_loads(project)
+    assert refreshed["updated"] is True
+    assert refreshed["case_ids"] == ["E_X", "E_Y"]
+    assert not {"EQ_X", "EQ_Y"} & set(_types(project))
+
+
+# ── apply_roof_loads ───────────────────────────────────────────────────────────
+
+def test_roof_tool_loads_custom_patterns_and_combinations_use_them():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", snow_case_id="S1",
+                           roof_live_case_id="LR1")
+    assert res.ok, res.error
+    assert res.data["load_case_ids"] == ["S1", "LR1"]
+    assert (_types(project)["S1"], _types(project)["LR1"]) == ("snow", "roof_live")
+    assert generate_load_combinations(project).ok
+    assert {"Dead": 1.2, "LR1": 1.6, "Live": 1.0} in _factor_sets(project)
+
+
+def test_roof_tool_default_ids_when_omitted():
+    project = _build_3d_frame()
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y")
+    assert res.ok, res.error
+    assert res.data["load_case_ids"] == ["Snow", "RoofLive"]
+
+
+def test_roof_tool_refuses_type_mismatch_and_duplicates():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    res = apply_roof_loads(project, one_way_span="y", roof_live_case_id="Live")
+    assert not res.ok and "load type 'live'" in res.error.message
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", snow_case_id="R", roof_live_case_id="R")
+    assert not res.ok and "name the same load pattern" in res.error.message
+    assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight"]
+
+
+# ── Schemas and later stages ───────────────────────────────────────────────────
+
+def test_tool_schemas_expose_the_target_ids():
+    props = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in get_tool_schemas()}
+    assert {"dead_case_id", "live_case_id", "partition_case_id"} <= set(props["apply_gravity_loads"])
+    assert {"seismic_case_id", "wind_case_id"} <= set(props["apply_lateral_loads"])
+    for name in ("apply_gravity_loads", "apply_lateral_loads"):
+        for key in ("dead_case_id", "live_case_id", "partition_case_id", "seismic_case_id", "wind_case_id"):
+            assert "default" not in props[name].get(key, {})
+
+
+def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_pattern():
+    """Regression: the RSA design envelope found gravity patterns by ID keywords and missed a
+    'super_dead' pattern named 'Finishes', so no design envelope was built."""
+    from struct_agent.tools.dynamics import run_response_spectrum
+    from struct_agent.tools.model import create_frame_model
+
+    proj = create_frame_model(fc=27580.0, num_bays=1, bay_width=5.0, num_stories=1, story_height=3.2,
+                              dimension="2d").data["project"]
+    proj.model.load_cases.append(LoadCase(id="Finishes", load_type="super_dead"))
+    assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                               dead_case_id="Finishes", live_case_id="Occupancy").ok
+    res = run_response_spectrum(proj, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+                                direction="x")
+    assert res.ok, res.error
+    assert res.data["design_case_id"] == "RSA_design"
+    assert {"Finishes", "Occupancy"} <= set(proj.analysis_results)

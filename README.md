@@ -375,7 +375,7 @@ Applies declarative model modifications (updating rectangular, circular, or gene
 - **Sections** own their material: a new section needs `material_id`; an existing one keeps every property that is not given, and a change of shape keeps its materials and cover. Members take a material only through their section (`member_assignments` with a `material_id` is refused).
 - A refused modification leaves the model unchanged.
 - Stored member self-weight loads (`is_self_weight`) are recomputed from the new sections and materials, so the next analysis carries the updated weight (`data["self_weight_updated_cases"]`, new totals in `data["total_dead_load"]`).
-- ELF story forces from `apply_lateral_loads` are regenerated from the new seismic weight (`data["seismic_loads"]`), so the next design does not use the lateral loads of the old sections. ELF loads built from a `SeismicParameters` object or a custom mass source cannot be replayed; the result then asks for `apply_lateral_loads` to be called again.
+- ELF story forces from `apply_lateral_loads` are regenerated from the new seismic weight (`data["seismic_loads"]`), so the next design does not use the lateral loads of the old sections. ELF loads built from a `SeismicParameters` object, a custom mass source, or separate calls per direction that differ in other inputs (such as `seismic_case_id`) cannot be replayed; the result then asks for `apply_lateral_loads` to be called again.
 - Resize a section by its existing ID; each entry of `data["sections_updated"]` reports the `n_elements` that carry it. A new section or material ID must be assigned to members through `member_assignments` in the same call, and unknown element IDs are rejected. Otherwise the call fails with the IDs in use, because it would change nothing.
 - **Examples:**
   - Rectangular section: `modify_project(project, sections=[{"id": "COL", "b": 0.45, "h": 0.45}])`
@@ -500,14 +500,15 @@ Gives the frame's rectangular column and beam sections rule-of-thumb starting si
 Applies ASCE 7 / IBC occupancy-based live loads (e.g. `"office"`, `"residential"`, `"classroom"`, `"storage"`) and superimposed dead loads distributed across member tributary widths.
 - **Signature:**
   ```python
-  apply_gravity_loads(project, *, occupancy, superimposed_dead, tributary_width=None, one_way_span=None, include_self_weight=True, custom_live_load=None, two_way=None, partition_weight=None, allow_partial_floor=False) -> ToolResult
+  apply_gravity_loads(project, *, occupancy, superimposed_dead, tributary_width=None, one_way_span=None, include_self_weight=True, custom_live_load=None, two_way=None, partition_weight=None, allow_partial_floor=False, dead_case_id=None, live_case_id=None, partition_case_id=None) -> ToolResult
   ```
 - **Parameters:**
   - `occupancy` (required): ASCE 7 occupancy category name.
   - `tributary_width`: Tributary floor width in the model length unit; required for one-way distribution (every 2D frame). In 3D, omitted means two-way floor panels.
   - `superimposed_dead` (required; 0 for none): Additional dead load in the model pressure unit (kPa for `kN, m`, ksf for `kip, ft`). Pressures above 50 kPa are rejected as unit mistakes.
   - `include_self_weight`: When `True`, automatically triggers self-weight calculations.
-  - `partition_weight`: Partition weight for the seismic mass (ASCE 7-22 §12.7.2 item 2), as a pressure in model units. It defaults to 0.48 kPa (10 psf) for occupancies with a partition allowance. It is stored as the `PartitionWeight` case, which the combinations ignore.
+  - `partition_weight`: Partition weight for the seismic mass (ASCE 7-22 §12.7.2 item 2), as a pressure in model units. It defaults to 0.48 kPa (10 psf) for occupancies with a partition allowance. It is stored as the partition case (`PartitionWeight` unless `partition_case_id` is given), which the combinations ignore.
+  - `dead_case_id`, `live_case_id`, `partition_case_id`: target load patterns (`Dead`, `Live`, and `PartitionWeight` when omitted, the `struct_load.LoadGenerator` IDs). A new ID creates a pattern of the right load type. An existing pattern with the ID is replaced as a whole and must have the same load type; dead loads may also go into a `super_dead` pattern, which keeps its type. A type mismatch or two targets with the same ID are refused, and nothing is applied.
 - **Returns (`data`):** `dead_case_id`, `live_case_id`, `partition_weight_case_id` (or `None`), `total_dead_load` (unfactored member self-weight plus superimposed dead load over the whole model including the base — not `seismic_weight`), `total_live_load`, `total_partition_weight`, and `force_unit`. The totals are the resultants of each case in the model force unit.
 
 #### `apply_self_weight`
@@ -526,7 +527,7 @@ Computes the exact volumetric weight of all frame elements ($w = -\rho \cdot A \
 Computes and applies ASCE 7-22 seismic Equivalent Lateral Force (ELF) vertical distribution and Main Wind Force Resisting System (MWFRS) wind pressures as nodal story forces.
 - **Signature:**
   ```python
-  apply_lateral_loads(project, *, code="ASCE7-22", sds=None, sd1=None, s1=None, tl=None, r_factor=None, importance_factor=None, system_type="rc_smf", site_class=None, risk_category=None, eccentricity_ratio=None, wind_speed=None, tributary_width=None, ...) -> ToolResult
+  apply_lateral_loads(project, *, code="ASCE7-22", sds=None, sd1=None, s1=None, tl=None, r_factor=None, importance_factor=None, system_type="rc_smf", site_class=None, risk_category=None, eccentricity_ratio=None, wind_speed=None, tributary_width=None, ..., seismic_case_id=None, wind_case_id=None) -> ToolResult
   ```
 - **Parameters:**
   - `sds`, `sd1`: Design spectral acceleration parameters ($S_{DS}, S_{D1}$) of the site; both required for seismic loads.
@@ -537,6 +538,7 @@ Computes and applies ASCE 7-22 seismic Equivalent Lateral Force (ELF) vertical d
   - `s1`: Mapped S1; without it the Eq. 12.8-7 lower bound is not evaluated, and the result says so.
   - `system_type`, `importance_factor`, `risk_category`: recorded with R, Ω0 and Cd (Table 12.2-1) as `project.seismic_basis`, which drives the drift checks of `run_analysis` and the Chapter 18 checks of `run_design`.
   - `wind_speed`: Basic wind speed in m/s (or mph), with `tributary_width` (the frame's loaded width, model length unit), which wind loads require.
+  - `seismic_case_id`, `wind_case_id`: target load patterns (`EQ_X`/`EQ_Y` and `Wind_X`/`Wind_Y` when omitted). With `direction="both"` the ID gets the suffixes `_X` and `_Y`; eccentric seismic patterns add `_ECC_POSY` and so on. An existing pattern with a target ID is replaced as a whole and must be a pattern of the same load type and direction. Seismic and wind targets of one call that coincide are refused before any load is applied. A member resize regenerates the ELF loads into the same patterns.
 - **Returns (`data`):** `{"project": Project, "seismic_base_shear": {"X": ...} | {"X": ..., "Y": ...}, "seismic_story_forces": {...}, "eccentricity_ratio": float, "wind_base_shear": float, ...}` (using directional above-base `seismic_weight` per ASCE 7-22 §12.7.2, distinct from `total_dead_load`).
 
 #### `generate_load_combinations`

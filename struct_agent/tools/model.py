@@ -1384,7 +1384,8 @@ def _refresh_seismic_loads(project: Project) -> Optional[Dict[str, Any]]:
         return None
     if not basis.elf_inputs:
         return {"updated": False,
-                "reason": "The ELF loads were generated from a SeismicParameters object or a custom mass source; "
+                "reason": "The ELF loads were generated from a SeismicParameters object, a custom mass source, or "
+                          "separate calls per direction that differ in other inputs (such as seismic_case_id); "
                           "call apply_lateral_loads again so the story forces follow the new seismic weight."}
     from .loads import apply_lateral_loads
 
