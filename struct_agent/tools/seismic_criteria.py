@@ -30,6 +30,9 @@ _RHO_SDC_BC = SeismicValueSource(kind="table", reference="ASCE 7-22 §12.3.4.1 i
 _RHO_SDC_A = SeismicValueSource(kind="table", reference="ASCE 7-22 §11.7 (SDC A: Chapter 12 does not apply, p. 108)")
 _NO_SITE_SOURCE = SeismicValueSource(kind="user", reference="site values not given")
 _UNAVAILABLE_WITHOUT_SITE = ["ELF", "design spectrum", "Seismic Design Category", "E_v"]
+_UNAVAILABLE_WITHOUT_SYSTEM = [
+    "ELF", "design-level RSA", "story drift and stability checks (C_d)", "overstrength combinations (Omega_0)", "ACI 318 Chapter 18",
+]
 
 
 def _table_12_2_1_source(system_type: str) -> SeismicValueSource:
@@ -175,10 +178,46 @@ def _resolve_rho(
     )
 
 
+def _resolve_vertical_seismic_effect(
+    existing: Optional[SeismicCriteria],
+    site: Optional[SeismicSite],
+    vertical_seismic_effect: Optional[str],
+    sources: Dict[str, SeismicValueSource],
+) -> Optional[str]:
+    """Resolve and validate the E_v policy ('asce7' or 'omit' when site values are not given)."""
+    prev_sources = existing.sources if existing is not None else {}
+    if vertical_seismic_effect is not None:
+        key = str(vertical_seismic_effect).strip().lower()
+        if key not in ("asce7", "omit"):
+            raise ValueError(
+                f"vertical_seismic_effect={vertical_seismic_effect!r} is invalid; use 'asce7' or 'omit'."
+            )
+        resolved: Optional[str] = key
+        sources["vertical_seismic_effect"] = _USER_SOURCE
+    elif existing is not None and existing.vertical_seismic_effect is not None:
+        resolved = existing.vertical_seismic_effect
+        if resolved == "omit" and site is not None:
+            raise ValueError(
+                "Criteria previously set vertical_seismic_effect='omit' without site values; adding site values "
+                "requires passing vertical_seismic_effect='asce7' (ASCE 7-22 §12.4.2.2, p. 122)."
+            )
+        sources["vertical_seismic_effect"] = prev_sources["vertical_seismic_effect"]
+    else:
+        resolved = None
+    if site is not None and resolved == "omit":
+        raise ValueError(
+            "vertical_seismic_effect='omit' is allowed only when site values (sds/sd1) are not given: with site "
+            "values given, ASCE 7-22 §12.4.2.2 (p. 122) governs E_v (0.2 S_DS D in SDC C-F, or 0 in SDC B under "
+            "Exception 2(a)); omit vertical_seismic_effect or pass 'asce7'."
+        )
+    return resolved
+
+
 def _resolve_direction_system(
     direction: str,
     *,
     existing: Optional[SeismicCriteria],
+    has_site: bool,
     sdc: Optional[str],
     sdc_error: Optional[str],
     sys_type: Optional[str],
@@ -205,6 +244,17 @@ def _resolve_direction_system(
     elif prev_sys is not None and prev_sys.system_type is not None:
         key = prev_sys.system_type
         sources[f"systems.{direction}.system_type"] = prev_sources[f"systems.{direction}.system_type"]
+    elif not has_site:
+        if any(v is not None for v in (r_val, omega_val, cd_val)):
+            raise ValueError(
+                f"system_type (or system_type_{direction}) is required when setting R, Omega_0, or C_d "
+                f"(ASCE 7-22 §12.2.1, Table 12.2-1)."
+            )
+        rho = _resolve_rho(
+            direction, rho_val=rho_val, prev_sys=prev_sys, prev_sources=prev_sources,
+            sdc=sdc, sdc_error=sdc_error, sources=sources,
+        )
+        return SeismicSystem(redundancy_factor=rho)
     else:
         raise ValueError(
             f"system_type (or system_type_{direction}) is required: the seismic force-resisting system has no "
@@ -359,10 +409,11 @@ def format_criteria_summary(project: Any, directions: Optional[List[str]] = None
     criteria = getattr(project, "seismic_criteria", None)
     if criteria is None:
         return {}
-    from struct_load import seismic_design_category
+    from struct_load import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE, seismic_design_category
 
     sdc: Optional[str] = None
     sdc_reason: Optional[str] = None
+    ev_note: Optional[str] = None
     extra_warnings: List[str] = []
     if criteria.site is None:
         sdc_reason = "site values not given (S_DS, S_D1, and S_1 are required by ASCE 7-22 §11.6, p. 108)."
@@ -370,13 +421,24 @@ def format_criteria_summary(project: Any, directions: Optional[List[str]] = None
             "Site values not given; unavailable without site values: ELF, the design spectrum, "
             "the Seismic Design Category, and E_v."
         )
+        if criteria.vertical_seismic_effect == "omit":
+            ev_note = EV_OMITTED_MESSAGE
+            extra_warnings.append(EV_OMITTED_MESSAGE)
     elif criteria.site.s1 is not None:
         sdc = seismic_design_category(criteria)
+        if sdc == "B":
+            ev_note = EV_SDC_B_MESSAGE
     else:
         sdc_reason = "S_1 is not set (ASCE 7-22 §11.6 requires S_1)."
     units = parse_units(getattr(project, "units", None) or project.metadata.units)
     hn = _building_height_model_units(project.model)
     lims, lim_warnings = _evaluate_limitations(criteria, sdc, hn, units)
+    missing_systems = [d for d in sorted(criteria.systems) if not criteria.systems[d].has_system]
+    if missing_systems:
+        extra_warnings.append(
+            f"No seismic force-resisting system stated for direction(s) {missing_systems}; unavailable without "
+            f"system_type: {', '.join(_UNAVAILABLE_WITHOUT_SYSTEM)}."
+        )
     lim_warnings = [*extra_warnings, *lim_warnings]
     dirs = [str(d).lower() for d in (directions or list(criteria.systems))]
     systems_out = {
@@ -397,6 +459,10 @@ def format_criteria_summary(project: Any, directions: Optional[List[str]] = None
         "importance_factor": criteria.importance_factor,
         "seismic_design_category": sdc,
         **({"sdc_reason": sdc_reason} if sdc_reason else {}),
+        **({"vertical_seismic_effect": criteria.vertical_seismic_effect}
+           if criteria.vertical_seismic_effect is not None else {}),
+        **({"ev_note": ev_note} if ev_note else {}),
+        **({"missing_systems": missing_systems} if missing_systems else {}),
         "systems": systems_out,
         "sources": {k: v.model_dump() for k, v in criteria.sources.items()},
         "system_limitations": lims,
@@ -408,6 +474,7 @@ def _resolve_all_systems(
     req_dirs: Tuple[str, ...],
     *,
     existing: Optional[SeismicCriteria],
+    has_site: bool,
     sdc: Optional[str],
     sdc_error: Optional[str],
     system_type: Optional[str],
@@ -437,7 +504,7 @@ def _resolve_all_systems(
     )
     return {
         d: _resolve_direction_system(
-            d, existing=existing, sdc=sdc, sdc_error=sdc_error,
+            d, existing=existing, has_site=has_site, sdc=sdc, sdc_error=sdc_error,
             sys_type=st_map[d], r_val=r_map[d], omega_val=om_map[d],
             cd_val=cd_map[d], rho_val=rho_map[d], sources=sources, warnings=warnings,
         )
@@ -471,10 +538,11 @@ def set_seismic_criteria(
     redundancy_factor: Optional[float] = None,
     redundancy_factor_x: Optional[float] = None,
     redundancy_factor_y: Optional[float] = None,
+    vertical_seismic_effect: Optional[str] = None,
 ) -> ToolResult:
     """
-    Set or update ``Project.seismic_criteria`` (site values, Risk Category / I_e, and directional SFRS
-    coefficients per ASCE 7-22 Chapter 11 and §12.2).
+    Set or update ``Project.seismic_criteria`` (site values, Risk Category / I_e, E_v policy, and directional
+    SFRS coefficients per ASCE 7-22 Chapter 11 and §12.2).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -493,13 +561,14 @@ def set_seismic_criteria(
 
     try:
         site = _resolve_site(existing, sds=sds, sd1=sd1, s1=s1, ss=ss, tl=tl, site_class=site_class, sources=sources)
+        vse = _resolve_vertical_seismic_effect(existing, site, vertical_seismic_effect, sources)
         rc, ie = _resolve_risk_and_ie(
             existing, risk_category=risk_category, importance_factor=importance_factor,
             sources=sources, applied_defaults=applied_defaults,
         )
         sdc, sdc_error = _preliminary_sdc(site, rc, ie)
         systems = _resolve_all_systems(
-            req_dirs, existing=existing, sdc=sdc, sdc_error=sdc_error,
+            req_dirs, existing=existing, has_site=(site is not None), sdc=sdc, sdc_error=sdc_error,
             system_type=system_type, system_type_x=system_type_x, system_type_y=system_type_y,
             r_factor=r_factor, r_factor_x=r_factor_x, r_factor_y=r_factor_y,
             omega_0=omega_0, omega_0_x=omega_0_x, omega_0_y=omega_0_y,
@@ -508,7 +577,8 @@ def set_seismic_criteria(
             redundancy_factor_y=redundancy_factor_y, sources=sources, warnings=warnings,
         )
         new_criteria = SeismicCriteria(
-            site=site, risk_category=rc, importance_factor=ie, systems=systems, sources=sources
+            site=site, risk_category=rc, importance_factor=ie, systems=systems,
+            vertical_seismic_effect=vse, sources=sources,
         )
     except ValueError as exc:
         return ToolResult.failure("set_seismic_criteria", AgentError(error_type="invalid_input", message=str(exc)))
@@ -630,6 +700,11 @@ def _check_rsa_system_args(
                 "call set_seismic_criteria first (ASCE 7-22 §12.2.2)."
             )
         sys_d = criteria.systems[d]
+        if not sys_d.has_system:
+            raise ValueError(
+                f"Direction '{d}' on Project.seismic_criteria has no seismic force-resisting system; "
+                "design-level or design-spectrum RSA requires system_type (ASCE 7-22 §12.2.1, Table 12.2-1)."
+            )
         if norm_sys is not None and (sys_d.system_type is None or norm_sys != sys_d.system_type):
             raise ValueError(
                 f"run_response_spectrum system_type = {norm_sys!r} differs from "
@@ -699,8 +774,27 @@ def build_rsa_analysis_record(
         return {"recorded": True, "procedure": "rsa", "elastic": True, "note": note}
     from struct_load import normalize_system_type, seismic_design_category, seismic_system_coefficients
 
-    sys_d = criteria.systems[horiz_dirs[0]] if horiz_dirs else next(iter(criteria.systems.values()))
-    key = normalize_system_type(system_type) if system_type is not None else sys_d.system_type
+    systems_summary: Dict[str, Dict[str, Any]] = {}
+    notes: List[str] = []
+    for d in horiz_dirs or list(criteria.systems):
+        if d not in criteria.systems or not criteria.systems[d].has_system:
+            continue
+        sys_d = criteria.systems[d]
+        systems_summary[d] = {
+            "system": sys_d.system_type,
+            "R": float(sys_d.r_factor),
+            "Omega_0": float(sys_d.omega_0),
+            "Cd": float(sys_d.cd),
+            "rho": float(sys_d.redundancy_factor),
+        }
+        key = normalize_system_type(system_type) if system_type is not None else sys_d.system_type
+        if key is not None:
+            r_table, _, _ = seismic_system_coefficients(key)
+            if not math.isclose(float(sys_d.r_factor), r_table, rel_tol=1e-9):
+                notes.append(
+                    f"Direction '{d}': R = {sys_d.r_factor:g} differs from ASCE 7-22 Table 12.2-1 value "
+                    f"{r_table:g} for {key}."
+                )
     if horiz_dirs:
         record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs)
     sdc = (
@@ -711,14 +805,13 @@ def build_rsa_analysis_record(
     out: Dict[str, Any] = {
         "recorded": True,
         "procedure": "rsa",
-        "system": sys_d.system_type,
-        "R": float(sys_d.r_factor),
-        "Omega_0": float(sys_d.omega_0),
-        "Cd": float(sys_d.cd),
+        "systems": systems_summary,
         "seismic_design_category": sdc,
     }
-    if key is not None:
-        r_table, _, _ = seismic_system_coefficients(key)
-        if not math.isclose(float(sys_d.r_factor), r_table, rel_tol=1e-9):
-            out["note"] = f"R = {sys_d.r_factor:g} differs from ASCE 7-22 Table 12.2-1 value {r_table:g} for {key}."
+    distinct = {(v["system"], v["R"], v["Omega_0"], v["Cd"]) for v in systems_summary.values()}
+    if len(distinct) == 1:
+        only = next(iter(systems_summary.values()))
+        out.update(system=only["system"], R=only["R"], Omega_0=only["Omega_0"], Cd=only["Cd"])
+    if notes:
+        out["note"] = "; ".join(notes)
     return out

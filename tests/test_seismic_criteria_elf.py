@@ -142,7 +142,7 @@ def test_redundancy_factor_q4_and_update_staleness():
     to_d = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, redundancy_factor=1.3)
     assert to_d.ok, to_d.error
     assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
-    assert generate_load_combinations(proj, sds=1.0, rho=1.3).ok
+    assert generate_load_combinations(proj).ok
     assert run_analysis(proj, analysis_case_id="S1").ok
 
     # Updating criteria reports changed fields, stale_results, and stale_elf_cases
@@ -206,16 +206,29 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
     with pytest.raises(ValueError, match="criteria.site"):
         seismic_parameters(proj.seismic_criteria, "x")
 
-    # Recorded-motion RSA with system/R matching the criteria runs and never mutates criteria
+    # Recorded-motion RSA with system/R matching the criteria: without vertical_seismic_effect='omit', design
+    # envelope and run_design refuse missing S_DS; with 'omit' they succeed and report EV_OMITTED_MESSAGE
+    from struct_load import EV_OMITTED_MESSAGE
+
     criteria_before = proj.seismic_criteria.model_copy(deep=True)
+    rec_no_ev = run_response_spectrum(
+        proj, analysis_case_id="RSA_REC_NO_EV", ground_motion="elcentro",
+        r_factor=8.0, system_type="rc_smf", direction="x",
+    )
+    assert not rec_no_ev.ok and "S_DS" in rec_no_ev.error.message
+    assert proj.seismic_criteria == criteria_before
+
+    assert set_seismic_criteria(proj, vertical_seismic_effect="omit").ok
     rec_rsa = run_response_spectrum(
         proj, analysis_case_id="RSA_REC", ground_motion="elcentro",
         r_factor=8.0, system_type="rc_smf", direction="x",
     )
     assert rec_rsa.ok, rec_rsa.error
-    assert proj.seismic_criteria == criteria_before
+    assert EV_OMITTED_MESSAGE in rec_rsa.data["messages"]
     assert proj.seismic_analysis.procedure == "rsa"
-    assert run_design(proj, design_case_id="D", analysis_case_id="RSA_REC_design").ok
+    des_res = run_design(proj, design_case_id="D", analysis_case_id="RSA_REC_design")
+    assert des_res.ok, des_res.error
+    assert EV_OMITTED_MESSAGE in des_res.data["notes"]
 
 
 def test_rsa_never_writes_criteria_checks_all_mismatches_and_preserves_analysis_record():
@@ -277,9 +290,11 @@ def test_elastic_recorded_rsa_without_criteria_runs_and_design_is_refused():
         proj, analysis_case_id="RSA_ELASTIC", ground_motion="elcentro", direction="x",
     )
     assert elastic_res.ok, elastic_res.error
+    assert elastic_res.data["design_case_id"] is None
+    assert any("set_seismic_criteria" in m for m in elastic_res.data["messages"])
     assert proj.seismic_criteria is None
     assert proj.seismic_analysis is not None and proj.seismic_analysis.procedure == "rsa"
     assert proj.seismic_analysis.note == "elastic: no R/I_e reduction, no design spectrum"
 
-    design_refused = run_design(proj, design_case_id="D_EL", analysis_case_id="RSA_ELASTIC_design")
-    assert not design_refused.ok and "set_seismic_criteria" in design_refused.error.message
+    design_refused = run_design(proj, design_case_id="D_EL", analysis_case_id="RSA_ELASTIC")
+    assert not design_refused.ok and "seismic-only" in design_refused.error.message

@@ -355,7 +355,6 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
             proj,
             "RSA_EL",
             {"x": proj.analysis_results["RSA_EL_EX"]},
-            sds=0.8,
             solver="fem3d",
             include_shear_deformation=False,
         )

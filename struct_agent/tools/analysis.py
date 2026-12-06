@@ -569,11 +569,15 @@ def run_analysis(
     if drift_defaults:
         out_data["defaults_applied"] = [d.model_dump() for d in drift_defaults]
     if analysis_result.code_checks:
-        worst = max(analysis_result.code_checks, key=lambda c: c.dcr)
+        dcr_checks = [c for c in analysis_result.code_checks if c.dcr is not None]
+        worst = max(dcr_checks, key=lambda c: float(c.dcr)) if dcr_checks else None
         out_data["frame_checks"] = {
             "n_checks": len(analysis_result.code_checks),
             "all_passed": all(c.passed for c in analysis_result.code_checks),
-            "governing": {"clause": worst.clause, "description": worst.description, "dcr": round(worst.dcr, 4)},
+            "governing": (
+                {"clause": worst.clause, "description": worst.description, "dcr": round(float(worst.dcr), 4)}
+                if worst is not None else None
+            ),
         }
     if analysis_result.modal_result and analysis_result.modal_result.modes:
         out_data["n_modes"] = len(analysis_result.modal_result.modes)

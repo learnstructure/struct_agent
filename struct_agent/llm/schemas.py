@@ -463,11 +463,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "set_seismic_criteria",
             "description": (
                 "Set or update Project.seismic_criteria (ASCE 7-22 Chapter 11 and §12.2): site spectral accelerations "
-                "(sds, sd1, optional s1, ss, tl, site_class — omit all site values only for recorded-motion spectra), "
-                "Risk Category (default 'II', reported) and I_e, and the seismic force-resisting system per horizontal "
-                "direction (required; no default). Computes the Seismic Design Category (§11.6) and reports Table "
-                "12.2-1 system limitations without refusing. Must be called before apply_lateral_loads and "
-                "design-level / design-spectrum run_response_spectrum."
+                "(sds, sd1, optional s1, ss, tl, site_class — omit all site args for recorded-motion RSA or explicit "
+                "seismic patterns), Risk Category (default 'II', reported) and I_e, optional vertical_seismic_effect "
+                "('asce7' or 'omit' when site values are omitted), and the seismic force-resisting system per horizontal "
+                "direction (system_type required when site values are given; may be omitted alongside all site values). "
+                "Computes the Seismic Design Category (§11.6) and reports Table 12.2-1 system limitations without refusing."
             ),
             "parameters": {
                 "type": "object",
@@ -480,7 +480,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "site_class": {"type": "string", "enum": ["A", "B", "BC", "C", "CD", "D", "DE", "E", "F"], "description": "ASCE 7-22 §11.4.2 site class; needed only with the §12.8.1.3 SDS cap"},
                     "risk_category": {"type": "string", "enum": ["I", "II", "III", "IV"], "description": "Risk Category (ASCE 7-22 Table 1.5-1); defaults to 'II' (reported) on first call"},
                     "importance_factor": {"type": "number", "description": "Seismic importance factor Ie (ASCE 7-22 Table 1.5-2: 1.00, 1.25, 1.50); derived from risk_category when omitted"},
-                    "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "Seismic force-resisting system (ASCE 7-22 Table 12.2-1) applied to both horizontal directions ('x' only in 2D); required unless system_type_x / system_type_y are given"},
+                    "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "Seismic force-resisting system (ASCE 7-22 Table 12.2-1) applied to both horizontal directions ('x' only in 2D); required whenever site values are given unless system_type_x / system_type_y are passed"},
                     "system_type_x": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "X-direction seismic force-resisting system (ASCE 7-22 Table 12.2-1)"},
                     "system_type_y": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "Y-direction seismic force-resisting system in 3D models (ASCE 7-22 Table 12.2-1)"},
                     "r_factor": {"type": "number", "description": "Override response modification coefficient R for all directions (defaults to Table 12.2-1)"},
@@ -495,6 +495,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "redundancy_factor": {"type": "number", "description": "Redundancy factor rho (1.0 or 1.3, §12.3.4) for all directions; 1.0 in SDC B/C (§12.3.4.1 item 1), required in SDC D-F (§12.3.4.2)"},
                     "redundancy_factor_x": {"type": "number", "description": "Redundancy factor rho for X direction (1.0 or 1.3)"},
                     "redundancy_factor_y": {"type": "number", "description": "Redundancy factor rho for Y direction (1.0 or 1.3)"},
+                    "vertical_seismic_effect": {"type": "string", "enum": ["asce7", "omit"], "description": "Vertical seismic load effect E_v policy: 'asce7' (ASCE 7-22 §12.4.2.2, p. 122: E_v = 0.2 S_DS D, zero in SDC B under Exception 2(a)), or 'omit' (allowed only when site values are omitted, as the engineer's explicit statement outside §12.4.2.2)."},
                 },
             },
         },
@@ -529,7 +530,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_load_combinations",
-            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.2D+1.0EQ+0.5L).",
+            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load cases exist).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -539,11 +540,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "enum": ["ACI318_LRFD", "ASCE7_LRFD", "ASCE7_ASD"],
                         "default": "ACI318_LRFD",
                     },
-                    "sds": {"type": "number", "description": "SDS (g) for the vertical seismic effect Ev = 0.2*SDS*D in the seismic combinations (ASCE 7-22 §12.4.2.2). Omit for no vertical seismic effect."},
-                    "rho": {"type": "number", "description": "Redundancy factor rho on the horizontal seismic effect (ASCE 7-22 §12.3.4)", "default": 1.0},
-                    "orthogonal_seismic": {"type": "boolean", "description": "Add the orthogonal combinations 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey (ASCE 7-22 §12.5) when seismic loads exist in both directions", "default": True},
-                    "include_overstrength": {"type": "boolean", "description": "Add the overstrength combinations with Omega_0*QE (ASCE 7-22 §12.4.3); needs omega_0", "default": False},
-                    "omega_0": {"type": "number", "description": "Overstrength factor Omega_0 (ASCE 7-22 Table 12.2-1), with include_overstrength"},
+                    "orthogonal_seismic": {"type": "boolean", "description": "Add the orthogonal combinations 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey (ASCE 7-22 §12.5.1.2(a), p. 122) when seismic loads exist in both directions", "default": True},
+                    "include_overstrength": {"type": "boolean", "description": "Add the overstrength combinations with Omega_0*QE (ASCE 7-22 §12.4.3); reads Omega_0 per direction from Project.seismic_criteria", "default": False},
                 },
             },
         },
@@ -652,7 +650,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "site_class": {"type": "string", "description": "ASCE 7 site class (A, B, C, D, E, F)", "default": "D"},
                     "ground_motion": {"type": "string", "description": "Ground motion record used to compute the 5%-damped spectrum: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta:hor2'"},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
-                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.3, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},
+                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},
                     "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": "Modal combination rule", "default": "CQC"},
                     "r_factor": {
                         "type": "number",

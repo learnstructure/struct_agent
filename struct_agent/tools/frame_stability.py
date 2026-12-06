@@ -557,6 +557,7 @@ def drift_and_stability_checks(
         seismic_design_category,
         stability_coefficient,
     )
+    from struct_load.codes.asce7_seismic import MOMENT_FRAME_SYSTEMS
 
     from .. import defaults
 
@@ -565,6 +566,12 @@ def drift_and_stability_checks(
         raise ValueError(
             "Project.seismic_criteria is required for story drift and stability checks; call set_seismic_criteria first."
         )
+    if criteria.risk_category is not None:
+        risk_category = criteria.risk_category
+    else:
+        ie_to_rc = [(1.0, "II"), (1.25, "III"), (1.5, "IV")]
+        risk_category = next(rc for val, rc in ie_to_rc if math.isclose(criteria.importance_factor, val, rel_tol=1e-9))
+
     model = project.model
     stories = {s.index: s for s in frame_stories(model)}
     sdc = (
@@ -578,6 +585,22 @@ def drift_and_stability_checks(
     for (s_idx, direction), (delta_max, delta_mean) in sorted(drifts.items()):
         story = stories[s_idx]
         sys_d = criteria_system(criteria, direction)
+        if not sys_d.has_system:
+            raise ValueError(
+                f"Direction '{direction}' on Project.seismic_criteria has no seismic force-resisting system "
+                f"(C_d is unset); story drift and stability checks (ASCE 7-22 §12.12.1, §12.8.7) require C_d."
+            )
+        if (
+            sdc is None
+            and sys_d.system_type is not None
+            and sys_d.system_type in MOMENT_FRAME_SYSTEMS
+            and sys_d.redundancy_factor > 1.0
+        ):
+            raise ValueError(
+                f"Direction '{direction}' is a moment frame with rho = {sys_d.redundancy_factor:g}, but the "
+                "Seismic Design Category is unknown (site.s1 is unset); ASCE 7-22 §12.12.1.1 (Delta_a / rho in "
+                "SDC D-F) cannot be evaluated without S_1."
+            )
         theta_max = max_stability_coefficient(sys_d.cd)
         vx = shears[(s_idx, direction)]
         theta = stability_coefficient(px[s_idx], delta_mean, vx, story.height)
@@ -585,11 +608,16 @@ def drift_and_stability_checks(
         design_drift = sys_d.cd * abs(delta_max) / criteria.importance_factor * amplification
         allowable = allowable_story_drift(
             story.height,
-            risk_category=criteria.risk_category,
+            risk_category=risk_category,
             structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value),
             system_type=sys_d.system_type,
             seismic_design_category=sdc,
             redundancy_factor=sys_d.redundancy_factor,
+        )
+        reduced_note = (
+            f", §12.12.1.1 Delta_a/rho applied (rho={sys_d.redundancy_factor:g})"
+            if sys_d.system_type in MOMENT_FRAME_SYSTEMS and sdc in ("D", "E", "F")
+            else ""
         )
         checks.append(
             CodeCheckResult(
@@ -597,8 +625,11 @@ def drift_and_stability_checks(
                 description=f"Story {s_idx + 1} ({direction}): design story drift Cd*delta_xe/Ie <= Delta_a",
                 demand=design_drift, capacity=allowable, dcr=design_drift / allowable,
                 passed=bool(design_drift <= allowable),
-                messages=[f"drift ratio {design_drift / story.height:.4f}" + (
-                    f", P-delta amplification 1/(1-theta) = {amplification:.3f}" if amplification > 1.0 else "")],
+                messages=[
+                    f"drift ratio {design_drift / story.height:.4f} (Cd={sys_d.cd:g}, "
+                    f"Ie={criteria.importance_factor:g}, rho={sys_d.redundancy_factor:g}{reduced_note})"
+                    + (f", P-delta amplification 1/(1-theta) = {amplification:.3f}" if amplification > 1.0 else "")
+                ],
             )
         )
         checks.append(

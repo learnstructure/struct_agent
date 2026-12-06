@@ -75,6 +75,13 @@ def _service_results(project: Any) -> list:
     spectral = {}
     analysis = getattr(project, "seismic_analysis", None)
     criteria = getattr(project, "seismic_criteria", None)
+    if criteria is not None:
+        for d, sys_obj in criteria.systems.items():
+            if sys_obj.redundancy_factor is None:
+                raise ValueError(
+                    f"redundancy_factor (rho) for direction '{d}' on Project.seismic_criteria is missing "
+                    "(ASCE 7-22 §12.3.4)."
+                )
     rsa_cases: list[tuple[str, str]] = []
     if analysis is not None and analysis.procedure == "rsa":
         rsa_cases = list(zip(analysis.lateral_case_ids, analysis.directions))
@@ -90,27 +97,21 @@ def _service_results(project: Any) -> list:
                             if classify_load_case(lc, allow_unknown=True) != "seismic"]
         for case_id, direction in rsa_cases:
             placeholder = f"EQ_{direction.upper()}_RSA"
-            model.load_cases.append(LoadCase(id=placeholder))
+            model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction.upper()))
             sources[placeholder] = project.analysis_results.get(case_id)
             spectral[placeholder] = sources[placeholder]
+    from .analysis import _dead_and_live_ids
+    dead_ids, _ = _dead_and_live_ids(model)
+    if not dead_ids:
+        return []
     gen_kwargs: dict[str, Any] = {"design_method": "ASD"}
-    if criteria is not None:
-        first_sys = criteria.systems["x"] if "x" in criteria.systems else next(iter(criteria.systems.values()))
-        if first_sys.redundancy_factor is None:
-            raise ValueError(
-                "redundancy_factor (rho) is missing on project.seismic_criteria (ASCE 7-22 §12.3.4)."
-            )
-        gen_kwargs["sds"] = criteria.site.sds if criteria.site is not None else None
-        gen_kwargs["rho"] = float(first_sys.redundancy_factor)
     from .loads import _has_eccentric_seismic_cases
 
     if _has_eccentric_seismic_cases(model):
         gen_kwargs["include_eccentric_seismic"] = True
-    try:
-        combinations = LoadGenerator(units=project.metadata.units).generate_combinations(
-            model, **gen_kwargs)
-    except ValueError:
-        return []  # no dead load case
+    service_proj = project.model_copy(update={"model": model})
+    combinations = LoadGenerator(units=project.metadata.units).generate_combinations(
+        service_proj, **gen_kwargs)
     results = []
     for combination in combinations:
         factors = {f.load_case_id: f.factor for f in combination.factors}
@@ -408,6 +409,17 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         for f in (getattr(torsion_report, "findings", None) or [])
         if getattr(f, "status", None) != "pass"
     ]
+    notes = list(getattr(design_res, "notes", None) or [])
+    system_checks_raw = list(getattr(design_res, "system_checks", None) or [])
+    failing_system_checks = [
+        {
+            "clause": c.clause,
+            "description": c.description,
+            "dcr": round(float(c.dcr), 4) if c.dcr is not None else None,
+            "messages": list(c.messages or []),
+        }
+        for c in system_checks_raw if not getattr(c, "passed", True)
+    ]
     summary: dict[str, Any] = {
         "governing_dcr": None,
         "passed": False,
@@ -418,6 +430,8 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         "dcr_shear": None,
         "foundation_governing_dcr": max(footings) if footings else None,
         "procedural_findings": procedural_findings,
+        "failing_system_checks": failing_system_checks,
+        "notes": notes,
     }
     if not frame and not footings:
         return summary
@@ -434,7 +448,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     def footing_state(r: Any) -> str:
         states = [(float(r.flexure.dcr) if r.flexure is not None else 0.0, "Footing flexure (ACI 318-25 §13.3.3)"),
                   (float(r.shear.dcr) if r.shear is not None else 0.0, "Footing one-/two-way shear (ACI 318-25 §22.5, §22.6)")]
-        states += [(float(c.dcr), f"{c.description} ({c.clause})") for c in (r.code_checks or [])]
+        states += [(float(c.dcr), f"{c.description} ({c.clause})") for c in (r.code_checks or []) if c.dcr is not None]
         return max(states, key=lambda item: item[0])[1]
 
     if not frame:
@@ -459,14 +473,15 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     else:
         states = [(dcr_flex, "Beam flexure (ACI 318 §22.3)"), (dcr_shear, "Beam shear (ACI 318 §22.5)")]
     # Additional code checks (e.g. beam ductility §9.3.3.1, torsion §22.7) carry their own clause
-    states += [(float(c.dcr), f"{c.description} ({c.clause})") for c in (gov.code_checks or [])]
+    states += [(float(c.dcr), f"{c.description} ({c.clause})") for c in (gov.code_checks or []) if c.dcr is not None]
     state = max(states, key=lambda item: item[0])[1]
     governing = float(gov.governing_dcr or 0.0)
     member_id, member_type = str(gov_id), gov.member_type
     # Frame-level checks (joints, slenderness limits, story drift, stability) may govern
-    if system_checks:
-        worst = max(system_checks, key=lambda c: c.dcr)
-        if worst.dcr > governing:
+    dcr_system_checks = [c for c in system_checks if c.dcr is not None]
+    if dcr_system_checks:
+        worst = max(dcr_system_checks, key=lambda c: float(c.dcr))
+        if float(worst.dcr) > governing:
             governing = float(worst.dcr)
             state = f"{worst.description} ({worst.clause})"
             member_id, member_type = None, "frame"

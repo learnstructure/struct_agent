@@ -644,16 +644,13 @@ def generate_load_combinations(
     *,
     standard: str = "ACI318_LRFD",
     orthogonal_seismic: bool = True,
-    sds: Optional[float] = None,
-    rho: float = 1.0,
     include_overstrength: bool = False,
-    omega_0: Optional[float] = None,
-    seismic_design_category: Optional[str] = None,
     reduce_live_in_seismic: bool = False,
 ) -> ToolResult:
     """
     Scan existing load cases in the project model and generate standard factored load combinations.
-    Supports vertical seismic effect Ev = 0.2*SDS*D and overstrength combinations per ASCE 7-22 Section 12.4.
+    Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect
+    from ``Project.seismic_criteria`` per ASCE 7-22 Section 12.4 and Section 12.5.1.2(a) (p. 122).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -685,11 +682,7 @@ def generate_load_combinations(
         comb_kwargs: dict[str, Any] = dict(
             design_method=method,
             orthogonal_seismic=orthogonal_seismic,
-            sds=sds,
-            rho=rho,
             include_overstrength=include_overstrength,
-            omega_0=omega_0,
-            seismic_design_category=seismic_design_category,
             reduce_live_in_seismic=reduce_live_in_seismic,
         )
         if _has_eccentric_seismic_cases(project.model):

@@ -6,6 +6,15 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **Combinations, drift/stability readers, RSA envelope/drift, and `run_design` on `Project.seismic_criteria` (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2b, 5 December 2026):**
+  - `tools/loads.py` (`generate_load_combinations`) and `llm/schemas.py` / `llm/prompts.py`: removed `sds`, `rho`, `omega_0`, and `seismic_design_category` arguments and the `"Omit for no vertical seismic effect."` schema text; combinations now read `S_DS`, per-direction `rho` and `Omega_0`, SDC, and `vertical_seismic_effect` from `Project.seismic_criteria`, and fix 100-30 citations to ASCE 7-22 §12.5.1.2(a) (p. 122).
+  - `tools/seismic_criteria.py` (`set_seismic_criteria`, `format_criteria_summary`, `validate_rsa_against_criteria`, `build_rsa_analysis_record`): added `vertical_seismic_effect` (`"asce7"` or `"omit"` when site values are omitted), allowed system-less criteria directions only alongside omitted site values, refused `"omit"` when site values are set, surfaced `ev_note` / `missing_systems`, and replaced the `first_sys` pick in `build_rsa_analysis_record` with per-direction `systems`.
+  - `tools/frame_stability.py` (`drift_and_stability_checks`): read `C_d`, `I_e`, and `rho` per direction (supporting missing `risk_category` via Table 1.5-2 `I_e`, refusing missing `C_d` or missing `S_1` when §12.12.1.1 may apply, and reporting `C_d`/`I_e`/`rho`/`§12.12.1.1`).
+  - `tools/dynamics.py` (`_rsa_design_envelope`, `_rsa_drift_checks`) and `tools/design.py` (`_service_results`, `governing_frame_summary`): replaced `first_sys` picks with per-direction criteria reading (`rho_by_dir`, `S_DS`, `sdc`, `vertical_seismic_effect`, per-direction `R`), skipped the ASCE 7 envelope with a message when `seismic_criteria is None` on elastic recorded-motion RSA, guarded `c.dcr is not None` across DCR aggregations (`analysis.py`, `design.py`, `dynamics.py`), and surfaced `DesignResult.notes` and `failing_system_checks` in `run_design` and `inspect_design_results`.
+  - `model_check/combinations.py` (MC08) and `model_check/results_drift_check.py` (RC03): passed explicit `rho` and `vertical_seismic_effect` for MC08's template when `S_DS` is absent, and read per-direction `rho`, `system_type`, `C_d`, and `I_e` from `Project.seismic_criteria` where the CSI program omits them without overriding stated program values.
+  - Updated `README.md`, `tests/test_tool_contracts.py`, `tests/test_seismic_criteria_elf.py`, `tests/test_frame_stability.py`, `tests/test_model_state.py`, `tests/test_link_tools.py`, and added `tests/test_m2b_seismic_criteria_readers.py`.
+
 ### Added
 - **Seismic criteria tool and ELF on criteria (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2a, 5 December 2026):**
   - Added `set_seismic_criteria` in `tools/seismic_criteria.py` (replacing `tools/seismic_basis.py`), its schema in

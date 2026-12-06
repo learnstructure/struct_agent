@@ -189,7 +189,7 @@ def _build_analyzed_frame_project(
             direction="x",
             distribution="uniform",
         ).ok
-        assert generate_load_combinations(proj, standard="ASCE7_LRFD", sds=0.8).ok
+        assert generate_load_combinations(proj, standard="ASCE7_LRFD").ok
     else:
         assert generate_load_combinations(proj, standard="ASCE7_LRFD").ok
 

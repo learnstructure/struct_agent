@@ -468,6 +468,7 @@ def _build_mc08_expected_combinations(
     s_y = primary_seismic_ids[1] if len(primary_seismic_ids) >= 2 else None
     orthogonal_seismic = bool(s_x and s_y and any(s_x in vec and s_y in vec for _n, vec in actual_linear))
     rho_arg = seismic_params.rho if seismic_params.rho is not None else 1.0
+    vse_arg = "omit" if (seismic_params.sds is None and (seismic_params.sdc or "").upper() != "B") else None
 
     expected_combos = generate_asce7_combinations(
         dead_case_id=dead_names,
@@ -483,6 +484,7 @@ def _build_mc08_expected_combinations(
         sds=seismic_params.sds,
         rho=rho_arg,
         seismic_design_category=seismic_params.sdc,
+        vertical_seismic_effect=vse_arg,
     )
     if extra_rsa_ids:
         rx = extra_rsa_ids[0]
@@ -499,6 +501,7 @@ def _build_mc08_expected_combinations(
             sds=seismic_params.sds,
             rho=rho_arg,
             seismic_design_category=seismic_params.sdc,
+            vertical_seismic_effect=vse_arg,
         )
         rsa_id_subset = set(extra_rsa_ids)
         for rc in rsa_expected:

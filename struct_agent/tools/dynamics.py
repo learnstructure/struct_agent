@@ -205,29 +205,33 @@ def _rsa_design_envelope(
     analysis_case_id: str,
     directional: Dict[str, AnalysisResult],
     *,
-    sds: Optional[float],
     solver: str,
     include_shear_deformation: bool,
     cracked_sections: bool = False,
     second_order: bool = False,
     centered_by_dir: Optional[Dict[str, AnalysisResult]] = None,
     static_torsion_by_dir: Optional[Dict[str, AnalysisResult]] = None,
-) -> Tuple[Optional[str], Dict[str, AnalysisResult], Any]:
+) -> Tuple[Optional[str], Dict[str, AnalysisResult], Any, List[str]]:
     """Envelope ASCE 7-22 LRFD combinations of the gravity cases with sign-less RSA responses.
 
-    The RSA results act as the seismic cases E_X / E_Y of ``generate_asce7_combinations`` (with
-    Ev = 0.2 SDS D when ``sds`` is known and 1.0 E_X + 0.3 E_Y orthogonal combinations for
-    bi-directional runs). Each combination takes the governing branch of G +/- E per force component.
-    With ``second_order`` the spectral (sway) responses are magnified by the story delta_s from an
-    auxiliary lateral pattern on the cracked model, and column moments by the member delta
-    (ACI 318-25 §6.6.4).
+    The RSA results act as the seismic cases E_X / E_Y of ``generate_asce7_combinations``, reading
+    S_DS, per-direction rho, SDC, and vertical_seismic_effect from ``Project.seismic_criteria``.
+    When ``criteria is None`` (elastic RSA without set_seismic_criteria), returns no design envelope
+    and a reporting message. With ``second_order`` the spectral (sway) responses are magnified by the
+    story delta_s from an auxiliary lateral pattern on the cracked model, and column moments by the
+    member delta (ACI 318-25 §6.6.4).
 
-    Returns (design envelope case ID or None without a dead load case, gravity case results,
-    SecondOrderReport or None).
+    Returns (design envelope case ID or None, gravity case results, SecondOrderReport or None, messages).
     """
     from struct_core import LoadCaseFactor
     from struct_core.analysis_result import envelope_results, superpose_results
-    from struct_load import generate_asce7_combinations
+    from struct_load import (
+        EV_OMITTED_MESSAGE,
+        EV_SDC_B_MESSAGE,
+        criteria_system,
+        generate_asce7_combinations,
+        seismic_design_category,
+    )
 
     from .analysis import _dead_and_live_ids, run_analysis
     from .frame_stability import (
@@ -238,10 +242,17 @@ def _rsa_design_envelope(
         pattern_flexibility,
     )
 
+    criteria = getattr(project, "seismic_criteria", None)
+    if criteria is None:
+        return None, {}, None, [
+            "ASCE 7 design load combinations were not built because Project.seismic_criteria is not set; "
+            "call set_seismic_criteria first to build design combinations."
+        ]
+
     # Gravity patterns by load type (struct_core.classify_load_case), whatever their IDs
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     if not dead_ids:
-        return None, {}, None
+        return None, {}, None, []
 
     gravity: Dict[str, AnalysisResult] = {}
     for cid in dead_ids + live_ids:
@@ -253,15 +264,28 @@ def _rsa_design_envelope(
             raise RuntimeError(f"gravity case {cid!r} failed: {res.error.message if res.error else res}")
         gravity[cid] = project.analysis_results[cid]
 
-    criteria = getattr(project, "seismic_criteria", None)
-    combo_kwargs: Dict[str, Any] = {}
-    if criteria is not None:
-        first_sys = criteria.systems["x"] if "x" in criteria.systems else next(iter(criteria.systems.values()))
-        if first_sys.redundancy_factor is None:
+    active_dirs = (
+        sorted(d for d in ("x", "y") if d in centered_by_dir)
+        if (centered_by_dir is not None and static_torsion_by_dir is not None)
+        else sorted(d for d in ("x", "y") if d in directional)
+    )
+    rho_by_dir: Dict[str, float] = {}
+    for d in active_dirs:
+        sys_d = criteria_system(criteria, d)
+        if sys_d.redundancy_factor is None:
             raise ValueError(
-                "redundancy_factor (rho) is missing on project.seismic_criteria (ASCE 7-22 §12.3.4)."
+                f"redundancy_factor (rho) for direction '{d}' on Project.seismic_criteria is missing "
+                "(ASCE 7-22 §12.3.4)."
             )
-        combo_kwargs["rho"] = float(first_sys.redundancy_factor)
+        rho_by_dir[d] = float(sys_d.redundancy_factor)
+    sds_val = float(criteria.site.sds) if criteria.site is not None else None
+    sdc_val = seismic_design_category(criteria) if (criteria.site is not None and criteria.site.s1 is not None) else None
+    vse = criteria.vertical_seismic_effect
+    env_messages: List[str] = []
+    if sdc_val == "B":
+        env_messages.append(EV_SDC_B_MESSAGE)
+    elif sds_val is None and vse == "omit":
+        env_messages.append(EV_OMITTED_MESSAGE)
 
     if centered_by_dir is not None and static_torsion_by_dir is not None:
         has_x = "x" in centered_by_dir
@@ -282,24 +306,30 @@ def _rsa_design_envelope(
             seismic_x_torsion_id=static_torsion_by_dir["x"].analysis_case_id if has_x else None,
             seismic_y_torsion_id=static_torsion_by_dir["y"].analysis_case_id if has_y else None,
             orthogonal_combinations=has_x and has_y,
-            sds=sds,
-            **combo_kwargs,
+            sds=sds_val,
+            rho=rho_by_dir,
+            seismic_design_category=sdc_val,
+            vertical_seismic_effect=vse,
         )
         directions: Dict[str, str] = {}
         for d in centered_by_dir:
             directions[centered_by_dir[d].analysis_case_id] = d
             directions[static_torsion_by_dir[d].analysis_case_id] = d
     else:
+        has_x = "x" in directional
+        has_y = "y" in directional
         spectral_ids = [r.analysis_case_id for r in directional.values()]
         case_results = {**gravity, **{r.analysis_case_id: r for r in directional.values()}}
         combos = generate_asce7_combinations(
             dead_case_id=dead_ids[0],
             live_case_id=live_ids or None,
-            seismic_case_id=spectral_ids[0],
-            seismic_y_case_id=spectral_ids[1] if len(spectral_ids) > 1 else None,
-            orthogonal_combinations=len(spectral_ids) > 1,
-            sds=sds,
-            **combo_kwargs,
+            seismic_case_id=directional["x"].analysis_case_id if has_x else None,
+            seismic_y_case_id=directional["y"].analysis_case_id if has_y else None,
+            orthogonal_combinations=has_x and has_y,
+            sds=sds_val,
+            rho=rho_by_dir,
+            seismic_design_category=sdc_val,
+            vertical_seismic_effect=vse,
         )
         directions = {r.analysis_case_id: d for d, r in directional.items()}
 
@@ -341,7 +371,7 @@ def _rsa_design_envelope(
     for res in gravity.values():
         res.stiffness_basis = design.stiffness_basis
     project.analysis_results[design.analysis_case_id] = design
-    return design.analysis_case_id, gravity, report
+    return design.analysis_case_id, gravity, report, env_messages
 
 
 def _solve_static_case(
@@ -1764,11 +1794,10 @@ def run_response_spectrum(
     report = None
     if envelope_to_design:
         try:
-            design_case_id, gravity_results, report = _rsa_design_envelope(
+            design_case_id, gravity_results, report, env_messages = _rsa_design_envelope(
                 project,
                 analysis_case_id,
                 directional,
-                sds=eff_sds,
                 solver=resolved_solver,
                 include_shear_deformation=include_shear_deformation,
                 cracked_sections=cracked_sections,
@@ -1776,6 +1805,7 @@ def run_response_spectrum(
                 centered_by_dir=centered_by_dir,
                 static_torsion_by_dir=static_torsion_by_dir,
             )
+            rsa_messages.extend(env_messages)
         except Exception as exc:
             return ToolResult.failure(
                 "run_response_spectrum",
@@ -1793,7 +1823,7 @@ def run_response_spectrum(
         cracked_sections
         and criteria is not None
         and r_factor is not None
-        and system_type is not None
+        and all(d in criteria.systems and criteria.systems[d].has_system for d in story_response)
         and seismic_analysis_summary.get("recorded")
         and story_response
     ):
@@ -1808,8 +1838,7 @@ def run_response_spectrum(
         try:
             drift_checks = _rsa_drift_checks(
                 project, story_response, gravity_results, rsa_res_by_dir,
-                r_factor=float(r_factor), importance_factor=float(importance_factor), s1=s1,
-                defaults_applied=applied_defaults,
+                s1=s1, defaults_applied=applied_defaults,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -1862,11 +1891,15 @@ def run_response_spectrum(
         out_data["second_order"] = report.as_dict()["stories"]
     frame_checks = project.analysis_results[design_case_id].code_checks if design_case_id else analysis_result.code_checks
     if frame_checks:
-        worst = max(frame_checks, key=lambda c: c.dcr)
+        dcr_checks = [c for c in frame_checks if c.dcr is not None]
+        worst = max(dcr_checks, key=lambda c: float(c.dcr)) if dcr_checks else None
         out_data["frame_checks"] = {
             "n_checks": len(frame_checks),
             "all_passed": all(c.passed for c in frame_checks),
-            "governing": {"clause": worst.clause, "description": worst.description, "dcr": round(worst.dcr, 4)},
+            "governing": (
+                {"clause": worst.clause, "description": worst.description, "dcr": round(float(worst.dcr), 4)}
+                if worst is not None else None
+            ),
         }
 
     return ToolResult.success(
@@ -1973,28 +2006,32 @@ def _rsa_drift_checks(
     gravity_results: Dict[str, AnalysisResult],
     rsa_by_direction: Dict[str, Dict[str, Any]],
     *,
-    r_factor: float,
-    importance_factor: float,
     s1: Optional[float],
     defaults_applied: List[Any],
 ) -> List[Any]:
     """
-    ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response.
-    Drifts are scaled by Cs W / Vt per §12.9.1.4.2 where S1 >= 0.6 and Vt < Cs W (Cs of Eq. 12.8-7).
+    ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response, reading R, I_e,
+    and S_1 from Project.seismic_criteria per direction. Drifts are scaled by Cs W / Vt per §12.9.1.4.2 where
+    S1 >= 0.6 and Vt < Cs W (Cs of Eq. 12.8-7).
     """
-    from struct_load import calculate_mass_source
+    from struct_load import calculate_mass_source, criteria_system
 
     from .analysis import _dead_and_live_ids
     from .frame_stability import drift_and_stability_checks, gravity_story_load
 
+    criteria = project.seismic_criteria
+    importance_factor = float(criteria.importance_factor)
+    s1_val = float(criteria.site.s1) if (criteria.site is not None and criteria.site.s1 is not None) else s1
+
     drifts, shears = {}, {}
     ms_res = calculate_mass_source(project)
     for direction, stories in story_response.items():
+        r_dir = float(criteria_system(criteria, direction).r_factor)
         weight = ms_res.total_seismic_weight[direction.upper()]
         factor = 1.0
-        if s1 is not None and s1 >= 0.6:
+        if s1_val is not None and s1_val >= 0.6:
             vt = float(rsa_by_direction[direction]["combined_base_shear"][0])
-            cs_min = 0.5 * s1 / (r_factor / importance_factor)
+            cs_min = 0.5 * s1_val / (r_dir / importance_factor)
             if 0.0 < vt < cs_min * weight:
                 factor = cs_min * weight / vt
         for s_idx, (drift_max, drift_mean, shear) in stories.items():

@@ -29,7 +29,7 @@ def _elf_frame(system="rc_smf", r=8.0):
     assert crit.ok, crit.error
     res = apply_lateral_loads(proj, direction="x", distribution="uniform")
     assert res.ok, res.error
-    generate_load_combinations(proj, sds=1.0)
+    generate_load_combinations(proj)
     return proj
 
 
@@ -151,7 +151,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
     apply_lateral_loads(proj, direction="x", distribution="uniform")
-    generate_load_combinations(proj, sds=1.0)
+    generate_load_combinations(proj)
     run_analysis(proj, analysis_case_id="env", cracked_sections=True, second_order=True)
     assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
     design = proj.design_results["d"]
@@ -270,7 +270,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
         ).ok
         res = apply_lateral_loads(proj, direction="both", distribution="uniform")
         assert res.ok, res.error
-        generate_load_combinations(proj, sds=1.0, orthogonal_seismic=True)
+        generate_load_combinations(proj, orthogonal_seismic=True)
         ana = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
         assert ana.ok, ana.error
         return proj

@@ -95,16 +95,37 @@ def _risk_category(ie: float) -> Optional[Tuple[str, str]]:
     return None
 
 
-def _pattern_basis(pattern: ProgramLoadPattern) -> Tuple[Optional[_DriftBasis], Optional[str]]:
-    missing = [n for n, v in (("C_d", pattern.cd), ("I_e", pattern.importance_factor)) if not positive(v)]
+def _pattern_basis(
+    pattern: ProgramLoadPattern,
+    project: Optional[Project] = None,
+    axis: Optional[str] = None,
+) -> Tuple[Optional[_DriftBasis], Optional[str]]:
+    criteria = getattr(project, "seismic_criteria", None) if project is not None else None
+    sys_d = criteria.systems.get(axis.lower()) if (criteria is not None and axis) else None
+    cd = pattern.cd
+    cd_from_criteria = False
+    if not positive(cd) and sys_d is not None and positive(sys_d.cd):
+        cd = float(sys_d.cd)
+        cd_from_criteria = True
+    ie = pattern.importance_factor
+    ie_from_criteria = False
+    if not positive(ie) and criteria is not None and positive(criteria.importance_factor):
+        ie = float(criteria.importance_factor)
+        ie_from_criteria = True
+    missing = [n for n, v in (("C_d", cd), ("I_e", ie)) if not positive(v)]
     if missing:
         return None, f"auto seismic pattern '{pattern.name}' states no positive {' and '.join(missing)}"
-    rc = _risk_category(pattern.importance_factor)
+    rc = _risk_category(ie)
     if rc is None:
-        return None, (f"I_e = {fmt(pattern.importance_factor)} of auto seismic pattern '{pattern.name}' is not a value "
+        return None, (f"I_e = {fmt(ie)} of auto seismic pattern '{pattern.name}' is not a value "
                       "of ASCE 7-22 Table 1.5-2 (1.00, 1.25, 1.50), so the Risk Category is not known")
-    return _DriftBasis(cd=pattern.cd, ie=pattern.importance_factor, rc_key=rc[0], rc_text=rc[1], scale=1.0,
-                       source=f"auto seismic pattern '{pattern.name}'", pattern=pattern), None
+    src_parts = [f"auto seismic pattern '{pattern.name}'"]
+    if cd_from_criteria:
+        src_parts.append(f"C_d from project seismic criteria (direction '{axis.lower()}')")
+    if ie_from_criteria:
+        src_parts.append("I_e from project seismic criteria")
+    return _DriftBasis(cd=cd, ie=ie, rc_key=rc[0], rc_text=rc[1], scale=1.0,
+                       source=", ".join(src_parts), pattern=pattern), None
 
 
 def _weight_from_masses(project: Project, axis: str, source: str, source_text: str) -> Tuple[Optional[float], str]:
@@ -202,7 +223,7 @@ def _rs_basis(project: Project, name: str) -> Tuple[Optional[_DriftBasis], Optio
     gate = seismic_gate(function_sources(case) + [pattern_source(pattern)])
     if not gate.runs:
         return None, None, gate.reason
-    basis, why = _pattern_basis(pattern)
+    basis, why = _pattern_basis(pattern, project=project, axis=axis)
     if basis is None or not positive(pattern.r_factor) or not positive(load.scale_factor):
         return None, None, why or f"R of '{pattern.name}' or the scale factor of '{name}' is not positive"
     if pattern.s1 is None:
@@ -245,7 +266,9 @@ def _pattern_sdc(pattern: ProgramLoadPattern, rc_key: str, rho: float) -> str:
     return seismic_design_category(criteria)
 
 
-def _lower_limit(project: Project, pattern: ProgramLoadPattern, rc_key: str) -> Tuple[Optional[float], str, Optional[str]]:
+def _lower_limit(
+    project: Project, pattern: ProgramLoadPattern, rc_key: str, axis: Optional[str] = None,
+) -> Tuple[Optional[float], str, Optional[str]]:
     """(rho where Delta_a / rho applies, text, reason §12.12.1.1 was not evaluated)."""
     from struct_load import seismic_design_category
 
@@ -255,6 +278,15 @@ def _lower_limit(project: Project, pattern: ProgramLoadPattern, rc_key: str) -> 
         ("the steel design preferences", prefs.steel_rho if prefs else None),
         (f"pattern '{pattern.name}'", pattern.rho),
     ])
+    axis_key = axis.lower() if axis else None
+    if (
+        not rhos
+        and project.seismic_criteria is not None
+        and axis_key
+        and axis_key in project.seismic_criteria.systems
+    ):
+        sys_d = project.seismic_criteria.systems[axis_key]
+        rhos = {float(sys_d.redundancy_factor): [f"project seismic criteria (direction '{axis_key}')"]}
     sdcs = stated_values([
         ("the concrete design preferences", prefs.concrete_seismic_design_category if prefs else None),
         ("the steel design preferences", prefs.steel_seismic_design_category if prefs else None),
@@ -331,22 +363,35 @@ def _check_case(
     if why is not None:
         return [], [NotChecked(item="RC03", objects=objects, reason=sentence(why))], False
     from struct_load import allowable_story_drift_ratio
+    from struct_load.codes.asce7_seismic import MOMENT_FRAME_SYSTEMS
 
     limit = allowable_story_drift_ratio(row, basis.rc_key)
-    rho, lower_text, lower_why = _lower_limit(project, basis.pattern, basis.rc_key)
+    rho, lower_text, lower_why = _lower_limit(project, basis.pattern, basis.rc_key, axis=axis)
+    criteria = project.seismic_criteria
+    sys_d = criteria.systems.get(axis.lower()) if (criteria is not None and axis) else None
+    known_frame_type = sys_d.system_type if sys_d is not None else None
+    if known_frame_type is not None and known_frame_type not in MOMENT_FRAME_SYSTEMS:
+        rho = None  # §12.12.1.1 applies solely to moment frames
+    is_moment_frame = known_frame_type is not None and known_frame_type in MOMENT_FRAME_SYSTEMS
     not_checked = [] if lower_why is None else [NotChecked(item="RC03", objects=objects, reason=(
         f"§12.12.1.1 (Delta_a / rho for systems solely of moment frames in SDC D to F): {lower_why}."))]
     ratios = _design_ratios(drifts, basis)
-    above = {s: r for s, r in ratios.items() if r > limit}
-    band = {s: r for s, r in ratios.items() if rho is not None and limit / rho < r <= limit}
+    eff_limit = (limit / rho) if (is_moment_frame and rho is not None) else limit
+    above = {s: r for s, r in ratios.items() if r > eff_limit}
+    band = {s: r for s, r in ratios.items() if (not is_moment_frame and rho is not None and limit / rho < r <= limit)}
     tail = (f" Design drift ratio C_d d / I_e with C_d = {fmt(basis.cd)}, I_e = {fmt(basis.ie)} (Risk Category "
             f"{basis.rc_text} by the I_e of ASCE 7-22 Table 1.5-2) from {basis.source}. Allowable Delta_a / h_sx = "
             f"{fmt(limit)}: Table 12.12-1, row '{_ROW_TEXT[row]}' ({row_note}).")
     if lower_text:
         tail += f" {lower_text}."
+    err_head = (
+        f"exceeds Delta_a / (rho h_sx) = {fmt(eff_limit)} (§12.12.1.1)"
+        if (is_moment_frame and rho is not None)
+        else f"exceeds Delta_a / h_sx = {fmt(limit)}"
+    )
     findings: List[ModelCheckFinding] = []
     for severity, stories, head, note in (
-        ("error", above, f"exceeds Delta_a / h_sx = {fmt(limit)}", ""),
+        ("error", above, err_head, ""),
         ("warning", band, (f"lies between Delta_a / (rho h_sx) = {fmt(limit / rho) if rho else ''} and Delta_a / h_sx "
                            f"= {fmt(limit)}"),
          " The lower limit applies where the seismic force-resisting system consists only of moment frames "
@@ -387,10 +432,14 @@ def _pattern_entries(
     names, why = pattern_cases(project.read_report.inventory, project.results_read_report, pattern)
     if not names:
         return [], [NotChecked(item="RC03", objects=objects, reason=sentence(why))]
-    basis, why = _pattern_basis(pattern)
-    if basis is not None:
-        basis.note = gate.note
-    return [(name, axis, basis, why) for name in names for axis in pattern_axes(pattern)], []
+    entries = [(name, axis, None, None) for name in names for axis in pattern_axes(pattern)]
+    out: List[Tuple[str, str, Optional[_DriftBasis], Optional[str]]] = []
+    for name, axis, _, _ in entries:
+        basis, why = _pattern_basis(pattern, project=project, axis=axis)
+        if basis is not None:
+            basis.note = gate.note
+        out.append((name, axis, basis, why))
+    return out, []
 
 
 def check_rc03(

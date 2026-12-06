@@ -58,7 +58,7 @@ _HIDDEN_ON_PURPOSE = {
     "preliminary_sizing": {"rho_kg_m3"},
     "apply_lateral_loads": {"exposure_category", "tributary_width", "storage_live_cases", "partition_cases",
                             "snow_cases", "flat_roof_snow_pressure"},  # wind and snow are outside the agent scope
-    "generate_load_combinations": {"seismic_design_category", "reduce_live_in_seismic"},
+    "generate_load_combinations": {"reduce_live_in_seismic"},
     "run_analysis": {"include_shear_deformation"},
     "run_time_history": {"include_shear_deformation", "scale_factor"},
     "run_response_spectrum": {"include_shear_deformation", "spectrum_curve", "Sa", "Sd", "scale_factor"},
@@ -144,9 +144,13 @@ def test_string_encoded_scalar_arguments_are_decoded_or_refused():
     from struct_agent.llm.schemas import normalize_tool_arguments
 
     args, problem = normalize_tool_arguments(
-        "generate_load_combinations", {"sds": "None", "orthogonal_seismic": "False", "rho": "1.0", "standard": "ASCE7_LRFD"})
+        "generate_load_combinations", {"orthogonal_seismic": "False", "include_overstrength": "True", "standard": "ASCE7_LRFD"})
     assert problem is None
-    assert args == {"orthogonal_seismic": False, "rho": 1.0, "standard": "ASCE7_LRFD"}
+    assert args == {"orthogonal_seismic": False, "include_overstrength": True, "standard": "ASCE7_LRFD"}
+    crit_args, crit_prob = normalize_tool_arguments(
+        "set_seismic_criteria", {"sds": "None", "redundancy_factor": "1.0", "vertical_seismic_effect": "omit"})
+    assert crit_prob is None
+    assert crit_args == {"redundancy_factor": 1.0, "vertical_seismic_effect": "omit"}
     assert normalize_tool_arguments("run_analysis", {"cracked_sections": "TRUE"}) == ({"cracked_sections": True}, None)
 
     runner = _idle_runner()
