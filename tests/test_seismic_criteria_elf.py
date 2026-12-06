@@ -198,7 +198,7 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
     elf_refused = apply_lateral_loads(proj, direction="x")
     assert not elf_refused.ok and "site values not given" in elf_refused.error.message
     design_spec_rsa = run_response_spectrum(
-        proj, analysis_case_id="RSA_DS", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="x",
+        proj, analysis_case_id="RSA_DS", spectrum="design", direction="x",
     )
     assert not design_spec_rsa.ok and "sds" in design_spec_rsa.error.message
     with pytest.raises(ValueError, match="criteria.site"):
@@ -206,14 +206,14 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
     with pytest.raises(ValueError, match="criteria.site"):
         seismic_parameters(proj.seismic_criteria, "x")
 
-    # Recorded-motion RSA with system/R matching the criteria: without vertical_seismic_effect='omit', design
+    # Recorded-motion RSA with system/R on criteria: without vertical_seismic_effect='omit', design
     # envelope and run_design refuse missing S_DS; with 'omit' they succeed and report EV_OMITTED_MESSAGE
     from struct_load import EV_OMITTED_MESSAGE
 
     criteria_before = proj.seismic_criteria.model_copy(deep=True)
     rec_no_ev = run_response_spectrum(
         proj, analysis_case_id="RSA_REC_NO_EV", ground_motion="elcentro",
-        r_factor=8.0, system_type="rc_smf", direction="x",
+        design_level=True, direction="x",
     )
     assert not rec_no_ev.ok and "S_DS" in rec_no_ev.error.message
     assert proj.seismic_criteria == criteria_before
@@ -221,7 +221,7 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
     assert set_seismic_criteria(proj, vertical_seismic_effect="omit").ok
     rec_rsa = run_response_spectrum(
         proj, analysis_case_id="RSA_REC", ground_motion="elcentro",
-        r_factor=8.0, system_type="rc_smf", direction="x",
+        design_level=True, direction="x",
     )
     assert rec_rsa.ok, rec_rsa.error
     assert EV_OMITTED_MESSAGE in rec_rsa.data["messages"]
@@ -241,7 +241,7 @@ def test_rsa_never_writes_criteria_checks_all_mismatches_and_preserves_analysis_
 
     # Design-level RSA without criteria is refused naming set_seismic_criteria
     no_crit = run_response_spectrum(
-        proj, analysis_case_id="RSA_NO_CRIT", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="x",
+        proj, analysis_case_id="RSA_NO_CRIT", spectrum="design", direction="x",
     )
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
     assert proj.seismic_criteria is None
@@ -253,28 +253,16 @@ def test_rsa_never_writes_criteria_checks_all_mismatches_and_preserves_analysis_
     assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
     prior_analysis = proj.seismic_analysis.model_copy(deep=True)
 
-    # Unknown system does NOT overwrite criteria or clear prior seismic_analysis
-    bad_sys = run_response_spectrum(
-        proj, analysis_case_id="RSA_BAD", sds=1.0, sd1=0.6, r_factor=8.0, system_type="not_a_system", direction="x",
+    # Removed seismic value arguments are rejected; wrong scale factor (g*Ie/(2R)) is refused without mutating criteria
+    with pytest.raises(TypeError):
+        run_response_spectrum(proj, analysis_case_id="RSA_BAD", sds=1.0, sd1=0.6, r_factor=8.0, direction="x")
+    bad_scale = run_response_spectrum(
+        proj, analysis_case_id="RSA_BAD_SCALE", spectrum="design", spectrum_scale=0.5, direction="x",
     )
-    assert not bad_sys.ok
+    assert not bad_scale.ok
+    assert "implies R/I_e = 16" in bad_scale.error.message
     assert proj.seismic_criteria == criteria_before
     assert proj.seismic_analysis == prior_analysis
-
-    # Each mismatched parameter is refused and names both given and criteria values
-    for label, bad_kw, v1, v2 in (
-        ("sds", {"sds": 0.8, "sd1": 0.6, "r_factor": 8.0, "system_type": "rc_smf"}, "0.8", "1"),
-        ("sd1", {"sds": 1.0, "sd1": 0.4, "r_factor": 8.0, "system_type": "rc_smf"}, "0.4", "0.6"),
-        ("s1", {"sds": 1.0, "sd1": 0.6, "s1": 0.7, "r_factor": 8.0, "system_type": "rc_smf"}, "0.7", "0.5"),
-        ("r_factor", {"sds": 1.0, "sd1": 0.6, "r_factor": 5.0, "system_type": "rc_smf"}, "5", "8"),
-        ("system_type", {"sds": 1.0, "sd1": 0.6, "r_factor": 5.0, "system_type": "rc_imf"}, "rc_imf", "rc_smf"),
-        ("risk_category", {"sds": 1.0, "sd1": 0.6, "risk_category": "III", "r_factor": 8.0, "system_type": "rc_smf"}, "III", "II"),
-        ("importance_factor", {"sds": 1.0, "sd1": 0.6, "importance_factor": 1.5, "r_factor": 8.0, "system_type": "rc_smf"}, "1.5", "1"),
-    ):
-        res = run_response_spectrum(proj, analysis_case_id=f"RSA_MISMATCH_{label}", direction="x", **bad_kw)
-        assert not res.ok, label
-        assert v1 in res.error.message and v2 in res.error.message, (label, res.error.message)
-        assert proj.seismic_criteria == criteria_before
 
 
 def test_elastic_recorded_rsa_without_criteria_runs_and_design_is_refused():

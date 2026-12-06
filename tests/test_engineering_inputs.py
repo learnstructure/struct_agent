@@ -95,8 +95,7 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
         project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     generate_load_combinations(project)
-    res = run_response_spectrum(project, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0,
-                                system_type="rc_smf", direction="x")
+    res = run_response_spectrum(project, analysis_case_id="RSA", spectrum="design", direction="x")
     assert res.ok, res.error
     e = project.analysis_results["RSA_EX"]
     dead = project.analysis_results["Dead"]

@@ -6,6 +6,7 @@ from typing import Any, List
 
 from struct_core.structural_model.validation import (
     StructuralValidationError,
+    validate_project,
     validate_structural_model,
 )
 
@@ -25,7 +26,10 @@ def validate_model(model_or_project: Any = None, *, project: Any = None) -> Tool
     model = getattr(target, "model", target)
 
     try:
-        errors: List[str] = validate_structural_model(model, raise_error=False)
+        if hasattr(target, "model") and hasattr(target, "seismic_criteria"):
+            errors = validate_project(target, raise_error=False)
+        else:
+            errors = validate_structural_model(model, raise_error=False)
     except StructuralValidationError as exc:
         return ToolResult.failure(
             "validate_model",

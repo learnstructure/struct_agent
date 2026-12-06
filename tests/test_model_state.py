@@ -48,8 +48,7 @@ def test_unchanged_model_and_unrelated_combinations_keep_results_current():
     assert set_seismic_criteria(
         project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    assert run_response_spectrum(project, analysis_case_id="R", sds=1.0, sd1=0.6, r_factor=8.0,
-                                 system_type="rc_smf").ok
+    assert run_response_spectrum(project, analysis_case_id="R", spectrum="design").ok
     assert generate_load_combinations(project).ok
     assert run_design(project, design_case_id="DR", analysis_case_id="R_design").ok
 
@@ -91,7 +90,7 @@ def test_a_spectrum_analysis_leaves_a_static_analysis_current():
     assert apply_lateral_loads(project, direction="x", distribution="uniform").ok
     assert generate_load_combinations(project).ok
     assert run_analysis(project, analysis_case_id="S1").ok
-    assert run_response_spectrum(project, analysis_case_id="R", direction="x", **kw).ok
+    assert run_response_spectrum(project, analysis_case_id="R", spectrum="design", direction="x").ok
     assert project.seismic_analysis.procedure == "rsa"
     assert run_design(project, design_case_id="D", analysis_case_id="S1").ok
 

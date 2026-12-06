@@ -636,37 +636,24 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "run_response_spectrum",
             "description": (
                 f"Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models "
-                f"with ASCE 7 design spectra or ground motion records, with modal peak force enveloping for ACI 318 "
-                f"design. Design-spectrum or design-level RSA requires set_seismic_criteria first (and matching values). "
-                f"When r_factor is passed with an ASCE 7 design spectrum, elf_scaling reports {_SEISMIC_WEIGHT_DESC}"
+                f"with the ASCE 7-22 two-period design spectrum (§11.4.5 Exception 2) from Project.seismic_criteria "
+                f"(spectrum='design', always at design level divided by R/Ie) or a user spectrum / ground motion record "
+                f"(spectrum='user', elastic by default or design_level=True to divide by R/Ie from criteria), with "
+                f"modal peak force enveloping for ACI 318 design. Call set_seismic_criteria first for spectrum='design' "
+                f"or design_level=True; elf_scaling reports {_SEISMIC_WEIGHT_DESC}"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "analysis_case_id": {"type": "string", "description": "Unique ID for storing RSA results (e.g. 'RSA_ASCE_X')", "default": "RSA_X"},
-                    "sds": {"type": "number", "description": "ASCE 7 short-period design spectral acceleration SDS (in g)"},
-                    "sd1": {"type": "number", "description": "ASCE 7 1-second design spectral acceleration SD1 (in g)"},
-                    "tl": {"type": "number", "description": "Mapped long-period transition period TL (seconds); needed only for modes with periods above 4 s"},
-                    "site_class": {"type": "string", "description": "ASCE 7 site class (A, B, C, D, E, F)", "default": "D"},
-                    "ground_motion": {"type": "string", "description": "Ground motion record used to compute the 5%-damped spectrum: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta:hor2'"},
+                    "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (defaults to 'design' when no user spectrum input is given, or 'user' when one is)"},
+                    "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative).", "default": False},
+                    "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes this RSA case uses"},
+                    "ground_motion": {"type": "string", "description": "Ground motion record used with spectrum='user' to compute the 5%-damped spectrum: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta:hor2'"},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
                     "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},
                     "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": "Modal combination rule", "default": "CQC"},
-                    "r_factor": {
-                        "type": "number",
-                        "description": (
-                            f"ASCE 7 seismic response modification coefficient R (e.g. 5.0 for Intermediate Moment Frames, "
-                            f"8.0 for Special Moment Frames). Elastic spectrum forces are divided by R/Ie. If omitted, forces "
-                            f"stay elastic (no reduction). With an ASCE 7 design spectrum (sds/sd1), forces are then scaled up "
-                            f"to the ELF base shear per ASCE 7-22 Section 12.9.1.4 using elf_scaling['seismic_weight'] "
-                            f"({{'X': ...}} or {{'X': ..., 'Y': ...}}), which requires system_type. {_SEISMIC_WEIGHT_DESC}"
-                        ),
-                    },
-                    "importance_factor": {"type": "number", "description": "ASCE 7 seismic importance factor Ie (default: from risk_category, ASCE 7-22 Table 1.5-2: I/II 1.0, III 1.25, IV 1.5)"},
-                    "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf", "all_other"], "description": "Seismic force-resisting system (ASCE 7-22 Tables 12.2-1 and 12.8-2); required with r_factor. It sets Ta for the §12.9.1.4 scaling, Cd for the drift checks, and the ACI 318 Chapter 18 frame type used by run_design."},
-                    "s1": {"type": "number", "description": "Mapped MCE_R spectral acceleration S1 (g), used for the Cs lower bound of ASCE 7-22 Eq. 12.8-7"},
-                    "risk_category": {"type": "string", "enum": ["I", "II", "III", "IV"], "description": "Risk Category: the importance factor Ie (Table 1.5-2) and the allowable story drift (ASCE 7-22 Table 12.12-1)", "default": "II"},
-                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (also for periods, ASCE 7-22 §12.7.3); with r_factor and system_type, story drift (§12.12.1) and stability (§12.8.7) are checked", "default": False},
+                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (also for periods, ASCE 7-22 §12.7.3); with design-level criteria, story drift (§12.12.1) and stability (§12.8.7) are checked", "default": False},
                     "second_order": {"type": "boolean", "description": "Include ACI 318-25 §6.6.4 moment magnification in the design envelope. Requires cracked_sections=true.", "default": False},
                     "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused."},
                     "damping_ratio": {"type": "number", "description": "Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default 0.05); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5).", "default": 0.05},

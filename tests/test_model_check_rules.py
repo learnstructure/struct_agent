@@ -241,7 +241,9 @@ def test_mc01_detects_model_integrity_errors_and_clean_passes():
 def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     proj, rr = _clean_3d_project()
     proj.model.analysis_cases.append(
-        ResponseSpectrumAnalysis(id="RSx", direction="X", sds=0.8, sd1=0.4, scale_factor=9.81)
+        ResponseSpectrumAnalysis(
+            id="RSx", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], scale_factor=9.81
+        )
     )
     proj.model.load_combinations.append(
         LoadCombination(

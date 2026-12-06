@@ -213,8 +213,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     assert set_seismic_criteria(
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
-                                direction="x")
+    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
     assert res.ok, res.error
     assert res.data["design_case_id"] == "RSA_design"
     assert {"Finishes", "Occupancy"} <= set(proj.analysis_results)

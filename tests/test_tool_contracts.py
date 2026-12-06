@@ -231,16 +231,20 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     lat_desc = by_name["apply_lateral_loads"]["description"]
     rsa_fn = by_name["run_response_spectrum"]
     rsa_desc = rsa_fn["description"]
-    r_factor_desc = rsa_fn["parameters"]["properties"]["r_factor"]["description"]
+    rsa_props = rsa_fn["parameters"]["properties"]
+    assert {"spectrum", "design_level", "modal_case_id"} <= set(rsa_props)
+    assert not (
+        {"sds", "sd1", "tl", "site_class", "r_factor", "importance_factor", "system_type", "s1", "risk_category"}
+        & set(rsa_props)
+    )
     doc_norm = re.sub(r"\s+", " ", define_mass_source.__doc__ or "")
 
     assert expected_sw in lat_desc
     assert expected_sw in rsa_desc
-    assert expected_sw in r_factor_desc
     assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 2
     assert expected_sw in doc_norm
 
-    for text in (lat_desc, rsa_desc, r_factor_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):
+    for text in (lat_desc, rsa_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):
         assert "fluids" not in text.lower()
         assert "bulk material" not in text.lower()
 

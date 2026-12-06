@@ -61,7 +61,9 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     # Plan: bays_x=2 @ 5.0 m => Lx = 10.0 m (B_perp for Y); bays_y=1 @ 4.0 m => Ly = 4.0 m (B_perp for X)
     proj = _make_3d_diaphragm_frame(num_stories=1)
 
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(
+        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+    ).ok
     res_def = apply_lateral_loads(proj, direction="both")
     assert res_def.ok, res_def.error
     assert res_def.data["eccentricity_ratio"] == pytest.approx(0.05)
@@ -101,13 +103,14 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
 
 def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     proj = _make_3d_diaphragm_frame(num_stories=1)
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(
+        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+    ).ok
 
     res_def = run_response_spectrum(
         proj,
         analysis_case_id="RSA_DEF",
-        sds=0.8,
-        sd1=0.45,
+        spectrum="design",
         direction="both",
         combination="CQC",
         envelope_to_design=False,
@@ -130,10 +133,7 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     res_user = run_response_spectrum(
         proj,
         analysis_case_id="RSA_USER",
-        sds=0.8,
-        sd1=0.45,
-        r_factor=8.0,
-        system_type="rc_smf",
+        spectrum="design",
         direction="both",
         combination="CQC",
         eccentricity_ratio=0.07,
@@ -155,8 +155,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
     r_2 = run_response_spectrum(
         proj,
         analysis_case_id="RSA_2PCT",
-        sds=1.0,
-        sd1=0.6,
+        spectrum="design",
         direction="x",
         combination="CQC",
         damping_ratio=0.02,
@@ -169,8 +168,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
     r_10 = run_response_spectrum(
         proj,
         analysis_case_id="RSA_10PCT",
-        sds=1.0,
-        sd1=0.6,
+        spectrum="design",
         direction="x",
         combination="CQC",
         damping_ratio=0.10,
@@ -197,14 +195,20 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
 
 
 def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
-    proj = _make_3d_diaphragm_frame(num_stories=1)
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    from struct_load import asce7_design_spectrum_points
 
+    proj = _make_3d_diaphragm_frame(num_stories=1)
+    assert set_seismic_criteria(
+        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+    ).ok
+
+    pts = list(zip(*asce7_design_spectrum_points(sds=0.8, sd1=0.45, tl=None)))
     tool_res = run_response_spectrum(
         proj,
         analysis_case_id="RSA_TOOL",
-        sds=0.8,
-        sd1=0.45,
+        spectrum="user",
+        spectrum_curve=pts,
+        design_level=False,
         direction="x",
         combination="CQC",
         damping_ratio=0.05,
@@ -220,10 +224,9 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         direction="X",
         combination="CQC",
         damping_ratio=0.05,
+        spectrum="user",
+        spectrum_points=pts,
         scale_factor=g_acc,
-        sds=0.8,
-        sd1=0.45,
-        site_class="D",
         eccentricity_ratio=0.05,
         diaphragm_ax=diaph_ax,
     )
@@ -258,8 +261,9 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
     tool_cracked = run_response_spectrum(
         proj,
         analysis_case_id="RSA_CRACKED",
-        sds=0.8,
-        sd1=0.45,
+        spectrum="user",
+        spectrum_curve=pts,
+        design_level=False,
         direction="x",
         combination="CQC",
         damping_ratio=0.05,
@@ -275,14 +279,13 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
             direction="X",
             combination="CQC",
             damping_ratio=0.05,
+            cracked_sections=True,
+            spectrum="user",
+            spectrum_points=pts,
             scale_factor=g_acc,
-            sds=0.8,
-            sd1=0.45,
-            site_class="D",
             eccentricity_ratio=0.05,
             diaphragm_ax=diaph_ax,
         ),
-        flexural_stiffness_modifiers=aci_cracked_stiffness_modifiers(proj.model),
     )
     got_cracked_moment = max(
         er.max_moment for er in proj.analysis_results["RSA_CRACKED"].element_results.values()
@@ -298,8 +301,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
     too_few = run_response_spectrum(
         proj_2s,
         analysis_case_id="RSA_FEW",
-        sds=0.8,
-        sd1=0.45,
+        spectrum="design",
         n_modes=1,
         envelope_to_design=False,
     )
@@ -310,29 +312,30 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
 def test_missing_system_type_and_redundancy_factor_raise_errors():
     proj = _make_3d_diaphragm_frame(num_stories=1)
 
-    # r_factor without system_type must fail naming system_type and clause
+    # design-level RSA without seismic_criteria fails naming set_seismic_criteria
+    missing_crit = run_response_spectrum(
+        proj,
+        analysis_case_id="RSA_MISSING_CRIT",
+        spectrum="design",
+    )
+    assert not missing_crit.ok
+    assert "set_seismic_criteria" in missing_crit.error.message
+
+    # design-level recorded RSA without system_type in criteria fails naming system
+    assert set_seismic_criteria(proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
     missing_sys = run_response_spectrum(
         proj,
         analysis_case_id="RSA_MISSING_SYS",
-        sds=0.8,
-        sd1=0.45,
-        r_factor=8.0,
+        ground_motion="elcentro",
+        design_level=True,
     )
     assert not missing_sys.ok
-    assert "system_type" in missing_sys.error.message
-    assert "12.9.1.4" in missing_sys.error.message
-
-    # Params lacking system_type with r_factor also rejected cleanly
-    bad_params = SimpleNamespace(
-        sds=0.8, sd1=0.45, tl=None, site_class="D", risk_category="II",
-        damping_ratio=0.05, r_factor=8.0, system_type=None, sa_spectrum=None, apply_sds_cap=False,
-    )
-    missing_sys_params = run_response_spectrum(proj, analysis_case_id="RSA_P", params=bad_params)
-    assert not missing_sys_params.ok
-    assert "system_type" in missing_sys_params.error.message
+    assert "system" in missing_sys.error.message.lower()
 
     # Missing redundancy_factor on seismic_criteria is an error in both RSA envelope and footing service results
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(
+        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+    ).ok
     assert apply_lateral_loads(proj, direction="x").ok
     assert generate_load_combinations(proj).ok
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
@@ -343,8 +346,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     ok_elastic = run_response_spectrum(
         proj,
         analysis_case_id="RSA_EL",
-        sds=0.8,
-        sd1=0.45,
+        spectrum="design",
         direction="x",
         envelope_to_design=False,
     )
@@ -376,9 +378,7 @@ def test_tool_schemas_document_eccentricity_and_cqc_damping():
     assert "5%-damped" in damp["description"]
 
 
-def test_agent_rsa_damping_default_reporting_and_params_conflict():
-    from struct_load import SeismicParameters
-
+def test_agent_rsa_damping_default_reporting_and_invalid_damping():
     proj = _make_3d_diaphragm_frame(num_stories=1, asymmetric_y=True)
     assert set_seismic_criteria(
         proj, sds=1.0, sd1=0.6, site_class="D", risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
@@ -388,8 +388,7 @@ def test_agent_rsa_damping_default_reporting_and_params_conflict():
     res_omitted = run_response_spectrum(
         proj,
         analysis_case_id="RSA_DAMP_DEF",
-        sds=1.0,
-        sd1=0.6,
+        spectrum="design",
         direction="x",
         eccentricity_ratio=0.0,
         envelope_to_design=False,
@@ -402,8 +401,7 @@ def test_agent_rsa_damping_default_reporting_and_params_conflict():
     res_explicit = run_response_spectrum(
         proj,
         analysis_case_id="RSA_DAMP_EXP",
-        sds=1.0,
-        sd1=0.6,
+        spectrum="design",
         direction="x",
         damping_ratio=0.05,
         eccentricity_ratio=0.0,
@@ -412,46 +410,18 @@ def test_agent_rsa_damping_default_reporting_and_params_conflict():
     assert res_explicit.ok, res_explicit.error
     assert defaults.MODAL_DAMPING_RATIO.name not in {d["name"] for d in res_explicit.data["defaults_applied"]}
 
-    # Conflicting params.damping_ratio vs default or explicit damping_ratio raises error naming both
-    params_2pct = SeismicParameters(
-        sds=1.0, sd1=0.6, site_class="D", risk_category="II", system_type="rc_smf", damping_ratio=0.02
-    )
-    res_conflict_def = run_response_spectrum(
+    # Out-of-range damping_ratio is refused
+    res_bad = run_response_spectrum(
         proj,
-        analysis_case_id="RSA_CONFLICT_DEF",
-        params=params_2pct,
+        analysis_case_id="RSA_BAD_DAMP",
+        spectrum="design",
+        damping_ratio=1.0,
         direction="x",
         eccentricity_ratio=0.0,
         envelope_to_design=False,
     )
-    assert not res_conflict_def.ok
-    assert "0.05" in res_conflict_def.error.message and "0.02" in res_conflict_def.error.message
-
-    res_conflict_exp = run_response_spectrum(
-        proj,
-        analysis_case_id="RSA_CONFLICT_EXP",
-        params=params_2pct,
-        damping_ratio=0.05,
-        direction="x",
-        eccentricity_ratio=0.0,
-        envelope_to_design=False,
-    )
-    assert not res_conflict_exp.ok
-    assert "0.05" in res_conflict_exp.error.message and "0.02" in res_conflict_exp.error.message
-
-    # Matching damping_ratio=params.damping_ratio succeeds with 0.02
-    res_match = run_response_spectrum(
-        proj,
-        analysis_case_id="RSA_MATCH_2PCT",
-        params=params_2pct,
-        damping_ratio=0.02,
-        direction="x",
-        eccentricity_ratio=0.0,
-        envelope_to_design=False,
-    )
-    assert res_match.ok, res_match.error
-    assert res_match.data["damping_ratio"] == pytest.approx(0.02)
-    assert defaults.MODAL_DAMPING_RATIO.name not in {d["name"] for d in res_match.data["defaults_applied"]}
+    assert not res_bad.ok
+    assert "damping_ratio" in res_bad.error.message
 
 
 def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio():
@@ -468,7 +438,9 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
     assert apply_gravity_loads(p2d, occupancy="office", superimposed_dead=1.5, tributary_width=4.0).ok
 
     for proj, direc in ((p3d, "both"), (p2d, "x")):
-        assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+        assert set_seismic_criteria(
+        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+    ).ok
         elf_none = apply_lateral_loads(proj, direction=direc)
         assert elf_none.ok, elf_none.error
         assert elf_none.data["eccentricity_ratio"] == 0.0
@@ -479,7 +451,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         assert any("Accidental torsion (ASCE 7-22 §12.8.4.2)" in m and "no horizontal rigid diaphragm" in m for m in msgs_elf)
 
         rsa_none = run_response_spectrum(
-            proj, analysis_case_id="RSA_NODIAPH", sds=0.8, sd1=0.45, direction="x", envelope_to_design=False
+            proj, analysis_case_id="RSA_NODIAPH", spectrum="design", direction="x", envelope_to_design=False
         )
         assert rsa_none.ok, rsa_none.error
         assert rsa_none.data["eccentricity_ratio"] == 0.0
@@ -497,8 +469,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         rsa_bad = run_response_spectrum(
             proj,
             analysis_case_id="RSA_BAD_ECC",
-            sds=0.8,
-            sd1=0.45,
+            spectrum="design",
             direction="x",
             eccentricity_ratio=0.05,
             envelope_to_design=False,

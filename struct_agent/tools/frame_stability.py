@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from fem3d import ACI_CRACKED_INERTIA, aci_cracked_stiffness_modifiers
 from struct_core import (
     AnalysisResult,
     CodeCheckResult,
@@ -32,13 +33,7 @@ from struct_core import (
 )
 from struct_core.units import PRESETS
 
-# ACI 318-25 Table 6.6.3.1.1(a): moments of inertia for elastic analysis at factored load level
-ACI_CRACKED_INERTIA = {"column": 0.70, "brace": 0.70, "beam": 0.35}
-
-
-def aci_cracked_stiffness_modifiers(model: Any) -> Dict[Any, float]:
-    """Flexural stiffness multipliers per element: 0.70 Ig columns, 0.35 Ig beams (Table 6.6.3.1.1(a))."""
-    return {eid: ACI_CRACKED_INERTIA[role] for eid, role in classify_frame_members(model).items()}
+# Re-exported from fem3d (ACI 318-25 Table 6.6.3.1.1(a): ACI_CRACKED_INERTIA, aci_cracked_stiffness_modifiers)
 
 
 def _project_units(project: Any) -> Any:

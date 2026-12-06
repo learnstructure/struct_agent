@@ -176,8 +176,7 @@ def test_dynamic_tools_share_lumped_mass_periods():
     res_rsa = run_response_spectrum(
         project,
         analysis_case_id="rsa",
-        sds=1.0,
-        sd1=0.6,
+        spectrum="design",
     )
     assert res_rsa.ok is True
     t_rsa = res_rsa.data["fundamental_period"]

@@ -88,7 +88,6 @@ SOIL_UNIT_WEIGHT = EngineeringDefault(
 
 # Seismic
 RISK_CATEGORY = EngineeringDefault("risk_category", "II", None, "ASCE 7-22 Table 1.5-1 (ordinary buildings)")
-SITE_CLASS = EngineeringDefault("site_class", "D", None, "ASCE 7-22 §20.1 (default when soil properties are unknown)")
 EXPOSURE_CATEGORY = EngineeringDefault("exposure_category", "B", None, "ASCE 7-22 §26.7.3 (urban and suburban areas)")
 TORSION_MODE = EngineeringDefault(
     "torsion_mode",

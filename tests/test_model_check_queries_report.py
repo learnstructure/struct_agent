@@ -175,7 +175,9 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
             factors=[LoadCaseFactor(load_case_id="DEAD", factor=1.4), LoadCaseFactor(load_case_id="SDL", factor=1.4)],
         )
     ]
-    ac = ResponseSpectrumAnalysis(id="RSX", direction="X", sds=0.8, sd1=0.4, scale_factor=9.80665)
+    ac = ResponseSpectrumAnalysis(
+        id="RSX", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], scale_factor=9.80665
+    )
 
     model = StructuralModel(
         dimension="3D",

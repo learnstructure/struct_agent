@@ -14,6 +14,7 @@ from struct_core import (
     SeismicSite,
     SeismicSystem,
     SeismicValueSource,
+    TWO_PERIOD_DESIGN_SPECTRUM_NOTE,
     criteria_hash,
     node_elevation,
     parse_units,
@@ -634,130 +635,14 @@ def record_seismic_analysis(
     return rec
 
 
-def _check_rsa_site_args(
-    criteria: SeismicCriteria,
-    *,
-    is_design_spectrum: bool,
-    sds: Optional[float],
-    sd1: Optional[float],
-    s1: Optional[float],
-) -> None:
-    if is_design_spectrum and criteria.site is None:
-        raise ValueError(
-            "An ASCE 7 design spectrum requires site accelerations sds and sd1 (ASCE 7-22 §11.4.4); "
-            "Project.seismic_criteria has no site values, so call set_seismic_criteria with sds and sd1."
-        )
-    for label, given, attr in (("sds", sds, "sds"), ("sd1", sd1, "sd1"), ("s1", s1, "s1")):
-        if given is None:
-            continue
-        if criteria.site is None or getattr(criteria.site, attr) is None:
-            raise ValueError(
-                f"run_response_spectrum was given {label} = {float(given):g}, which is not set on "
-                f"Project.seismic_criteria (criteria.site.{attr} is unset); call set_seismic_criteria to set it."
-            )
-        crit_val = float(getattr(criteria.site, attr))
-        if not math.isclose(float(given), crit_val, rel_tol=1e-6):
-            raise ValueError(
-                f"run_response_spectrum {label} = {float(given):g} differs from "
-                f"Project.seismic_criteria.site.{attr} = {crit_val:g}; call set_seismic_criteria to change it."
-            )
-
-
-def _check_rsa_system_args(
-    criteria: SeismicCriteria,
-    *,
-    dirs_to_run: List[str],
-    system_type: Optional[str],
-    r_factor: Optional[float],
-    importance_factor: Optional[float],
-    risk_category: Optional[str],
-) -> None:
-    if risk_category is not None:
-        norm_rc = _roman_risk_category(risk_category)
-        if criteria.risk_category is None or norm_rc != criteria.risk_category:
-            raise ValueError(
-                f"run_response_spectrum risk_category = {norm_rc!r} differs from "
-                f"Project.seismic_criteria.risk_category = {criteria.risk_category!r}; "
-                "call set_seismic_criteria to change it."
-            )
-    if importance_factor is not None and not math.isclose(
-        float(importance_factor), float(criteria.importance_factor), rel_tol=1e-6
-    ):
-        raise ValueError(
-            f"run_response_spectrum importance_factor = {float(importance_factor):g} differs from "
-            f"Project.seismic_criteria.importance_factor = {float(criteria.importance_factor):g}; "
-            "call set_seismic_criteria to change it."
-        )
-    norm_sys = None
-    if system_type is not None:
-        from struct_load import normalize_system_type
-
-        norm_sys = normalize_system_type(system_type)
-    for d in [x for x in dirs_to_run if x in ("x", "y")]:
-        if d not in criteria.systems:
-            raise ValueError(
-                f"Project.seismic_criteria gives no system for direction '{d}' (systems['{d}']); "
-                "call set_seismic_criteria first (ASCE 7-22 §12.2.2)."
-            )
-        sys_d = criteria.systems[d]
-        if not sys_d.has_system:
-            raise ValueError(
-                f"Direction '{d}' on Project.seismic_criteria has no seismic force-resisting system; "
-                "design-level or design-spectrum RSA requires system_type (ASCE 7-22 §12.2.1, Table 12.2-1)."
-            )
-        if norm_sys is not None and (sys_d.system_type is None or norm_sys != sys_d.system_type):
-            raise ValueError(
-                f"run_response_spectrum system_type = {norm_sys!r} differs from "
-                f"Project.seismic_criteria.systems['{d}'].system_type = {sys_d.system_type!r}; "
-                "call set_seismic_criteria to change it."
-            )
-        if r_factor is not None and not math.isclose(float(r_factor), float(sys_d.r_factor), rel_tol=1e-6):
-            raise ValueError(
-                f"run_response_spectrum r_factor = {float(r_factor):g} differs from "
-                f"Project.seismic_criteria.systems['{d}'].r_factor = {float(sys_d.r_factor):g}; "
-                "call set_seismic_criteria to change it."
-            )
-
-
-def validate_rsa_against_criteria(
-    project: Any,
-    *,
-    dirs_to_run: List[str],
-    is_design_spectrum: bool,
-    sds: Optional[float],
-    sd1: Optional[float],
-    s1: Optional[float],
-    system_type: Optional[str],
-    r_factor: Optional[float],
-    importance_factor: Optional[float],
-    risk_category: Optional[str],
-) -> Optional[SeismicCriteria]:
-    """Read and check ``Project.seismic_criteria`` for ``run_response_spectrum`` (never writes criteria)."""
-    criteria: Optional[SeismicCriteria] = getattr(project, "seismic_criteria", None)
-    needs_criteria = is_design_spectrum or (r_factor is not None) or (system_type is not None)
-    if criteria is None:
-        if needs_criteria:
-            raise ValueError(
-                "Project.seismic_criteria is not set; call set_seismic_criteria before running a "
-                "design-spectrum or design-level response spectrum analysis (ASCE 7-22 §11.4, §12.2.1)."
-            )
-        return None
-    _check_rsa_site_args(criteria, is_design_spectrum=is_design_spectrum, sds=sds, sd1=sd1, s1=s1)
-    _check_rsa_system_args(
-        criteria, dirs_to_run=dirs_to_run, system_type=system_type, r_factor=r_factor,
-        importance_factor=importance_factor, risk_category=risk_category,
-    )
-    return criteria
-
-
 def build_rsa_analysis_record(
     project: Any,
     criteria: Optional[SeismicCriteria],
     *,
     analysis_case_id: str,
     dirs_to_run: List[str],
-    r_factor: Optional[float],
-    system_type: Optional[str],
+    design_level: bool,
+    is_design_spectrum: bool,
 ) -> Dict[str, Any]:
     """Record RSA ``SeismicAnalysisRecord`` without modifying ``Project.seismic_criteria``."""
     horiz_dirs = [d for d in dirs_to_run if d in ("x", "y")]
@@ -767,12 +652,12 @@ def build_rsa_analysis_record(
         if horiz_dirs:
             record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs, note=note)
         return {"recorded": True, "procedure": "rsa", "elastic": True, "note": note}
-    if r_factor is None:
+    if not design_level:
         note = "elastic: no R/I_e reduction"
         if horiz_dirs:
             record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs, note=note)
         return {"recorded": True, "procedure": "rsa", "elastic": True, "note": note}
-    from struct_load import normalize_system_type, seismic_design_category, seismic_system_coefficients
+    from struct_load import seismic_design_category, seismic_system_coefficients
 
     systems_summary: Dict[str, Dict[str, Any]] = {}
     notes: List[str] = []
@@ -787,13 +672,12 @@ def build_rsa_analysis_record(
             "Cd": float(sys_d.cd),
             "rho": float(sys_d.redundancy_factor),
         }
-        key = normalize_system_type(system_type) if system_type is not None else sys_d.system_type
-        if key is not None:
-            r_table, _, _ = seismic_system_coefficients(key)
+        if sys_d.system_type is not None:
+            r_table, _, _ = seismic_system_coefficients(sys_d.system_type)
             if not math.isclose(float(sys_d.r_factor), r_table, rel_tol=1e-9):
                 notes.append(
                     f"Direction '{d}': R = {sys_d.r_factor:g} differs from ASCE 7-22 Table 12.2-1 value "
-                    f"{r_table:g} for {key}."
+                    f"{r_table:g} for {sys_d.system_type}."
                 )
     if horiz_dirs:
         record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs)
@@ -812,6 +696,8 @@ def build_rsa_analysis_record(
     if len(distinct) == 1:
         only = next(iter(systems_summary.values()))
         out.update(system=only["system"], R=only["R"], Omega_0=only["Omega_0"], Cd=only["Cd"])
+    if is_design_spectrum:
+        out["spectrum_note"] = TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     if notes:
         out["note"] = "; ".join(notes)
     return out

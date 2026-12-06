@@ -406,10 +406,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     rsa_res = run_response_spectrum(
         proj,
         analysis_case_id="RSA",
-        sds=0.8,
-        sd1=0.45,
-        r_factor=8.0,
-        system_type="rc_smf",
+        spectrum="design",
         direction="both",
         cracked_sections=True,
     )

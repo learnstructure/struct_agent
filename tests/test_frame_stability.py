@@ -60,9 +60,11 @@ def test_seismic_system_is_validated_not_dropped():
     # Case and spaces are normalised to the canonical key that design reads
     ok = set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type=" RC_SMF ", redundancy_factor=1.0)
     assert ok.ok and proj.seismic_criteria.systems["x"].system_type == "rc_smf"
-    # Design-level RSA needs the system
-    rsa = run_response_spectrum(proj, analysis_case_id="rsa", sds=1.0, sd1=0.6, r_factor=8.0, direction="x")
-    assert not rsa.ok and "system_type" in rsa.error.message
+    # Design-level RSA needs a system (R) in criteria
+    no_sys_proj = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], story_heights=[3.5, 3.5]).data["project"]
+    assert set_seismic_criteria(no_sys_proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
+    rsa = run_response_spectrum(no_sys_proj, analysis_case_id="rsa", ground_motion="elcentro", design_level=True, direction="x")
+    assert not rsa.ok and "system" in rsa.error.message.lower()
 
 
 def test_second_order_requires_cracked_sections():
@@ -168,7 +170,7 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
     assert set_seismic_criteria(
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design",
                                 direction="x", cracked_sections=True, second_order=True)
     assert res.ok, res.error
     assert res.data["seismic_analysis"]["recorded"] and proj.seismic_analysis.procedure == "rsa"
