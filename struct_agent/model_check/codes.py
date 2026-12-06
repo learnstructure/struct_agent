@@ -17,33 +17,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from struct_core import ProgramAnalysisCase, ProgramInventory, ProgramLoadPattern
-
-NO_CODE = "no code"            # the label states no code (a user spectrum, a spectrum from a file)
-UNCLASSIFIED = "unclassified"  # a label outside CODE_LABELS
-
-# Upper-case program label -> code key. Auto seismic patterns: SAP2000 AutoLoad and ETABS SEISMIC (the code token).
-# Response spectrum functions: SAP2000 table name suffix ('FUNCTION - RESPONSE SPECTRUM - <type>') and ETABS SPECTYPE
-# (the readers' function_type). Concrete design: SAP2000 ConcCode and ETABS CONCRETEPREFERENCE CODE; the older ACI
-# editions are those of the API documentation (DesignConcrete.SetCode).
-CODE_LABELS: Dict[str, str] = {
-    "ASCE 7-22": "ASCE 7-22",
-    "ASCE722": "ASCE 7-22",
-    "ASCE 7-16": "ASCE 7-16",
-    "ASCE716": "ASCE 7-16",
-    "USER": NO_CODE,
-    "FROM FILE": NO_CODE,
-    "FROM_FILE": NO_CODE,
-    "ACI 318-25": "ACI 318-25",
-    "ACI 318-19": "ACI 318-19",
-    "ACI 318-14": "ACI 318-14",
-    "ACI 318-11": "ACI 318-11",
-    "ACI 318-08": "ACI 318-08",
-    "ACI 318-08/IBC2009": "ACI 318-08",
-    "ACI 318-08/IBC 2009": "ACI 318-08",
-}
-SUPPORTED_SEISMIC_CODES: Tuple[str, ...] = ("ASCE 7-22",)
-SUPPORTED_CONCRETE_CODES: Tuple[str, ...] = ("ACI 318-19", "ACI 318-25")
+from struct_core import (
+    CODE_LABELS,
+    NO_CODE,
+    SUPPORTED_CONCRETE_CODES,
+    SUPPORTED_SEISMIC_CODES,
+    UNCLASSIFIED,
+    ProgramAnalysisCase,
+    ProgramInventory,
+    ProgramLoadPattern,
+    SeismicCriteria,
+    code_key,
+)
 
 CodeSource = Tuple[str, Optional[str]]  # (place in the model, stated label or None when the place states no code)
 
@@ -57,13 +42,26 @@ class CodeGate:
     reason: str = ""
 
 
-def code_key(label: Optional[str]) -> str:
-    """Code key of a program label: a code, :data:`NO_CODE` (no label or a code-free label), or
-    :data:`UNCLASSIFIED`."""
-    if label is None or not label.strip():
-        return NO_CODE
-    key = label.strip().upper()
-    return CODE_LABELS[key] if key in CODE_LABELS else UNCLASSIFIED
+def is_user_seismic_source(criteria: Optional[SeismicCriteria], *paths: str) -> bool:
+    """True when ``criteria`` is set and every field path records ``kind == 'user'`` (plan D5)."""
+    if criteria is None or not paths:
+        return False
+    for path in paths:
+        src = criteria.sources[path] if path in criteria.sources else None
+        if src is None or src.kind != "user":
+            return False
+    return True
+
+
+def is_non_program_seismic_source(criteria: Optional[SeismicCriteria], *paths: str) -> bool:
+    """True when ``criteria`` is set and no field path comes from program import (``kind != 'program'``)."""
+    if criteria is None or not paths:
+        return False
+    for path in paths:
+        src = criteria.sources[path] if path in criteria.sources else None
+        if src is None or src.kind == "program":
+            return False
+    return True
 
 
 def _gate(sources: Sequence[CodeSource], supported: Tuple[str, ...], checked_against: str, kind: str) -> CodeGate:

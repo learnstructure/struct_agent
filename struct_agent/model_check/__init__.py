@@ -17,6 +17,7 @@ from .queries import (
     query_mass_source,
     query_materials,
     query_sections,
+    query_seismic_criteria,
     query_stories,
 )
 from .registry import CHECK_REGISTRY, run_checks
@@ -78,6 +79,7 @@ __all__ = [
     "query_materials",
     "query_modal",
     "query_sections",
+    "query_seismic_criteria",
     "query_stories",
     "query_story_drifts",
     "query_story_forces",

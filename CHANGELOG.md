@@ -6,6 +6,17 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **`describe_model` topic `seismic_criteria` and MC08 user-source rule (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M4, 6 December 2026):**
+  - Added `"seismic_criteria"` to `VALID_TOPICS`, `model_check.queries.query_seismic_criteria`, `model_check.__all__`, `tools/model_check.py`, and the `describe_model` schema in `llm/schemas.py`, returning imported criteria (`format_criteria_summary`), `ModelReadReport.seismic_criteria_import` (agreed values/sources, disagreements, invalid values, missing required fields, `not_checked`, notes), and program seismic inventory.
+  - Updated `model_check/codes.py` to reuse `struct_core`'s `CODE_LABELS` / `code_key` and added `is_user_seismic_source` / `is_non_program_seismic_source`.
+  - Guarded `model_check/combinations.py` (`MC08`) so `Project.seismic_criteria` entries are added only where `kind == "user"` (avoiding double-counting imported `"program"` criteria) and `model_check/results_drift_check.py` (`RC03`) with `is_non_program_seismic_source` so Stage 1 and 2 checks (`RC01`–`RC06`) continue reading what the program states unchanged.
+  - Added tests in `tests/test_m4_seismic_criteria_queries.py`.
+
+### Fixed
+- **Forward `notes` from `aci_cracked_stiffness_modifiers` and enforce pre-cracked refusal across callers (6 December 2026):**
+  - Updated `tools/analysis.py` (`run_analysis`), `tools/dynamics.py` (`_rsa_design_envelope`, `run_response_spectrum`), and `tools/link.py` (`verify_with_csi`, checking before program availability) to pass `notes` into `aci_cracked_stiffness_modifiers` and surface both double-cracking refusals and the ACI 318-25 Table 6.6.3.1.1(a) `"braces taken as columns"` assumption (`tests/test_frame_stability.py`).
+
 ### Changed
 - **Response spectrum analysis on `Project.seismic_criteria` (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M3, 6 December 2026):**
   - `tools/dynamics.py` (`run_response_spectrum`) & `llm/schemas.py` / `llm/prompts.py`: removed `params`, `sds`, `sd1`, `s1`, `tl`, `r_factor`, `importance_factor`, `system_type`, `site_class`, and `risk_category` from `run_response_spectrum`; added `spectrum` (`"design"` or `"user"`), `design_level: bool = False` (approved Q8), and `modal_case_id` (`ModalAnalysis` case check). `"design"` runs read `S_DS`, `S_D1`, `T_L` from `Project.seismic_criteria.site`, force `design_level=True` (÷ `R/I_e` per direction), and emit `TWO_PERIOD_DESIGN_SPECTRUM_NOTE` (`"two-period design spectrum, ASCE 7-22 §11.4.5 Exception 2"`). Design-level runs enforce `check_rsa_design_scale_factor` (`scale_factor == g * I_e / R`) and apply per-direction `R` and `T_a` in §12.9.1.4 scaling, while elastic recorded-motion / user-curve runs without criteria remain allowed (A2).

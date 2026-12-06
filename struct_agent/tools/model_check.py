@@ -386,7 +386,7 @@ def describe_model(
 ) -> ToolResult:
     """
     Return a read-only summary of one aspect of the imported CSI model (sections, load_patterns,
-    cases, combinations, mass_source, materials, or stories), using program labels and listing items
+    cases, combinations, mass_source, materials, stories, or seismic_criteria), using program labels and listing items
     not included. Does not modify the program model.
     """
     missing = _require_read_report("describe_model", project)

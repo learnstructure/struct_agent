@@ -628,6 +628,21 @@ def verify_with_csi(
             ),
         )
 
+    is_cracked, shear_override = parse_stiffness_basis(stiffness_basis)
+    cracked_mods: Optional[Dict[Any, float]] = None
+    cracked_notes: List[str] = []
+    if is_cracked:
+        from .frame_stability import aci_cracked_stiffness_modifiers
+
+        try:
+            cracked_mods = aci_cracked_stiffness_modifiers(model, notes=cracked_notes)
+        except ValueError as exc:
+            return ToolResult.failure(
+                "verify_with_csi",
+                AgentError(error_type="invalid_input", message=str(exc)),
+            )
+        extra_notes.extend(cracked_notes)
+
     availability_fn = etabs_availability if prog == "etabs" else sap2000_availability
     available, reason = availability_fn(program_path=program_path)
     if not available:
@@ -646,13 +661,8 @@ def verify_with_csi(
         )
 
     # Build a deep copy for SAP2000 so the caller's project is never mutated.
-    is_cracked, shear_override = parse_stiffness_basis(stiffness_basis)
     proj_for_csi = project.model_copy(deep=True)
-    cracked_mods: Optional[Dict[Any, float]] = None
-    if is_cracked:
-        from .frame_stability import aci_cracked_stiffness_modifiers
-
-        cracked_mods = aci_cracked_stiffness_modifiers(proj_for_csi.model)
+    if is_cracked and cracked_mods is not None:
         for el in proj_for_csi.model.elements:
             factor = cracked_mods.get(el.id)
             if factor is not None and abs(factor - 1.0) > 1e-12:

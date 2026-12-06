@@ -44,7 +44,7 @@ from struct_core import (
 
 from .. import defaults
 from .common import _record_applied_default
-from .codes import function_sources, pattern_source, seismic_gate
+from .codes import function_sources, is_non_program_seismic_source, pattern_source, seismic_gate
 from .results_common import (
     base_shear,
     case_mass_source,
@@ -101,15 +101,26 @@ def _pattern_basis(
     axis: Optional[str] = None,
 ) -> Tuple[Optional[_DriftBasis], Optional[str]]:
     criteria = getattr(project, "seismic_criteria", None) if project is not None else None
-    sys_d = criteria.systems.get(axis.lower()) if (criteria is not None and axis) else None
+    axis_key = axis.lower() if axis else None
+    sys_d = criteria.systems.get(axis_key) if (criteria is not None and axis_key) else None
     cd = pattern.cd
     cd_from_criteria = False
-    if not positive(cd) and sys_d is not None and positive(sys_d.cd):
+    if (
+        not positive(cd)
+        and sys_d is not None
+        and positive(sys_d.cd)
+        and is_non_program_seismic_source(criteria, f"systems.{axis_key}.cd")
+    ):
         cd = float(sys_d.cd)
         cd_from_criteria = True
     ie = pattern.importance_factor
     ie_from_criteria = False
-    if not positive(ie) and criteria is not None and positive(criteria.importance_factor):
+    if (
+        not positive(ie)
+        and criteria is not None
+        and positive(criteria.importance_factor)
+        and is_non_program_seismic_source(criteria, "importance_factor")
+    ):
         ie = float(criteria.importance_factor)
         ie_from_criteria = True
     missing = [n for n, v in (("C_d", cd), ("I_e", ie)) if not positive(v)]
@@ -284,6 +295,7 @@ def _lower_limit(
         and project.seismic_criteria is not None
         and axis_key
         and axis_key in project.seismic_criteria.systems
+        and is_non_program_seismic_source(project.seismic_criteria, f"systems.{axis_key}.redundancy_factor")
     ):
         sys_d = project.seismic_criteria.systems[axis_key]
         rhos = {float(sys_d.redundancy_factor): [f"project seismic criteria (direction '{axis_key}')"]}
@@ -302,6 +314,13 @@ def _lower_limit(
         project.seismic_criteria is not None
         and project.seismic_criteria.site is not None
         and project.seismic_criteria.site.s1 is not None
+        and is_non_program_seismic_source(
+            project.seismic_criteria,
+            "site.sds",
+            "site.sd1",
+            "site.s1",
+            "risk_category" if project.seismic_criteria.risk_category is not None else "importance_factor",
+        )
     ):
         sdc = seismic_design_category(project.seismic_criteria)
         sdc_text = f"SDC {sdc} (§11.6 from project seismic criteria)"
@@ -368,7 +387,12 @@ def _check_case(
     limit = allowable_story_drift_ratio(row, basis.rc_key)
     rho, lower_text, lower_why = _lower_limit(project, basis.pattern, basis.rc_key, axis=axis)
     criteria = project.seismic_criteria
-    sys_d = criteria.systems.get(axis.lower()) if (criteria is not None and axis) else None
+    axis_key = axis.lower() if axis else None
+    sys_d = (
+        criteria.systems.get(axis_key)
+        if (criteria is not None and axis_key and is_non_program_seismic_source(criteria, f"systems.{axis_key}.system_type"))
+        else None
+    )
     known_frame_type = sys_d.system_type if sys_d is not None else None
     if known_frame_type is not None and known_frame_type not in MOMENT_FRAME_SYSTEMS:
         rho = None  # §12.12.1.1 applies solely to moment frames

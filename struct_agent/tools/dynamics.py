@@ -348,7 +348,9 @@ def _rsa_design_envelope(
     report = None
     if second_order:
         report = SecondOrderReport()
-        modifiers = aci_cracked_stiffness_modifiers(project.model)
+        env_cracked_notes: List[str] = []
+        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=env_cracked_notes)
+        env_messages.extend(env_cracked_notes)
         flexibility = pattern_flexibility(
             project,
             lambda case: _solve_static_case(project, case, solver, modifiers, include_shear_deformation),
@@ -1366,7 +1368,12 @@ def run_response_spectrum(
     from struct_core import TWO_PERIOD_DESIGN_SPECTRUM_NOTE, parse_units
     from struct_core.analysis_result import envelope_results, format_stiffness_basis
 
-    modifiers = aci_cracked_stiffness_modifiers(project.model) if cracked_sections else None
+    cracked_notes: List[str] = []
+    try:
+        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=cracked_notes) if cracked_sections else None
+    except ValueError as exc:
+        return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
+    rsa_messages.extend(cracked_notes)
     rsa_stiffness_basis = format_stiffness_basis(
         cracked=cracked_sections,
         include_shear_deformation=True if include_shear_deformation else None,
@@ -1764,6 +1771,9 @@ def run_response_spectrum(
     max_structure_shear = max((er.max_shear for er in element_results.values()), default=0.0)
     max_structure_moment = max((er.max_moment for er in element_results.values()), default=0.0)
 
+    for note in cracked_notes:
+        if note not in analysis_result.notes:
+            analysis_result.notes.append(note)
     project.analysis_results[analysis_case_id] = analysis_result
     project.active_analysis_case = analysis_case_id
 
@@ -1784,7 +1794,9 @@ def run_response_spectrum(
                 centered_by_dir=centered_by_dir,
                 static_torsion_by_dir=static_torsion_by_dir,
             )
-            rsa_messages.extend(env_messages)
+            for m in env_messages:
+                if m not in rsa_messages:
+                    rsa_messages.append(m)
         except Exception as exc:
             return ToolResult.failure(
                 "run_response_spectrum",
@@ -1796,6 +1808,9 @@ def run_response_spectrum(
         if design_case_id is not None:
             if is_design_spectrum and TWO_PERIOD_DESIGN_SPECTRUM_NOTE not in project.analysis_results[design_case_id].notes:
                 project.analysis_results[design_case_id].notes.append(TWO_PERIOD_DESIGN_SPECTRUM_NOTE)
+            for note in cracked_notes:
+                if note not in project.analysis_results[design_case_id].notes:
+                    project.analysis_results[design_case_id].notes.append(note)
             project.active_analysis_case = design_case_id
         project.analysis_results["dynamic_envelope"] = project.analysis_results[design_case_id or analysis_case_id]
 

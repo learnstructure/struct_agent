@@ -13,7 +13,7 @@ from struct_link.backends.csi.mapping import load_type_from_csi
 from struct_load.codes.asce7_combinations import generate_asce7_combinations
 
 from .. import defaults
-from .codes import model_seismic_gate
+from .codes import is_non_program_seismic_source, is_user_seismic_source, model_seismic_gate
 from .common import (
     _ZERO_TOL,
     _dropped_by_kinds,
@@ -113,14 +113,21 @@ def _collect_seismic_definition_params(
     rho_entries: List[Tuple[str, float]] = []
     sdc: Optional[str] = None
     if criteria is not None:
-        if criteria.site is not None and criteria.site.s1 is not None:
+        rc_or_ie_path = "risk_category" if criteria.risk_category is not None else "importance_factor"
+        if (
+            criteria.site is not None
+            and criteria.site.s1 is not None
+            and is_user_seismic_source(criteria, "site.sds", "site.sd1", "site.s1")
+            and is_non_program_seismic_source(criteria, rc_or_ie_path)
+        ):
             from struct_load import seismic_design_category
 
             sdc = seismic_design_category(criteria)
-        if criteria.site is not None:
+        if criteria.site is not None and is_user_seismic_source(criteria, "site.sds"):
             sds_entries.append(("model seismic criteria", float(criteria.site.sds)))
         for direction, sys_d in criteria.systems.items():
-            rho_entries.append((f"model seismic criteria ({direction})", float(sys_d.redundancy_factor)))
+            if is_user_seismic_source(criteria, f"systems.{direction}.redundancy_factor"):
+                rho_entries.append((f"model seismic criteria ({direction})", float(sys_d.redundancy_factor)))
 
     for lp in read_report.inventory.load_patterns:
         if lp.sds is not None:

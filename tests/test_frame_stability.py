@@ -309,3 +309,51 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
                 if c.clause == "ASCE 7-22 §12.8.7" and c.description.startswith(f"Story {story.index + 1} ({axis_dir})")
             )
             assert check.demand == pytest.approx(expected_theta, rel=1e-12)
+
+
+def test_cracked_sections_refuses_pre_cracked_model_and_reports_brace_assumption():
+    from struct_core import BeamElement
+    from struct_agent.tools.link import verify_with_csi
+
+    # 1. Model with existing 0.35 beam modifiers is refused by every caller
+    proj = _elf_frame()
+    beam = next(e for e in proj.model.elements if str(e.id).startswith("B"))
+    beam.stiffness_modifiers = {"I2": 0.35, "I3": 0.35}
+
+    r_static = run_analysis(proj, analysis_case_id="env_dc", cracked_sections=True)
+    assert not r_static.ok and "0.1225 Ig" in r_static.error.message and str(beam.id) in r_static.error.message
+
+    r_modal = run_analysis(proj, analysis_case_id="mod_dc", analysis_type="modal", cracked_sections=True)
+    assert not r_modal.ok and "0.1225 Ig" in r_modal.error.message
+
+    r_rsa = run_response_spectrum(proj, analysis_case_id="rsa_dc", spectrum="design", cracked_sections=True)
+    assert not r_rsa.ok and "0.1225 Ig" in r_rsa.error.message
+
+    # Pre-seed an analysis result with stiffness_basis='cracked' so verify_with_csi invokes aci_cracked_stiffness_modifiers
+    from struct_core import AnalysisResult
+    proj.analysis_results["DEAD"] = AnalysisResult(analysis_case_id="DEAD", stiffness_basis="cracked")
+    proj.active_analysis_case = "DEAD"
+    r_csi = verify_with_csi(proj, program="sap2000", include_modal=False)
+    assert not r_csi.ok and "0.1225 Ig" in r_csi.error.message
+
+    # 2. Model with a diagonal brace gets 0.70 and reports "braces taken as columns" citing Table 6.6.3.1.1(a)
+    proj_br = _elf_frame()
+    c_nodes = [e for e in proj_br.model.elements if str(e.id).startswith("C")]
+    col0 = c_nodes[0]
+    col1 = c_nodes[1]
+    proj_br.model.elements.append(
+        BeamElement(id="BR1", start_node=col0.start_node, end_node=col1.end_node, section_id=col0.section_id)
+    )
+    notes_br: list[str] = []
+    mods_br = aci_cracked_stiffness_modifiers(proj_br.model, notes=notes_br)
+    assert mods_br["BR1"] == 0.70 and any("braces taken as columns" in n for n in notes_br)
+
+    res_br = run_analysis(proj_br, analysis_case_id="env_br", cracked_sections=True)
+    assert res_br.ok, res_br.error
+    assert any("braces taken as columns" in n and "Table 6.6.3.1.1(a)" in n for n in res_br.data["notes"])
+    assert any("braces taken as columns" in n for n in proj_br.analysis_results["env_br"].notes)
+
+    rsa_br = run_response_spectrum(proj_br, analysis_case_id="rsa_br", spectrum="design", cracked_sections=True)
+    assert rsa_br.ok, rsa_br.error
+    assert any("braces taken as columns" in m and "Table 6.6.3.1.1(a)" in m for m in rsa_br.data["messages"])
+    assert any("braces taken as columns" in n for n in proj_br.analysis_results["rsa_br"].notes)

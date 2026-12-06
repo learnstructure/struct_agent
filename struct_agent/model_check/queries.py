@@ -2,7 +2,7 @@
 Read-only model queries for imported SAP2000 and ETABS models (MODEL_CHECK_PLAN.md §5).
 
 One query function per topic: sections, load_patterns, cases, combinations, mass_source,
-materials, stories. Every answer names objects with their program labels and lists what
+materials, stories, seismic_criteria. Every answer names objects with their program labels and lists what
 could not be included and why.
 """
 
@@ -31,6 +31,7 @@ VALID_TOPICS: Tuple[str, ...] = (
     "mass_source",
     "materials",
     "stories",
+    "seismic_criteria",
 )
 
 
@@ -481,6 +482,77 @@ def query_stories(project: Project, read_report: ModelReadReport) -> Dict[str, A
     }
 
 
+def _program_seismic_inventory_summary(read_report: ModelReadReport) -> Dict[str, Any]:
+    """Program-stated seismic sources of ProgramInventory for describe_model('seismic_criteria')."""
+    from struct_link.backends.csi.mapping import load_type_from_csi
+    from struct_link.backends.csi.seismic_criteria_import import _collect_rs_functions
+
+    inv = read_report.inventory
+    pats: List[Dict[str, Any]] = []
+    for lp in inv.load_patterns:
+        if lp.auto_load is None:
+            continue
+        if lp.program_type:
+            lt, recognized = load_type_from_csi(lp.program_type)
+            if recognized and lt != "seismic":
+                continue
+        pats.append(
+            {
+                "name": lp.name,
+                "program_type": lp.program_type,
+                "auto_load": lp.auto_load,
+                "directions": list(lp.seismic_directions) if lp.seismic_directions is not None else None,
+                "r_factor": lp.r_factor,
+                "omega_0": lp.omega_0,
+                "cd": lp.cd,
+                "importance_factor": lp.importance_factor,
+                "sds": lp.sds,
+                "sd1": lp.sd1,
+                "s1": lp.s1,
+                "ss": lp.ss,
+                "tl": lp.tl,
+                "site_class": lp.site_class,
+                "rho": lp.rho,
+                "seismic_design_category": lp.seismic_design_category,
+            }
+        )
+    funcs = [fn.model_dump(exclude_none=True) for fn in _collect_rs_functions(inv)]
+    prefs = inv.design_preferences
+    return {
+        "auto_seismic_patterns": pats,
+        "response_spectrum_functions": funcs,
+        "design_preferences": None if prefs is None else prefs.model_dump(exclude_none=True),
+    }
+
+
+def query_seismic_criteria(project: Project, read_report: ModelReadReport) -> Dict[str, Any]:
+    """Summarize Project.seismic_criteria, sources, disagreements, and program seismic inventory (plan §6 M4)."""
+    from ..tools.seismic_criteria import format_criteria_summary
+
+    imp = read_report.seismic_criteria_import
+    crit = getattr(project, "seismic_criteria", None)
+    not_included = _format_dropped_entries(read_report, ("load", "load_pattern", "analysis_case", "other"))
+    return {
+        "topic": "seismic_criteria",
+        "program": read_report.program,
+        "model_file": read_report.model_file,
+        "criteria_set": crit is not None,
+        "criteria": format_criteria_summary(project) if crit is not None else None,
+        "import_report": None if imp is None else {
+            "criteria_built": imp.criteria_built,
+            "agreed_values": dict(imp.agreed_values),
+            "agreed_sources": {k: v.model_dump() for k, v in imp.agreed_sources.items()},
+            "disagreements": [d.model_dump() for d in imp.disagreements],
+            "invalid_values": [iv.model_dump() for iv in imp.invalid_values],
+            "missing_required": [m.model_dump() for m in imp.missing_required],
+            "not_checked": [nc.model_dump() for nc in imp.not_checked],
+            "notes": list(imp.notes),
+        },
+        "program_inventory": _program_seismic_inventory_summary(read_report),
+        "not_included": not_included,
+    }
+
+
 _QUERY_DISPATCH = {
     "sections": query_sections,
     "load_patterns": query_load_patterns,
@@ -489,6 +561,7 @@ _QUERY_DISPATCH = {
     "mass_source": query_mass_source,
     "materials": query_materials,
     "stories": query_stories,
+    "seismic_criteria": query_seismic_criteria,
 }
 
 

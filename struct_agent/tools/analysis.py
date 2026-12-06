@@ -161,7 +161,11 @@ def run_analysis(
 
     from .frame_stability import aci_cracked_stiffness_modifiers
 
-    modifiers = aci_cracked_stiffness_modifiers(project.model) if cracked_sections else None
+    cracked_notes: list = []
+    try:
+        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=cracked_notes) if cracked_sections else None
+    except ValueError as exc:
+        return ToolResult.failure("run_analysis", AgentError(error_type="invalid_input", message=str(exc)))
     stiffness_basis = format_stiffness_basis(
         cracked=cracked_sections,
         include_shear_deformation=include_shear_deformation,
@@ -543,6 +547,9 @@ def run_analysis(
             ),
         )
 
+    for note in cracked_notes:
+        if note not in analysis_result.notes:
+            analysis_result.notes.append(note)
     project.analysis_results[analysis_case_id] = analysis_result
 
     validation = validate_analysis(analysis_result)
@@ -564,6 +571,8 @@ def run_analysis(
         "n_element_results": len(analysis_result.element_results),
         "stiffness_basis": stiffness_basis,
     }
+    if cracked_notes:
+        out_data["notes"] = list(cracked_notes)
     if second_order_report is not None:
         out_data["second_order"] = second_order_report.as_dict()["stories"]
     if drift_defaults:

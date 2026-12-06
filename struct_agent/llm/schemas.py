@@ -916,13 +916,13 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "describe_model",
-            "description": "Answer read-only questions about the open SAP2000/ETABS model imported by import_open_model (sections by story, load_patterns with load totals by story and global direction, analysis cases, combinations, mass_source, materials, or stories), using program object labels and listing anything not included. The model in the program is not changed.",
+            "description": "Answer read-only questions about the open SAP2000/ETABS model imported by import_open_model (sections by story, load_patterns with load totals by story and global direction, analysis cases, combinations, mass_source, materials, stories, or seismic_criteria with imported values, sources, disagreements, and program values), using program object labels and listing anything not included. The model in the program is not changed.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["sections", "load_patterns", "cases", "combinations", "mass_source", "materials", "stories"],
+                        "enum": ["sections", "load_patterns", "cases", "combinations", "mass_source", "materials", "stories", "seismic_criteria"],
                         "description": "Model topic to summarize",
                     },
                 },
