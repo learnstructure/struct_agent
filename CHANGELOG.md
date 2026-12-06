@@ -7,6 +7,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Load tools refuse patterns with manual loads (`ROADMAP.md` §2, 5 December 2026):** `apply_gravity_loads`,
+  `apply_lateral_loads`, and `apply_roof_loads` refuse a target pattern that holds loads their generator did not
+  create, and self-weight when another pattern already carries it (`apply_self_weight` too); the message gives the
+  loads found and a free pattern ID (rules in `struct_load` and its changelog). A rerun replaces the tool's own
+  patterns. When the dead loads go into a `super_dead` pattern, `apply_gravity_loads` says in `data["messages"]`
+  that the pattern keeps its type and now carries the dead loads (and the member self-weight, if included). The LLM
+  schema descriptions of the target IDs state the rule. Tests: `tests/test_load_target_patterns.py`.
+
 - **Target pattern IDs in the load tools (`ROADMAP.md` §2, 5 December 2026):** `apply_gravity_loads` takes
   `dead_case_id`, `live_case_id`, and `partition_case_id`; `apply_lateral_loads` takes `seismic_case_id` and
   `wind_case_id`; `apply_roof_loads` takes `snow_case_id` and `roof_live_case_id`. The names are those of
@@ -17,6 +25,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   and `apply_lateral_loads` expose the new arguments (without defaults). The stored ELF inputs
   (`seismic_basis.elf_inputs`) include `seismic_case_id`, so a member resize regenerates the ELF loads into the same
   patterns. Tests: `tests/test_load_target_patterns.py`.
+
+### Changed
+- `modify_project` (`_refresh_self_weight`): the recomputed member self-weight loads keep the `generated_by` mark of
+  the loads they replace, so a later `apply_gravity_loads` still replaces its own dead pattern.
 
 ### Fixed
 - `apply_gravity_loads` reported the partition case by looking for the ID `PartitionWeight` in the model; it now

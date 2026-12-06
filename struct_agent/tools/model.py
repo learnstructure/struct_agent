@@ -1409,9 +1409,12 @@ def _refresh_self_weight(project: Project) -> List[str]:
         if not any(getattr(dl, "is_self_weight", False) for dl in lc.element_loads):
             continue
         fresh = calculate_self_weight(model=project.model, load_case_id=lc.id, units=units)
-        lc.element_loads = [dl for dl in lc.element_loads if not getattr(dl, "is_self_weight", False)] + list(
-            fresh.element_loads
-        )
+        # The recomputed loads keep the generator mark of the ones they replace, so a rerun of that generator
+        # still recognises the pattern as its own
+        generated_by = next(dl.generated_by for dl in lc.element_loads if dl.is_self_weight)
+        lc.element_loads = [dl for dl in lc.element_loads if not getattr(dl, "is_self_weight", False)] + [
+            dl.model_copy(update={"generated_by": generated_by}) for dl in fresh.element_loads
+        ]
         refreshed.append(lc.id)
     return refreshed
 

@@ -204,3 +204,72 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     assert res.ok, res.error
     assert res.data["design_case_id"] == "RSA_design"
     assert {"Finishes", "Occupancy"} <= set(proj.analysis_results)
+
+
+# ── Existing patterns and self-weight (rules of struct_load.engine.target_patterns) ──
+
+def test_gravity_tool_refuses_a_pattern_with_manual_loads_and_suggests_an_id():
+    from struct_core import DistributedLoad
+
+    project = _build_bare_frame()
+    project.model.load_cases.append(
+        LoadCase(id="Live", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-4.0)]))
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+    assert not res.ok
+    assert "'Live', which holds loads that the gravity generator did not create (1 distributed loads)" in (
+        res.error.message)
+    assert "for example 'Live_gravity'" in res.error.message
+    assert [lc.id for lc in project.model.load_cases] == ["Live"]
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              live_case_id="Live_gravity")
+    assert res.ok, res.error
+
+
+def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
+    project = _build_3d_frame()
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    for _ in range(2):
+        assert apply_lateral_loads(project, **_SEISMIC, wind_speed=40.0, tributary_width=5.0).ok
+        assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y").ok
+    assert sorted(_types(project)) == ["Dead", "EQ_X", "EQ_Y", "Live", "PartitionWeight", "RoofLive", "Snow",
+                                       "Wind_X", "Wind_Y"]
+
+
+def test_gravity_tool_states_that_a_super_dead_target_keeps_its_type():
+    project = _build_bare_frame()
+    project.model.load_cases.append(LoadCase(id="SDL", load_type="super_dead"))
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              dead_case_id="SDL")
+    assert res.ok, res.error
+    assert res.data["messages"] == [
+        "Load pattern 'SDL' keeps its load type super_dead and now carries the dead loads: the superimposed dead "
+        "load and the member self-weight."]
+    assert _types(project)["SDL"] == "super_dead"
+
+
+def test_self_weight_tools_refuse_a_second_self_weight_pattern():
+    from struct_agent import apply_self_weight
+
+    project = _build_bare_frame()
+    assert apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
+    res = apply_self_weight(project, target_case_id="SW")
+    assert not res.ok and "load pattern(s) ['Dead'] already carry it" in res.error.message
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              dead_case_id="D2", live_case_id="L2", partition_case_id="P2")
+    assert not res.ok and "load pattern(s) ['Dead'] already carry it" in res.error.message
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              dead_case_id="D2", live_case_id="L2", partition_case_id="P2", include_self_weight=False)
+    assert res.ok, res.error
+
+
+def test_gravity_rerun_after_a_member_resize_keeps_its_pattern():
+    """The resize recomputes the self-weight loads; they keep the gravity mark, so a rerun may replace them."""
+    from struct_agent import modify_project
+
+    project = _build_bare_frame()
+    assert apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
+    assert modify_project(project, sections=[{"id": "BEAM", "b": 0.3, "h": 0.5}]).ok
+    dead = next(lc for lc in project.model.load_cases if lc.id == "Dead")
+    assert {dl.generated_by for dl in dead.element_loads if dl.is_self_weight} == {"gravity"}
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+    assert res.ok, res.error

@@ -94,8 +94,9 @@ def apply_gravity_loads(
         case ``partition_case_id``.
     dead_case_id, live_case_id, partition_case_id : str, optional
         Target load patterns, as in ``struct_load.LoadGenerator.apply_gravity_loads`` (its IDs 'Dead',
-        'Live', and 'PartitionWeight' when omitted). A new ID creates the pattern; an existing pattern
-        is replaced and must have the same load type (dead loads may go into a 'super_dead' pattern).
+        'Live', and 'PartitionWeight' when omitted). A new ID creates the pattern. An existing pattern must
+        have the same load type (dead loads may go into a 'super_dead' pattern, which keeps its type) and
+        is replaced only when it holds no loads or only loads of an earlier run of this tool.
 
     Every value is in the model's units (one unit rule: no tool takes a unit argument).
     Pressures above 50 kPa (about 1,040 psf) are rejected: no floor load is that large, so such a value
@@ -174,6 +175,12 @@ def apply_gravity_loads(
     }
     if partition_case_id is not None:
         totals["total_partition_weight"] = _case_total(project, partition_case_id)
+    messages = []
+    if dead_case.load_type == "super_dead":
+        carried = "the superimposed dead load and the member self-weight" if include_self_weight else (
+            "the superimposed dead load")
+        messages.append(f"Load pattern {dead_case.id!r} keeps its load type super_dead and now carries the dead "
+                        f"loads: {carried}.")
     return ToolResult.success(
         "apply_gravity_loads",
         data={
@@ -189,6 +196,7 @@ def apply_gravity_loads(
             # Resultant of each case (dead load includes the member self-weight entries), model force unit
             **totals,
             "force_unit": str(parse_units(getattr(project.metadata, "units", None) or "kN, m").force),
+            **({"messages": messages} if messages else {}),
         },
         next_suggested_stage="LOADS_APPLIED",
     )
@@ -252,8 +260,9 @@ def apply_lateral_loads(
     in 3D ``direction="both"``).
     ``seismic_case_id`` and ``wind_case_id`` name the target patterns, as in ``struct_load.LoadGenerator``
     (``EQ_X``/``EQ_Y`` and ``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the
-    suffixes ``_X`` and ``_Y``). An existing pattern with a target ID is replaced and must have the same load
-    type; seismic and wind targets that coincide are refused before any load is applied.
+    suffixes ``_X`` and ``_Y``). An existing pattern with a target ID must have the same load type and
+    direction, and it is replaced only when it holds no loads or only loads of an earlier run; seismic and wind
+    targets that coincide are refused before any load is applied.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -530,7 +539,8 @@ def apply_roof_loads(
     it is given (ASCE 7-22 Eq. 4.8-1).
     ``snow_case_id`` and ``roof_live_case_id`` name the target patterns, as in
     ``struct_load.LoadGenerator.apply_roof_loads`` ('Snow' and 'RoofLive' when omitted); an existing pattern
-    with a target ID is replaced and must have the same load type.
+    with a target ID must have the same load type and is replaced only when it holds no loads or only loads of
+    an earlier run.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(

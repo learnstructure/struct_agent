@@ -110,14 +110,16 @@ def test_mocked_autonomous_agent_pipeline(fixtures_dir, tmp_path):
             )
         ],
     )
-    # Turn 2: Apply ASCE 7 gravity loads
+    # Turn 2: Apply ASCE 7 gravity loads. The imported DEAD pattern holds the engineer's loads, which the generator
+    # may not replace, so the generated loads go into their own patterns
     turn_2 = LLMResponse(
         content="Now applying building code gravity loads for office occupancy.",
         tool_calls=[
             ToolCallRequest(
                 id="call_2",
                 name="apply_gravity_loads",
-                arguments={"occupancy": "office", "tributary_width": 5.0, "superimposed_dead": 1.5},
+                arguments={"occupancy": "office", "tributary_width": 5.0, "superimposed_dead": 1.5,
+                           "dead_case_id": "SDL", "live_case_id": "LL"},
             )
         ],
     )
@@ -198,6 +200,10 @@ def test_mocked_autonomous_agent_pipeline(fixtures_dir, tmp_path):
     assert runner.project is not None
     assert len(runner.project.model.nodes) == 4
     assert len(state_updates) > 0
+    # The engineer's imported DEAD loads are kept beside the generated SDL and LL patterns
+    dead = next(lc for lc in runner.project.model.load_cases if lc.id == "DEAD")
+    assert (len(dead.point_loads), len(dead.element_loads)) == (2, 1)
+    assert {"SDL", "LL"} <= {lc.id for lc in runner.project.model.load_cases}
 
     # Check final completion
     assert len(complete_events) == 1
