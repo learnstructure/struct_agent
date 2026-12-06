@@ -62,6 +62,7 @@ from ..tools import (
     inspect_dynamic_results,
     run_design,
     set_project_units,
+    set_seismic_criteria,
     verify_with_csi,
 )
 from ..edits import EditSession, change_list_lines, entry_lines
@@ -222,6 +223,7 @@ class AgentRunner:
             "inspect_project": inspect_project,
             "modify_project": modify_project,
             "set_project_units": set_project_units,
+            "set_seismic_criteria": set_seismic_criteria,
             "preliminary_sizing": preliminary_sizing,
             "apply_gravity_loads": apply_gravity_loads,
             "apply_lateral_loads": apply_lateral_loads,

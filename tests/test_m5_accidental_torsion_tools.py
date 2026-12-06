@@ -17,6 +17,7 @@ from struct_agent.tools.dynamics import _rsa_design_envelope, run_response_spect
 from struct_agent.tools.frame_stability import aci_cracked_stiffness_modifiers
 from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
+from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
 
 def _make_3d_diaphragm_frame(*, num_stories: int = 1, asymmetric_y: bool = False):
@@ -60,7 +61,8 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     # Plan: bays_x=2 @ 5.0 m => Lx = 10.0 m (B_perp for Y); bays_y=1 @ 4.0 m => Ly = 4.0 m (B_perp for X)
     proj = _make_3d_diaphragm_frame(num_stories=1)
 
-    res_def = apply_lateral_loads(proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction="both")
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    res_def = apply_lateral_loads(proj, direction="both")
     assert res_def.ok, res_def.error
     assert res_def.data["eccentricity_ratio"] == pytest.approx(0.05)
     applied_names = {d["name"] for d in res_def.data["defaults_applied"]}
@@ -79,9 +81,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
         assert m_tot == pytest.approx(expected_mta, rel=1e-9), cid
 
     # User value 0.07: overrides default and is NOT reported in defaults_applied
-    res_user = apply_lateral_loads(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction="both", eccentricity_ratio=0.07
-    )
+    res_user = apply_lateral_loads(proj, direction="both", eccentricity_ratio=0.07)
     assert res_user.ok, res_user.error
     assert res_user.data["eccentricity_ratio"] == pytest.approx(0.07)
     applied_user = {d["name"] for d in res_user.data.get("defaults_applied", [])}
@@ -93,9 +93,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     assert m_pos_y == pytest.approx(1.0 * 0.07 * 4.0 * fx2, rel=1e-9)
 
     # User value 0.0: centered only
-    res_zero = apply_lateral_loads(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction="both", eccentricity_ratio=0.0
-    )
+    res_zero = apply_lateral_loads(proj, direction="both", eccentricity_ratio=0.0)
     assert res_zero.ok, res_zero.error
     assert res_zero.data["eccentricity_ratio"] == 0.0
     assert defaults.ECCENTRICITY_RATIO.name not in {d["name"] for d in res_zero.data.get("defaults_applied", [])}
@@ -103,6 +101,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
 
 def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     proj = _make_3d_diaphragm_frame(num_stories=1)
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
 
     res_def = run_response_spectrum(
         proj,
@@ -151,6 +150,7 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
 
 def test_rsa_damping_parameter_reaches_cqc_and_reported():
     proj = _make_3d_diaphragm_frame(num_stories=1, asymmetric_y=True)
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
 
     r_2 = run_response_spectrum(
         proj,
@@ -198,6 +198,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
 
 def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
     proj = _make_3d_diaphragm_frame(num_stories=1)
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
 
     tool_res = run_response_spectrum(
         proj,
@@ -293,6 +294,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
 
     # Section 12.9.1.1 90% mass participation check on 2-story model with n_modes=1
     proj_2s = _make_3d_diaphragm_frame(num_stories=2)
+    assert set_seismic_criteria(proj_2s, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
     too_few = run_response_spectrum(
         proj_2s,
         analysis_case_id="RSA_FEW",
@@ -329,12 +331,14 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     assert not missing_sys_params.ok
     assert "system_type" in missing_sys_params.error.message
 
-    # Missing redundancy_factor on seismic_basis is an error in both RSA envelope and footing service results
-    assert apply_lateral_loads(proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction="x").ok
+    # Missing redundancy_factor on seismic_criteria is an error in both RSA envelope and footing service results
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert apply_lateral_loads(proj, direction="x").ok
     assert generate_load_combinations(proj).ok
-    object.__setattr__(proj.seismic_basis, "redundancy_factor", None)
+    object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
     with pytest.raises(ValueError, match="redundancy_factor"):
         _service_results(proj)
+    object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", 1.0)
 
     ok_elastic = run_response_spectrum(
         proj,
@@ -345,7 +349,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
         envelope_to_design=False,
     )
     assert ok_elastic.ok
-    object.__setattr__(proj.seismic_basis, "redundancy_factor", None)
+    object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
     with pytest.raises(ValueError, match="redundancy_factor"):
         _rsa_design_envelope(
             proj,
@@ -377,6 +381,9 @@ def test_agent_rsa_damping_default_reporting_and_params_conflict():
     from struct_load import SeismicParameters
 
     proj = _make_3d_diaphragm_frame(num_stories=1, asymmetric_y=True)
+    assert set_seismic_criteria(
+        proj, sds=1.0, sd1=0.6, site_class="D", risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
 
     # Omitting damping_ratio uses 0.05 and records it in defaults_applied
     res_omitted = run_response_spectrum(
@@ -462,10 +469,13 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
     assert apply_gravity_loads(p2d, occupancy="office", superimposed_dead=1.5, tributary_width=4.0).ok
 
     for proj, direc in ((p3d, "both"), (p2d, "x")):
-        elf_none = apply_lateral_loads(proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction=direc)
+        assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+        elf_none = apply_lateral_loads(proj, direction=direc)
         assert elf_none.ok, elf_none.error
         assert elf_none.data["eccentricity_ratio"] == 0.0
-        assert defaults.ECCENTRICITY_RATIO.name not in {d["name"] for d in elf_none.data["defaults_applied"]}
+        assert defaults.ECCENTRICITY_RATIO.name not in {
+            d["name"] for d in elf_none.data.get("defaults_applied", [])
+        }
         msgs_elf = elf_none.data.get("messages", [])
         assert any("Accidental torsion (ASCE 7-22 §12.8.4.2)" in m and "no horizontal rigid diaphragm" in m for m in msgs_elf)
 
@@ -480,9 +490,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
 
         # Explicit eccentricity_ratio > 0 fails naming input and clause without adding cases
         cases_before = [lc.id for lc in proj.model.load_cases]
-        elf_bad = apply_lateral_loads(
-            proj, sds=0.8, sd1=0.45, system_type="rc_smf", direction=direc, eccentricity_ratio=0.05
-        )
+        elf_bad = apply_lateral_loads(proj, direction=direc, eccentricity_ratio=0.05)
         assert not elf_bad.ok
         assert "eccentricity_ratio" in elf_bad.error.message and "12.8.4.2" in elf_bad.error.message
         assert [lc.id for lc in proj.model.load_cases] == cases_before

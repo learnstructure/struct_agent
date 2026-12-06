@@ -73,10 +73,11 @@ def _service_results(project: Any) -> list:
     ]
     sources = {lc.id: project.analysis_results.get(lc.id) for lc in model.load_cases}
     spectral = {}
-    basis = getattr(project, "seismic_basis", None)
+    analysis = getattr(project, "seismic_analysis", None)
+    criteria = getattr(project, "seismic_criteria", None)
     rsa_cases: list[tuple[str, str]] = []
-    if basis is not None and basis.procedure == "rsa":
-        rsa_cases = list(zip(basis.lateral_case_ids, basis.directions))
+    if analysis is not None and analysis.procedure == "rsa":
+        rsa_cases = list(zip(analysis.lateral_case_ids, analysis.directions))
     else:
         for cid, res_obj in project.analysis_results.items():
             for d_tag in ("x", "y"):
@@ -93,13 +94,14 @@ def _service_results(project: Any) -> list:
             sources[placeholder] = project.analysis_results.get(case_id)
             spectral[placeholder] = sources[placeholder]
     gen_kwargs: dict[str, Any] = {"design_method": "ASD"}
-    if basis is not None:
-        if basis.redundancy_factor is None:
+    if criteria is not None:
+        first_sys = criteria.systems["x"] if "x" in criteria.systems else next(iter(criteria.systems.values()))
+        if first_sys.redundancy_factor is None:
             raise ValueError(
-                "redundancy_factor (rho) is missing on project.seismic_basis (ASCE 7-22 §12.3.4)."
+                "redundancy_factor (rho) is missing on project.seismic_criteria (ASCE 7-22 §12.3.4)."
             )
-        gen_kwargs["sds"] = basis.sds
-        gen_kwargs["rho"] = float(basis.redundancy_factor)
+        gen_kwargs["sds"] = criteria.site.sds if criteria.site is not None else None
+        gen_kwargs["rho"] = float(first_sys.redundancy_factor)
     from .loads import _has_eccentric_seismic_cases
 
     if _has_eccentric_seismic_cases(model):
@@ -243,6 +245,24 @@ def run_design(
                     f"{', ...' if len(asd) > 3 else ''}); ACI 318 strength design needs the strength-level (LRFD) "
                     "combinations (ACI 318-25 §5.3, ASCE 7-22 §2.3). Run generate_load_combinations with "
                     "standard='ACI318_LRFD', then run_analysis, and design that analysis."))
+    analysis_rec = getattr(project, "seismic_analysis", None)
+    raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
+    is_rsa_design = (
+        (analysis_rec is not None and analysis_rec.procedure == "rsa")
+        or (raw_rsa is not None and getattr(raw_rsa, "modal_result", None) is not None)
+        or (getattr(res, "modal_result", None) is not None)
+    )
+    if is_rsa_design and getattr(project, "seismic_criteria", None) is None:
+        return ToolResult.failure(
+            "run_design",
+            AgentError(
+                error_type="missing_input",
+                message=(
+                    "Designing response spectrum results requires Project.seismic_criteria; call "
+                    "set_seismic_criteria first (ASCE 7-22 §12.2.1, ACI 318-25 Chapter 18)."
+                ),
+            ),
+        )
 
     # Foundation inputs: the given values, else the defaults (recorded)
     units = project.metadata.units

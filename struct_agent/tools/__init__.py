@@ -6,7 +6,7 @@ underlying engineering libraries (struct_core, fem2d, aci318, struct_draw).
 Tools return structured :class:`ToolResult` objects and never invent
 engineering data.
 
-Internal modules (units_input, seismic_basis, model_state, materials, frame_stability)
+Internal modules (units_input, seismic_criteria, model_state, materials, frame_stability)
 provide domain-specific physics engines, cryptographic state stamps, and input
 range checks invoked internally by tools; they are not directly exposed as agent actions.
 """
@@ -21,6 +21,7 @@ from .model import (
     set_project_units,
 )
 from ..validation.model import validate_model
+from .seismic_criteria import set_seismic_criteria
 from .sizing import preliminary_sizing
 from .loads import (
     apply_gravity_loads,
@@ -70,6 +71,7 @@ __all__ = [
     "inspect_project",
     "modify_project",
     "set_project_units",
+    "set_seismic_criteria",
     "validate_model",
     "preliminary_sizing",
     "apply_gravity_loads",

@@ -550,30 +550,46 @@ def drift_and_stability_checks(
     is ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE`` (the model states no structure type); its record is
     appended to ``defaults_applied``, which the calling tool reports.
     """
-    from struct_load import allowable_story_drift, max_stability_coefficient, stability_coefficient
+    from struct_load import (
+        allowable_story_drift,
+        criteria_system,
+        max_stability_coefficient,
+        seismic_design_category,
+        stability_coefficient,
+    )
 
     from .. import defaults
 
-    basis = project.seismic_basis
+    criteria = project.seismic_criteria
+    if criteria is None:
+        raise ValueError(
+            "Project.seismic_criteria is required for story drift and stability checks; call set_seismic_criteria first."
+        )
     model = project.model
     stories = {s.index: s for s in frame_stories(model)}
-    theta_max = max_stability_coefficient(basis.cd)
+    sdc = (
+        seismic_design_category(criteria)
+        if criteria.site is not None and criteria.site.s1 is not None
+        else None
+    )
     if drifts:
         defaults_applied.append(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.record(applies_to="ASCE 7-22 §12.12.1 story drift"))
     checks: List[CodeCheckResult] = []
     for (s_idx, direction), (delta_max, delta_mean) in sorted(drifts.items()):
         story = stories[s_idx]
+        sys_d = criteria_system(criteria, direction)
+        theta_max = max_stability_coefficient(sys_d.cd)
         vx = shears[(s_idx, direction)]
         theta = stability_coefficient(px[s_idx], delta_mean, vx, story.height)
         amplification = 1.0 / (1.0 - theta) if 0.10 < theta < 1.0 else 1.0
-        design_drift = basis.cd * abs(delta_max) / basis.importance_factor * amplification
+        design_drift = sys_d.cd * abs(delta_max) / criteria.importance_factor * amplification
         allowable = allowable_story_drift(
             story.height,
-            risk_category=basis.risk_category,
+            risk_category=criteria.risk_category,
             structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value),
-            system_type=basis.system,
-            seismic_design_category=basis.seismic_design_category,
-            redundancy_factor=basis.redundancy_factor,
+            system_type=sys_d.system_type,
+            seismic_design_category=sdc,
+            redundancy_factor=sys_d.redundancy_factor,
         )
         checks.append(
             CodeCheckResult(

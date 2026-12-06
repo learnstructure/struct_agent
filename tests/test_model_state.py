@@ -7,6 +7,7 @@ from struct_agent.tools.design import run_design
 from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.loads import apply_gravity_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model, modify_project
+from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
 
 def _portal():
@@ -44,6 +45,9 @@ def test_unchanged_model_and_unrelated_combinations_keep_results_current():
     assert modify_project(project, sections=[{"id": "COL", "b": 0.3, "h": 0.3}]).ok  # same dimensions
     assert run_design(project, design_case_id="D", analysis_case_id="S1").ok
     # A spectrum envelope builds its own combinations: regenerating the model's combinations leaves it current
+    assert set_seismic_criteria(
+        project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
     assert run_response_spectrum(project, analysis_case_id="R", sds=1.0, sd1=0.6, r_factor=8.0,
                                  system_type="rc_smf").ok
     assert generate_load_combinations(project, sds=1.0).ok
@@ -83,11 +87,12 @@ def test_a_spectrum_analysis_leaves_a_static_analysis_current():
 
     project = _portal()
     kw = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II")
-    assert apply_lateral_loads(project, direction="x", distribution="uniform", **kw).ok
+    assert set_seismic_criteria(project, redundancy_factor=1.0, **kw).ok
+    assert apply_lateral_loads(project, direction="x", distribution="uniform").ok
     assert generate_load_combinations(project, sds=1.0).ok
     assert run_analysis(project, analysis_case_id="S1").ok
     assert run_response_spectrum(project, analysis_case_id="R", direction="x", **kw).ok
-    assert project.seismic_basis.procedure == "rsa"
+    assert project.seismic_analysis.procedure == "rsa"
     assert run_design(project, design_case_id="D", analysis_case_id="S1").ok
 
 

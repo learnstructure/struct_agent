@@ -28,6 +28,7 @@ from struct_agent import (
     apply_self_weight,
     distribute_area_loads,
     generate_load_combinations,
+    set_seismic_criteria,
     validate_model,
     run_analysis,
     run_design,
@@ -117,13 +118,12 @@ def test_preliminary_sizing_and_loading_flow():
     assert grav_res.data["partition_weight_case_id"] == "PartitionWeight"
 
     # 4. Apply seismic lateral loads
+    assert set_seismic_criteria(
+        project, sds=0.75, sd1=0.40, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
     lat_res = apply_lateral_loads(
         project,
         code="ASCE7-22",
-        sds=0.75,
-        sd1=0.40,
-        r_factor=8.0,
-        tributary_width=5.0,
     )
     assert lat_res.ok is True
     assert set(lat_res.data["seismic_base_shear"]) == {"X"}
@@ -213,12 +213,12 @@ def test_define_mass_source_tool():
 
 
 def test_apply_lateral_loads_with_params_and_mass_source():
-    from struct_load import SeismicParameters
     project = _build_3d_frame()
     preliminary_sizing(project)
     apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5)
 
-    params = SeismicParameters(
+    assert set_seismic_criteria(
+        project,
         sds=1.00,
         sd1=0.40,
         s1=0.35,
@@ -228,12 +228,11 @@ def test_apply_lateral_loads_with_params_and_mass_source():
         system_type="rc_smf",
         site_class="D",
         risk_category="I",
-        method=2,
-    )
+        redundancy_factor=1.0,
+    ).ok
 
     lat_res = apply_lateral_loads(
         project,
-        params=params,
         direction="X",
         distribution="face",
     )
@@ -301,11 +300,13 @@ def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
     project = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], bay_widths_y=[5.0], story_heights=[4.0, 3.5],
                                  dimension="3d").data["project"]
     apply_gravity_loads(project, occupancy="office", superimposed_dead=5.1, partition_weight=0.48)
-    elf = dict(sds=1.2, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", direction="x", distribution="uniform")
-    before = apply_lateral_loads(project, **elf).data["seismic_base_shear"]
+    assert set_seismic_criteria(
+        project, sds=1.2, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
+    before = apply_lateral_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=3).ok
     assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"
-    after = apply_lateral_loads(project, **elf).data["seismic_base_shear"]
+    after = apply_lateral_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert set(after) == {"X"}
     assert after["X"] == pytest.approx(before["X"])
     assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"  # kept for later dynamic analyses
@@ -372,9 +373,10 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert set(ms_eq.data["total_mass"]) == {"X", "Y", "Z"}
     assert ms_eq.data["seismic_weight"]["X"] == pytest.approx(ms_eq.data["seismic_weight"]["Y"], rel=1e-12)
 
-    lat_eq = apply_lateral_loads(
-        proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="both", distribution="uniform"
-    )
+    assert set_seismic_criteria(
+        proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
+    lat_eq = apply_lateral_loads(proj_eq, direction="both", distribution="uniform")
     assert lat_eq.ok, lat_eq.error
     assert set(lat_eq.data["seismic_base_shear"]) == {"X", "Y"}
     assert set(lat_eq.data["seismic_story_forces"]) == {"X", "Y"}
@@ -396,12 +398,11 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert ms_uneq.data["total_mass"]["X"] == pytest.approx(24.0, rel=1e-12)
     assert ms_uneq.data["total_mass"]["Y"] == pytest.approx(8.0, rel=1e-12)
 
+    assert set_seismic_criteria(
+        proj_uneq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
     lat_uneq = apply_lateral_loads(
         proj_uneq,
-        sds=1.0,
-        sd1=0.6,
-        r_factor=8.0,
-        system_type="rc_smf",
         mass_source=proj_uneq.model.mass_source,
         direction="both",
         distribution="uniform",
@@ -423,9 +424,10 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     for key in ("seismic_weight", "story_masses"):
         assert list(ms_2d.data[key].keys()) == ["X"]
     assert set(ms_2d.data["total_mass"]) == {"X", "Y"}
-    lat_2d = apply_lateral_loads(
-        proj_2d, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", direction="both", distribution="uniform"
-    )
+    assert set_seismic_criteria(
+        proj_2d, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
+    lat_2d = apply_lateral_loads(proj_2d, direction="both", distribution="uniform")
     assert lat_2d.ok, lat_2d.error
     assert list(lat_2d.data["seismic_base_shear"].keys()) == ["X"]
     assert list(lat_2d.data["seismic_story_forces"].keys()) == ["X"]

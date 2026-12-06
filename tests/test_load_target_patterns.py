@@ -10,13 +10,19 @@ Expected combinations follow ASCE 7-22 §2.3.1 (1a 1.4D, 2a 1.2D + 1.6L, 3a 1.2D
 
 from struct_core import LoadCase, PointLoad
 
-from struct_agent import apply_gravity_loads, apply_lateral_loads, apply_roof_loads, generate_load_combinations
+from struct_agent import (
+    apply_gravity_loads,
+    apply_lateral_loads,
+    apply_roof_loads,
+    generate_load_combinations,
+    set_seismic_criteria,
+)
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools.model import _refresh_seismic_loads
 
 from test_loads_integration import _build_3d_frame, _build_bare_frame
 
-_SEISMIC = dict(sds=0.75, sd1=0.40, system_type="rc_smf")
+_CRITERIA = dict(sds=0.75, sd1=0.40, system_type="rc_smf", redundancy_factor=1.0)
 
 
 def _factor_sets(project) -> list:
@@ -89,26 +95,28 @@ def test_gravity_tool_refuses_duplicate_targets():
 def test_lateral_tool_loads_custom_patterns_and_combinations_use_them():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
-    res = apply_lateral_loads(project, **_SEISMIC, seismic_case_id="E", wind_speed=40.0, tributary_width=5.0,
+    assert set_seismic_criteria(project, **_CRITERIA).ok
+    res = apply_lateral_loads(project, seismic_case_id="E", wind_speed=40.0, tributary_width=5.0,
                               wind_case_id="W")
     assert res.ok, res.error
     assert res.data["seismic_case_ids"] == ["E_X", "E_Y"]
     assert res.data["wind_case_ids"] == ["W_X", "W_Y"]
-    assert project.seismic_basis.lateral_case_ids == ["E_X", "E_Y"]
+    assert project.seismic_analysis.lateral_case_ids == ["E_X", "E_Y"]
 
     assert generate_load_combinations(project).ok
     factor_sets = _factor_sets(project)
     for wind in ("W_X", "W_Y"):
         assert {"Dead": 0.9, wind: 1.0} in factor_sets  # 5a
     for seismic in ("E_X", "E_Y"):
-        # 7. 0.9D - Ev + Eh with Ev = 0.2 SDS D (§12.4.2.2, SDS = 0.75 from the recorded basis): 0.75 D
+        # 7. 0.9D - Ev + Eh with Ev = 0.2 SDS D (§12.4.2.2, SDS = 0.75 from criteria): 0.75 D
         assert {"Dead": 0.75, seismic: 1.0} in factor_sets
 
 
 def test_lateral_tool_default_ids_when_omitted():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
-    res = apply_lateral_loads(project, **_SEISMIC, wind_speed=40.0, tributary_width=5.0)
+    assert set_seismic_criteria(project, **_CRITERIA).ok
+    res = apply_lateral_loads(project, wind_speed=40.0, tributary_width=5.0)
     assert res.ok, res.error
     assert res.data["seismic_case_ids"] == ["EQ_X", "EQ_Y"]
     assert res.data["wind_case_ids"] == ["Wind_X", "Wind_Y"]
@@ -117,29 +125,32 @@ def test_lateral_tool_default_ids_when_omitted():
 def test_lateral_tool_refuses_a_target_of_another_load_type():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
-    res = apply_lateral_loads(project, **_SEISMIC, direction="x", seismic_case_id="Live")
+    assert set_seismic_criteria(project, **_CRITERIA).ok
+    res = apply_lateral_loads(project, direction="x", seismic_case_id="Live")
     assert not res.ok
     assert "load type 'live'" in res.error.message
-    assert project.seismic_basis is None
+    assert project.seismic_analysis is None
 
 
 def test_lateral_tool_refuses_seismic_and_wind_in_one_pattern_before_applying_either():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
-    res = apply_lateral_loads(project, **_SEISMIC, seismic_case_id="LAT", wind_speed=40.0, tributary_width=5.0,
+    assert set_seismic_criteria(project, **_CRITERIA).ok
+    res = apply_lateral_loads(project, seismic_case_id="LAT", wind_speed=40.0, tributary_width=5.0,
                               wind_case_id="LAT")
     assert not res.ok
     assert "name the same load pattern" in res.error.message
     assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight"]
-    assert project.seismic_basis is None
+    assert project.seismic_analysis is None
 
 
 def test_member_resize_regenerates_elf_into_the_custom_patterns():
     """The stored ELF inputs replay into the engineer's patterns, not into EQ_X and EQ_Y."""
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
-    assert apply_lateral_loads(project, **_SEISMIC, seismic_case_id="E").ok
-    assert project.seismic_basis.elf_inputs["seismic_case_id"] == "E"
+    assert set_seismic_criteria(project, **_CRITERIA).ok
+    assert apply_lateral_loads(project, seismic_case_id="E").ok
+    assert project.seismic_analysis.elf_inputs["seismic_case_id"] == "E"
     refreshed = _refresh_seismic_loads(project)
     assert refreshed["updated"] is True
     assert refreshed["case_ids"] == ["E_X", "E_Y"]
@@ -199,6 +210,9 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     proj.model.load_cases.append(LoadCase(id="Finishes", load_type="super_dead"))
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                                dead_case_id="Finishes", live_case_id="Occupancy").ok
+    assert set_seismic_criteria(
+        proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 direction="x")
     assert res.ok, res.error
@@ -228,8 +242,9 @@ def test_gravity_tool_refuses_a_pattern_with_manual_loads_and_suggests_an_id():
 def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
+    assert set_seismic_criteria(project, **_CRITERIA).ok
     for _ in range(2):
-        assert apply_lateral_loads(project, **_SEISMIC, wind_speed=40.0, tributary_width=5.0).ok
+        assert apply_lateral_loads(project, wind_speed=40.0, tributary_width=5.0).ok
         assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y").ok
     assert sorted(_types(project)) == ["Dead", "EQ_X", "EQ_Y", "Live", "PartitionWeight", "RoofLive", "Snow",
                                        "Wind_X", "Wind_Y"]

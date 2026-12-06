@@ -108,19 +108,19 @@ def _collect_seismic_definition_params(
     project: Project,
     read_report: ModelReadReport,
 ) -> Tuple[List[Tuple[str, float]], List[Tuple[str, float]], Optional[str]]:
-    basis = getattr(project, "seismic_basis", None)
+    criteria = getattr(project, "seismic_criteria", None)
     sds_entries: List[Tuple[str, float]] = []
     rho_entries: List[Tuple[str, float]] = []
-    sdc: Optional[str] = (
-        str(basis.seismic_design_category)
-        if basis is not None and getattr(basis, "seismic_design_category", None)
-        else None
-    )
-    if basis is not None:
-        if getattr(basis, "sds", None) is not None:
-            sds_entries.append(("model seismic basis", float(basis.sds)))
-        if getattr(basis, "redundancy_factor", None) is not None:
-            rho_entries.append(("model seismic basis", float(basis.redundancy_factor)))
+    sdc: Optional[str] = None
+    if criteria is not None:
+        if criteria.site is not None and criteria.site.s1 is not None:
+            from struct_load import seismic_design_category
+
+            sdc = seismic_design_category(criteria)
+        if criteria.site is not None:
+            sds_entries.append(("model seismic criteria", float(criteria.site.sds)))
+        for direction, sys_d in criteria.systems.items():
+            rho_entries.append((f"model seismic criteria ({direction})", float(sys_d.redundancy_factor)))
 
     for lp in read_report.inventory.load_patterns:
         if lp.sds is not None:

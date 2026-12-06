@@ -460,29 +460,60 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "set_seismic_criteria",
+            "description": (
+                "Set or update Project.seismic_criteria (ASCE 7-22 Chapter 11 and §12.2): site spectral accelerations "
+                "(sds, sd1, optional s1, ss, tl, site_class — omit all site values only for recorded-motion spectra), "
+                "Risk Category (default 'II', reported) and I_e, and the seismic force-resisting system per horizontal "
+                "direction (required; no default). Computes the Seismic Design Category (§11.6) and reports Table "
+                "12.2-1 system limitations without refusing. Must be called before apply_lateral_loads and "
+                "design-level / design-spectrum run_response_spectrum."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sds": {"type": "number", "description": "Design spectral acceleration parameter SDS (g), ASCE 7-22 §11.4.4; required on first call"},
+                    "sd1": {"type": "number", "description": "Design spectral acceleration parameter SD1 (g), ASCE 7-22 §11.4.4; required on first call"},
+                    "s1": {"type": "number", "description": "Mapped MCE_R 1-second spectral acceleration S1 (g), §11.4.3; needed for SDC (§11.6) and Eq. 12.8-7"},
+                    "ss": {"type": "number", "description": "Mapped MCE_R short-period spectral acceleration SS (g), §11.4.3 (recorded only)"},
+                    "tl": {"type": "number", "description": "Long-period transition period TL (s), Figures 22-14 to 22-17; needed only for periods above 4 s"},
+                    "site_class": {"type": "string", "enum": ["A", "B", "BC", "C", "CD", "D", "DE", "E", "F"], "description": "ASCE 7-22 §11.4.2 site class; needed only with the §12.8.1.3 SDS cap"},
+                    "risk_category": {"type": "string", "enum": ["I", "II", "III", "IV"], "description": "Risk Category (ASCE 7-22 Table 1.5-1); defaults to 'II' (reported) on first call"},
+                    "importance_factor": {"type": "number", "description": "Seismic importance factor Ie (ASCE 7-22 Table 1.5-2: 1.00, 1.25, 1.50); derived from risk_category when omitted"},
+                    "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "Seismic force-resisting system (ASCE 7-22 Table 12.2-1) applied to both horizontal directions ('x' only in 2D); required unless system_type_x / system_type_y are given"},
+                    "system_type_x": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "X-direction seismic force-resisting system (ASCE 7-22 Table 12.2-1)"},
+                    "system_type_y": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "Y-direction seismic force-resisting system in 3D models (ASCE 7-22 Table 12.2-1)"},
+                    "r_factor": {"type": "number", "description": "Override response modification coefficient R for all directions (defaults to Table 12.2-1)"},
+                    "r_factor_x": {"type": "number", "description": "Override R for X direction"},
+                    "r_factor_y": {"type": "number", "description": "Override R for Y direction"},
+                    "omega_0": {"type": "number", "description": "Override overstrength factor Omega_0 for all directions (defaults to Table 12.2-1)"},
+                    "omega_0_x": {"type": "number", "description": "Override Omega_0 for X direction"},
+                    "omega_0_y": {"type": "number", "description": "Override Omega_0 for Y direction"},
+                    "cd": {"type": "number", "description": "Override deflection amplification factor Cd for all directions (defaults to Table 12.2-1)"},
+                    "cd_x": {"type": "number", "description": "Override Cd for X direction"},
+                    "cd_y": {"type": "number", "description": "Override Cd for Y direction"},
+                    "redundancy_factor": {"type": "number", "description": "Redundancy factor rho (1.0 or 1.3, §12.3.4) for all directions; 1.0 in SDC B/C (§12.3.4.1 item 1), required in SDC D-F (§12.3.4.2)"},
+                    "redundancy_factor_x": {"type": "number", "description": "Redundancy factor rho for X direction (1.0 or 1.3)"},
+                    "redundancy_factor_y": {"type": "number", "description": "Redundancy factor rho for Y direction (1.0 or 1.3)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "apply_lateral_loads",
             "description": (
                 f"Calculate and apply seismic Equivalent Lateral Force (ELF) and/or wind lateral story forces per ASCE 7. "
-                f"Seismic loads use {_SEISMIC_WEIGHT_DESC} Requires the site's sds and sd1; R comes from system_type "
-                f"(ASCE 7-22 Table 12.2-1) and Ie from risk_category (Table 1.5-2) unless given; risk_category defaults "
-                f"to II and site_class to D (reported). Returns seismic_base_shear and seismic_story_forces as "
-                f"directional dicts ({{'X': ...}} in 2D or single-direction, {{'X': ..., 'Y': ...}} in 3D). "
-                f"Wind loads need wind_speed and tributary_width."
+                f"Seismic loads read site accelerations, I_e, and per-direction system values from Project.seismic_criteria "
+                f"(call set_seismic_criteria first) and use {_SEISMIC_WEIGHT_DESC} Returns seismic_base_shear and "
+                f"seismic_story_forces as directional dicts ({{'X': ...}} in 2D or single-direction, {{'X': ..., 'Y': ...}} "
+                f"in 3D). Wind loads need wind_speed and tributary_width."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "code": {"type": "string", "description": "Building standard", "default": "ASCE7-22"},
-                    "sds": {"type": "number", "description": "Design spectral acceleration parameter SDS (g), from the site; required for seismic loads"},
-                    "sd1": {"type": "number", "description": "Design spectral acceleration parameter SD1 (g), from the site; required for seismic loads"},
-                    "s1": {"type": "number", "description": "Mapped MCE_R 1-second spectral acceleration parameter S1 (g)"},
-                    "tl": {"type": "number", "description": "Mapped long-period transition period TL (seconds); needed only when the period exceeds 4 s"},
-                    "r_factor": {"type": "number", "description": "Response modification coefficient R (default: ASCE 7-22 Table 12.2-1 value for system_type)"},
-                    "importance_factor": {"type": "number", "description": "Seismic importance factor Ie (default: from risk_category, ASCE 7-22 Table 1.5-2)"},
-                    "redundancy_factor": {"type": "number", "description": "Seismic redundancy factor rho (ASCE 7-22 §12.3.4, 1.0 or 1.3)", "default": 1.0},
-                    "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf", "all_other"], "description": "Seismic force-resisting system (ASCE 7-22 Tables 12.2-1 and 12.8-2): 'rc_smf', 'rc_imf', 'rc_omf' are special, intermediate and ordinary RC moment frames. It sets Ta, Cd for the drift checks, and the ACI 318 Chapter 18 frame type used by run_design.", "default": "rc_smf"},
-                    "site_class": {"type": "string", "description": "ASCE 7 site class (A, B, C, D, E, F); default D (reported)"},
-                    "risk_category": {"type": "string", "enum": ["I", "II", "III", "IV"], "description": "Risk Category (ASCE 7-22 Table 1.5-1); default II (reported)"},
                     "distribution": {"type": "string", "enum": ["face", "uniform"], "description": "Seismic force distribution across story nodes: 'face' for exterior perimeter nodes or 'uniform' across all floor nodes", "default": "face"},
                     "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": 0.05},
@@ -608,7 +639,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "description": (
                 f"Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models "
                 f"with ASCE 7 design spectra or ground motion records, with modal peak force enveloping for ACI 318 "
-                f"design. When r_factor is passed with an ASCE 7 design spectrum, elf_scaling reports {_SEISMIC_WEIGHT_DESC}"
+                f"design. Design-spectrum or design-level RSA requires set_seismic_criteria first (and matching values). "
+                f"When r_factor is passed with an ASCE 7 design spectrum, elf_scaling reports {_SEISMIC_WEIGHT_DESC}"
             ),
             "parameters": {
                 "type": "object",

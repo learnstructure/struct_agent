@@ -220,11 +220,41 @@ def _rs_basis(project: Project, name: str) -> Tuple[Optional[_DriftBasis], Optio
     return basis, axis, None
 
 
+def _pattern_sdc(pattern: ProgramLoadPattern, rc_key: str, rho: float) -> str:
+    """Derive SDC for ``pattern`` via ``struct_load.seismic_design_category`` from a validated ``SeismicCriteria``."""
+    from struct_core import SeismicCriteria, SeismicSite, SeismicSystem, SeismicValueSource
+    from struct_load import seismic_design_category
+    from struct_load.codes.asce7_seismic import IMPORTANCE_FACTORS
+
+    site = SeismicSite(sds=pattern.sds, sd1=pattern.sd1, s1=pattern.s1)
+    sys_obj = SeismicSystem(
+        system_type=None,
+        r_factor=pattern.r_factor,
+        omega_0=pattern.omega_0,
+        cd=pattern.cd,
+        redundancy_factor=rho,
+    )
+    tmp = SeismicCriteria.model_construct(
+        site=site, risk_category=rc_key, importance_factor=IMPORTANCE_FACTORS[rc_key], systems={"x": sys_obj}, sources={}
+    )
+    src = SeismicValueSource(kind="program", reference=f"auto seismic pattern '{pattern.name}'")
+    criteria = SeismicCriteria(
+        site=site, risk_category=rc_key, importance_factor=IMPORTANCE_FACTORS[rc_key],
+        systems={"x": sys_obj}, sources={p: src for p in tmp.value_paths()},
+    )
+    return seismic_design_category(criteria)
+
+
 def _lower_limit(project: Project, pattern: ProgramLoadPattern, rc_key: str) -> Tuple[Optional[float], str, Optional[str]]:
     """(rho where Delta_a / rho applies, text, reason §12.12.1.1 was not evaluated)."""
-    from struct_load import determine_seismic_design_category
+    from struct_load import seismic_design_category
 
     prefs = project.read_report.inventory.design_preferences
+    rhos = stated_values([
+        ("the concrete design preferences", prefs.concrete_rho if prefs else None),
+        ("the steel design preferences", prefs.steel_rho if prefs else None),
+        (f"pattern '{pattern.name}'", pattern.rho),
+    ])
     sdcs = stated_values([
         ("the concrete design preferences", prefs.concrete_seismic_design_category if prefs else None),
         ("the steel design preferences", prefs.steel_seismic_design_category if prefs else None),
@@ -236,18 +266,31 @@ def _lower_limit(project: Project, pattern: ProgramLoadPattern, rc_key: str) -> 
     if sdcs:
         (sdc, places), = sdcs.items()
         sdc_text = f"SDC {sdc} (stated in {', '.join(places)})"
-    elif pattern.sds is not None and pattern.sd1 is not None:
-        sdc = determine_seismic_design_category(pattern.sds, pattern.sd1, risk_category=rc_key, s1=pattern.s1)
+    elif (
+        project.seismic_criteria is not None
+        and project.seismic_criteria.site is not None
+        and project.seismic_criteria.site.s1 is not None
+    ):
+        sdc = seismic_design_category(project.seismic_criteria)
+        sdc_text = f"SDC {sdc} (§11.6 from project seismic criteria)"
+    elif pattern.sds is not None and pattern.sd1 is not None and pattern.s1 is not None:
+        if len(rhos) != 1:
+            return None, "", (
+                f"the model states no Seismic Design Category, and states {'no' if not rhos else 'different values of'} "
+                "rho to construct seismic criteria (§11.6, §12.3.4)"
+            )
+        if not (positive(pattern.r_factor) and positive(pattern.omega_0) and positive(pattern.cd)):
+            return None, "", (
+                f"the model states no Seismic Design Category, and pattern '{pattern.name}' does not state "
+                "R, Omega_0, and C_d to construct seismic criteria (§11.6)"
+            )
+        (rho_val, _), = rhos.items()
+        sdc = _pattern_sdc(pattern, rc_key, rho_val)
         sdc_text = f"SDC {sdc} (§11.6 from S_DS, S_D1, and S1 of pattern '{pattern.name}')"
     else:
-        return None, "", "the model states no Seismic Design Category, and no S_DS and S_D1 to determine it"
+        return None, "", "the model states no Seismic Design Category, and no S_DS, S_D1, and S1 to determine it (§11.6)"
     if str(sdc).upper() not in ("D", "E", "F"):
         return None, f"{sdc_text}: §12.12.1.1 does not apply", None
-    rhos = stated_values([
-        ("the concrete design preferences", prefs.concrete_rho if prefs else None),
-        ("the steel design preferences", prefs.steel_rho if prefs else None),
-        (f"pattern '{pattern.name}'", pattern.rho),
-    ])
     if len(rhos) != 1:
         return None, "", (f"{sdc_text}, and the model states {'no' if not rhos else 'different values of'} rho")
     (rho, places), = rhos.items()

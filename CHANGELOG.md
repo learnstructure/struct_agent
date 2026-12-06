@@ -7,6 +7,36 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Seismic criteria tool and ELF on criteria (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2a, 5 December 2026):**
+  - Added `set_seismic_criteria` in `tools/seismic_criteria.py` (replacing `tools/seismic_basis.py`), its schema in
+    `llm/schemas.py`, and its workflow instruction in `llm/prompts.py`. Sets `Project.seismic_criteria` with optional
+    `SeismicSite` (when all site args are omitted, `site` is `None`, `sources["site"]` records `"site values not given"`,
+    and the output lists `unavailable_without_site` for recorded-motion RSA), Risk Category (approved
+    `defaults.RISK_CATEGORY` `"II"`, reported) and `I_e`, and required per-direction `SeismicSystem` (`system_type` or
+    `system_type_x`/`system_type_y`; removed `SYSTEM_TYPE` from `defaults.py`). Records `SeismicValueSource` per
+    field, computes SDC (§11.6) when `site` is set, reports Table 12.2-1 limitations without refusing (D6), enforces
+    §12.3.4 `rho` rules (requiring `rho` when `sdc` is D–F or unset), and lists changed fields and stale results/ELF
+    cases on update.
+  - Added `record_seismic_analysis`, `validate_rsa_against_criteria`, `build_rsa_analysis_record`, and
+    `format_criteria_summary`. `run_response_spectrum` reads and checks `Project.seismic_criteria` without mutating
+    it (refuses missing criteria for design-spectrum or design-level RSA and refuses any argument differing from
+    criteria; recorded-motion elastic RSA runs without criteria and records `SeismicAnalysisRecord.note`, while
+    `run_design` and §12.9.1.4 scaling refuse without criteria naming `set_seismic_criteria`).
+
+### Changed
+- **ELF, readers, and run records moved to `seismic_criteria` / `seismic_analysis` / `elf_record` (`SEISMIC_PARAMETERS_PLAN.md` M2a, 5 December 2026):**
+  - Removed the seismic value arguments (`params`, `sds`, `sd1`, `s1`, `tl`, `r_factor`, `importance_factor`,
+    `system_type`, `site_class`, `risk_category`) from `apply_lateral_loads` and its LLM schema; ELF now reads
+    `Project.seismic_criteria` per direction, refuses missing criteria naming `set_seismic_criteria`, records
+    `Project.seismic_analysis` (`SeismicAnalysisRecord`), and stores `elf_inputs` for member-resize regeneration.
+  - Moved `tools/model.py` (`_refresh_seismic_loads`), `tools/model_state.py` (`model_fingerprint` hashes full
+    `seismic_criteria`), `tools/analysis.py`, `tools/frame_stability.py`, `tools/design.py`, `tools/dynamics.py`,
+    `model_check/combinations.py`, and `model_check/results_drift_check.py` (removed `determine_seismic_design_category`)
+    from `seismic_basis` / `seismic_params` to `seismic_criteria`, `seismic_analysis`, and `elf_record`.
+  - Regenerated `examples/portal_frame_project.json`, `examples/demo_pipeline_project.json`, and
+    `tests/fixtures/equal_mass_baseline.json`; added `tests/test_seismic_criteria_elf.py` and updated existing tests.
+
+### Added
 - **Load tools refuse patterns with manual loads (`ROADMAP.md` §2, 5 December 2026):** `apply_gravity_loads`,
   `apply_lateral_loads`, and `apply_roof_loads` refuse a target pattern that holds loads their generator did not
   create, and self-weight when another pattern already carries it (`apply_self_weight` too); the message gives the

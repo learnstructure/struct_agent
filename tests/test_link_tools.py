@@ -173,13 +173,19 @@ def _build_analyzed_frame_project(
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, tributary_width=4.0).ok
     if with_lateral:
-        assert apply_lateral_loads(
+        from struct_agent import set_seismic_criteria
+
+        assert set_seismic_criteria(
             proj,
             sds=0.8,
             sd1=0.4,
             r_factor=8.0,
             system_type="rc_smf",
             risk_category="II",
+            redundancy_factor=1.0,
+        ).ok
+        assert apply_lateral_loads(
+            proj,
             direction="x",
             distribution="uniform",
         ).ok

@@ -1379,17 +1379,17 @@ def _refresh_seismic_loads(project: Project) -> Optional[Dict[str, Any]]:
     Regenerate ELF story forces after a member change: they are proportional to the seismic weight,
     which includes the member self-weight. Returns a summary, or None when no ELF loads exist.
     """
-    basis = getattr(project, "seismic_basis", None)
-    if basis is None or basis.procedure != "elf":
+    analysis = getattr(project, "seismic_analysis", None)
+    if analysis is None or analysis.procedure != "elf":
         return None
-    if not basis.elf_inputs:
+    if not analysis.elf_inputs:
         return {"updated": False,
-                "reason": "The ELF loads were generated from a SeismicParameters object, a custom mass source, or "
-                          "separate calls per direction that differ in other inputs (such as seismic_case_id); "
-                          "call apply_lateral_loads again so the story forces follow the new seismic weight."}
+                "reason": "The ELF loads were generated with a custom mass source or separate calls per direction "
+                          "that differ in other inputs (such as seismic_case_id); call apply_lateral_loads again "
+                          "so the story forces follow the new seismic weight."}
     from .loads import apply_lateral_loads
 
-    res = apply_lateral_loads(project, **basis.elf_inputs)
+    res = apply_lateral_loads(project, **analysis.elf_inputs)
     if not res.ok:
         return {"updated": False, "reason": res.error.message if res.error else "apply_lateral_loads failed"}
     return {"updated": True, "seismic_base_shear": res.data.get("seismic_base_shear"),

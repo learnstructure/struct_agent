@@ -328,8 +328,8 @@ def run_analysis(
                         )
                 for comb_res in comb_results:
                     project.analysis_results[comb_res.analysis_case_id] = comb_res
-                if cracked_sections and getattr(project, "seismic_basis", None) is not None \
-                        and project.seismic_basis.procedure == "elf":
+                if cracked_sections and getattr(project, "seismic_analysis", None) is not None \
+                        and project.seismic_analysis.procedure == "elf":
                     try:
                         stability_checks = _elf_drift_checks(project, case_results, drift_defaults)
                     except Exception as exc:
@@ -641,16 +641,18 @@ def _apply_second_order(project: Any, case_results: dict, combinations: list, fi
 
 
 def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list) -> list:
-    """ASCE 7-22 story drift and stability checks from the ELF lateral cases of the seismic basis."""
+    """ASCE 7-22 story drift and stability checks from the ELF lateral cases of ``Project.seismic_analysis``."""
     from struct_core import frame_stories
 
     from .frame_stability import drift_and_stability_checks, gravity_story_load, story_drifts, story_shear
 
-    basis = project.seismic_basis
+    analysis = project.seismic_analysis
+    if getattr(project, "seismic_criteria", None) is None:
+        raise ValueError("Project.seismic_criteria is required for ELF story drift and stability checks.")
     model = project.model
     cases = {lc.id: lc for lc in model.load_cases}
     drifts, shears = {}, {}
-    for cid, direction in zip(basis.lateral_case_ids, basis.directions):
+    for cid, direction in zip(analysis.lateral_case_ids, analysis.directions):
         if cid not in case_results:
             raise ValueError(f"Seismic lateral case {cid!r} was not analysed.")
         for story in frame_stories(model):

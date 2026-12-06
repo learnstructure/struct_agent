@@ -6,6 +6,7 @@ checks, and the frame-level design checks (joints, Chapter 18).
 import pytest
 
 from struct_core import frame_stories
+from struct_load import seismic_design_category
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.design import run_design
 from struct_agent.tools.dynamics import run_response_spectrum
@@ -16,14 +17,17 @@ from struct_agent.tools.frame_stability import (
 )
 from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model, modify_project
+from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
 
 def _elf_frame(system="rc_smf", r=8.0):
     proj = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                               dimension="2d", col_b=0.45, col_h=0.45, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    res = apply_lateral_loads(proj, sds=1.0, sd1=0.6, r_factor=r, system_type=system, risk_category="II",
-                              direction="x", distribution="uniform")
+    crit = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, r_factor=r, system_type=system, risk_category="II",
+                                redundancy_factor=1.0)
+    assert crit.ok, crit.error
+    res = apply_lateral_loads(proj, direction="x", distribution="uniform")
     assert res.ok, res.error
     generate_load_combinations(proj, sds=1.0)
     return proj
@@ -38,22 +42,24 @@ def test_cracked_modifiers_follow_aci_table_6_6_3_1_1():
 
 def test_elf_records_seismic_basis_with_table_12_2_1_coefficients():
     proj = _elf_frame("rc_imf", 5.0)
-    basis = proj.seismic_basis
-    assert (basis.system, basis.r_factor, basis.omega_0, basis.cd) == ("rc_imf", 5.0, 3.0, 4.5)
-    assert basis.procedure == "elf" and basis.lateral_case_ids == ["EQ_X"] and basis.directions == ["x"]
-    assert basis.seismic_design_category == "D"
+    sys_x = proj.seismic_criteria.systems["x"]
+    analysis = proj.seismic_analysis
+    assert (sys_x.system_type, sys_x.r_factor, sys_x.omega_0, sys_x.cd) == ("rc_imf", 5.0, 3.0, 4.5)
+    assert analysis.procedure == "elf" and analysis.lateral_case_ids == ["EQ_X"] and analysis.directions == ["x"]
+    assert seismic_design_category(proj.seismic_criteria) == "D"
 
 
 def test_seismic_system_is_validated_not_dropped():
     """A system string outside the accepted keys fails the tool instead of silently skipping Chapter 18."""
     proj = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], story_heights=[3.5, 3.5]).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    bad = apply_lateral_loads(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="special moment frame", direction="x")
+    bad = set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="special moment frame",
+                               redundancy_factor=1.0)
     assert not bad.ok and "rc_smf" in bad.error.message
-    assert proj.seismic_basis is None
+    assert proj.seismic_criteria is None
     # Case and spaces are normalised to the canonical key that design reads
-    ok = apply_lateral_loads(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type=" RC_SMF ", direction="x")
-    assert ok.ok and proj.seismic_basis.system == "rc_smf"
+    ok = set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type=" RC_SMF ", redundancy_factor=1.0)
+    assert ok.ok and proj.seismic_criteria.systems["x"].system_type == "rc_smf"
     # Design-level RSA needs the system
     rsa = run_response_spectrum(proj, analysis_case_id="rsa", sds=1.0, sd1=0.6, r_factor=8.0, direction="x")
     assert not rsa.ok and "system_type" in rsa.error.message
@@ -142,8 +148,9 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     proj = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                               dimension="2d", col_b=0.40, col_h=0.40, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    apply_lateral_loads(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
-                        direction="x", distribution="uniform")
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
+                                redundancy_factor=1.0).ok
+    apply_lateral_loads(proj, direction="x", distribution="uniform")
     generate_load_combinations(proj, sds=1.0)
     run_analysis(proj, analysis_case_id="env", cracked_sections=True, second_order=True)
     assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
@@ -158,10 +165,13 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
     proj = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                               dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+    assert set_seismic_criteria(
+        proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 direction="x", cracked_sections=True, second_order=True)
     assert res.ok, res.error
-    assert res.data["seismic_basis"]["recorded"] and proj.seismic_basis.procedure == "rsa"
+    assert res.data["seismic_analysis"]["recorded"] and proj.seismic_analysis.procedure == "rsa"
     checks = proj.analysis_results[res.data["design_case_id"]].code_checks
     assert sum(c.clause == "ASCE 7-22 §12.12.1" for c in checks) == 3
     assert sum(c.clause == "ACI 318-25 §6.6.4.6.2" for c in checks) == 3
@@ -183,8 +193,9 @@ def test_resizing_regenerates_elf_story_forces():
     fresh = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                                dimension="2d", col_b=0.60, col_h=0.60, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(fresh, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    ref = apply_lateral_loads(fresh, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
-                              direction="x", distribution="uniform")
+    assert set_seismic_criteria(fresh, sds=1.0, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", risk_category="II",
+                                redundancy_factor=1.0).ok
+    ref = apply_lateral_loads(fresh, direction="x", distribution="uniform")
     assert ref.data["seismic_base_shear"] == {"X": pytest.approx(v_after, abs=1e-3)}
     assert [lc.id for lc in proj.model.load_cases].count("EQ_X") == 1
 
@@ -198,23 +209,26 @@ def test_resizing_regenerates_elf_forces_applied_one_direction_per_call():
         apply_gravity_loads(proj, occupancy="office", superimposed_dead=5.1, two_way=True)
         return proj
 
-    kw = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", distribution="uniform")
+    crit = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0)
     proj = frame(0.40)
-    assert apply_lateral_loads(proj, direction="x", **kw).ok
-    assert apply_lateral_loads(proj, direction="y", **kw).ok
-    assert proj.seismic_basis.lateral_case_ids == ["EQ_X", "EQ_Y"] and proj.seismic_basis.directions == ["x", "y"]
+    assert set_seismic_criteria(proj, **crit).ok
+    assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
+    assert apply_lateral_loads(proj, direction="y", distribution="uniform").ok
+    assert proj.seismic_analysis.lateral_case_ids == ["EQ_X", "EQ_Y"] and proj.seismic_analysis.directions == ["x", "y"]
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).data["seismic_loads"]["updated"]
 
     ref = frame(0.60)
-    v_ref = apply_lateral_loads(ref, direction="both", **kw).data["seismic_base_shear"]
+    assert set_seismic_criteria(ref, **crit).ok
+    v_ref = apply_lateral_loads(ref, direction="both", distribution="uniform").data["seismic_base_shear"]
     cases = {lc.id: lc for lc in proj.model.load_cases}
     assert sum(abs(pl.fx) for pl in cases["EQ_X"].point_loads) == pytest.approx(v_ref["X"], rel=1e-4)
     assert sum(abs(pl.fy) for pl in cases["EQ_Y"].point_loads) == pytest.approx(v_ref["Y"], rel=1e-4)
     # Directions with different inputs cannot be regenerated by one call: the resize says so
     other = frame(0.40)
-    apply_lateral_loads(other, direction="x", **kw)
-    apply_lateral_loads(other, direction="y", **{**kw, "distribution": "face"})
-    assert other.seismic_basis.directions == ["x", "y"]
+    assert set_seismic_criteria(other, **crit).ok
+    apply_lateral_loads(other, direction="x", distribution="uniform")
+    apply_lateral_loads(other, direction="y", distribution="face")
+    assert other.seismic_analysis.directions == ["x", "y"]
     assert modify_project(other, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).data["seismic_loads"]["updated"] is False
 
 
@@ -251,10 +265,10 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
                 if nd.z > 0.1:
                     nd.added_mass = NodalMass(ux=80_000.0, uy=20_000.0)
         apply_gravity_loads(proj, occupancy="office", superimposed_dead=2.0, two_way=True)
-        res = apply_lateral_loads(
-            proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
-            direction="both", distribution="uniform",
-        )
+        assert set_seismic_criteria(
+            proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0,
+        ).ok
+        res = apply_lateral_loads(proj, direction="both", distribution="uniform")
         assert res.ok, res.error
         generate_load_combinations(proj, sds=1.0, orthogonal_seismic=True)
         ana = run_analysis(proj, analysis_case_id="env", cracked_sections=True)

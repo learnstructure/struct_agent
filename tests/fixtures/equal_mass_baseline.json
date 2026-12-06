@@ -725,7 +725,7 @@
       "shell_loads": [],
       "include_self_weight": true,
       "auto_load": null,
-      "seismic_params": null,
+      "elf_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      },
@@ -760,7 +760,7 @@
       "shell_loads": [],
       "include_self_weight": false,
       "auto_load": null,
-      "seismic_params": null,
+      "elf_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      }
@@ -843,7 +843,8 @@
    "design_results": {},
    "detailing_results": {},
    "active_analysis_case": null,
-   "seismic_basis": null,
+   "seismic_analysis": null,
+   "seismic_criteria": null,
    "defaults_applied": []
   },
   "frame_3d": {
@@ -1690,7 +1691,7 @@
       "shell_loads": [],
       "include_self_weight": true,
       "auto_load": null,
-      "seismic_params": null,
+      "elf_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      }
@@ -1738,7 +1739,8 @@
    "design_results": {},
    "detailing_results": {},
    "active_analysis_case": null,
-   "seismic_basis": null,
+   "seismic_analysis": null,
+   "seismic_criteria": null,
    "defaults_applied": []
   },
   "frame_2d": {
@@ -2301,7 +2303,7 @@
       "shell_loads": [],
       "include_self_weight": true,
       "auto_load": null,
-      "seismic_params": null,
+      "elf_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      }
@@ -2349,7 +2351,8 @@
    "design_results": {},
    "detailing_results": {},
    "active_analysis_case": null,
-   "seismic_basis": null,
+   "seismic_analysis": null,
+   "seismic_criteria": null,
    "defaults_applied": []
   }
  },

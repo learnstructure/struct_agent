@@ -35,7 +35,10 @@ from struct_core import (
     Project,
     RectangularSection,
     ResponseSpectrumAnalysis,
-    SeismicDesignBasis,
+    SeismicCriteria,
+    SeismicSite,
+    SeismicSystem,
+    SeismicValueSource,
     ShellElement,
     ShellLoad,
     ShellSection,
@@ -657,15 +660,22 @@ def test_mc08_combinations_complete_missing_tolerance_sds_rho_and_design_prefs()
 
     # 4. Seismic combinations with stated S_DS & rho vs unstated S_DS & rho
     seis_proj, seis_rr = _clean_3d_project()
-    seis_proj.seismic_basis = SeismicDesignBasis(
-        sds=1.0,
-        redundancy_factor=1.3,
-        seismic_design_category="D",
-        system="Special Reinforced Concrete Moment Frames",
-        r_factor=8.0,
-        omega_0=3.0,
-        cd=5.5,
-        procedure="ELF",
+    _sys = SeismicSystem(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.3)
+    seis_proj.seismic_criteria = SeismicCriteria(
+        site=SeismicSite(sds=1.0, sd1=0.6, s1=0.5),
+        risk_category="II",
+        importance_factor=1.0,
+        systems={"x": _sys, "y": _sys.model_copy()},
+        sources={
+            p: SeismicValueSource(kind="user", reference="test")
+            for p in (
+                "site.sds", "site.sd1", "site.s1", "risk_category", "importance_factor",
+                "systems.x.system_type", "systems.x.r_factor", "systems.x.omega_0", "systems.x.cd",
+                "systems.x.redundancy_factor",
+                "systems.y.system_type", "systems.y.r_factor", "systems.y.omega_0", "systems.y.cd",
+                "systems.y.redundancy_factor",
+            )
+        },
     )
     seis_rr.inventory.load_patterns.append(
         ProgramLoadPattern(name="EQX", program_type="Quake", self_weight_multiplier=0.0, sds=1.0, rho=1.3)

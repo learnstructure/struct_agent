@@ -13,6 +13,7 @@ from struct_agent.tools.link import import_from_etabs, import_from_sap2000
 from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.model import create_frame_model, modify_project
+from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
 S2K = Path(__file__).parent.parent.parent / "struct_link" / "tests" / "fixtures" / "sample_frame.s2k"
 
@@ -90,6 +91,9 @@ def test_run_design_takes_a_given_bearing_pressure():
 
 def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     project = _frame()
+    assert set_seismic_criteria(
+        project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
     generate_load_combinations(project)
     res = run_response_spectrum(project, analysis_case_id="RSA", sds=1.0, sd1=0.6, r_factor=8.0,
                                 system_type="rc_smf", direction="x")
@@ -138,23 +142,27 @@ def test_a_refused_modification_leaves_the_model_unchanged():
 
 def test_seismic_defaults_are_derived_and_reported():
     project = _frame()
-    res = apply_lateral_loads(project, sds=1.0, sd1=0.6, system_type="rc_smf", direction="x")
+    res = set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0)
     assert res.ok, res.error
     names = {d["name"] for d in res.data["defaults_applied"]}
-    assert names == {"risk_category", "site_class"}
-    basis = project.seismic_basis
-    assert basis.r_factor == 8.0 and basis.importance_factor == 1.0 and basis.risk_category == "II"
+    assert names == {"risk_category"}
+    crit = project.seismic_criteria
+    assert crit.systems["x"].r_factor == 8.0 and crit.importance_factor == 1.0 and crit.risk_category == "II"
     # Risk Category IV gives Ie = 1.5 (ASCE 7-22 Table 1.5-2)
     project = _frame()
-    assert apply_lateral_loads(project, sds=1.0, sd1=0.6, system_type="rc_smf", risk_category="IV",
-                               site_class="C", direction="x").ok
-    assert project.seismic_basis.importance_factor == 1.5
+    assert set_seismic_criteria(
+        project, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", risk_category="IV",
+        site_class="C", redundancy_factor=1.0,
+    ).ok
+    assert project.seismic_criteria.importance_factor == 1.5
 
 
 def test_lateral_loads_need_site_accelerations():
     project = _frame()
-    res = apply_lateral_loads(project, sds=1.0)
+    res = set_seismic_criteria(project, sds=1.0, system_type="rc_smf")
     assert not res.ok and "sd1" in res.error.message
+    no_crit = apply_lateral_loads(project, direction="x")
+    assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
 
 
 E2K = Path(__file__).parent.parent.parent / "research_paper" / "benchmarks" / "fixtures" / "exported_seismic_frame.e2k"

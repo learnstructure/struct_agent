@@ -253,14 +253,15 @@ def _rsa_design_envelope(
             raise RuntimeError(f"gravity case {cid!r} failed: {res.error.message if res.error else res}")
         gravity[cid] = project.analysis_results[cid]
 
-    basis = getattr(project, "seismic_basis", None)
+    criteria = getattr(project, "seismic_criteria", None)
     combo_kwargs: Dict[str, Any] = {}
-    if basis is not None:
-        if basis.redundancy_factor is None:
+    if criteria is not None:
+        first_sys = criteria.systems["x"] if "x" in criteria.systems else next(iter(criteria.systems.values()))
+        if first_sys.redundancy_factor is None:
             raise ValueError(
-                "redundancy_factor (rho) is missing on project.seismic_basis (ASCE 7-22 §12.3.4)."
+                "redundancy_factor (rho) is missing on project.seismic_criteria (ASCE 7-22 §12.3.4)."
             )
-        combo_kwargs["rho"] = float(basis.redundancy_factor)
+        combo_kwargs["rho"] = float(first_sys.redundancy_factor)
 
     if centered_by_dir is not None and static_torsion_by_dir is not None:
         has_x = "x" in centered_by_dir
@@ -396,6 +397,11 @@ def _elf_base_shear_scaling(
     V = Cs W (Section 12.8) with the period T of the mode that dominates the direction, capped at
     Cu Ta; where the modal base shear Vt < V, the factor is V / Vt (otherwise 1.0).
     """
+    if getattr(project, "seismic_criteria", None) is None:
+        raise ValueError(
+            "Project.seismic_criteria is not set; call set_seismic_criteria before ASCE 7-22 §12.9.1.4 "
+            "base shear scaling."
+        )
     from struct_core import parse_units
     from struct_load import (
         SeismicParameters,
@@ -1135,6 +1141,7 @@ def run_response_spectrum(
         system_type = params.system_type
     if r_factor is None and params is not None and getattr(params, "r_factor", None) is not None:
         r_factor = params.r_factor
+    raw_r_input = r_factor
 
     # Design-level forces (r_factor) belong to a seismic force-resisting system, which sets Ta (Table 12.8-2),
     # R/Cd/Omega_0 (Table 12.2-1), and the ACI 318 Chapter 18 frame type
@@ -1156,7 +1163,7 @@ def run_response_spectrum(
         if r_factor is None:
             r_factor, _, _ = seismic_system_coefficients(system_type)
 
-    # 1. Validate spectrum inputs and record documented defaults
+    # 1. Validate spectrum inputs and check against Project.seismic_criteria (read-only; never writes criteria)
     if (
         params is None
         and sds is None
@@ -1196,15 +1203,65 @@ def run_response_spectrum(
                 possible_causes=["Provide both sds and sd1 (in g)."],
             ),
         )
+
+    dir_clean = str(direction or "x").lower().strip()
+    if dir_clean in ("both", "xy", "bidirectional"):
+        dirs_to_run = ["x", "y"]
+    else:
+        dirs_to_run = [dir_clean]
+
     is_design_spectrum = params is not None or (sds is not None and sd1 is not None)
+    raw_sds = float(params.sds) if (params is not None and getattr(params, "sds", None) is not None) else sds
+    raw_sd1 = float(params.sd1) if (params is not None and getattr(params, "sd1", None) is not None) else sd1
+    raw_s1 = s1 if s1 is not None else (getattr(params, "s1", None) if params is not None else None)
+    raw_ie = importance_factor if importance_factor is not None else (
+        getattr(params, "importance_factor", None) if params is not None else None
+    )
+    raw_rc = risk_category if risk_category is not None else (
+        getattr(params, "risk_category", None) if params is not None else None
+    )
+
+    from .seismic_criteria import build_rsa_analysis_record, validate_rsa_against_criteria
+
+    try:
+        criteria = validate_rsa_against_criteria(
+            project,
+            dirs_to_run=dirs_to_run,
+            is_design_spectrum=is_design_spectrum,
+            sds=raw_sds,
+            sd1=raw_sd1,
+            s1=raw_s1,
+            system_type=system_type,
+            r_factor=raw_r_input,
+            importance_factor=raw_ie,
+            risk_category=raw_rc,
+        )
+    except ValueError as exc:
+        err_kind = "missing_input" if getattr(project, "seismic_criteria", None) is None else "invalid_input"
+        return ToolResult.failure("run_response_spectrum", AgentError(error_type=err_kind, message=str(exc)))
+
+    eff_system_type = system_type
+    if criteria is not None:
+        if risk_category is None and criteria.risk_category is not None:
+            risk_category = criteria.risk_category
+        if importance_factor is None:
+            importance_factor = float(criteria.importance_factor)
+        horiz = [d for d in dirs_to_run if d in criteria.systems]
+        if raw_r_input is None and system_type is not None and horiz:
+            r_factor = float(criteria.systems[horiz[0]].r_factor)
+        if eff_system_type is None and r_factor is not None and horiz:
+            eff_system_type = criteria.systems[horiz[0]].system_type
     if risk_category is None:
         risk_category = defaults.RISK_CATEGORY.value
         if is_design_spectrum or r_factor is not None or system_type is not None:
             applied_defaults.append(defaults.RISK_CATEGORY.record())
     if site_class is None:
-        site_class = defaults.SITE_CLASS.value
-        if params is None and sds is not None and sd1 is not None:
-            applied_defaults.append(defaults.SITE_CLASS.record())
+        if criteria is not None and criteria.site is not None and criteria.site.site_class is not None:
+            site_class = criteria.site.site_class
+        else:
+            site_class = defaults.SITE_CLASS.value
+            if params is None and sds is not None and sd1 is not None:
+                applied_defaults.append(defaults.SITE_CLASS.record())
     if importance_factor is None:
         from struct_load import seismic_importance_factor
         importance_factor = seismic_importance_factor(risk_category)
@@ -1245,12 +1302,6 @@ def run_response_spectrum(
     resolved_solver = solver.lower().strip()
     if resolved_solver == "auto":
         resolved_solver = _detect_solver(project)
-
-    dir_clean = str(direction or "x").lower().strip()
-    if dir_clean in ("both", "xy", "bidirectional"):
-        dirs_to_run = ["x", "y"]
-    else:
-        dirs_to_run = [dir_clean]
 
     rsa_messages: List[str] = []
     is_horizontal = all(d in ("x", "y") for d in dirs_to_run)
@@ -1559,7 +1610,7 @@ def run_response_spectrum(
                 project, rsa_res_by_dir, base_shear_by_direction,
                 sds=float(eff_sds), sd1=float(eff_sd1), tl=eff_tl,
                 r_factor=float(r_factor), importance_factor=float(importance_factor),
-                system_type=system_type, s1=s1, vertical_axis="y" if resolved_solver == "fem2d" else "z",
+                system_type=eff_system_type, s1=s1, vertical_axis="y" if resolved_solver == "fem2d" else "z",
                 site_class=eff_site_class,
                 risk_category=eff_risk_cat,
             )
@@ -1590,23 +1641,14 @@ def run_response_spectrum(
                     structure=cr.structure,
                 )
 
-    seismic_basis_summary: Dict[str, Any] = {"recorded": False, "reason": "r_factor and system_type are required."}
-    if r_factor is not None and system_type is not None:
-        from .seismic_basis import record_seismic_basis
-
-        seismic_basis_summary = record_seismic_basis(
-            project,
-            system_type=system_type,
-            r_factor=float(r_factor),
-            importance_factor=float(importance_factor),
-            risk_category=risk_category,
-            sds=eff_sds,
-            sd1=eff_sd1,
-            s1=s1,
-            procedure="rsa",
-            lateral_case_ids=[f"{analysis_case_id}_E{d.upper()}" for d in dirs_to_run],
-            directions=list(dirs_to_run),
-        )
+    seismic_analysis_summary = build_rsa_analysis_record(
+        project,
+        criteria,
+        analysis_case_id=analysis_case_id,
+        dirs_to_run=dirs_to_run,
+        r_factor=r_factor,
+        system_type=eff_system_type,
+    )
 
     # 5-8. Modal Eigenvalues & Assemble AnalysisResult
     omega = rsa_res["omega"]
@@ -1746,8 +1788,15 @@ def run_response_spectrum(
             project.active_analysis_case = design_case_id
         project.analysis_results["dynamic_envelope"] = project.analysis_results[design_case_id or analysis_case_id]
 
-    # 10. ASCE 7-22 story drift and stability (cracked stiffness, recorded seismic basis)
-    if cracked_sections and seismic_basis_summary.get("recorded") and story_response:
+    # 10. ASCE 7-22 story drift and stability (cracked stiffness, recorded seismic criteria)
+    if (
+        cracked_sections
+        and criteria is not None
+        and r_factor is not None
+        and system_type is not None
+        and seismic_analysis_summary.get("recorded")
+        and story_response
+    ):
         if not gravity_results:
             return ToolResult.failure(
                 "run_response_spectrum",
@@ -1796,7 +1845,7 @@ def run_response_spectrum(
         "combined_base_shear": combined_base_shear,
         "base_shear_by_direction": base_shear_by_direction,
         "elf_scaling": elf_scaling,
-        "seismic_basis": seismic_basis_summary,
+        "seismic_analysis": seismic_analysis_summary,
         "stiffness_basis": rsa_stiffness_basis,
         "fundamental_period": float(periods[0]) if len(periods) > 0 else 0.0,
         "cumulative_mass_participation": float(np.sum(mmpr)),

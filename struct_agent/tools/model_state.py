@@ -14,20 +14,14 @@ import hashlib
 from typing import Any, Callable
 
 
-# Seismic basis fields an analysis result depends on beyond the model: the drift limits and amplification of the
-# stored ELF drift checks and the frame system. Spectral values, R and rho act through the loads and combinations
-# (part of the model); the procedure and case ids change when an RSA follows an ELF analysis without changing it.
-BASIS_FIELDS = {"system", "cd", "importance_factor", "risk_category"}
-
-
 def model_fingerprint(project: Any, with_combinations: bool = True) -> str:
-    """Hash of the inputs an analysis of ``project`` depends on: the structural model, the seismic system
-    coefficients of the recorded basis, and the units. A static analysis (``with_combinations``) depends on the
-    load combinations but not on the mass source (which an RSA defines); a dynamic analysis the other way round."""
+    """Hash of the inputs an analysis of ``project`` depends on: the structural model, ``Project.seismic_criteria``
+    (plan D4), and the units. A static analysis (``with_combinations``) depends on the load combinations but not on
+    the mass source (which an RSA defines); a dynamic analysis the other way round."""
     exclude = {"metadata", "analysis_cases"} | ({"mass_source"} if with_combinations else {"load_combinations"})
-    basis = getattr(project, "seismic_basis", None)
+    criteria = getattr(project, "seismic_criteria", None)
     parts = (project.model.model_dump_json(exclude=exclude),
-             "" if basis is None else basis.model_dump_json(include=BASIS_FIELDS),
+             "" if criteria is None else criteria.model_dump_json(),
              str(getattr(project.metadata, "units", "")))
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()
 
