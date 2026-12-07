@@ -153,7 +153,7 @@ def run_design(
     project: Any,
     *,
     design_case_id: str,
-    design_code: str = "ACI 318-25",
+    design_code: str = defaults.DESIGN_CODE,
     analysis_case_id: Optional[str] = None,
     allowable_bearing_pressure: Optional[float] = None,
     footing_cover: Optional[float] = None,

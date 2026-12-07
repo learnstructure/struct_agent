@@ -18,6 +18,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - Updated `tools/analysis.py` (`run_analysis`), `tools/dynamics.py` (`_rsa_design_envelope`, `run_response_spectrum`), and `tools/link.py` (`verify_with_csi`, checking before program availability) to pass `notes` into `aci_cracked_stiffness_modifiers` and surface both double-cracking refusals and the ACI 318-25 Table 6.6.3.1.1(a) `"braces taken as columns"` assumption (`tests/test_frame_stability.py`).
 
 ### Changed
+- **`defaults.DESIGN_CODE` (struct_gui `IMPLEMENTATION_PLAN.md` §1.1 B16, 6 December 2026):** the default design code
+  of `run_design`, `"ACI 318-25"`, is defined once in `defaults.py`. `run_design`'s `design_code` and the `run_design`
+  tool schema (`llm/schemas.py`) read it; the value is unchanged, so tool schemas, prompts, and results are the same
+  (not logged in `research_paper/experiment_run.md`). struct_gui reads it for its design code picker. Test:
+  `tests/test_design_code_default.py`.
 - **Response spectrum analysis on `Project.seismic_criteria` (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M3, 6 December 2026):**
   - `tools/dynamics.py` (`run_response_spectrum`) & `llm/schemas.py` / `llm/prompts.py`: removed `params`, `sds`, `sd1`, `s1`, `tl`, `r_factor`, `importance_factor`, `system_type`, `site_class`, and `risk_category` from `run_response_spectrum`; added `spectrum` (`"design"` or `"user"`), `design_level: bool = False` (approved Q8), and `modal_case_id` (`ModalAnalysis` case check). `"design"` runs read `S_DS`, `S_D1`, `T_L` from `Project.seismic_criteria.site`, force `design_level=True` (÷ `R/I_e` per direction), and emit `TWO_PERIOD_DESIGN_SPECTRUM_NOTE` (`"two-period design spectrum, ASCE 7-22 §11.4.5 Exception 2"`). Design-level runs enforce `check_rsa_design_scale_factor` (`scale_factor == g * I_e / R`) and apply per-direction `R` and `T_a` in §12.9.1.4 scaling, while elastic recorded-motion / user-curve runs without criteria remain allowed (A2).
   - `tools/seismic_criteria.py` & `defaults.py`: removed `validate_rsa_against_criteria`, `_check_rsa_site_args`, `_check_rsa_system_args`, and `defaults.SITE_CLASS` (Q5); updated `build_rsa_analysis_record`.

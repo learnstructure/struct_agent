@@ -49,6 +49,9 @@ class EngineeringDefault:
 # Units
 UNITS = EngineeringDefault("units", "kN, m", None, "SI default unit system")
 
+# Concrete design code edition of run_design (the current edition; ACI 318-19 is also supported)
+DESIGN_CODE = "ACI 318-25"
+
 # Trial section sizes for preliminary frame sizing and vision compilation
 TRIAL_COLUMN_SIZE = EngineeringDefault("column_size", 0.45, "m", "preliminary trial column dimension", "length", "kN, m")
 TRIAL_BEAM_WIDTH = EngineeringDefault("beam_width", 0.30, "m", "preliminary trial beam width", "length", "kN, m")

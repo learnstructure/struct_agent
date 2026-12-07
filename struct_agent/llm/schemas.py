@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from struct_link.backends.csi.edits import NEW_LOAD_DIRECTIONS, PATTERN_TYPE_LABELS
 from struct_link.backends.csi.results_read import COMBO_TYPES
 
+from ..defaults import DESIGN_CODE
+
 # Enumerations of the edit tools, from the closed maps of struct_link (MODEL_EDITS_PLAN.md §5)
 PATTERN_TYPES = [PATTERN_TYPE_LABELS[code] for code in sorted(PATTERN_TYPE_LABELS)]
 DIRECTIONS = list(NEW_LOAD_DIRECTIONS)
@@ -689,7 +691,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "design_case_id": {"type": "string", "description": "Identifier for the design check results", "default": "ACI318_25"},
-                    "design_code": {"type": "string", "description": "Design code edition", "default": "ACI 318-25"},
+                    "design_code": {"type": "string", "description": "Design code edition", "default": DESIGN_CODE},
                     "analysis_case_id": {"type": "string", "description": "Which analysis case internal forces to design for"},
                     "allowable_bearing_pressure": {"type": "number", "description": "Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default 150 kPa, reported as a preliminary assumption."},
                     "footing_cover": {"type": "number", "description": "Clear cover of the footing reinforcement in the model length unit (default 3 in = 0.0762 m, concrete cast against earth)"},
