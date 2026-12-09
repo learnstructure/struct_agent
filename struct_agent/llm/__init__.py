@@ -22,11 +22,12 @@ from .providers import (
     ToolCallRequest,
     get_provider,
 )
-from .runner import AgentRunner
+from .runner import AgentRunner, serialize_tool_result
 from .schemas import ENGINEERING_TOOL_SCHEMAS, get_tool_schemas
 
 __all__ = [
     "AgentRunner",
+    "serialize_tool_result",
     "EventType",
     "LLMEvent",
     "ThoughtEvent",

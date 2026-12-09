@@ -7,6 +7,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP server, milestone M0 (`MCP_PLAN.md`, 9 December 2026):** the design plan `MCP_PLAN.md` (decisions of
+  9 December 2026 recorded in §7), and `mcp_server/toolsets.py`: the toolsets `assistant` (9 tools) and `design`
+  (27 tools), the five `propose_*` tools not offered in v1, the safety class of each of the 41 registry tools, and
+  the tools whose result replaces the project. Data only; it needs no `mcp` package. Tests:
+  `tests/test_mcp_toolsets.py` (every name is a registry tool, every registry tool is placed once, every tool has a
+  class, no tool that would change the engineer's model is offered, and a project-replacing tool replaces the
+  runner's project while `modify_project` does not).
+
 - **One check of the design cases, fingerprints computed once (studio Phase 1 item 6 follow-up, 8 December 2026):**
   - `tools/design.py` `design_case_refusal(project, analysis_case_id, fingerprints=None)`: the `AgentError` that
     `run_design` returns for a case it refuses, or None. It holds `run_design`'s case checks, moved without a change
@@ -27,6 +35,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - Updated `tools/analysis.py` (`run_analysis`), `tools/dynamics.py` (`_rsa_design_envelope`, `run_response_spectrum`), and `tools/link.py` (`verify_with_csi`, checking before program availability) to pass `notes` into `aci_cracked_stiffness_modifiers` and surface both double-cracking refusals and the ACI 318-25 Table 6.6.3.1.1(a) `"braces taken as columns"` assumption (`tests/test_frame_stability.py`).
 
 ### Changed
+- **`serialize_tool_result` (`MCP_PLAN.md` M0, 9 December 2026):** the runner's private `_serialize_for_llm` is
+  public as `struct_agent.llm.serialize_tool_result`, renamed at every call site (`llm/runner.py`,
+  `tests/test_model_check_tools.py`, `tests/test_results_read_tools.py`), so that the MCP server serializes tool
+  results as the agent does. No behaviour change.
 - **`defaults.DESIGN_CODE` (struct_gui `IMPLEMENTATION_PLAN.md` §1.1 B16, 6 December 2026):** the default design code
   of `run_design`, `"ACI 318-25"`, is defined once in `defaults.py`. `run_design`'s `design_code` and the `run_design`
   tool schema (`llm/schemas.py`) read it; the value is unchanged, so tool schemas, prompts, and results are the same

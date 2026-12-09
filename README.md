@@ -92,6 +92,8 @@ struct_agent/
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
 |   +-- testing/              # Shipped test doubles: the fake SAP2000/ETABS program (edit_fakes, CallRecorder)
+|   +-- mcp_server/           # MCP server (MCP_PLAN.md; in progress): toolsets.py, the toolsets and the safety
+|   |                         # class of each tool
 |   +-- edits/                # Edits of the open CSI model (MODEL_EDITS_PLAN.md): change lists, the confirmation
 |   |                         # state machine (EditSession), apply with copy, unlock, read-back, rollback, log, undo
 |   +-- model_check/          # Deterministic CSI model checks (MC01–MC10), read-only queries, Markdown/HTML reports
@@ -129,7 +131,8 @@ struct_agent/
 |   |   +-- events.py         # Streaming events (Thought, ToolCall, ToolResult, StateUpdate, etc.)
 |   |   +-- schemas.py        # OpenAI/Ollama function calling schema definitions for 18+ tools
 |   |   +-- prompts.py        # Structural engineering system prompts and safety grounding rules
-|   |   +-- runner.py         # Multi-turn autonomous agent runner with multimodal attachments (run, run_stream)
+|   |   +-- runner.py         # Multi-turn autonomous agent runner with multimodal attachments (run, run_stream);
+|   |   |                     # serialize_tool_result: a tool result as the model receives it (all hosts)
 |   |   +-- providers/        # LLM Provider adapters
 |   |       +-- base.py       # BaseLLMProvider interface
 |   |       +-- http_client.py# Zero-dependency NativeHTTPProvider (urllib, OpenAI/Ollama/Gemini)

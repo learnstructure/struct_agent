@@ -21,7 +21,7 @@ from struct_core import (
 )
 from struct_agent import AgentRunner, import_open_results
 from struct_agent.llm.providers import BaseLLMProvider, LLMResponse
-from struct_agent.llm.runner import _serialize_for_llm
+from struct_agent.llm import serialize_tool_result
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.model_check.results_drifts import computed_story_drifts
 
@@ -142,7 +142,7 @@ def test_import_open_results_stores_the_report_and_summarizes_it(monkeypatch):
     assert summary["model_locked"] is True and summary["n_story_drifts"] == 4
     assert summary["not_read"] == ["case 'LIVE' has not been run in the program; it has no results."]
     assert summary["case_status"][1] == {"name": "LIVE", "case_type": "LinearStatic", "status": "not_run"}
-    assert "results_read_report" not in _serialize_for_llm(res.data)  # the values stay on the project
+    assert "results_read_report" not in serialize_tool_result(res.data)  # the values stay on the project
 
 
 def test_import_open_results_on_an_unlocked_model_computes_nothing(monkeypatch):

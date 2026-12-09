@@ -1,0 +1,84 @@
+"""
+Tests of the MCP server's toolsets (``MCP_PLAN.md`` §3.2 and §4, milestone M0): every name is a registry tool, every
+registry tool is placed once, and every tool of a toolset has a safety class. No ``mcp`` package is needed.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from struct_agent.llm import AgentRunner, BaseLLMProvider, get_tool_schemas
+from struct_agent.mcp_server.toolsets import (
+    CHANGES_MODEL,
+    CHANGES_PROJECT,
+    NOT_OFFERED,
+    READS,
+    REPLACES_PROJECT,
+    SELECTS,
+    STARTS_PROGRAM,
+    TOOL_CLASSES,
+    TOOLSETS,
+    WRITES_FILE,
+)
+
+REGISTRY = [t["function"]["name"] for t in get_tool_schemas()]
+
+
+def test_every_name_is_a_registry_tool() -> None:
+    named = [n for tools in TOOLSETS.values() for n in tools] + list(NOT_OFFERED) + list(TOOL_CLASSES)
+    named += list(REPLACES_PROJECT)
+    assert sorted(set(named) - set(REGISTRY)) == []
+
+
+def test_every_registry_tool_is_placed_exactly_once() -> None:
+    placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
+    assert sorted(n for n in REGISTRY if placed[n] != 1) == []
+    assert len(REGISTRY) == 41 and sum(placed.values()) == 41
+
+
+def test_every_tool_of_a_toolset_has_a_class() -> None:
+    classes = {READS, CHANGES_PROJECT, WRITES_FILE, SELECTS, STARTS_PROGRAM, CHANGES_MODEL}
+    for tools in (*TOOLSETS.values(), NOT_OFFERED):
+        for name in tools:
+            assert TOOL_CLASSES[name] in classes, name
+    assert sorted(TOOL_CLASSES) == sorted(REGISTRY)
+
+
+def test_v1_offers_no_tool_that_would_change_the_engineers_model() -> None:
+    offered = {n for tools in TOOLSETS.values() for n in tools}
+    assert not any(TOOL_CLASSES[n] == CHANGES_MODEL for n in offered)
+    assert {n for n in REGISTRY if TOOL_CLASSES[n] == CHANGES_MODEL} == set(NOT_OFFERED)
+
+
+def test_the_assistant_toolset_never_runs_the_solvers_or_builds_a_model() -> None:
+    # The agent's prompt forbids analysing or designing a model read from the program (MCP_PLAN.md §3.3, P2)
+    assistant = set(TOOLSETS["assistant"])
+    assert not assistant & set(TOOLSETS["design"])
+    assert not {n for n in assistant if n.startswith(("run_", "create_")) or n == "modify_project"}
+
+
+class _NoModel(BaseLLMProvider):
+    def __init__(self) -> None:
+        super().__init__(model="none")
+
+    def generate(self, *args, **kwargs):
+        raise RuntimeError("no language model in this test")
+
+    def generate_stream(self, *args, **kwargs):
+        raise RuntimeError("no language model in this test")
+
+
+def test_a_project_replacing_tool_replaces_the_project_and_modify_project_does_not() -> None:
+    # AgentRunner.apply_tool_call takes the result's data["project"] as the server's project
+    assert all(TOOL_CLASSES[n] == CHANGES_PROJECT for n in REPLACES_PROJECT)
+    runner = AgentRunner(provider=_NoModel())
+    assert runner.apply_tool_call("create_frame_model", {"num_bays": 1, "bay_width": 5.0, "num_stories": 1,
+                                                         "story_height": 3.0, "fc": 30000.0}).ok
+    first = runner.project
+    assert runner.apply_tool_call("create_frame_model", {"num_bays": 2, "bay_width": 5.0, "num_stories": 1,
+                                                         "story_height": 3.0, "fc": 30000.0}).ok
+    assert runner.project is not first and "create_frame_model" in REPLACES_PROJECT
+    second = runner.project
+    section = second.model.sections[0].id
+    assert runner.apply_tool_call("modify_project", {"sections": [{"id": section, "b": 0.5, "h": 0.5}]}).ok
+    assert runner.project is second and "modify_project" not in REPLACES_PROJECT  # changed in place

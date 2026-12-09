@@ -85,9 +85,12 @@ from .providers import BaseLLMProvider, get_provider
 from .schemas import get_tool_schemas, normalize_tool_arguments
 
 
-def _serialize_for_llm(obj: Any) -> Any:
+def serialize_tool_result(obj: Any) -> Any:
+    """A tool result (or part of one) as JSON-ready data, as the language model receives it: objects by their
+    ``to_dict``, pydantic models by ``model_dump``, a ``project`` as a one-line summary, and a ``read_report`` as
+    counts and its dropped items. Every host of the tools (the agent's runner, the MCP server) serializes with it."""
     if hasattr(obj, "to_dict"):
-        return _serialize_for_llm(obj.to_dict())
+        return serialize_tool_result(obj.to_dict())
     if isinstance(obj, dict):
         cleaned = {}
         for k, v in obj.items():
@@ -131,10 +134,10 @@ def _serialize_for_llm(obj: Any) -> Any:
                     },
                 }
             else:
-                cleaned[k] = _serialize_for_llm(v)
+                cleaned[k] = serialize_tool_result(v)
         return cleaned
     if isinstance(obj, list):
-        return [_serialize_for_llm(x) for x in obj]
+        return [serialize_tool_result(x) for x in obj]
     if hasattr(obj, "model_dump"):
         return obj.model_dump(mode="json")
     if isinstance(obj, (int, float, str, bool, type(None))):
@@ -498,7 +501,7 @@ class AgentRunner:
                         stage=self.state.stage.value,
                     )
 
-                content = json.dumps(_serialize_for_llm(result.to_dict()))
+                content = json.dumps(serialize_tool_result(result.to_dict()))
                 signature = f"{t_name}:{json.dumps(t_args, sort_keys=True, default=str)}"
 
                 if self._last_results.get(signature) == content:

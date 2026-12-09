@@ -32,7 +32,7 @@ from struct_agent import (
     import_open_model,
 )
 from struct_agent.llm.providers import BaseLLMProvider, LLMResponse
-from struct_agent.llm.runner import _serialize_for_llm
+from struct_agent.llm import serialize_tool_result
 from struct_agent.llm.schemas import get_tool_schemas
 
 
@@ -135,7 +135,7 @@ def test_import_open_model_mocked_attach_read_detach_and_runner(monkeypatch):
     assert sample_proj.read_report is sample_report
     assert sample_proj.model_check_report is None
     assert res.data["n_dropped_items"] == 1
-    serialized = _serialize_for_llm(res.data)
+    serialized = serialize_tool_result(res.data)
     assert serialized["read_report"]["object_label_counts"] == {"frame": 1}
     assert serialized["read_report"]["inventory_counts"]["load_patterns"] == 1
     assert serialized["read_report"]["dropped_counts_by_kind"] == {"load": 1}
