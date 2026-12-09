@@ -7,6 +7,15 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **One check of the design cases, fingerprints computed once (studio Phase 1 item 6 follow-up, 8 December 2026):**
+  - `tools/design.py` `design_case_refusal(project, analysis_case_id, fingerprints=None)`: the `AgentError` that
+    `run_design` returns for a case it refuses, or None. It holds `run_design`'s case checks, moved without a change
+    of message or order: the case exists, it is not a seismic-only response spectrum result, it is current, it carries
+    factored actions, it has no allowable-stress combinations, and a response spectrum design has
+    `Project.seismic_criteria`. `run_design` calls it. The studio's design dialog lists the cases with it.
+  - `tools/model_state.py` `model_fingerprints(project)` (`ModelFingerprints`: static and dynamic) computes both
+    fingerprints of a project once. `is_current(project, result, fingerprints=None)` takes them; without them it
+    behaves as before. No tool schema changed. `tests/test_design_case_refusal.py`.
 - **`describe_model` topic `seismic_criteria` and MC08 user-source rule (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M4, 6 December 2026):**
   - Added `"seismic_criteria"` to `VALID_TOPICS`, `model_check.queries.query_seismic_criteria`, `model_check.__all__`, `tools/model_check.py`, and the `describe_model` schema in `llm/schemas.py`, returning imported criteria (`format_criteria_summary`), `ModelReadReport.seismic_criteria_import` (agreed values/sources, disagreements, invalid values, missing required fields, `not_checked`, notes), and program seismic inventory.
   - Updated `model_check/codes.py` to reuse `struct_core`'s `CODE_LABELS` / `code_key` and added `is_user_seismic_source` / `is_non_program_seismic_source`.

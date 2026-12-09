@@ -12,7 +12,7 @@ from typing import Any, Optional
 from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
-from .model_state import is_current
+from .model_state import ModelFingerprints, is_current
 from .units_input import check_realistic, unit_label
 
 
@@ -149,6 +149,69 @@ def _reaction(result: Any, node_id: Any) -> Any:
     return getattr(nr, "reaction", None)
 
 
+def design_case_refusal(project: Any, analysis_case_id: Optional[str],
+                        fingerprints: Optional[ModelFingerprints] = None) -> Optional[AgentError]:
+    """Why ``run_design`` refuses to design the stored analysis case ``analysis_case_id``, or None when the case can
+    be designed. The checks, in ``run_design``'s order: the case exists; it is not a seismic-only response spectrum
+    result (its design envelope ``<id>_design`` is designed instead); it is current (``is_current``); it carries
+    factored design actions; it holds no allowable-stress (ASD) combinations; and a response spectrum design has
+    ``Project.seismic_criteria``. ``run_design`` returns this error; the studio lists the cases it can design with it.
+    ``fingerprints``: ``model_fingerprints(project)`` for a caller that checks many cases (passed to ``is_current``).
+    """
+    case_id = analysis_case_id
+    if case_id not in project.analysis_results:
+        return AgentError(
+            error_type="invalid_input",
+            message=f"Analysis case '{case_id}' does not exist; available: {sorted(project.analysis_results)}.")
+    res = project.analysis_results[case_id]
+    # A raw response-spectrum result is the sign-less seismic response alone; its gravity combination is
+    # stored as '<id>_design'
+    envelope = f"{case_id}_design"
+    is_raw_rsa = res.modal_result is not None and bool(res.element_results) and res.time_history_result is None
+    if envelope in project.analysis_results or is_raw_rsa:
+        hint = (f"design '{envelope}', which combines it with the gravity loads (ASCE 7-22 load combinations)"
+                if envelope in project.analysis_results else
+                "run run_response_spectrum with envelope_to_design=True after the gravity loads are applied")
+        return AgentError(
+            error_type="invalid_input",
+            message=f"'{case_id}' is a seismic-only response spectrum result, not a set of design actions; {hint}.")
+    if not is_current(project, res, fingerprints):
+        return AgentError(
+            error_type="invalid_input",
+            message=f"'{case_id}' was computed before the latest change of the model (sections, loads, load "
+                    "combinations or seismic basis), so its demands do not describe the current model; run the "
+                    "analysis again and design the new result.")
+    if not _carries_factored_actions(project, res):
+        return AgentError(
+            error_type="invalid_input",
+            message=f"'{case_id}' holds unfactored load-case results, not the factored load combinations "
+                    "(ASCE 7-22 §2.3); run generate_load_combinations, then run_analysis, and design that analysis.")
+    asd = _service_level_combinations(res, project)
+    if asd:
+        return AgentError(
+            error_type="invalid_input",
+            message=f"'{case_id}' includes allowable-stress (ASD) combinations ({', '.join(asd[:3])}"
+                    f"{', ...' if len(asd) > 3 else ''}); ACI 318 strength design needs the strength-level (LRFD) "
+                    "combinations (ACI 318-25 §5.3, ASCE 7-22 §2.3). Run generate_load_combinations with "
+                    "standard='ACI318_LRFD', then run_analysis, and design that analysis.")
+    analysis_rec = getattr(project, "seismic_analysis", None)
+    raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
+    is_rsa_design = (
+        (analysis_rec is not None and analysis_rec.procedure == "rsa")
+        or (raw_rsa is not None and getattr(raw_rsa, "modal_result", None) is not None)
+        or (getattr(res, "modal_result", None) is not None)
+    )
+    if is_rsa_design and getattr(project, "seismic_criteria", None) is None:
+        return AgentError(
+            error_type="missing_input",
+            message=(
+                "Designing response spectrum results requires Project.seismic_criteria; call "
+                "set_seismic_criteria first (ASCE 7-22 §12.2.1, ACI 318-25 Chapter 18)."
+            ),
+        )
+    return None
+
+
 def run_design(
     project: Any,
     *,
@@ -211,59 +274,10 @@ def run_design(
 
     # The analysis (the active one when none is named) must exist and carry factored design actions
     case_id = analysis_case_id or getattr(project, "active_analysis_case", None)
-    if case_id not in project.analysis_results:
-        return ToolResult.failure("run_design", AgentError(
-            error_type="invalid_input",
-            message=f"Analysis case '{case_id}' does not exist; available: {sorted(project.analysis_results)}."))
+    refusal = design_case_refusal(project, case_id)
+    if refusal is not None:
+        return ToolResult.failure("run_design", refusal)
     res = project.analysis_results[case_id]
-    # A raw response-spectrum result is the sign-less seismic response alone; its gravity combination is
-    # stored as '<id>_design'
-    envelope = f"{case_id}_design"
-    is_raw_rsa = res.modal_result is not None and bool(res.element_results) and res.time_history_result is None
-    if envelope in project.analysis_results or is_raw_rsa:
-        hint = (f"design '{envelope}', which combines it with the gravity loads (ASCE 7-22 load combinations)"
-                if envelope in project.analysis_results else
-                "run run_response_spectrum with envelope_to_design=True after the gravity loads are applied")
-        return ToolResult.failure("run_design", AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' is a seismic-only response spectrum result, not a set of design actions; {hint}."))
-    if not is_current(project, res):
-        return ToolResult.failure("run_design", AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' was computed before the latest change of the model (sections, loads, load "
-                    "combinations or seismic basis), so its demands do not describe the current model; run the "
-                    "analysis again and design the new result."))
-    if not _carries_factored_actions(project, res):
-        return ToolResult.failure("run_design", AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' holds unfactored load-case results, not the factored load combinations "
-                    "(ASCE 7-22 §2.3); run generate_load_combinations, then run_analysis, and design that analysis."))
-    asd = _service_level_combinations(res, project)
-    if asd:
-        return ToolResult.failure("run_design", AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' includes allowable-stress (ASD) combinations ({', '.join(asd[:3])}"
-                    f"{', ...' if len(asd) > 3 else ''}); ACI 318 strength design needs the strength-level (LRFD) "
-                    "combinations (ACI 318-25 §5.3, ASCE 7-22 §2.3). Run generate_load_combinations with "
-                    "standard='ACI318_LRFD', then run_analysis, and design that analysis."))
-    analysis_rec = getattr(project, "seismic_analysis", None)
-    raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
-    is_rsa_design = (
-        (analysis_rec is not None and analysis_rec.procedure == "rsa")
-        or (raw_rsa is not None and getattr(raw_rsa, "modal_result", None) is not None)
-        or (getattr(res, "modal_result", None) is not None)
-    )
-    if is_rsa_design and getattr(project, "seismic_criteria", None) is None:
-        return ToolResult.failure(
-            "run_design",
-            AgentError(
-                error_type="missing_input",
-                message=(
-                    "Designing response spectrum results requires Project.seismic_criteria; call "
-                    "set_seismic_criteria first (ASCE 7-22 §12.2.1, ACI 318-25 Chapter 18)."
-                ),
-            ),
-        )
 
     # Foundation inputs: the given values, else the defaults (recorded)
     units = project.metadata.units

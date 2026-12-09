@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple, Optional
 
 
 def model_fingerprint(project: Any, with_combinations: bool = True) -> str:
@@ -26,15 +26,35 @@ def model_fingerprint(project: Any, with_combinations: bool = True) -> str:
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
-def is_current(project: Any, result: Any) -> bool:
-    """False when ``result`` was computed from an earlier state of the model (unstamped results pass)."""
+class ModelFingerprints(NamedTuple):
+    """Both fingerprints of one state of a project (``model_fingerprint``): of a static analysis (with the load
+    combinations) and of a dynamic one (with the mass source)."""
+
+    static: str
+    dynamic: str
+
+
+def model_fingerprints(project: Any) -> ModelFingerprints:
+    """The fingerprints of ``project`` as it stands, computed once, for many ``is_current`` checks of its results
+    (a view that marks each stored result as current or stale)."""
+    return ModelFingerprints(static=model_fingerprint(project, with_combinations=True),
+                             dynamic=model_fingerprint(project, with_combinations=False))
+
+
+def is_current(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> bool:
+    """False when ``result`` was computed from an earlier state of the model (unstamped results pass).
+    ``fingerprints``: ``model_fingerprints(project)``, computed once by a caller that checks many results; None:
+    computed here."""
     stamp = getattr(result, "model_fingerprint", None)
     if stamp is None:
         return True
     res_type = getattr(result, "result_type", "")
     if res_type in ("modal", "rsa", "time_history") or getattr(result, "modal_result", None) is not None:
-        return stamp == model_fingerprint(project, with_combinations=False)
-    return stamp in (model_fingerprint(project, True), model_fingerprint(project, False))
+        dynamic = model_fingerprint(project, with_combinations=False) if fingerprints is None else fingerprints.dynamic
+        return stamp == dynamic
+    if fingerprints is None:
+        return stamp in (model_fingerprint(project, True), model_fingerprint(project, False))
+    return stamp in (fingerprints.static, fingerprints.dynamic)
 
 
 def stamps_results(with_combinations: bool) -> Callable:
