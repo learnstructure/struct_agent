@@ -7,8 +7,10 @@ toolset's members with their schemas from ``get_tool_schemas`` and ``HOST_TOOL_S
 ``AgentRunner.apply_tool_call`` on one worker thread, so a new registry tool needs no server code. Path arguments
 follow the work-folder policy (``work_folder.py``), the open-model calls follow the binding to one SAP2000 or ETABS
 instance (``binding.py``), and a result above the size limit goes to a file (``output.py``). The server sends short
-instructions at initialization and offers one prompt per toolset (``MCP_PLAN.md`` §3.3, milestone M3). stdout carries
-only the protocol; every other output goes to stderr.
+instructions at initialization and offers one prompt per toolset (``MCP_PLAN.md`` §3.3, milestone M3). Long calls
+report progress, a cancelled call leaves a host note (``long_calls.py``), and the SAP2000 or ETABS instances that the
+server starts are closed at shutdown (``started.py``; milestone M4). stdout carries only the protocol; every other
+output goes to stderr.
 
 Start it with ``struct-agent-mcp --toolset design --work-dir <folder>`` or
 ``python -m struct_agent.mcp_server --toolset design --work-dir <folder>``.
@@ -39,6 +41,7 @@ from ..llm.prompts import (
 )
 from .binding import Binding
 from .host_tools import HOST_TOOL_SCHEMAS, HOST_TOOLS
+from .started import StartedRecord, install_console_handler, kill_started, report_left_running
 from .toolsets import READS, REPLACES_PROJECT, TOOL_CLASSES, TOOLSETS
 from .work_folder import WorkFolder
 
@@ -49,6 +52,7 @@ try:  # the optional extra struct_agent[mcp] (MCP_PLAN.md §2.2); main() reports
     from mcp.shared.exceptions import MCPError
     from mcp.server.stdio import stdio_server
 
+    from .long_calls import CallOutcome, CallQueue, HostNotes
     from .output import encode_tool_result, limit_output
     from .worker import ToolWorker
 except ImportError as exc:  # pragma: no cover - only without the extra
@@ -59,6 +63,9 @@ else:
 logger = logging.getLogger(__name__)
 
 SERVER_NAME = "struct-agent"
+# Seconds that the shutdown waits for a running call to end after the started instances were killed (a solver cannot
+# be interrupted); the worker thread is a daemon and ends with the process
+SHUTDOWN_WAIT_S = 10.0
 
 _HOW_TO_SET = (
     "Set both in the arguments of this server in the MCP client's configuration, for example\n"
@@ -114,7 +121,8 @@ class _NoLanguageModel(BaseLLMProvider):
 class ToolHost:
     """The server's state (``MCP_PLAN.md`` §2.5): one ``AgentRunner``, whose project persists between calls, limited
     to one toolset; the work folder with the files this process wrote; the binding to one SAP2000 or ETABS instance;
-    and the worker thread that runs every call."""
+    the worker thread that runs every call, with its queue and the pending host notes (§2.7); and the record file of
+    the instances this process started (§3.4)."""
 
     def __init__(self, toolset: str, work_dir: Path) -> None:
         if toolset not in TOOLSETS:
@@ -128,6 +136,9 @@ class ToolHost:
         # apply_tool_call refuses every other tool with tool_not_available, also when a client calls it by name
         self.runner.tools = [schemas[name] for name in TOOLSETS[toolset]]
         self.worker = ToolWorker()
+        self.notes = HostNotes()
+        self.calls = CallQueue(self.worker, self.notes)
+        self.started = StartedRecord(self.work_folder)
 
     def list_tools(self) -> List["types.Tool"]:
         """The toolset's tools: the registry's name, description, and parameters, with the hints of §3.2."""
@@ -141,11 +152,11 @@ class ToolHost:
             for t in self.runner.tools
         ]
 
-    def call_tool(self, name: str, arguments: Dict[str, Any]) -> "types.CallToolResult":
-        """Run one call through the runner (on the worker thread) and return it as an MCP result. For a tool the
+    def call_tool(self, name: str, arguments: Dict[str, Any]) -> "CallOutcome":
+        """Run one call through the runner (on the worker thread) and return it with its MCP result. For a tool the
         toolset offers, the process ID is filled in or the call refused first (``binding.py``), then the paths are
         resolved or refused (``work_folder.py``); a tool it does not offer is left to the runner's
-        ``tool_not_available``."""
+        ``tool_not_available``. The result carries the pending host notes (``long_calls.py``)."""
         arguments, refusal = dict(arguments), None
         if name in TOOLSETS[self.toolset]:
             arguments, refusal = self.binding.prepare(name, arguments)
@@ -154,15 +165,21 @@ class ToolHost:
         result = refusal if refusal is not None else self.runner.apply_tool_call(name, arguments)
         self.work_folder.record(name, arguments, result)
         self.binding.record(name, arguments, result)
-        data, text = limit_output(name, *encode_tool_result(result), self.work_folder)
-        return types.CallToolResult(
+        notes = self.notes.take()
+        data, text = limit_output(name, *encode_tool_result(result, notes), self.work_folder)
+        reply = types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
             structured_content=data,
             is_error=not result.ok,
         )
+        return CallOutcome(result=result, reply=reply, notes=notes, binding=self.binding.bound)
 
     def close(self) -> None:
-        self.worker.shutdown()
+        """End the worker thread (waiting at most :data:`SHUTDOWN_WAIT_S` for a running call) and stop recording."""
+        if not self.worker.shutdown(SHUTDOWN_WAIT_S):
+            logger.warning("A tool call was still running %.0f s after shutdown began; the server exits without it.",
+                           SHUTDOWN_WAIT_S)
+        self.started.close()
 
 
 def tool_annotations(name: str) -> "types.ToolAnnotations":
@@ -183,7 +200,9 @@ def build_server(host: ToolHost) -> "Server":
         return types.ListToolsResult(tools=host.list_tools())
 
     async def on_call_tool(ctx: Any, params: "types.CallToolRequestParams") -> "types.CallToolResult":
-        return await host.worker.run(host.call_tool, params.name, params.arguments or {})
+        outcome = await host.calls.run(params.name, host.call_tool, (params.name, params.arguments or {}),
+                                       ctx.session.report_progress)
+        return outcome.reply
 
     async def on_list_prompts(ctx: Any, params: Any) -> "types.ListPromptsResult":
         description, _ = PROMPTS[host.toolset]
@@ -273,8 +292,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     host = ToolHost(args.toolset, args.work_dir)
+    report_left_running(host.work_folder)
+    console_handler = install_console_handler()  # noqa: F841  registered with Windows: kept until main returns
     try:
         anyio.run(serve_stdio, build_server(host), wire)
     finally:
-        host.close()
+        shut_down(host)
     return 0
+
+
+def shut_down(host: ToolHost) -> None:
+    """The stdio stream closed (or Ctrl+C reached Python): kill the instances this server started, without COM
+    (``started.py``), end the worker thread, and kill again any instance that a start still running at the first
+    kill recorded since."""
+    kill_started()
+    host.close()
+    kill_started()

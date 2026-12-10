@@ -15,7 +15,7 @@ import json
 import math
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..llm.runner import serialize_tool_result
 from ..tools.base import ToolResult
@@ -49,9 +49,12 @@ def json_safe(value: Any) -> Any:
     return value
 
 
-def encode_tool_result(result: ToolResult) -> Tuple[Dict[str, Any], str]:
-    """The result as a JSON object (the MCP ``structuredContent``) and as its strict JSON text (the text content)."""
+def encode_tool_result(result: ToolResult, host_notes: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], str]:
+    """The result as a JSON object (the MCP ``structuredContent``) and as its strict JSON text (the text content).
+    Pending host notes (``long_calls.py``), if any, join it as the top-level ``host_notes``."""
     data = json_safe(serialize_tool_result(result.to_dict()))
+    if host_notes:
+        data["host_notes"] = json_safe(host_notes)
     return data, _dumps(data)
 
 
@@ -115,7 +118,7 @@ def summarize(tool: str, data: Dict[str, Any], size: int, path: Path) -> Dict[st
 
 def counts_only(tool: str, data: Dict[str, Any], size: int, path: Optional[Path]) -> Dict[str, Any]:
     """The reply when even :func:`summarize` is above the limit: the path, the counts of every entry of ``data``,
-    the filter arguments, and the error, if any."""
+    the filter arguments, the error, if any, and the host notes, if any."""
     summary: Dict[str, Any] = {"output_too_large": True, "size": size, "limit": OUTPUT_LIMIT,
                                "path": None if path is None else str(path),
                                "omitted": [_counts(key, value) for key, value in data["data"].items()]}
@@ -123,6 +126,8 @@ def counts_only(tool: str, data: Dict[str, Any], size: int, path: Optional[Path]
         summary["filter_arguments"] = list(FILTER_ARGUMENTS[tool])
     if data["error"] is not None:
         summary["error"] = data["error"]
+    if "host_notes" in data:
+        summary["host_notes"] = data["host_notes"]
     return summary
 
 

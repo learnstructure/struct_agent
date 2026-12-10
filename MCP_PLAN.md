@@ -364,22 +364,51 @@ Rule (decided 9 December 2026):
 
 ### 2.7 Progress and cancellation
 
+Sources (read 10 December 2026, for M4): the MCP specification, version 2026-07-28, "Cancellation"
+(https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation) and "Progress"
+(https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/progress); the SDK mcp 2.3.0 in `structeng`:
+`mcp/server/session.py` (`ServerSession.report_progress`), `mcp/shared/context.py`, `mcp/server/context.py`,
+`mcp/server/runner.py` (`_make_context`: one `ServerSession` per request), `mcp/shared/jsonrpc_dispatcher.py`
+(`_dispatch_notification`, `_handle_request`, `run`), `mcp/shared/direct_dispatcher.py`, and `mcp/client/client.py`,
+`mcp/client/stdio.py`, `mcp/os/win32/utilities.py`.
+
 - **Progress.** The tools have no progress callbacks today. When the client sends a progress token, the server
-  sends a progress notification every 5 seconds while a call runs ("verify_with_csi: running, 45 s"), with no
-  total. Calls that take long: `verify_with_csi` (it starts SAP2000 or ETABS, minutes), `import_open_results` on
-  large models, `run_time_history`, `run_response_spectrum`, `run_design` on large models. Stage-wise progress needs
-  callbacks in the tools and is left for later. The SDK's progress API (page `/handlers/progress/`) was not read
-  for this plan; M4 confirms it.
-- **Timeouts.** The specification asks clients to time out tool calls. Whether progress resets the timeout differs
-  by client. The Codex configuration has `tool_timeout_sec`, default 60 s [O5]. M6 measures it with
-  `verify_with_csi` in both smoke-test clients.
+  sends a progress notification every 5 seconds while a call runs ("verify_with_csi: running, 45 s"), with the
+  elapsed seconds as `progress` and no total; a call waiting behind another reports "waiting for <running tool>".
+  Calls that take long: `verify_with_csi` (it starts SAP2000 or ETABS, minutes), `import_open_results` on large
+  models, `run_time_history`, `run_response_spectrum`, `run_design` on large models. Stage-wise progress needs
+  callbacks in the tools and is left for later. Confirmed in M4: the low-level handler's context carries a
+  `ServerSession` per request, whose `report_progress(progress, total, message)` sends `notifications/progress`
+  against the request's token and is a no-op without one (in-process, it calls the client's callback). The
+  specification: the client puts `progressToken` in the request's `_meta`; `progress` MUST increase with each
+  notification; `total` may be omitted; notifications MUST stop after completion.
+- **Timeouts.** The specification asks senders to time out requests; a sender MAY reset the timeout clock on a
+  progress notification and SHOULD still enforce a maximum timeout. Whether progress resets the timeout differs by
+  client. The Codex configuration has `tool_timeout_sec`, default 60 s [O5]. M6 measures it with `verify_with_csi`
+  in both smoke-test clients.
 - **Cancellation.** A running call cannot be interrupted safely: COM calls and numerical code do not stop midway,
-  and the COM objects belong to the worker thread. On cancellation, the server:
-  - answers the client at once;
-  - lets the call finish on the worker thread and discards its result;
-  - adds a host note to the next result ("the cancelled call run_analysis finished at 10:42; its results are in the
-    project"), because tools change the project in place, so a cancelled call that finishes still changes it.
+  and the COM objects belong to the worker thread. On stdio the client sends `notifications/cancelled` with the
+  request ID; over streamable HTTP, closing the request's stream is the cancellation. On cancellation, the server:
+  - sends no response for the cancelled request (corrected in M4; the plan first said "answers the client at
+    once"). The specification: a server receiving a cancellation SHOULD not send a response for it, SHOULD stop
+    processing it, and MAY ignore a cancellation of a request that has completed or cannot be cancelled. The SDK's
+    dispatcher (default `peer_cancel_mode="interrupt"`) cancels the handler's scope and never answers a cancelled
+    request;
+  - removes a call that still waits in the queue, so that it never runs;
+  - lets a running call finish on the worker thread. Everything after the call runs as for any call (the binding,
+    the work folder's record, the overflow file), and its result is discarded;
+  - adds a host note to the next result the client receives, from any tool, once: a top-level `host_notes` entry
+    with the tool, whether it ran, when it finished, its status and `error_type`, the binding after a successful
+    read, and a sentence ("The cancelled call run_analysis could not be stopped; it finished at 10:42:05 and
+    succeeded. Its changes took effect as for any call ..."), because tools change the project in place, so a
+    cancelled call that finishes still changes it.
   A started SAP2000 or ETABS of `verify_with_csi` is closed by the tool itself when it finishes.
+- **A closed stream.** When stdin closes, the SDK's dispatcher cancels every handler in flight. Before M4 the
+  handler awaited the call in a thread that ignored cancellation, so the server stayed until the call ended; the
+  handler now gives up its wait at once, and the shutdown of §3.4 follows.
+- **Known limit (accepted in the M4 review, 10 December 2026).** A cancellation that arrives after the handler has
+  returned but before the SDK writes the reply drops that reply and the host notes it carried. The server cannot see
+  it, because the SDK drops the reply after the handler. The window is a few milliseconds.
 
 ## 3. Safety (decision D6)
 
@@ -496,6 +525,22 @@ computer applies it as follows.
     process IDs it started and, on shutdown (stdin closed, or a console control event), closes those and only
     those. A hard kill of the server cannot be covered. The README tells the engineer how to recognise such an
     instance, and the server lists it at the next start.
+  - Done in M4 (10 December 2026): `struct_link` records, per process, the processes its sessions started and have
+    not closed (`started_processes`), with each one's executable name and creation time (`process_identity`, Win32
+    through `ctypes`). The server writes them to `<work-dir>/mcp_started_processes/server_<pid>.json` while one runs.
+    At shutdown (stdin closed, Ctrl+C, or a console control event) it kills, with `kill_process_tree` and without
+    COM, each recorded process that still runs with the recorded name and creation time, and nothing else; the
+    check guards against a process ID that Windows gave to a later process. At the next start it lists on stderr
+    the recorded processes of ended servers that still run, and does not kill them.
+  - Found in M4: the SDK's stdio client (`mcp/os/win32/utilities.py`) puts the server in a Windows Job Object with
+    kill-on-close and, 2 s after closing stdin, terminates the job, which also ends a program the server started.
+    Other clients may not do so, and the server does not rely on it: it kills the recorded instances first, as soon
+    as stdin closes. The tests of the shutdown (`tests/test_mcp_started.py`, L3) remove the job, so that only the
+    server's own shutdown can end the instance.
+  - Known limit (accepted in the M4 review, 10 December 2026): a program between `CreateObject` and
+    `_started_pid` (up to 10 s) is not yet recorded. If the server stops in that window, the first kill misses it.
+    The second kill, after the bounded worker wait (`SHUTDOWN_WAIT_S`), catches it once `start()` has recorded it.
+    Otherwise it is left running, as after a hard kill, but without a record to list at the next start.
 - **The engineer's settings files.** Every instance the server starts writes its temporary model paths into the
   recent-file lists of `ETABS.ini` and `SAP2000v27.ini`, replacing the engineer's entries (`ROADMAP.md` §1b, item of
   1 December 2026). `preserved_settings_files` protects them only in tests. The same happens today when the agent
@@ -567,8 +612,8 @@ schemas and tool behaviour (the filters, P11, P12), so only M2a runs the oracle.
 | M2a Agent tools (done 9 December 2026; review follow-ups done 10 December 2026) | Filter arguments of the three inspectors, with defaults that fit the limit of §2.6; P11 (`run_analysis` validates the model) and P12 (`run_design` states the stiffness basis and warns for gross sections, §3.3); the agent, the studio, and the server get them alike; one oracle run and one entry in `research_paper/experiment_run.md` for all three | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `research_paper/experiment_run.md`; `struct_gui` only if it must show the new warnings | tests of the filters, P11, and P12; the `struct_agent` and `struct_gui` fast suites; the oracle |
 | M2b Server output and files (done 10 December 2026) | Size limit and overflow file (§2.6); work folder and write policy (§2.5); `save_project`, `open_project`; the public record-file rule `tools.dynamics.is_record_file`; the runner hook `AgentRunner.add_host_tools` | `output.py`, `host_tools.py`, `work_folder.py`, `server.py`, `toolsets.py`; `tools/dynamics.py`, `llm/runner.py` | T6, T13 (`tests/test_mcp_server.py`), the mappings (`tests/test_mcp_toolsets.py`) |
 | M3 Assistant toolset (done 10 December 2026) | `list_programs` and the binding; assistant prompt and `instructions`; `select_objects` | `host_tools.py`, `binding.py` (new), `server.py`, `toolsets.py`, `llm/prompts.py` (the shared lines as constants, and the new function) | T11, T12, T14 (`tests/test_mcp_assistant.py`); L1 (`tests/test_mcp_assistant_live.py`) |
-| M4 Long calls | Progress notifications; cancellation; tracking and shutdown cleanup of started instances | `worker.py`, `server.py` | T10; L2, L3 |
-| M5 Windows release build | Complete dependency declarations in every package's `pyproject.toml` (today `struct_agent` declares only `struct_core`, `aci318`, `struct_draw`, and `fem2d`), so that a clean environment installs the server; a build environment (Python 3.11 venv, packages from PyPI wheels, not conda; the ten packages installed from their repositories, not editable) with a committed lock file; the release folder: the Python 3.11 embeddable distribution, its `._pth` file set to find the installed packages, and every package installed into it from the lock file (PyInstaller only as the fallback of §1.3); two `.mcpb` bundles of type `binary` (§1.3) that start the release's `python.exe -m struct_agent.mcp_server`, whose `user_config` asks for the work folder and passes it as `--work-dir`, packed and validated with the official `mcpb` tool (build time only); `--print-config` in both cases; the third-party licence texts in the bundle; no CSI file and nothing from `references/` in it; a version taken from the `struct_agent` release tag | `struct_agent/packaging/` (build script in Python, manifest template, lock file), `launch_config.py`, every package's `pyproject.toml`, READMEs, CHANGELOGs | T15, T16; L4 |
+| M4 Long calls (done 10 December 2026) | Progress notifications; cancellation (no response, queued calls removed, running calls finish, host notes); tracking and shutdown cleanup of started instances, the record file, and the listing at the next start | `worker.py`, `server.py`, `output.py`, `long_calls.py` (new), `started.py` (new); `struct_link/backends/csi/live_session.py`, `com.py` | T10 (`tests/test_mcp_long_calls.py`), `tests/test_mcp_started.py`, `struct_link/tests/test_started_processes.py`; L2, L3 (`tests/test_mcp_long_calls_live.py`) |
+| M5 Windows release build (split in the M4 review, 10 December 2026: **M5a** the dependency declarations, the build environment with its lock file, the release folder with the embeddable Python, `--print-config`, T15, T16 without the bundles, and L4; **M5b** the two `.mcpb` bundles, their `user_config`, the licence texts, the version from the tag, and `mcpb validate`) | Complete dependency declarations in every package's `pyproject.toml` (today `struct_agent` declares only `struct_core`, `aci318`, `struct_draw`, and `fem2d`), so that a clean environment installs the server; a build environment (Python 3.11 venv, packages from PyPI wheels, not conda; the ten packages installed from their repositories, not editable) with a committed lock file; the release folder: the Python 3.11 embeddable distribution, its `._pth` file set to find the installed packages, and every package installed into it from the lock file (PyInstaller only as the fallback of §1.3); two `.mcpb` bundles of type `binary` (§1.3) that start the release's `python.exe -m struct_agent.mcp_server`, whose `user_config` asks for the work folder and passes it as `--work-dir`, packed and validated with the official `mcpb` tool (build time only); `--print-config` in both cases; the third-party licence texts in the bundle; no CSI file and nothing from `references/` in it; a version taken from the `struct_agent` release tag | `struct_agent/packaging/` (build script in Python, manifest template, lock file), `launch_config.py`, every package's `pyproject.toml`, READMEs, CHANGELOGs | T15, T16; L4 |
 | M6 Smoke test in two clients | README: installing the `.mcpb` in Claude Desktop, pointing other clients at the executable (Codex `config.toml`), the developer route, and the data note; smoke test by the user with the release build in Claude Desktop and in the ChatGPT desktop app, in a Codex session and an ordinary Chat session [O7] (both toolsets, a refusal, a large result, and `verify_with_csi` against the client's tool timeout), on a Windows computer without conda; ROADMAP mark | README, CHANGELOG, `ROADMAP.md` | the user's smoke-test record |
 
 **Before a public release** (after M6, not part of v1's milestones): publish the bundles on the `struct_agent`

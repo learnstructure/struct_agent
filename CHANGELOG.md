@@ -6,6 +6,41 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **MCP milestone M4: long calls (`MCP_PLAN.md` §2.7, §3.4, §6; 10 December 2026). The server only; no tool schema,
+  prompt, default, solver, or design check changed:**
+  - Progress (new `mcp_server/long_calls.py`, `CallQueue`): while a call runs or waits on the worker thread, the
+    handler reports every `PROGRESS_INTERVAL_S` (5 s) the elapsed seconds, no total, and `"<tool>: running, <s> s"`
+    or `"<tool>: waiting for <running tool>, <s> s"`, through the SDK's `report_progress`, which sends nothing
+    without a progress token.
+  - Cancellation: the SDK cancels the handler and sends no response (MCP specification 2026-07-28). A call still in
+    the queue is removed and never runs. A running call finishes, and the binding, the work folder's record, and the
+    overflow file follow it as for any call; only its result is discarded. The next result carries one entry per
+    cancelled call in a top-level `host_notes` (`kind`, `tool`, `finished_at` or `cancelled_at`, `status`,
+    `error_type`, `binding` for a successful read, and `message`), once (`HostNotes`). The size limit keeps
+    `host_notes` (`output.counts_only`).
+  - The instances the server starts (new `mcp_server/started.py`): `StartedRecord` keeps
+    `<work-dir>/mcp_started_processes/server_<pid>.json` equal to `struct_link`'s `started_processes()` while one
+    runs, and logs a start without a process ID. At shutdown (`server.shut_down`: stdin closed or Ctrl+C) and on a
+    console control event (`install_console_handler`, Win32 `SetConsoleCtrlHandler`), `kill_started` kills the
+    process tree of each recorded process that still runs with the recorded executable name and start time, without
+    COM, and nothing else. At start, `report_left_running` lists on stderr the recorded processes of servers that no
+    longer run, if they still run, and does not kill them; a record file whose processes have all ended is deleted.
+  - Tests: `tests/test_mcp_long_calls.py` (T10), `tests/test_mcp_started.py`, and the live L2 and L3
+    (`tests/test_mcp_long_calls_live.py`, `--csi`).
+
+### Changed
+- **MCP server internals (M4).** `ToolWorker.run` is removed; the server awaits calls through
+  `long_calls.CallQueue`. `ToolWorker.shutdown(timeout)` waits at most `timeout` seconds and returns whether the
+  thread ended (`server.SHUTDOWN_WAIT_S` = 10 s). `ToolHost.call_tool` returns a `CallOutcome` (the tool result, the
+  MCP reply, the notes it carries, and the binding). `output.encode_tool_result(result, host_notes)` takes the
+  pending notes.
+
+### Fixed
+- **A closed stream no longer waits for a running call (M4).** The handler awaited the worker's future in a thread
+  that ignored cancellation (`anyio.to_thread.run_sync` without `abandon_on_cancel`), so when the client closed the
+  stream during a long call, the server stayed until the call ended. The handler now gives up its wait at once.
+
 ### Fixed
 - **Arguments are checked against the offered schema (M2b review follow-up, `MCP_PLAN.md` §3.3 P18; 10 December
   2026).** `AgentRunner._execute_tool` checked arguments against the tool function's signature, so a caller (the

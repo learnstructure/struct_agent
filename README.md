@@ -92,10 +92,12 @@ struct_agent/
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
 |   +-- testing/              # Shipped test doubles: the fake SAP2000/ETABS program (edit_fakes, CallRecorder)
-|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 to M2b done): toolsets.py (toolsets, safety classes),
+|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 to M4 done): toolsets.py (toolsets, safety classes),
 |   |                         # server.py (stdio server, struct-agent-mcp), worker.py (the COM thread of every
-|   |                         # call), output.py (JSON of a result, size limit), work_folder.py (path policy),
-|   |                         # host_tools.py (save_project, open_project), __main__.py (python -m)
+|   |                         # call), long_calls.py (progress, cancellation, host notes), started.py (the
+|   |                         # instances the server starts: record file, shutdown kill), output.py (JSON of a
+|   |                         # result, size limit), work_folder.py (path policy), binding.py (one instance),
+|   |                         # host_tools.py (save_project, open_project, list_programs), __main__.py (python -m)
 |   +-- edits/                # Edits of the open CSI model (MODEL_EDITS_PLAN.md): change lists, the confirmation
 |   |                         # state machine (EditSession), apply with copy, unlock, read-back, rollback, log, undo
 |   +-- model_check/          # Deterministic CSI model checks (MC01–MC10), read-only queries, Markdown/HTML reports
@@ -762,9 +764,9 @@ for event in runner.run_stream("Apply wind lateral loads and export DXF drawings
 The MCP server offers the agent's tools to an MCP client (Claude Desktop, the ChatGPT desktop app and Codex, Gemini
 CLI, VS Code, or any client that starts a local stdio server), so that the client's language model plans the calls.
 Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), the size limit, the work
-folder's path policy, and `save_project` and `open_project` (M2b), and the assistant toolset's `list_programs`,
-instance binding, prompts, and instructions (M3) are done. Progress and cancellation (M4) and the Windows release (M5)
-are not yet built.
+folder's path policy, and `save_project` and `open_project` (M2b), the assistant toolset's `list_programs`, instance
+binding, prompts, and instructions (M3), and progress, cancellation, and the cleanup of the instances the server starts
+(M4) are done. The Windows release (M5) is not yet built.
 
 **Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
 any chat.
@@ -845,6 +847,35 @@ python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>
   the filter arguments, and the error. With their default filters, the inspectors' results stay under the limit.
 - stdout carries only the protocol. Every other output, including `print` calls in the core packages, goes to
   stderr, which clients usually keep in their server log.
+- **Progress** (`mcp_server/long_calls.py`, `MCP_PLAN.md` §2.7). Calls run one at a time on one thread. When the
+  client sends a progress token with a call, the server sends a progress notification every 5 seconds while the call
+  runs: the elapsed seconds as `progress`, no `total`, and a message such as `"verify_with_csi: running, 45 s"`, or
+  `"inspect_project: waiting for verify_with_csi, 12 s"` while the call waits behind another. Without a token it sends
+  none. Whether progress resets a client's tool timeout depends on the client.
+- **Cancellation.** A cancelled call gets no response (MCP specification 2026-07-28, "Cancellation"). A call that
+  still waits in the queue is removed and never runs. A running call cannot be stopped safely (a COM call or a solver
+  does not stop midway), so it runs to its end, and everything after it happens as for any call: a successful call
+  changes the project, the binding, and the files it writes, as usual. Only its result is discarded. The next result
+  the client receives, from any tool, carries one entry per cancelled call in its top-level `host_notes`, once:
+  `kind` (`cancelled_call_finished` or `cancelled_call_not_run`), `tool`, `finished_at` (or `cancelled_at`),
+  `status` and `error_type` for a finished call, `binding` for a successful `import_open_model` or
+  `import_open_results`, and a `message` sentence. `host_notes` is kept above the size limit.
+- **The SAP2000 or ETABS instances the server starts** (`mcp_server/started.py`, `MCP_PLAN.md` §3.4). Only
+  `verify_with_csi` starts one, hidden, and closes it when it finishes. Instances you run are never closed or killed.
+  `struct_link` records the process ID of each instance a session starts (`started_processes`). While one runs, the
+  server keeps the file `<work-dir>/mcp_started_processes/server_<server process ID>.json` with each instance's
+  process ID, executable name, and start time, and deletes it when the instance is closed. When the client closes
+  the server's input (it stops the server), or on Ctrl+C, Ctrl+Break, closing the console window, log-off, or system
+  shutdown, the server first kills the process tree of each recorded instance that still runs as recorded (the same
+  executable and start time), without COM, and nothing else. When a start cannot tell its process from another
+  instance started at the same moment, nothing is recorded, and the server writes on stderr that it cannot close
+  that instance.
+- **A hard kill of the server is not covered.** If the server process is killed (Task Manager's *End task*, or a
+  client that terminates it at once), the instance it started may run on, hidden. At its next start on the same work
+  folder, the server lists each such instance on stderr (program, process ID, start time, and the record file) and
+  does not close it. To recognise it: Task Manager, *Details*, the `SAP2000.exe` or `ETABS.exe` process with that
+  process ID (add the *Start time* column if needed); it has no window. Save anything you need, then end it there.
+  The server deletes a record file once none of its instances runs.
 
 A client starts the command itself, without activating `structeng`, so its configuration gives the environment's
 `python.exe` and the library folders on `PATH` (without them `python.exe` crashes on import). For example, in
@@ -1087,6 +1118,9 @@ pytest struct_agent/tests/ -v --csi
 | `test_mcp_server.py` | The MCP server (skipped without the `mcp` extra): tool lists and hints, calls equal to the runner's JSON, refusals, toolset enforcement, stdout guard over stdio, non-finite numbers, one COM thread, required arguments; the size limit and its file, the work folder's path policy, and `save_project` and `open_project` |
 | `test_mcp_assistant.py` | The MCP assistant toolset (skipped without the `mcp` extra): `check_model` and `describe_model` on the ETABS reference file read through a fake session, equal to the runner's JSON; the binding (several, one, or no instance; a named process; `select_objects` on the bound process, before any read, and with another process); `list_programs`; the prompts and instructions of each toolset, and the pinned hash of the system prompt |
 | `test_mcp_assistant_live.py` | `--csi`: L1, the assistant toolset through the server on a SAP2000 27 and an ETABS 23 instance started by the test (`list_programs` to `select_objects`); the model files, the lock, the case status, and the model read back are unchanged |
+| `test_mcp_long_calls.py` | T10 (skipped without the `mcp` extra): progress with and without a token, a call waiting in the queue, a cancelled call (direct and JSON-RPC cancellation) that finishes, changes the project or the binding, and leaves one host note, and a call cancelled in the queue that never runs |
+| `test_mcp_started.py` | The instances the server starts: the record file, the unidentified start, the shutdown kill of recorded instances only, the console handler, closing the stdio stream with a started process running (a real child process), and the listing at the next start |
+| `test_mcp_long_calls_live.py` | `--csi`: L2, `verify_with_csi` through the server (progress; the started SAP2000 recorded and closed); L3, the stdio stream closed during `verify_with_csi`: the server kills the started SAP2000 and nothing else |
 
 ---
 

@@ -45,7 +45,7 @@ def runner() -> AgentRunner:
 
 def _call(runner: AgentRunner, name: str, **args):
     result = runner.apply_tool_call(name, args)
-    data, text = encode_tool_result(result)
+    data, text = encode_tool_result(result, [])  # no pending host notes
     return result, data["data"], len(text)
 
 

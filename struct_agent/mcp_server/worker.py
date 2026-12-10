@@ -1,7 +1,8 @@
 """
 The single worker thread of the MCP server (``MCP_PLAN.md`` §2.4). Every tool call runs on it, one at a time, in
 arrival order, inside a COM single-threaded apartment (``struct_link.backends.csi.instances.com_apartment``), so that
-no COM object of SAP2000 or ETABS crosses threads, as in ``struct_gui``.
+no COM object of SAP2000 or ETABS crosses threads, as in ``struct_gui``. The server awaits each call through
+``long_calls.CallQueue`` (progress and cancellation, milestone M4).
 """
 
 from __future__ import annotations
@@ -10,8 +11,6 @@ import queue
 import threading
 from concurrent.futures import Future
 from typing import Any, Callable, Optional
-
-import anyio
 
 from struct_link.backends.csi.instances import com_apartment
 
@@ -34,20 +33,19 @@ class ToolWorker:
         return self._thread.ident
 
     def submit(self, fn: Callable[..., Any], *args: Any) -> Future:
-        """Queue ``fn(*args)`` behind every call submitted before it."""
+        """Queue ``fn(*args)`` behind every call submitted before it. A call whose future is cancelled before it
+        starts never runs."""
         future: Future = Future()
         self._queue.put((future, fn, args))
         return future
 
-    async def run(self, fn: Callable[..., Any], *args: Any) -> Any:
-        """Run ``fn(*args)`` on the worker thread and await its result without blocking the event loop."""
-        future = self.submit(fn, *args)
-        return await anyio.to_thread.run_sync(future.result)
-
-    def shutdown(self) -> None:
-        """Finish the calls already queued, then leave the COM apartment and end the thread."""
+    def shutdown(self, timeout: float) -> bool:
+        """Finish the calls already queued, then leave the COM apartment and end the thread. Waits at most
+        ``timeout`` seconds, because a running call cannot be interrupted; returns whether the thread ended. A
+        thread that has not ended is a daemon and ends with the process."""
         self._queue.put(None)
-        self._thread.join()
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
 
     def _run(self) -> None:
         try:
