@@ -10,7 +10,9 @@ from __future__ import annotations
 from typing import List, Literal, Optional, Tuple, Union
 from pydantic import BaseModel, ConfigDict, Field
 
+from .. import defaults as D
 from ..defaults import UNITS
+from ..unit_text import value_text
 
 
 class GridLineDraft(BaseModel):
@@ -77,15 +79,15 @@ class FloorPlanDraft(BaseModel):
     columns: List[ColumnDraft] = Field(default_factory=list, description="Explicit column placements (empty = auto-populate all grid intersections)")
     beams: List[BeamDraft] = Field(default_factory=list, description="Explicit beam lines (empty = auto-connect grid lines)")
     support_type: Literal["Fixed", "Pinned"] = Field(default="Fixed", description="Base boundary restraint type")
-    default_col_b: Optional[float] = Field(default=None, description="Section of columns without b (model length units; None = 0.45 m)")
-    default_col_h: Optional[float] = Field(default=None, description="Section of columns without h (model length units; None = 0.45 m)")
-    default_beam_b: Optional[float] = Field(default=None, description="Section of beams without b (model length units; None = 0.30 m)")
-    default_beam_h: Optional[float] = Field(default=None, description="Section of beams without h (model length units; None = 0.50 m)")
+    default_col_b: Optional[float] = Field(default=None, description=f"Section of columns without b (model length units; None = {value_text(D.TRIAL_COLUMN_SIZE)})")
+    default_col_h: Optional[float] = Field(default=None, description=f"Section of columns without h (model length units; None = {value_text(D.TRIAL_COLUMN_SIZE)})")
+    default_beam_b: Optional[float] = Field(default=None, description=f"Section of beams without b (model length units; None = {value_text(D.TRIAL_BEAM_WIDTH)})")
+    default_beam_h: Optional[float] = Field(default=None, description=f"Section of beams without h (model length units; None = {value_text(D.TRIAL_BEAM_DEPTH)})")
     fc: Optional[float] = Field(default=None, description="Concrete f'c in the draft's stress unit; required to build the model")
-    fy: Optional[float] = Field(default=None, description="Longitudinal reinforcement fy in draft units (default Grade 60)")
+    fy: Optional[float] = Field(default=None, description=f"Longitudinal reinforcement fy in draft units (default {value_text(D.REBAR_FY)}, {D.REBAR_FY.source})")
     fyt: Optional[float] = Field(default=None, description="Transverse reinforcement fyt in draft units (default fy)")
-    unit_weight: Optional[float] = Field(default=None, description="Concrete unit weight in the draft's weight-density unit (default 150 pcf)")
-    cover: Optional[float] = Field(default=None, description="Clear cover in model length units (default 1.5 in)")
+    unit_weight: Optional[float] = Field(default=None, description=f"Concrete unit weight in the draft's weight-density unit (default {value_text(D.CONCRETE_UNIT_WEIGHT)})")
+    cover: Optional[float] = Field(default=None, description=f"Clear cover in model length units (default {value_text(D.COVER)})")
     dead_load: float = Field(default=0.0, description="Line dead load on every beam (force/length; 0 = none, use apply_gravity_loads)")
     live_load: float = Field(default=0.0, description="Line live load on every beam (force/length; 0 = none, use apply_gravity_loads)")
     dead_case: str = Field(default="DEAD", description="Dead load case name")

@@ -2,7 +2,7 @@
 
 A user's Claude Desktop run read "trial size 0.40 m when omitted" in create_frame_model's schema while the tool
 applied 0.45 m (defaults.TRIAL_COLUMN_SIZE). The descriptions are now built from the applied values
-(llm/default_text.py); these tests hold each named value against its default in the unit the text states.
+(unit_text.py); these tests hold each named value against its default in the unit the text states.
 """
 
 from __future__ import annotations
@@ -222,6 +222,58 @@ def test_preliminary_sizing_applies_the_minimums_of_defaults():
     assert sizes == {"column": (0.35, 0.35), "beam": (0.25, 0.3)}
 
 
+def test_preliminary_sizing_reports_the_minimums_it_applies():
+    """The step and the least beam depth always apply; the least beam width and column size only when the caller gives
+    none. Each is reported in the set the tool used (US customary for a kip, ft model), in the model units."""
+    from struct_agent.tools.sizing import preliminary_sizing
+
+    metric = create_frame_model(num_bays=1, bay_width=4.0, num_stories=1, story_height=3.0, fc=27580.0).data["project"]
+    reported = {d["name"]: (d["value"], d["unit"]) for d in preliminary_sizing(metric).data["defaults_applied"]}
+    assert reported == {"sizing_step": (0.05, "m"), "min_beam_depth": (0.3, "m"), "min_beam_width": (0.25, "m"),
+                        "min_col_dim": (0.35, "m")}
+    us = create_frame_model(num_bays=1, bay_width=20.0, num_stories=1, story_height=12.0, fc=576.0,
+                            units="kip, ft").data["project"]
+    records = preliminary_sizing(us, min_col_dim=1.5).data["defaults_applied"]
+    reported = {d["name"]: (d["value"], d["unit"]) for d in records}
+    assert reported == {"sizing_step": (pytest.approx(2.0 / 12.0, abs=1e-6), "ft"), "min_beam_depth": (1.0, "ft"),
+                        "min_beam_width": (pytest.approx(10.0 / 12.0, abs=1e-6), "ft")}  # 2 in, 12 in, 10 in
+    assert next(d for d in records if d["name"] == "min_beam_width")["source"] == D.MIN_BEAM_WIDTH_US.source
+    assert "min_col_dim" not in reported  # given by the caller
+
+
+# ------------------------------------------------------------------------------------ plan drafts (vision model)
+# The FloorPlanDraft fields that name a default the plan compiler applies: (field, text, default)
+DRAFT_NAMED = [
+    ("default_col_b", "None = 0.45 m", D.TRIAL_COLUMN_SIZE),
+    ("default_col_h", "None = 0.45 m", D.TRIAL_COLUMN_SIZE),
+    ("default_beam_b", "None = 0.3 m", D.TRIAL_BEAM_WIDTH),
+    ("default_beam_h", "None = 0.5 m", D.TRIAL_BEAM_DEPTH),
+    ("fy", "default 60 ksi", D.REBAR_FY),
+    ("unit_weight", "default 150 pcf", D.CONCRETE_UNIT_WEIGHT),
+    ("cover", "default 1.5 in", D.COVER),
+]
+
+
+def test_plan_draft_descriptions_name_the_applied_defaults():
+    """The vision model reads the drafting schemas: each value named after "default" or "None =" equals the default
+    the compiler applies (in its reference unit), and no field names a value DRAFT_NAMED does not hold."""
+    from pydantic import BaseModel
+
+    from struct_agent.vision import schemas as drafts
+
+    named = {}
+    for model in vars(drafts).values():
+        if isinstance(model, type) and issubclass(model, BaseModel) and model.__module__ == drafts.__name__:
+            for field, info in model.model_fields.items():
+                if re.search(r"(?i)(default|None =)[^.;)]*?\d", info.description or ""):
+                    named[(model.__name__, field)] = info.description
+    held = {("FloorPlanDraft", field) for field, *_ in DRAFT_NAMED}
+    assert sorted(set(named) - held) == []
+    for field, text, default in DRAFT_NAMED:
+        assert text in named[("FloorPlanDraft", field)], field
+        assert _number(text) == pytest.approx(float(default.value)), field
+
+
 # ------------------------------------------------------------------------------------------------- inspect_project
 def test_inspect_project_returns_the_listed_fields_in_typed_units():
     project = create_frame_model(num_bays=2, bay_width=20.0, num_stories=1, story_height=12.0, fc=576.0,
@@ -275,18 +327,22 @@ def test_concrete_unit_weight_record_says_it_includes_the_reinforcement():
     assert D.CONCRETE_UNIT_WEIGHT.value == 150.0 and D.CONCRETE_UNIT_WEIGHT.unit == "pcf"
 
 
-def test_rebar_unit_weight_is_the_steel_density_of_the_nominal_bar_weights():
-    """490 pcf times the nominal area pi d^2/4 of each bar of aci318's table gives its weight within 0.2%. The table's
-    weights are 3.40 lb/ft per in^2 of nominal area (#9: 3.400 lb/ft, 1.00 in^2), which is 489.6 pcf; with its
-    diameters rounded to 0.001 in, the weights from the diameters differ from the table by up to 0.014 lb/ft (#18)."""
+def test_rebar_unit_weight_is_the_conventional_steel_unit_weight():
+    """490 pcf is the conventional unit weight of steel (the approved default). ASTM A615's nominal bar weights are
+    3.40 lb/ft per in^2 of nominal area, 3.40 x 144 = 489.6 pcf: 490 is within 0.1% of it. Every bar of aci318's table
+    satisfies weight = 3.40 x pi d^2/4 within 0.2%, its diameters being rounded to 0.001 in."""
     import math
 
     from aci318.database.bars import BAR_DATABASE
 
+    nominal = 3.40 * 144.0  # pcf
+    assert nominal == pytest.approx(489.6)
     assert D.REBAR_UNIT_WEIGHT.value == 490.0 and D.REBAR_UNIT_WEIGHT.unit == "pcf"
-    assert D.REBAR_UNIT_WEIGHT.source == "steel density of the ASTM A615 nominal bar weights"
+    assert D.REBAR_UNIT_WEIGHT.value == pytest.approx(nominal, rel=1e-3)
+    assert D.REBAR_UNIT_WEIGHT.source == (
+        "conventional unit weight of steel; the ASTM A615 nominal bar weights equal 3.40 lb/ft per in² of nominal "
+        "area (489.6 pcf)")
     for size, bar in BAR_DATABASE.items():
-        weight = D.REBAR_UNIT_WEIGHT.value * math.pi * bar["diameter"] ** 2 / 4.0 / 144.0  # lb/ft
-        assert weight == pytest.approx(bar["weight"], rel=2e-3), size
+        assert bar["weight"] == pytest.approx(3.40 * math.pi * bar["diameter"] ** 2 / 4.0, rel=2e-3), size
     assert D.REBAR_FU.value == 90.0 and D.REBAR_FU.source == (
         "ASTM A615 Grade 60 minimum tensile strength (ASTM table not in references/)")

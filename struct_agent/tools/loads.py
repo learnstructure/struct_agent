@@ -129,7 +129,7 @@ def apply_gravity_loads(
             ),
         )
 
-    from .units_input import unit_label
+    from ..unit_text import unit_label
 
     model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
     pressures = {"superimposed_dead": superimposed_dead, "custom_live_load": custom_live_load,

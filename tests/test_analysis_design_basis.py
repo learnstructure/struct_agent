@@ -1,5 +1,5 @@
-"""P11 and P12 of MCP_PLAN.md §3.3 (M2a): every analysis tool (run_analysis, run_response_spectrum, run_time_history)
-validates the model itself, once, and run_design states the stiffness basis and moment magnification of the analysis
+"""P11 and P12 of MCP_PLAN.md §3.3 (M2a): every analysis path (run_analysis, run_response_spectrum, run_time_history,
+and the rerun of verify_with_csi) validates the model itself, once, and run_design states the stiffness basis and moment magnification of the analysis
 it designs from, warning for gross sections (ACI 318-25 §6.6.3.1.1)."""
 
 from __future__ import annotations
@@ -143,15 +143,64 @@ def test_an_unknown_analysis_type_is_refused_before_the_model_check(monkeypatch)
     assert calls == [] and "warnings" not in (result.data or {})
 
 
-def test_run_analysis_of_a_response_spectrum_checks_the_model_once(monkeypatch):
-    """run_analysis hands a response spectrum over to run_response_spectrum before its check; the gravity cases of the
-    design envelope (dead and live) are not checked again."""
+@pytest.mark.parametrize("analysis_type", ["response_spectrum", "rsa"])
+def test_run_analysis_refuses_a_response_spectrum_and_names_its_tool(analysis_type):
+    """run_analysis takes 'static' and 'modal' (its schema); a response spectrum has one input path,
+    run_response_spectrum, whose options (cracked_sections, second_order, ...) a handover dropped."""
+    project = _seismic(_frame())
+    result = run_analysis(project, analysis_case_id="R", analysis_type=analysis_type)
+    assert not result.ok and result.error.error_type == "unsupported_analysis_type"
+    assert "Use 'static' or 'modal'" in result.error.message and "run_response_spectrum" in result.error.message
+    assert "R" not in project.analysis_results
+    other = run_analysis(project, analysis_case_id="B", analysis_type="buckling")
+    assert other.error.message == "Analysis type 'buckling' is not supported. Use 'static' or 'modal'."
+
+
+def test_a_response_spectrum_checks_the_model_once(monkeypatch):
+    """The gravity cases of the response spectrum design envelope (dead and live) run under the tool's check, not
+    under one of their own."""
     project = _seismic(_frame())
     calls = _count_validations(monkeypatch)
-    result = run_analysis(project, analysis_case_id="R", analysis_type="response_spectrum")
+    result = run_response_spectrum(project, analysis_case_id="R", spectrum="design")
     assert result.ok, result.error
-    assert result.tool == "run_response_spectrum" and result.data["design_case_id"] == "R_design"
-    assert len(calls) == 1
+    assert result.data["design_case_id"] == "R_design" and len(calls) == 1
+
+
+def test_verify_with_csi_checks_the_model_before_it_reruns_the_analysis(monkeypatch):
+    """With no stored results verify_with_csi reruns the ecosystem analysis (struct_link, fem3d, no validation): the
+    model check refuses an invalid model before the rerun and before SAP2000 starts. A program start is recorded
+    and refused here, so no SAP2000 is needed."""
+    from struct_link.backends.csi import live_session
+
+    from struct_agent.tools.link import verify_with_csi
+
+    started = []
+
+    def no_program(*args, **kwargs):
+        started.append(args)
+        raise RuntimeError("a CSI program would start")
+
+    for name in ("start", "attach", "_helper"):
+        monkeypatch.setattr(live_session.CsiLiveSession, name, no_program)
+    project = _frame()
+    project.model.load_cases[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
+    assert not project.analysis_results
+    result = verify_with_csi(project, program="sap2000")
+    assert not result.ok and result.error.error_type == "invalid_model" and result.tool == "verify_with_csi"
+    expected = f"Distributed load in Load Case '{project.model.load_cases[0].id}' references missing element_id 'NOPE'"
+    assert expected in result.error.possible_causes and started == []
+
+
+def test_the_validated_analysis_has_no_parameter_defaults():
+    """run_analysis owns the defaults of its parameters; analyse_validated_model takes every value from its caller, so
+    a default lives in one place (rule 2)."""
+    import inspect
+
+    from struct_agent.tools.analysis import analyse_validated_model
+
+    params = list(inspect.signature(analyse_validated_model).parameters.values())[1:]  # after project
+    assert {p.name for p in params} == set(inspect.signature(run_analysis).parameters) - {"project"} | {"warnings"}
+    assert [p.name for p in params if p.kind is not p.KEYWORD_ONLY or p.default is not p.empty] == []
 
 
 def test_issues_are_read_by_analysis_type_and_unknown_issues_refuse():

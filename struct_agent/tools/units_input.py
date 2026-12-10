@@ -8,36 +8,11 @@ f'c in MPa when the project is in 'kN, m', which expects kPa).
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 from struct_core import conversion_factor, parse_units
 
-# Unit label -> a unit pair whose stress / pressure (force / length^2) unit it is
-STRESS_UNITS: Dict[str, str] = {"kpa": "kN, m", "pa": "N, m", "mpa": "N, mm", "psf": "lbf, ft", "ksf": "kip, ft",
-                                "psi": "lbf, in", "ksi": "kip, in"}
-# Unit label -> a unit pair whose weight-density (force / length^3) unit it is
-WEIGHT_DENSITY_UNITS: Dict[str, str] = {"kn/m3": "kN, m", "kn/m^3": "kN, m", "n/m3": "N, m", "n/m^3": "N, m",
-                                        "pcf": "lbf, ft", "lb/ft3": "lbf, ft", "kcf": "kip, ft", "pci": "lbf, in",
-                                        "kip/in3": "kip, in"}
-_TABLES = {
-    "stress": STRESS_UNITS,
-    "pressure": STRESS_UNITS,
-    "weight_density": WEIGHT_DENSITY_UNITS,
-}
-
-
-def unit_label(model_units: Any, quantity: str) -> str:
-    """The model's unit label for ``quantity`` (e.g. 'kPa' for kN, m stress)."""
-    if quantity == "length":
-        return str(getattr(parse_units(model_units), "length", "m"))
-    if quantity == "line_load":
-        units = parse_units(model_units)
-        return f"{units.force}/{units.length}"
-    for label, pair in _TABLES[quantity].items():
-        if abs(conversion_factor(pair, model_units, quantity) - 1.0) < 1e-12:
-            return {"kpa": "kPa", "mpa": "MPa", "pa": "Pa", "kn/m3": "kN/m3", "n/m3": "N/m3"}.get(label, label)
-    return f"{quantity} unit of {model_units}"
-
+from ..unit_text import unit_label
 
 # Realistic ranges in a reference unit: (label, quantity, low, high, reference unit pair, reference label).
 # A value outside its range is a unit slip (e.g. f'c = 27.6 in a kN, m model is 27.6 kPa, not MPa) and is refused.

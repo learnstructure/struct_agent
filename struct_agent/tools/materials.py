@@ -13,7 +13,8 @@ from typing import Any, List, Optional, Tuple
 from struct_core import AppliedDefault, ConcreteMaterial, RebarMaterial, parse_units
 
 from .. import defaults
-from .units_input import check_realistic, unit_label
+from ..unit_text import unit_label
+from .units_input import check_realistic
 
 
 def concrete_material(

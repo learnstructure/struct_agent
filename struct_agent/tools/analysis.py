@@ -147,16 +147,14 @@ def run_analysis(
                 possible_causes=["Typo in solver name"],
             ),
         )
-    if analysis_type in ("response_spectrum", "rsa"):  # its own tool runs the model check (P11) once
-        from .dynamics import run_response_spectrum
-        return run_response_spectrum(project, analysis_case_id=analysis_case_id, solver=resolved_solver,
-                                     n_modes=num_modes)
     if analysis_type not in ("static", "modal"):
+        dynamic = analysis_type in ("response_spectrum", "rsa")
         return ToolResult.failure(
             "run_analysis",
             AgentError(
                 error_type="unsupported_analysis_type",
-                message=f"Analysis type {analysis_type!r} is not supported. Use 'static', 'modal', or 'response_spectrum'.",
+                message=(f"Analysis type {analysis_type!r} is not supported. Use 'static' or 'modal'"
+                         + ("; run a response spectrum analysis with run_response_spectrum." if dynamic else ".")),
                 possible_causes=["Unsupported analysis type"],
             ),
         )
@@ -179,17 +177,18 @@ def analyse_validated_model(
     analysis_type: str,
     solver: str,
     warnings: List[str],
-    load_case_id: Optional[str] = None,
-    num_modes: int = 6,
-    include_self_weight: bool = True,
-    include_shear_deformation: Optional[bool] = None,
-    mass_source: Optional[Any] = None,
-    cracked_sections: bool = False,
-    second_order: bool = False,
+    load_case_id: Optional[str],
+    num_modes: int,
+    include_self_weight: bool,
+    include_shear_deformation: Optional[bool],
+    mass_source: Optional[Any],
+    cracked_sections: bool,
+    second_order: bool,
 ) -> ToolResult:
-    """The static or modal analysis of ``run_analysis`` (its parameters), on a model that ``check_model_for_analysis``
-    has passed. ``solver`` is ``'fem2d'`` or ``'fem3d'``; ``warnings`` are the check's warnings, reported in the
-    result. The response spectrum design envelope runs its gravity cases with it, under its own check."""
+    """The static or modal analysis of ``run_analysis`` (its parameters, every one given: the defaults are
+    ``run_analysis``'s), on a model that ``check_model_for_analysis`` has passed. ``solver`` is ``'fem2d'`` or
+    ``'fem3d'``; ``warnings`` are the check's warnings, reported in the result. The response spectrum design envelope
+    runs its gravity cases with it, under its own check."""
     resolved_solver = solver
     if second_order and not cracked_sections:
         return ToolResult.failure(

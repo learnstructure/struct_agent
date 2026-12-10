@@ -7,7 +7,7 @@ Wraps struct_link for bidirectional model exchange with SAP2000 and ETABS.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 from .base import AgentError, ToolResult
 
@@ -476,6 +476,20 @@ def _select_verification_inputs(
     )
 
 
+def _rerun_model_check(project: Any, include_modal: bool) -> Union[ToolResult, List[str]]:
+    """The model check (P11, MCP_PLAN.md §3.3) of the ecosystem analyses verify_with_csi reruns: static, and modal when
+    ``include_modal``. The refusal of the first check that refuses, or the warnings of both."""
+    from ..validation.model import check_model_for_analysis
+
+    warnings: List[str] = []
+    for analysis_type in ("static", "modal") if include_modal else ("static",):
+        check = check_model_for_analysis(project, analysis_type, "verify_with_csi")
+        if isinstance(check, ToolResult):
+            return check
+        warnings += check
+    return warnings
+
+
 def verify_with_csi(
     project: Any,
     *,
@@ -610,6 +624,14 @@ def verify_with_csi(
     stored_results, not_compared_cases, stiffness_basis, result_source, result_source_reason, extra_notes = (
         _select_verification_inputs(project, include_modal=include_modal)
     )
+    # A rerun is an analysis: it runs the model check before it solves and before SAP2000 or ETABS starts. Stored
+    # results were checked by the tool that made them.
+    check_warnings: List[str] = []
+    if stored_results is None:
+        check = _rerun_model_check(project, include_modal)
+        if isinstance(check, ToolResult):
+            return check
+        check_warnings = check
 
     has_static = bool(getattr(model, "load_cases", None) or getattr(model, "load_combinations", None))
     has_model_modal = include_modal and any(
@@ -800,6 +822,8 @@ def verify_with_csi(
         data["condition_number"] = report.condition_number
     if report.modal_eigen_tol is not None:
         data["modal_eigen_tol"] = report.modal_eigen_tol
+    if check_warnings:
+        data["warnings"] = check_warnings
 
     return ToolResult.success("verify_with_csi", data=data)
 

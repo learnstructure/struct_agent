@@ -13,7 +13,8 @@ from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
 from .model_state import ModelFingerprints, is_current
-from .units_input import check_realistic, unit_label
+from ..unit_text import unit_label
+from .units_input import check_realistic
 
 
 def _carries_factored_actions(project: Any, result: Any) -> bool:

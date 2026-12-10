@@ -259,7 +259,8 @@ def _rsa_design_envelope(
     for cid in dead_ids + live_ids:  # under run_response_spectrum's model check (P11): its warnings are reported once
         res = analyse_validated_model(
             project, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
-            include_shear_deformation=include_shear_deformation, cracked_sections=cracked_sections,
+            num_modes=6, include_self_weight=True, include_shear_deformation=include_shear_deformation,
+            mass_source=None, cracked_sections=cracked_sections, second_order=False,
         )
         if not res.ok:
             raise RuntimeError(f"gravity case {cid!r} failed: {res.error.message if res.error else res}")

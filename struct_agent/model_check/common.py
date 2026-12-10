@@ -19,7 +19,7 @@ from struct_core import (
     parse_units,
 )
 
-from ..tools.units_input import unit_label  # noqa: F401 - re-exported for check modules
+from ..unit_text import unit_label  # noqa: F401 - re-exported for check modules
 from .names import OBJECT_LIST_LIMIT
 
 _ZERO_TOL = 1e-12

@@ -14,7 +14,7 @@ from struct_link.backends.csi.results_read import COMBO_TYPES
 from .. import defaults as D
 from ..defaults import DESIGN_CODE
 from ..tools.result_filters import ANALYSIS_MEMBER_TYPES, ANALYSIS_SORT_FIELDS, DESIGN_MEMBER_TYPES
-from .default_text import sizing_minimum_text, value_text
+from ..unit_text import sizing_minimum_text, value_text
 
 # Enumerations of the edit tools, from the closed maps of struct_link (MODEL_EDITS_PLAN.md §5)
 PATTERN_TYPES = [PATTERN_TYPE_LABELS[code] for code in sorted(PATTERN_TYPE_LABELS)]
@@ -35,7 +35,7 @@ _VALIDATION_DESC = (
     "warnings and the analysis runs."
 )
 
-# Defaults named in the descriptions, built from the values the tools apply (default_text), never written by hand
+# Defaults named in the descriptions, built from the values the tools apply (unit_text), never written by hand
 _COVER = value_text(D.COVER, "kN, m")
 _UNIT_WEIGHT = value_text(D.CONCRETE_UNIT_WEIGHT, "kip, ft", "kN, m")
 _UNITS_DESC = f"Canonical engineering unit pair, e.g. 'kN, m' or 'kip, in' (default: {value_text(D.UNITS)})"

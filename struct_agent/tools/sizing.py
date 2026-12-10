@@ -76,6 +76,9 @@ def preliminary_sizing(
     to_m = conversion_factor(units, "kN, m", "length")
     rules = SIZING_RULES["metric" if units.length in _METRIC_LENGTHS else "us"]
     step, beam_b_min, beam_h_min, col_min = (float(rule.in_units("kN, m")) for rule in rules)  # in metres
+    # Reported (rule 1): the step and least beam depth always apply; a least width or size only when not given
+    applied_rules = [rules[0], rules[2]] + ([rules[1]] if min_beam_width is None else []) + (
+        [rules[3]] if min_col_dim is None else [])
     beam_b_min = beam_b_min if min_beam_width is None else float(min_beam_width) * to_m
     col_min = col_min if min_col_dim is None else float(min_col_dim) * to_m
 
@@ -130,6 +133,7 @@ def preliminary_sizing(
     if not applied.ok:
         return ToolResult.failure("preliminary_sizing", applied.error)
     data = {key: value for key, value in applied.data.items() if key != "summary"}
+    data["defaults_applied"] += [rule.record(model_units=units).model_dump() for rule in applied_rules]
     data["sections_sized"] = sizes
     if skipped:
         data["skipped_sections"] = skipped  # circular or general sections keep their properties

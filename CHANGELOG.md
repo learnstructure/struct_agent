@@ -33,6 +33,38 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - Tests: `tests/test_inspector_filters.py`, `tests/test_analysis_design_basis.py`, `tests/test_schema_defaults.py`.
 
 ### Changed
+- **Second follow-up of the M2a review (10 December 2026):**
+  - `run_analysis` takes `"static"` and `"modal"`, as its schema says. It no longer hands `"response_spectrum"` or
+    `"rsa"` over to `run_response_spectrum`, which dropped `cracked_sections`, `second_order`, `mass_source`,
+    `include_self_weight`, `include_shear_deformation`, and `load_case_id` without a word; those types are refused
+    (`unsupported_analysis_type`) with a message naming `run_response_spectrum`. The refusal no longer offers
+    'response_spectrum'. No caller in the monorepo passed these types except one test.
+  - `verify_with_csi` runs the model check (`check_model_for_analysis`, static, and modal with `include_modal`)
+    before it reruns the ecosystem analysis and before SAP2000 or ETABS starts: an invalid model is refused
+    (`invalid_model`), and the issues the analysis does not read are reported in `warnings`. Before, the rerun
+    (struct_link, fem3d) analysed and compared an invalid model. Stored results are compared without a check.
+  - `analyse_validated_model` has no parameter defaults: every parameter is keyword-only and required, and
+    `_rsa_design_envelope` passes the values it used before (6 modes, self-weight, no mass source, no second
+    order), so nothing changes.
+  - `preliminary_sizing` reports the rounding step and the least beam depth in `defaults_applied`, and the least
+    beam width and column size when `min_beam_width` or `min_col_dim` is not given, from the set it used (metric
+    or US customary) and in the model units.
+  - `defaults.REBAR_UNIT_WEIGHT` (490 pcf, unchanged): source "conventional unit weight of steel; the ASTM A615
+    nominal bar weights equal 3.40 lb/ft per in² of nominal area (489.6 pcf)".
+  - The `FloorPlanDraft` field descriptions the vision model reads name their defaults from `defaults.py`
+    (`TRIAL_COLUMN_SIZE`, `TRIAL_BEAM_WIDTH`, `TRIAL_BEAM_DEPTH`, `REBAR_FY`, `CONCRETE_UNIT_WEIGHT`, `COVER`). The
+    text now reads 0.3 m, 0.5 m, and "60 ksi, ASTM A615 Grade 60" where it read 0.30 m, 0.50 m, and "Grade 60".
+  - New module `unit_text.py`, which imports no tool: `value_text` and `sizing_minimum_text` (from the deleted
+    `llm/default_text.py`) and `unit_label` with its unit tables (from `tools/units_input.py`). Importing
+    `llm/default_text.py` from `vision/schemas.py` was circular (`llm/__init__` imports the runner, which imports the
+    tools, which import `vision/schemas.py`). The imports are renamed in `defaults.py`, `llm/schemas.py`,
+    `model_check/common.py`, and `tools/design.py`, `loads.py`, `materials.py`, `units_input.py`.
+  - README: the signatures of `run_analysis`, `run_time_history`, and `run_response_spectrum` are written from the
+    tools; the response spectrum text no longer names `spectrum_points` or a required `spectrum`; the example of
+    `run_time_history` passes `record_scale` (it passed `scale_factor`, which the tool refuses).
+  - Tests: `tests/test_analysis_design_basis.py` (the response spectrum refusal, `verify_with_csi`, no defaults;
+    the one-check test now calls `run_response_spectrum`), `tests/test_schema_defaults.py` (sizing records, rebar
+    unit weight, plan-draft descriptions).
 - **One model check for every analysis tool (M2a review follow-up, `MCP_PLAN.md` §3.3 P11, 9 December 2026):**
   - `validation.model.check_model_for_analysis(project, analysis_type, tool)` is the P11 check: the tool's refusal
     (`invalid_model`, the validation messages and issues) or the list of warnings. `run_analysis` (static, modal),

@@ -36,7 +36,7 @@ class EngineeringDefault:
         """The struct_core record of this default having been applied (to a section or material, if given), in
         ``model_units`` when given."""
         if model_units is not None and self.quantity is not None:
-            from .tools.units_input import unit_label
+            from .unit_text import unit_label
 
             value: Union[float, str] = round(float(self.in_units(model_units)), 6)
             unit: Optional[str] = unit_label(model_units, self.quantity)
@@ -92,8 +92,9 @@ REBAR_FU = EngineeringDefault(  # struct_link sends fy to SAP2000 and ETABS only
     "kip, in")
 REBAR_E = EngineeringDefault("Es", 29000.0, "ksi", "ACI 318-25 §20.2.2.2", "stress", "kip, in")
 REBAR_UNIT_WEIGHT = EngineeringDefault(
-    "rebar unit_weight", 490.0, "pcf", "steel density of the ASTM A615 nominal bar weights", "weight_density",
-    "lbf, ft")
+    "rebar unit_weight", 490.0, "pcf",
+    "conventional unit weight of steel; the ASTM A615 nominal bar weights equal 3.40 lb/ft per in² of nominal area "
+    "(489.6 pcf)", "weight_density", "lbf, ft")
 
 # Concrete (f'c is required; E follows from it, see concrete_modulus)
 CONCRETE_UNIT_WEIGHT = EngineeringDefault(
