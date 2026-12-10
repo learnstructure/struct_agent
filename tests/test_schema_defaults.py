@@ -16,7 +16,6 @@ import pytest
 from struct_agent import defaults as D
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools.model import create_frame_model, create_project, inspect_project
-from struct_agent.tools.sizing import _METRIC_RULES, _US_RULES
 
 SCHEMAS = {s["function"]["name"]: s["function"] for s in get_tool_schemas()}
 
@@ -81,10 +80,10 @@ NAMED = [
     ("check_results", "beta_stability", "default 1 ", D.BETA_STABILITY, None),
     ("propose_fix", None, "4 significant figures", D.SCALE_FACTOR_SIGNIFICANT_FIGURES, None),
 ]
-# Values that are not in defaults.py, checked against their source here: (tool, path, text, value in that unit)
-NAMED_ELSEWHERE = [
-    ("preliminary_sizing", "min_beam_width", "0.25 m / 10 in", (_METRIC_RULES[1], _US_RULES[1] / 0.0254)),
-    ("preliminary_sizing", "min_col_dim", "0.35 m / 14 in", (_METRIC_RULES[3], _US_RULES[3] / 0.0254)),
+# Values named in a metric and a US customary default: (tool, path, text, metric default, US default)
+NAMED_IN_TWO_UNITS = [
+    ("preliminary_sizing", "min_beam_width", "0.25 m / 10 in", D.MIN_BEAM_WIDTH_METRIC, D.MIN_BEAM_WIDTH_US),
+    ("preliminary_sizing", "min_col_dim", "0.35 m / 14 in", D.MIN_COLUMN_SIZE_METRIC, D.MIN_COLUMN_SIZE_US),
 ]
 # Descriptions that name a value applied outside struct_agent's defaults (struct_load, struct_draw) or a parameter
 # default of the tool's signature (checked by test_json_defaults_equal_the_applied_values); checked by hand in M2a
@@ -123,7 +122,7 @@ def _described_with_a_value(props: Dict[str, Any], prefix: str = "") -> list:
 
 
 def _named_value_problems() -> list:
-    """Each value of NAMED and NAMED_ELSEWHERE: shown in its description and equal to the applied value."""
+    """Each value of NAMED and NAMED_IN_TWO_UNITS: shown in its description and equal to the applied value."""
     problems = []
     for tool, path, text, default, units in NAMED:
         shown = _number(text)
@@ -132,9 +131,10 @@ def _named_value_problems() -> list:
             problems.append(f"{tool}.{path}: does not show {text!r}")
         elif shown != (applied if isinstance(shown, str) else pytest.approx(float(applied), rel=5e-4)):
             problems.append(f"{tool}.{path}: shows {text!r}, applies {applied!r}")
-    for tool, path, text, values in NAMED_ELSEWHERE:
-        metric, inches = (float(v) for v in re.findall(r"\d+(?:\.\d+)?", text))
-        if text not in _description(tool, path) or (metric, inches) != pytest.approx(values):
+    for tool, path, text, metric, us in NAMED_IN_TWO_UNITS:
+        values = (metric.in_units("kN, m"), us.in_units("kip, in"))
+        shown = tuple(float(v) for v in re.findall(r"\d+(?:\.\d+)?", text))
+        if text not in _description(tool, path) or shown != pytest.approx(values):
             problems.append(f"{tool}.{path}: {text!r} against {values}")
     return problems
 
@@ -142,7 +142,7 @@ def _named_value_problems() -> list:
 def _unheld_named_values() -> list:
     """Descriptions that name a value (a number after 'default' or 'trial size') that no list of this file holds:
     a default written into a description later is caught until it is built from its value and listed."""
-    held = ({(t, p) for t, p, *_ in NAMED + NAMED_ELSEWHERE} | NAMED_OUTSIDE | NOT_A_VALUE
+    held = ({(t, p) for t, p, *_ in NAMED + NAMED_IN_TWO_UNITS} | NAMED_OUTSIDE | NOT_A_VALUE
             | {(t, "max_items") for t in INSPECTORS})
     found = set()
     for tool, fn in SCHEMAS.items():
@@ -163,10 +163,8 @@ def _json_default_problems() -> list:
                     ("run_response_spectrum", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("create_model_from_plan_draft", "units"): FloorPlanDraft.model_fields["units"].default}
-    # Reported, not changed in M2a: example IDs given as defaults of required parameters (pinned by
-    # tests/test_design_code_default.py), and the plan draft's support, read by vision/schemas.py
-    known = {("run_design", "design_case_id"), ("run_response_spectrum", "analysis_case_id"),
-             ("create_model_from_plan_draft", "base_support")}
+    # Reported, not changed in M2a: the plan draft's support, read by vision/schemas.py
+    known = {("create_model_from_plan_draft", "base_support")}
     tool_map = _runner_tool_map()
     problems = []
     for tool, fn in SCHEMAS.items():
@@ -189,6 +187,39 @@ def test_every_default_named_in_a_schema_equals_the_applied_value():
     if "(default 'moment')" not in _description("inspect_analysis_results", "sort_by"):
         inspectors.append("inspect_analysis_results.sort_by")
     assert _named_value_problems() + _unheld_named_values() + _json_default_problems() + inspectors == []
+
+
+def _required_with_a_default(node: Dict[str, Any], path: str) -> list:
+    """The parameters of a schema node (and of its nested objects) that are required and carry a JSON "default"."""
+    props = node.get("properties", {})
+    found = [f"{path}.{name}" for name in node.get("required", []) if "default" in props.get(name, {})]
+    for name, spec in props.items():
+        found += _required_with_a_default(spec, f"{path}.{name}")
+        found += _required_with_a_default(spec.get("items", {}), f"{path}.{name}[]")
+    return found
+
+
+def test_no_required_parameter_has_a_default():
+    """A default on a required parameter is an example the model must still send, and it reads as a value the tool
+    would apply (run_design.design_case_id 'ACI318_25', run_response_spectrum.analysis_case_id 'RSA_X' before)."""
+    found = [p for tool, fn in SCHEMAS.items() for p in _required_with_a_default(fn["parameters"], tool)]
+    assert found == []
+
+
+# ---------------------------------------------------------------------------------------------- preliminary sizing
+def test_preliminary_sizing_applies_the_minimums_of_defaults():
+    """The step and least dimensions are defaults.py values (metric and US customary sets). A 3 m story gives a
+    column of 3/10 = 0.30 m and a 4 m span a beam of 4/14 = 0.29 m: the least column size and beam depth govern."""
+    from struct_agent.tools.sizing import SIZING_RULES, preliminary_sizing
+
+    assert SIZING_RULES == {
+        "metric": (D.SIZING_STEP_METRIC, D.MIN_BEAM_WIDTH_METRIC, D.MIN_BEAM_DEPTH_METRIC, D.MIN_COLUMN_SIZE_METRIC),
+        "us": (D.SIZING_STEP_US, D.MIN_BEAM_WIDTH_US, D.MIN_BEAM_DEPTH_US, D.MIN_COLUMN_SIZE_US)}
+    assert [d.value for d in SIZING_RULES["metric"]] == [0.05, 0.25, 0.30, 0.35]
+    assert [d.value for d in SIZING_RULES["us"]] == [2.0, 10.0, 12.0, 14.0]
+    project = create_frame_model(num_bays=1, bay_width=4.0, num_stories=1, story_height=3.0, fc=27580.0).data["project"]
+    sizes = {s["role"]: (s["b"], s["h"]) for s in preliminary_sizing(project).data["sections_sized"]}
+    assert sizes == {"column": (0.35, 0.35), "beam": (0.25, 0.3)}
 
 
 # ------------------------------------------------------------------------------------------------- inspect_project
@@ -242,3 +273,20 @@ def test_concrete_unit_weight_record_says_it_includes_the_reinforcement():
     assert record.source == "reinforced normal-weight concrete (stone aggregate), ASCE 7-22 Table C3.1-2"
     assert record.value == pytest.approx(23.563, abs=1e-3) and record.unit == "kN/m3"  # 150 pcf
     assert D.CONCRETE_UNIT_WEIGHT.value == 150.0 and D.CONCRETE_UNIT_WEIGHT.unit == "pcf"
+
+
+def test_rebar_unit_weight_is_the_steel_density_of_the_nominal_bar_weights():
+    """490 pcf times the nominal area pi d^2/4 of each bar of aci318's table gives its weight within 0.2%. The table's
+    weights are 3.40 lb/ft per in^2 of nominal area (#9: 3.400 lb/ft, 1.00 in^2), which is 489.6 pcf; with its
+    diameters rounded to 0.001 in, the weights from the diameters differ from the table by up to 0.014 lb/ft (#18)."""
+    import math
+
+    from aci318.database.bars import BAR_DATABASE
+
+    assert D.REBAR_UNIT_WEIGHT.value == 490.0 and D.REBAR_UNIT_WEIGHT.unit == "pcf"
+    assert D.REBAR_UNIT_WEIGHT.source == "steel density of the ASTM A615 nominal bar weights"
+    for size, bar in BAR_DATABASE.items():
+        weight = D.REBAR_UNIT_WEIGHT.value * math.pi * bar["diameter"] ** 2 / 4.0 / 144.0  # lb/ft
+        assert weight == pytest.approx(bar["weight"], rel=2e-3), size
+    assert D.REBAR_FU.value == 90.0 and D.REBAR_FU.source == (
+        "ASTM A615 Grade 60 minimum tensile strength (ASTM table not in references/)")

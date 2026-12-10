@@ -15,4 +15,6 @@ def test_run_design_and_its_schema_default_to_defaults_design_code() -> None:
     schema = next(s for s in ENGINEERING_TOOL_SCHEMAS if s["function"]["name"] == "run_design")
     props = schema["function"]["parameters"]["properties"]
     assert props["design_code"]["default"] == "ACI 318-25"
-    assert props["design_case_id"]["default"] == "ACI318_25"
+    # design_case_id is required: it has no default (an example default read as a value the tool applies)
+    assert "design_case_id" in schema["function"]["parameters"]["required"]
+    assert "default" not in props["design_case_id"]

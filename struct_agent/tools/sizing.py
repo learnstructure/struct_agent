@@ -12,12 +12,18 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from struct_core import RectangularSection, classify_frame_members, conversion_factor, parse_units
 
+from .. import defaults
 from .base import AgentError, ToolResult
 from .model import modify_project
 
-# Rules of thumb in metres: (dimension step, least beam width, least beam depth, least column size)
-_METRIC_RULES = (0.05, 0.25, 0.30, 0.35)
-_US_RULES = (0.0508, 0.254, 0.3048, 0.3556)  # 2 in steps; 10 in, 12 in, 14 in
+# The rounding step and least dimensions of the sizes (struct_agent.defaults): (step, least beam width, least beam
+# depth, least column size), for metric and for US customary models
+SIZING_RULES = {
+    "metric": (defaults.SIZING_STEP_METRIC, defaults.MIN_BEAM_WIDTH_METRIC, defaults.MIN_BEAM_DEPTH_METRIC,
+               defaults.MIN_COLUMN_SIZE_METRIC),
+    "us": (defaults.SIZING_STEP_US, defaults.MIN_BEAM_WIDTH_US, defaults.MIN_BEAM_DEPTH_US,
+           defaults.MIN_COLUMN_SIZE_US),
+}
 _METRIC_LENGTHS = {"m", "cm", "mm"}
 # Sections created for members that have none (stable IDs, as create_frame_model uses)
 _SIZED_ROLES = ("column", "beam")
@@ -68,7 +74,8 @@ def preliminary_sizing(
     model = project.model
     units = parse_units(getattr(project.metadata, "units", None) or "kN, m")
     to_m = conversion_factor(units, "kN, m", "length")
-    step, beam_b_min, beam_h_min, col_min = _METRIC_RULES if units.length in _METRIC_LENGTHS else _US_RULES
+    rules = SIZING_RULES["metric" if units.length in _METRIC_LENGTHS else "us"]
+    step, beam_b_min, beam_h_min, col_min = (float(rule.in_units("kN, m")) for rule in rules)  # in metres
     beam_b_min = beam_b_min if min_beam_width is None else float(min_beam_width) * to_m
     col_min = col_min if min_col_dim is None else float(min_col_dim) * to_m
 

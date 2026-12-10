@@ -54,7 +54,8 @@ DESIGN_CODE = "ACI 318-25"
 
 # Result inspectors (MCP_PLAN.md §2.6, M2a): the number of members a result lists, governing first, and the force
 # quantity that orders the members of inspect_analysis_results. Display choices, not engineering values: every
-# result states them in its filter record, with the count of the members it left out.
+# result states them in its filter record, with the count of the members it left out. Approved by the user on
+# 9 December 2026.
 INSPECTOR_MAX_ITEMS = 50
 ANALYSIS_SORT_BY = "moment"
 
@@ -63,11 +64,36 @@ TRIAL_COLUMN_SIZE = EngineeringDefault("column_size", 0.45, "m", "preliminary tr
 TRIAL_BEAM_WIDTH = EngineeringDefault("beam_width", 0.30, "m", "preliminary trial beam width", "length", "kN, m")
 TRIAL_BEAM_DEPTH = EngineeringDefault("beam_depth", 0.50, "m", "preliminary trial beam depth", "length", "kN, m")
 
+# Preliminary member sizing (tools/sizing.py preliminary_sizing): its rule-of-thumb sizes are rounded up to the step
+# and are at least these dimensions, in a metric and in a US customary set (the set of the model's length unit).
+SIZING_STEP_METRIC = EngineeringDefault(
+    "sizing_step", 0.05, "m", "conventional sizing value: member dimensions rounded up to 50 mm", "length", "kN, m")
+SIZING_STEP_US = EngineeringDefault(
+    "sizing_step", 2.0, "in", "conventional sizing value: member dimensions rounded up to 2 in", "length", "kip, in")
+MIN_BEAM_WIDTH_METRIC = EngineeringDefault(
+    "min_beam_width", 0.25, "m", "ACI 318M-25 §18.6.2.1(b): beam width of special moment frames at least 250 mm",
+    "length", "kN, m")
+MIN_BEAM_WIDTH_US = EngineeringDefault(
+    "min_beam_width", 10.0, "in", "ACI 318-25 §18.6.2.1(b): beam width of special moment frames at least 10 in",
+    "length", "kip, in")
+MIN_BEAM_DEPTH_METRIC = EngineeringDefault(
+    "min_beam_depth", 0.30, "m", "conventional sizing value: least beam depth", "length", "kN, m")
+MIN_BEAM_DEPTH_US = EngineeringDefault(
+    "min_beam_depth", 12.0, "in", "conventional sizing value: least beam depth", "length", "kip, in")
+MIN_COLUMN_SIZE_METRIC = EngineeringDefault(
+    "min_col_dim", 0.35, "m", "conventional sizing value: least column dimension", "length", "kN, m")
+MIN_COLUMN_SIZE_US = EngineeringDefault(
+    "min_col_dim", 14.0, "in", "conventional sizing value: least column dimension", "length", "kip, in")
+
 # Reinforcement: ASTM A615 / A706 Grade 60, the common grade for ACI 318 design
 REBAR_FY = EngineeringDefault("fy", 60.0, "ksi", "ASTM A615 Grade 60", "stress", "kip, in")
-REBAR_FU = EngineeringDefault("fu", 90.0, "ksi", "ASTM A615 Grade 60", "stress", "kip, in")
+REBAR_FU = EngineeringDefault(  # struct_link sends fy to SAP2000 and ETABS only with fu
+    "fu", 90.0, "ksi", "ASTM A615 Grade 60 minimum tensile strength (ASTM table not in references/)", "stress",
+    "kip, in")
 REBAR_E = EngineeringDefault("Es", 29000.0, "ksi", "ACI 318-25 §20.2.2.2", "stress", "kip, in")
-REBAR_UNIT_WEIGHT = EngineeringDefault("rebar unit_weight", 490.0, "pcf", "steel", "weight_density", "lbf, ft")
+REBAR_UNIT_WEIGHT = EngineeringDefault(
+    "rebar unit_weight", 490.0, "pcf", "steel density of the ASTM A615 nominal bar weights", "weight_density",
+    "lbf, ft")
 
 # Concrete (f'c is required; E follows from it, see concrete_modulus)
 CONCRETE_UNIT_WEIGHT = EngineeringDefault(
@@ -115,7 +141,7 @@ MODAL_DAMPING_RATIO = EngineeringDefault(
     "damping_ratio",
     0.05,
     None,
-    "ASCE 7-22 Commentary C12.9.1.3 (CQC modal damping equal to the 5% of the design spectrum)",
+    "ASCE 7-22 Commentary C12.9.1.3 (CQC modal damping equal to the 5% damping of the design spectrum of §11.4.5)",
 )
 
 # Model checker (MODEL_CHECK_PLAN.md §8 Q1, approved 27 November 2026)

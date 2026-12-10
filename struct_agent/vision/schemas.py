@@ -10,6 +10,8 @@ from __future__ import annotations
 from typing import List, Literal, Optional, Tuple, Union
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..defaults import UNITS
+
 
 class GridLineDraft(BaseModel):
     """
@@ -68,7 +70,7 @@ class FloorPlanDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     title: str = Field(default="Architectural Plan Model", description="Project title")
-    units: str = Field(default="kN, m", description="Engineering unit system")
+    units: str = Field(default=UNITS.value, description="Engineering unit system")
     grids_x: List[GridLineDraft] = Field(default_factory=list, description="Grid lines along X axis (e.g. 1, 2, 3...)")
     grids_y: List[GridLineDraft] = Field(default_factory=list, description="Grid lines along Y axis (e.g. A, B, C...)")
     stories: List[StoryDraft] = Field(default_factory=list, description="Vertical story levels (from ground up)")
@@ -214,7 +216,7 @@ def normalize_floor_plan_dict(raw: dict) -> FloorPlanDraft:
     if sup not in ("Fixed", "Pinned"):
         sup = "Fixed"
 
-    units = raw.get("units") or "kN, m"
+    units = raw.get("units") or UNITS.value
 
     return FloorPlanDraft(
         title=str(raw.get("title") or "Architectural Plan Model"),

@@ -1,5 +1,6 @@
-"""P11 and P12 of MCP_PLAN.md §3.3 (M2a): run_analysis validates the model itself, and run_design states the stiffness
-basis and moment magnification of the analysis it designs from, warning for gross sections (ACI 318-25 §6.6.3.1.1)."""
+"""P11 and P12 of MCP_PLAN.md §3.3 (M2a): every analysis tool (run_analysis, run_response_spectrum, run_time_history)
+validates the model itself, once, and run_design states the stiffness basis and moment magnification of the analysis
+it designs from, warning for gross sections (ACI 318-25 §6.6.3.1.1)."""
 
 from __future__ import annotations
 
@@ -9,8 +10,10 @@ from struct_core import DistributedLoad, ObjectGroup
 from struct_agent.tools import ToolResult
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.design import run_design
+from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
 from struct_agent.tools.loads import apply_gravity_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
+from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
 
 def _frame(dimension: str = "3d", bays: int = 1, **options):
@@ -21,6 +24,30 @@ def _frame(dimension: str = "3d", bays: int = 1, **options):
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5, **gravity).ok
     assert generate_load_combinations(project).ok
     return project
+
+
+def _seismic(project):
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+                                redundancy_factor=1.0).ok
+    return project
+
+
+def _dynamic(tool: str, project):
+    """The response spectrum (design spectrum, with the gravity cases of its design envelope) or the time history
+    (El Centro, x) of ``project``, called directly."""
+    if tool == "run_response_spectrum":
+        return run_response_spectrum(_seismic(project), analysis_case_id="DYN", spectrum="design")
+    return run_time_history(project, analysis_case_id="DYN", ground_motion="elcentro")
+
+
+def _count_validations(monkeypatch) -> list:
+    """The calls of struct_core's model validation through validate_model (one per model check)."""
+    from struct_agent.validation import model as validation
+
+    calls = []
+    original = validation.validate_project_issues
+    monkeypatch.setattr(validation, "validate_project_issues", lambda project: calls.append(1) or original(project))
+    return calls
 
 
 # ---------------------------------------------------------------------------------------------------------------- P11
@@ -83,6 +110,50 @@ def test_mass_on_a_dof_without_stiffness_warns_also_in_a_modal_analysis():
     assert warning.startswith("validate_model: Node 'CM' is an unconnected joint of rigid diaphragm")
 
 
+@pytest.mark.parametrize("tool", ["run_response_spectrum", "run_time_history"])
+def test_an_invalid_3d_model_is_refused_by_the_dynamic_tools(tool):
+    """fem3d does not validate: before, both tools analysed a load on a missing frame without a word."""
+    project = _frame()
+    project.model.load_cases[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
+    result = _dynamic(tool, project)
+    assert not result.ok and result.error.error_type == "invalid_model" and result.tool == tool
+    expected = f"Distributed load in Load Case '{project.model.load_cases[0].id}' references missing element_id 'NOPE'"
+    assert expected in result.error.possible_causes and "DYN" not in project.analysis_results
+
+
+@pytest.mark.parametrize("tool, analysis", [("run_response_spectrum", "response spectrum"),
+                                            ("run_time_history", "time history")])
+def test_a_2d_model_whose_only_issue_the_dynamic_analysis_does_not_read_is_analysed_and_warned(tool, analysis):
+    """fem2d refused it before, through its own validation. The warning is reported once: the gravity cases of the
+    response spectrum design envelope run under the tool's check, not under a check of their own."""
+    project = _frame("2d")
+    project.model.groups.append(ObjectGroup(id="G1", node_ids=["NOPE"]))
+    result = _dynamic(tool, project)
+    assert result.ok, result.error
+    assert result.data["warnings"] == [
+        f"validate_model: Group 'G1' references missing node(s) 'NOPE' (not read by a {analysis} analysis)"]
+
+
+def test_an_unknown_analysis_type_is_refused_before_the_model_check(monkeypatch):
+    project = _frame()
+    project.model.groups.append(ObjectGroup(id="G1", node_ids=["NOPE"]))
+    calls = _count_validations(monkeypatch)
+    result = run_analysis(project, analysis_case_id="S", analysis_type="buckling")
+    assert not result.ok and result.error.error_type == "unsupported_analysis_type"
+    assert calls == [] and "warnings" not in (result.data or {})
+
+
+def test_run_analysis_of_a_response_spectrum_checks_the_model_once(monkeypatch):
+    """run_analysis hands a response spectrum over to run_response_spectrum before its check; the gravity cases of the
+    design envelope (dead and live) are not checked again."""
+    project = _seismic(_frame())
+    calls = _count_validations(monkeypatch)
+    result = run_analysis(project, analysis_case_id="R", analysis_type="response_spectrum")
+    assert result.ok, result.error
+    assert result.tool == "run_response_spectrum" and result.data["design_case_id"] == "R_design"
+    assert len(calls) == 1
+
+
 def test_issues_are_read_by_analysis_type_and_unknown_issues_refuse():
     from struct_agent.validation.model import analysis_issues
 
@@ -94,9 +165,14 @@ def test_issues_are_read_by_analysis_type_and_unknown_issues_refuse():
     assert analysis_issues(validation("missing_reference", "mass_source"), "static") == (
         [], [{"kind": "missing_reference", "objects": [["mass_source", "x"]], "message": "m"}])
     assert len(analysis_issues(validation("missing_reference", "mass_source"), "modal")[0]) == 1
+    # a time history reads the mass source and no load combination
+    assert len(analysis_issues(validation("missing_reference", "mass_source"), "time_history")[0]) == 1
+    assert len(analysis_issues(validation("missing_reference", "combination"), "time_history")[1]) == 1
     # an issue outside the closed mapping refuses every analysis (rule 13)
-    for analysis_type in ("static", "modal", "response_spectrum"):
+    for analysis_type in ("static", "modal", "response_spectrum", "time_history"):
         assert len(analysis_issues(validation("duplicate_id", "unclassified_kind"), analysis_type)[0]) == 1
+    with pytest.raises(ValueError, match="analysis_type"):
+        analysis_issues(validation("duplicate_id", "joint"), "buckling")
 
 
 # ---------------------------------------------------------------------------------------------------------------- P12

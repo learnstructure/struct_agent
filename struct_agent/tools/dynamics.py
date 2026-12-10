@@ -31,6 +31,7 @@ from struct_core import (
     TimeStepResult,
 )
 from ..validation.analysis import validate_analysis
+from ..validation.model import check_model_for_analysis
 from .analysis import _detect_solver, modal_participation, shell_model_refusal
 from .base import AgentError, ToolResult
 from .model_state import stamps_results
@@ -233,7 +234,7 @@ def _rsa_design_envelope(
         seismic_design_category,
     )
 
-    from .analysis import _dead_and_live_ids, run_analysis
+    from .analysis import _dead_and_live_ids, analyse_validated_model
     from .frame_stability import (
         SecondOrderReport,
         aci_cracked_stiffness_modifiers,
@@ -255,9 +256,9 @@ def _rsa_design_envelope(
         return None, {}, None, []
 
     gravity: Dict[str, AnalysisResult] = {}
-    for cid in dead_ids + live_ids:
-        res = run_analysis(
-            project, analysis_case_id=cid, load_case_id=cid, solver=solver,
+    for cid in dead_ids + live_ids:  # under run_response_spectrum's model check (P11): its warnings are reported once
+        res = analyse_validated_model(
+            project, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
             include_shear_deformation=include_shear_deformation, cracked_sections=cracked_sections,
         )
         if not res.ok:
@@ -391,7 +392,7 @@ def _solve_static_case(
         from fem2d.adapters import model_from_core, result_to_core
 
         struct = model_from_core(
-            trial, load_case_id=load_case.id, include_self_weight=False,
+            trial, load_case_id=load_case.id, include_self_weight=False, validate=False,  # checked by the tool (P11)
             include_shear_deformation=include_shear_deformation, flexural_stiffness_modifiers=modifiers,
         )
         struct.solve()
@@ -632,6 +633,11 @@ def run_time_history(
     except Exception as exc:
         return _ground_motion_failure("run_time_history", ground_motion, exc)
 
+    # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
+    warnings = check_model_for_analysis(project, "time_history", "run_time_history")
+    if isinstance(warnings, ToolResult):
+        return warnings
+
     # 2. Resolve Solver & Build Structure
     ensure_seismic_mass_source(project, mass_source)
 
@@ -644,6 +650,7 @@ def run_time_history(
             from fem2d.adapters import model_from_core as fem2d_model_from_core
             structure = fem2d_model_from_core(
                 project,
+                validate=False,  # validated above (P11)
                 include_shear_deformation=include_shear_deformation,
                 mass_source=mass_source,
             )
@@ -871,6 +878,7 @@ def run_time_history(
         "max_moment_envelope": max_structure_moment,
         "n_element_results": len(element_results),
         **({"defaults_applied": [d.model_dump() for d in applied_defaults]} if applied_defaults else {}),
+        **({"warnings": warnings} if warnings else {}),
     }
 
     return ToolResult.success(
@@ -1339,6 +1347,11 @@ def run_response_spectrum(
         )
         return ToolResult.failure("run_response_spectrum", AgentError(error_type=err_kind, message=msg))
 
+    # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
+    warnings = check_model_for_analysis(project, "response_spectrum", "run_response_spectrum")
+    if isinstance(warnings, ToolResult):
+        return warnings
+
     is_design_spectrum = spec_mode == "design"
     ensure_seismic_mass_source(project, mass_source)
     resolved_solver = solver.lower().strip()
@@ -1396,6 +1409,7 @@ def run_response_spectrum(
 
             structure = fem2d_model_from_core(
                 project,
+                validate=False,  # validated above (P11)
                 include_shear_deformation=include_shear_deformation,
                 mass_source=mass_source,
                 flexural_stiffness_modifiers=modifiers,
@@ -1887,6 +1901,8 @@ def run_response_spectrum(
         out_data["spectrum_note"] = TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     if rsa_messages:
         out_data["messages"] = rsa_messages
+    if warnings:
+        out_data["warnings"] = warnings
     if report is not None:
         out_data["second_order"] = report.as_dict()["stories"]
     frame_checks = project.analysis_results[design_case_id].code_checks if design_case_id else analysis_result.code_checks

@@ -33,6 +33,39 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - Tests: `tests/test_inspector_filters.py`, `tests/test_analysis_design_basis.py`, `tests/test_schema_defaults.py`.
 
 ### Changed
+- **One model check for every analysis tool (M2a review follow-up, `MCP_PLAN.md` §3.3 P11, 9 December 2026):**
+  - `validation.model.check_model_for_analysis(project, analysis_type, tool)` is the P11 check: the tool's refusal
+    (`invalid_model`, the validation messages and issues) or the list of warnings. `run_analysis` (static, modal),
+    `run_response_spectrum`, and `run_time_history` call it once, before they solve. Before, only `run_analysis` ran
+    it: in 3D the two dynamic tools analysed an invalid model unchecked (fem3d does not validate), and in 2D they
+    refused, through fem2d's own validation, issues that static and modal analyses only warn about.
+  - `ANALYSIS_READS` has the analysis type `time_history`, which reads what a modal analysis reads (no load
+    combination, no analysis case of the model). `analysis_issues` refuses an unknown analysis type.
+  - `run_analysis` refuses an unknown `analysis_type` before the check, and hands `"response_spectrum"` (`"rsa"`)
+    over to `run_response_spectrum` before it. Its static and modal solution is `analyse_validated_model`, which the
+    gravity cases of the response spectrum design envelope now use: they run under the response spectrum's check
+    and add no warnings of their own. Before, each gravity case ran the check again.
+  - fem2d's `model_from_core` is called with `validate=False` in `run_response_spectrum` (also the auxiliary
+    second-order cases) and `run_time_history`, which report the warnings in `data["warnings"]`. Their schema
+    descriptions state the check, as `run_analysis`'s does.
+- **Decisions on the M2a questions (9 December 2026):**
+  - `defaults.INSPECTOR_MAX_ITEMS` and `ANALYSIS_SORT_BY`: approval recorded with its date.
+  - `REBAR_UNIT_WEIGHT` (490 pcf, unchanged): source "steel density of the ASTM A615 nominal bar weights".
+    `REBAR_FU` (90 ksi, unchanged): source "ASTM A615 Grade 60 minimum tensile strength (ASTM table not in
+    references/)". `MODAL_DAMPING_RATIO`: source names the 5% damping of the design spectrum of ASCE 7-22 §11.4.5.
+  - The JSON `default` of the required `run_design.design_case_id` ("ACI318_25") and
+    `run_response_spectrum.analysis_case_id` ("RSA_X") is removed; no other required parameter had one.
+  - The preliminary sizing step and minimums are public values of `defaults.py` (`SIZING_STEP_*`,
+    `MIN_BEAM_WIDTH_*`, `MIN_BEAM_DEPTH_*`, `MIN_COLUMN_SIZE_*`, `_METRIC` and `_US`), unchanged. The beam width
+    cites ACI 318-25 §18.6.2.1(b) (10 in; 250 mm in ACI 318M-25); the others are conventional sizing values.
+    `tools/sizing.py` (`SIZING_RULES`) and `llm/default_text.py` read them; `sizing_minimum_text` takes the two
+    defaults.
+  - `FloorPlanDraft.units` and `normalize_floor_plan_dict` use `defaults.UNITS` instead of a "kN, m" literal.
+  - `DEFAULT_SYSTEM_PROMPT`: the footing dimensions are listed by `inspect_design_results` with
+    `member_types=["footing"]`.
+  - Tests: `tests/test_analysis_design_basis.py` (dynamic tools, unknown type, one check),
+    `tests/test_schema_defaults.py` (required parameters, sizing minimums, rebar unit weight),
+    `tests/test_design_code_default.py`.
 - **Tool schema text from the applied values (M2a item 5, 9 December 2026):**
   - `create_frame_model`'s `col_b` and `col_h` said "trial size 0.40 m"; the tool applies 0.45 m
     (`defaults.TRIAL_COLUMN_SIZE`). Every default a schema description names is now built from the value the tool

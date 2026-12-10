@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from struct_core.structural_model.validation import (
     StructuralValidationError,
@@ -92,20 +92,24 @@ def validate_model(model_or_project: Any = None, *, project: Any = None) -> Tool
 
     return ToolResult.success("validate_model", data=data, next_suggested_stage="MODEL_VALIDATED")
 
-# The analysis types of run_analysis that read the objects of a validation issue, by the issue's kind and the kind of
-# its first object (the object that is wrong; struct_core ValidationIssue). A closed mapping (rule 13): an issue
-# outside it refuses every analysis. The issues an analysis does not read are reported as warnings and do not refuse
-# it (the user's decisions of 9 December 2026, MCP_PLAN.md §3.3 P11). A section's missing material and its missing
-# reinforcement material share a signature: ``analysis_issues`` tells them apart by the section's material_id.
-_ALL = ("static", "modal", "response_spectrum")
-_DYNAMIC = ("modal", "response_spectrum")
+# The analysis types that read the objects of a validation issue, by the issue's kind and the kind of its first object
+# (the object that is wrong; struct_core ValidationIssue). A closed mapping (rule 13): an issue outside it refuses every
+# analysis. The issues an analysis does not read are reported as warnings and do not refuse it (the user's decisions of
+# 9 December 2026, MCP_PLAN.md §3.3 P11). A section's missing material and its missing reinforcement material share a
+# signature: ``analysis_issues`` tells them apart by the section's material_id.
+# A time-history analysis (run_time_history) reads what a modal analysis reads: the geometry, the sections and their
+# materials (stiffness and density), the supports, the nodal mass, the mass source and the load patterns it turns into
+# mass (ensure_seismic_mass_source, ASCE 7-22 §12.7.2), and the diaphragms (fem3d constraints). It applies only the
+# ground motion: it reads no load combination and no analysis case of the model.
+_ALL = ("static", "modal", "response_spectrum", "time_history")
+_DYNAMIC = ("modal", "response_spectrum", "time_history")
 _WITH_COMBINATIONS = ("static", "response_spectrum")  # the response spectrum design envelope adds the gravity ones
 ANALYSIS_READS: Dict[Tuple[str, Optional[str]], Tuple[str, ...]] = {
     ("duplicate_id", "joint"): _ALL,  # a node or a support
     ("duplicate_id", "frame"): _ALL,
     ("duplicate_id", "material"): _ALL,
     ("duplicate_id", "section"): _ALL,
-    ("duplicate_id", "load_pattern"): _ALL,  # the mass source scales load cases
+    ("duplicate_id", "load_pattern"): _ALL,  # static applies them; the mass source of the dynamic ones scales them
     ("duplicate_id", "combination"): _WITH_COMBINATIONS,
     ("duplicate_id", "area"): _ALL,
     ("duplicate_id", "diaphragm"): _ALL,
@@ -114,16 +118,16 @@ ANALYSIS_READS: Dict[Tuple[str, Optional[str]], Tuple[str, ...]] = {
     ("missing_reference", "section"): _ALL,  # its material_id; a missing reinforcement material is not read
     ("missing_reference", "frame"): _ALL,
     ("missing_reference", "joint"): _ALL,  # a support or an area load
-    ("missing_reference", "load_pattern"): _ALL,
+    ("missing_reference", "load_pattern"): _ALL,  # a load on a missing joint or frame: applied, or turned into mass
     ("missing_reference", "combination"): _WITH_COMBINATIONS,
     ("missing_reference", "mass_source"): _DYNAMIC,
     ("missing_reference", "area"): _ALL,
     ("missing_reference", "diaphragm"): _ALL,
     ("missing_reference", "group"): (),
-    ("missing_reference", "analysis_case"): ("response_spectrum",),
+    ("missing_reference", "analysis_case"): ("response_spectrum",),  # an RSA case of the model (its modal case)
     ("invalid_section", "section"): (),  # cover and reinforcement material type: design inputs
     ("invalid_section", "frame"): _ALL,  # a general section without I2 or J in 3D
-    ("invalid_load", "load_pattern"): _ALL,
+    ("invalid_load", "load_pattern"): _ALL,  # applied, or turned into mass
     ("zero_length", "frame"): _ALL,
     ("no_supports", None): _ALL,
     ("shell_geometry", "area"): _ALL,
@@ -136,16 +140,19 @@ ANALYSIS_READS: Dict[Tuple[str, Optional[str]], Tuple[str, ...]] = {
     ("invalid_nodal_mass", "joint"): (),
     ("invalid_story", "story"): (),
     ("invalid_story", None): (),
-    ("invalid_analysis_case", "analysis_case"): ("response_spectrum",),
+    ("invalid_analysis_case", "analysis_case"): ("response_spectrum",),  # an RSA case of the model
 }
+ANALYSIS_TYPES = _ALL
 
 
 def analysis_issues(validation: ToolResult, analysis_type: str, model: Any = None
                     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """The issues of a ``validate_model`` result (its structured ``issues``) that refuse an analysis of
-    ``analysis_type`` (``'static'``, ``'modal'``, or ``'response_spectrum'``), and the ones it does not read
-    (warnings), as ``(errors, warnings)``. ``model``: the validated model, which tells a section's missing material
-    (read) from its missing reinforcement material (not read); without it, both refuse."""
+    ``analysis_type`` (one of ``ANALYSIS_TYPES``), and the ones it does not read (warnings), as ``(errors, warnings)``.
+    ``model``: the validated model, which tells a section's missing material (read) from its missing reinforcement
+    material (not read); without it, both refuse."""
+    if analysis_type not in ANALYSIS_TYPES:
+        raise ValueError(f"analysis_type must be one of {ANALYSIS_TYPES}, got {analysis_type!r}")
     material_of = {str(s.id): str(s.material_id) for s in model.sections} if model is not None else {}
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
@@ -158,3 +165,29 @@ def analysis_issues(validation: ToolResult, analysis_type: str, model: Any = Non
             read = str(objects[1][1]) == material_of[str(objects[0][1])]
         (errors if read else warnings).append(issue)
     return errors, warnings
+
+
+def check_model_for_analysis(project: Any, analysis_type: str, tool: str) -> Union[ToolResult, List[str]]:
+    """The validation every analysis tool runs once before it solves (P11, MCP_PLAN.md §3.3).
+
+    ``validate_model``'s issues in what an analysis of ``analysis_type`` reads (``ANALYSIS_READS``) refuse it: the
+    result is ``tool``'s refusal (``invalid_model``) with the validation's messages and its structured issues
+    (``validation_errors``). Otherwise the result is the list of warnings, one per issue the analysis does not read,
+    for the tool's ``warnings``."""
+    errors, unread = analysis_issues(validate_model(project), analysis_type, project.model)
+    analysis = analysis_type.replace("_", " ")
+    warnings = [f"validate_model: {i['message']} (not read by a {analysis} analysis)" for i in unread]
+    if not errors:
+        return warnings
+    causes = [i["message"] for i in errors]
+    return ToolResult.failure(
+        tool,
+        AgentError(
+            error_type="invalid_model",
+            message=f"validate_model found {len(errors)} error(s) in what a {analysis} analysis reads; the model was "
+                    "not analysed. Correct them and run the analysis again.",
+            possible_causes=causes[:10] + ([f"... and {len(causes) - 10} more (validation_errors)"]
+                                           if len(causes) > 10 else []),
+        ),
+        data={"validation_errors": errors, **({"warnings": warnings} if warnings else {})},
+    )

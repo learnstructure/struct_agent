@@ -28,6 +28,12 @@ _SEISMIC_WEIGHT_DESC = (
     "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
     "included. It is not total_dead_load."
 )
+# P11 (MCP_PLAN.md §3.3): what the dynamic analysis tools say about their model check, as run_analysis does
+_VALIDATION_DESC = (
+    "It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an "
+    "error the analysis does not read (e.g. a group, a story name, a design-only section input) is reported in "
+    "warnings and the analysis runs."
+)
 
 # Defaults named in the descriptions, built from the values the tools apply (default_text), never written by hand
 _COVER = value_text(D.COVER, "kN, m")
@@ -438,8 +444,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "min_beam_width": {"type": "number", "description": f"Least beam width, model length unit (default {sizing_minimum_text(1)})"},
-                    "min_col_dim": {"type": "number", "description": f"Least column dimension, model length unit (default {sizing_minimum_text(3)})"},
+                    "min_beam_width": {"type": "number", "description": f"Least beam width, model length unit (default {sizing_minimum_text(D.MIN_BEAM_WIDTH_METRIC, D.MIN_BEAM_WIDTH_US)})"},
+                    "min_col_dim": {"type": "number", "description": f"Least column dimension, model length unit (default {sizing_minimum_text(D.MIN_COLUMN_SIZE_METRIC, D.MIN_COLUMN_SIZE_US)})"},
                 },
             },
         },
@@ -647,7 +653,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_time_history",
-            "description": "Execute dynamic earthquake time-history analysis using structdyn (Newmark-Beta / Central Difference) on 2D or 3D models with peak dynamic force enveloping for ACI 318 design.",
+            "description": "Execute dynamic earthquake time-history analysis using structdyn (Newmark-Beta / Central Difference) on 2D or 3D models with peak dynamic force enveloping for ACI 318 design. " + _VALIDATION_DESC,
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -677,12 +683,12 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 f"(spectrum='design', always at design level divided by R/Ie) or a user spectrum / ground motion record "
                 f"(spectrum='user', elastic by default or design_level=True to divide by R/Ie from criteria), with "
                 f"modal peak force enveloping for ACI 318 design. Call set_seismic_criteria first for spectrum='design' "
-                f"or design_level=True; elf_scaling reports {_SEISMIC_WEIGHT_DESC}"
+                f"or design_level=True; elf_scaling reports {_SEISMIC_WEIGHT_DESC} {_VALIDATION_DESC}"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "analysis_case_id": {"type": "string", "description": "Unique ID for storing RSA results (e.g. 'RSA_ASCE_X')", "default": "RSA_X"},
+                    "analysis_case_id": {"type": "string", "description": "Unique ID for storing RSA results (e.g. 'RSA_ASCE_X')"},
                     "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (defaults to 'design' when no user spectrum input is given, or 'user' when one is)"},
                     "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative).", "default": False},
                     "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes this RSA case uses"},
@@ -725,7 +731,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "design_case_id": {"type": "string", "description": "Identifier for the design check results", "default": "ACI318_25"},
+                    "design_case_id": {"type": "string", "description": "Identifier for the design check results"},
                     "design_code": {"type": "string", "description": "Design code edition", "default": DESIGN_CODE},
                     "analysis_case_id": {"type": "string", "description": "Which analysis case internal forces to design for"},
                     "allowable_bearing_pressure": {"type": "number", "description": f"Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default {value_text(D.ALLOWABLE_BEARING_PRESSURE)}, reported as a preliminary assumption."},

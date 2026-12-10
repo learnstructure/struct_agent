@@ -12,7 +12,7 @@ from typing import Any, List, Optional
 
 from .. import defaults
 from ..validation.analysis import validate_analysis
-from ..validation.model import analysis_issues, validate_model
+from ..validation.model import check_model_for_analysis
 from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
@@ -135,29 +135,9 @@ def run_analysis(
     refusal = shell_model_refusal("run_analysis", project)
     if refusal is not None:
         return refusal
-    # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
-    gate_type = "response_spectrum" if analysis_type in ("response_spectrum", "rsa") else analysis_type
-    gate_errors, gate_warnings = analysis_issues(validate_model(project), gate_type, project.model)
-    warnings = [f"validate_model: {i['message']} (not read by a {gate_type} analysis)" for i in gate_warnings]
-    if gate_errors:
-        causes = [i["message"] for i in gate_errors]
-        return ToolResult.failure(
-            "run_analysis",
-            AgentError(
-                error_type="invalid_model",
-                message=f"validate_model found {len(gate_errors)} error(s) in what a {gate_type} analysis reads; "
-                        "the model was not analysed. Correct them and run the analysis again.",
-                possible_causes=causes[:10] + ([f"... and {len(causes) - 10} more (validation_errors)"]
-                                               if len(causes) > 10 else []),
-            ),
-            data={"validation_errors": gate_errors, **({"warnings": warnings} if warnings else {})},
-        )
-
-    # Resolve solver
     resolved_solver = solver.lower().strip()
     if resolved_solver == "auto":
         resolved_solver = _detect_solver(project, analysis_type=analysis_type)
-
     if resolved_solver not in ("fem2d", "fem3d"):
         return ToolResult.failure(
             "run_analysis",
@@ -167,6 +147,50 @@ def run_analysis(
                 possible_causes=["Typo in solver name"],
             ),
         )
+    if analysis_type in ("response_spectrum", "rsa"):  # its own tool runs the model check (P11) once
+        from .dynamics import run_response_spectrum
+        return run_response_spectrum(project, analysis_case_id=analysis_case_id, solver=resolved_solver,
+                                     n_modes=num_modes)
+    if analysis_type not in ("static", "modal"):
+        return ToolResult.failure(
+            "run_analysis",
+            AgentError(
+                error_type="unsupported_analysis_type",
+                message=f"Analysis type {analysis_type!r} is not supported. Use 'static', 'modal', or 'response_spectrum'.",
+                possible_causes=["Unsupported analysis type"],
+            ),
+        )
+    # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
+    check = check_model_for_analysis(project, analysis_type, "run_analysis")
+    if isinstance(check, ToolResult):
+        return check
+    return analyse_validated_model(
+        project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
+        load_case_id=load_case_id, num_modes=num_modes, include_self_weight=include_self_weight,
+        include_shear_deformation=include_shear_deformation, mass_source=mass_source,
+        cracked_sections=cracked_sections, second_order=second_order, warnings=check,
+    )
+
+
+def analyse_validated_model(
+    project: Any,
+    *,
+    analysis_case_id: str,
+    analysis_type: str,
+    solver: str,
+    warnings: List[str],
+    load_case_id: Optional[str] = None,
+    num_modes: int = 6,
+    include_self_weight: bool = True,
+    include_shear_deformation: Optional[bool] = None,
+    mass_source: Optional[Any] = None,
+    cracked_sections: bool = False,
+    second_order: bool = False,
+) -> ToolResult:
+    """The static or modal analysis of ``run_analysis`` (its parameters), on a model that ``check_model_for_analysis``
+    has passed. ``solver`` is ``'fem2d'`` or ``'fem3d'``; ``warnings`` are the check's warnings, reported in the
+    result. The response spectrum design envelope runs its gravity cases with it, under its own check."""
+    resolved_solver = solver
     if second_order and not cracked_sections:
         return ToolResult.failure(
             "run_analysis",
@@ -550,23 +574,8 @@ def run_analysis(
             modal_result=ModalResult(modes=mode_shapes),
             stiffness_basis=stiffness_basis,
         )
-    elif analysis_type in ("response_spectrum", "rsa"):
-        from .dynamics import run_response_spectrum
-        return run_response_spectrum(
-            project,
-            analysis_case_id=analysis_case_id,
-            solver=resolved_solver,
-            n_modes=num_modes,
-        )
     else:
-        return ToolResult.failure(
-            "run_analysis",
-            AgentError(
-                error_type="unsupported_analysis_type",
-                message=f"Analysis type {analysis_type!r} is not supported. Use 'static', 'modal', or 'response_spectrum'.",
-                possible_causes=["Unsupported analysis type"],
-            ),
-        )
+        raise ValueError(f"analyse_validated_model runs a static or modal analysis, got {analysis_type!r}")
 
     for note in cracked_notes:
         if note not in analysis_result.notes:
