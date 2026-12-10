@@ -1,7 +1,8 @@
 # MCP server: design plan
 
 Plan for `ROADMAP.md` §1c, item "P1 MCP server". Written 9 December 2026; the decisions of the review of the same
-day are recorded in §1.3, the sections they change, and §7. Milestone M0 is done; no server code exists yet.
+day are recorded in §1.3, the sections they change, and §7 (Q1 to Q14, all answered). Milestones M0 and M1 are
+done (§6).
 
 The server offers the `struct_agent` tools to MCP clients, so that an engineer can use them from a chat application
 and subscription the engineer already has. The tools stay deterministic. The client's language model plans the
@@ -38,8 +39,15 @@ Pages:
   Desktop runs on macOS, Windows, and Linux. The Windows configuration file is
   `%APPDATA%\Claude\claude_desktop_config.json`, with a `command` and `args` for each server. Desktop extensions
   (`.mcpb`, formerly `.dxt`) support Node.js, Python, and binary servers
-  (https://github.com/modelcontextprotocol/mcpb), but a Python bundle "cannot portably bundle compiled
-  dependencies".
+  (https://github.com/modelcontextprotocol/mcpb). A bundle of type `python` "cannot portably bundle compiled
+  dependencies"; a bundle of type `binary` carries an executable that contains its own runtime, so this limit does
+  not apply to it (§1.3).
+- [B1] BentleySystems, "openstaad-mcp", https://github.com/BentleySystems/openstaad-mcp and its
+  `mcpb/manifest.json` (read 9 December 2026): a local STAAD.Pro server distributed as a `.mcpb` of type `binary`
+  (`"entry_point": "openstaad-mcp.exe"`, platform `win32`), built with PyInstaller so that the executable contains
+  Python and every dependency, including compiled ones (pywin32, comtypes). The engineer installs it in Claude Desktop
+  through *Settings → Extensions → Advanced → Install Extensions*; a `user_config` entry of type directory asks for
+  the folders the server may use. The same server is offered through `uvx` for other clients.
 - [C2] Claude Help Center, "Getting started with custom connectors using remote MCP",
   https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp: "Claude
   connects to your remote MCP server from Anthropic's cloud infrastructure, rather than from your local device."
@@ -60,7 +68,7 @@ Pages:
   configuration." A stdio server has `command`, `args`, `env`, `env_vars`, `cwd`, `startup_timeout_sec` (default
   10 s), `tool_timeout_sec` (default 60 s), `enabled`, and `required`; tool approval is set by
   `default_tools_approval_mode` and per tool. "ChatGPT web doesn't read local Codex configuration files." The part of
-  this page that lists the keys and their defaults was read through an extracted summary, not verbatim; M5 confirms
+  this page that lists the keys and their defaults was read through an extracted summary, not verbatim; M6 confirms
   the keys on the page.
 - [O6] OpenAI Help Center, "Using Codex with your ChatGPT plan", https://help.openai.com/en/articles/11369540:
   "Sign in with your ChatGPT account." "Codex is included across ChatGPT plans, including Free and Go."
@@ -111,12 +119,30 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
   client-specific code. The engineer connects it to the client of their choice.
 - **No optional MCP feature carries safety.** Prompts, elicitation, and progress are used where a client offers
   them. Every rule the server needs is enforced inside the server and the tools (§3.3).
-- **Smoke tests in two clients** (M5): Claude Desktop, and the ChatGPT desktop app in both a Codex session and an
-  ordinary Chat session, because of [O7].
+- **Smoke tests in two clients** (M6, with the release build of M5): Claude Desktop, and the ChatGPT desktop app
+  in both a Codex session and an ordinary Chat session, because of [O7].
 - **The ChatGPT web chat is a later option** (§1.2).
-- **Packaging:** a command in the `structeng` environment that `--print-config` describes (§2.1). A `.mcpb` bundle is
-  not suitable for v1, because the server depends on compiled packages (numpy, scipy, comtypes) that a Python bundle
-  cannot carry [C1].
+- **Packaging (corrected 9 December 2026):** two ways to run the same server.
+  - *For engineers:* a Windows release (M5) that needs no Python, conda, or package installed. The release folder
+    holds the official Python embeddable distribution for Windows (python.org), whose `python.exe` is signed by the
+    Python Software Foundation, and every dependency installed into the folder from PyPI wheels, compiled ones
+    included. The server starts as `python.exe -m struct_agent.mcp_server`. The folder is packed as two `.mcpb`
+    bundles of type `binary` [C1, B1], one per toolset (`struct-agent-assistant.mcpb`, `struct-agent-design.mcpb`),
+    because a Claude Desktop extension is installed once and a server process has one toolset (Q3). Each bundle
+    asks for the work folder at install time (`user_config` of type directory, required, nothing preselected; Q7).
+    Other clients start the same `python.exe` with the same arguments; `--print-config` prints them. PyPI is not
+    needed for this route.
+  - *For developers:* the `struct-agent-mcp` command in the `structeng` environment (M1), or `python -m
+    struct_agent.mcp_server`, which `--print-config` describes with the environment's library folders on `PATH`
+    (§2.1).
+  - *Why a signed interpreter and not a PyInstaller executable* (decided 9 December 2026, from M1). On the user's
+    managed Windows computer, new unsigned executables are refused ("Access is denied": the `struct-agent-mcp.exe`
+    and `uvicorn.exe` launchers that pip wrote in M1), while the environment's existing `python.exe` runs. Engineering
+    offices use managed computers too. A PyInstaller executable is unsigned until a certificate is bought, and even
+    signed it is a new program that such a policy may refuse. The embeddable `python.exe` is signed by the Python
+    Software Foundation. The route also avoids the quirks of frozen programs (hidden imports, and comtypes generating
+    its COM wrappers at run time). A onedir PyInstaller build stays the fallback if the embeddable route fails T16 or
+    L4; a onefile build is not used, because it unpacks itself to a temporary folder at every start.
 - **The engineer's data:** the server runs locally, but every tool result goes to the client's model provider. This
   is stated in `ROADMAP.md` §0. The README states it again where the server is introduced.
 
@@ -142,10 +168,14 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
   Also `python -m struct_agent.mcp_server`. Arguments: `--toolset {assistant,design}` (required, §4) and
   `--work-dir PATH` (required, §2.5).
 - **`struct-agent-mcp --print-config --work-dir <folder> --toolset <name>`** prints one generic configuration: the
-  command (the absolute path of the environment's `python.exe`), its arguments (`-m struct_agent.mcp_server
-  --toolset ... --work-dir ...`), and the environment variables, including `PATH` with the environment's library
-  folders, without which `python.exe` crashes on import (`CLAUDE.md`). A client starts the command directly, without
-  activating `structeng`, so these variables are part of the configuration.
+  command is the absolute path of the running interpreter (`sys.executable`), and the arguments are `-m
+  struct_agent.mcp_server --toolset ... --work-dir ...`. When the interpreter belongs to a conda environment
+  (`conda-meta` in `sys.prefix`), it adds the environment variables, including `PATH` with the environment's library
+  folders, without which `python.exe` crashes on import (`CLAUDE.md`); a client starts the command directly, without
+  activating the environment. The release's embedded interpreter needs no environment variables.
+- **The code must run from the release folder** (M5): package data is read through `importlib.resources`, no code
+  starts a second Python interpreter, and no code relies on installed-package metadata or entry points to find
+  tools. These rules also keep the PyInstaller fallback possible.
 - **The README** shows how this configuration maps to two client files, Claude Desktop's
   `claude_desktop_config.json` (`command`, `args`, `env`) [C1] and Codex's `~/.codex/config.toml`
   (`[mcp_servers.<name>]` with `command`, `args`, and `[mcp_servers.<name>.env]`) [O5], and says that other clients
@@ -158,8 +188,10 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
 - `struct_agent/pyproject.toml` gets `[project.optional-dependencies] mcp = ["mcp>=2.3,<3"]`. The core of
   `struct_agent` never imports `mcp`. Only `mcp_server` does, and `main()` exits with a clear message when it is
   missing.
-- **`mcp` is not installed in `structeng`** (checked 9 December 2026). The environment has Python 3.11.15 and
-  pydantic 2.13.4. It lacks anyio, starlette, uvicorn, sse-starlette, jsonschema, and pywin32.
+- **`mcp` was not installed in `structeng`** before M1 (checked 9 December 2026). The environment has Python 3.11.15
+  and pydantic 2.13.4. It lacked anyio, starlette, uvicorn, sse-starlette, jsonschema, and pywin32. Installed in M1
+  (9 December 2026): mcp 2.3.0, whose wheel requires exactly the packages listed below; no installed package
+  changed version.
 - The SDK (https://pypi.org/project/mcp/, version 2.3.0 of 2 October 2026; read 9 December 2026) needs Python 3.10
   or newer according to PyPI, and 3.11 or newer according to the main branch's `pyproject.toml`. `structeng`
   satisfies both. Its runtime dependencies on the main branch are anyio, httpx2, mcp-types, pydantic (2.12 or
@@ -215,8 +247,10 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
 
 ### 2.4 One worker thread
 
-- All tool calls run on **one dedicated thread**: a `ThreadPoolExecutor(max_workers=1)` whose initializer calls
-  `comtypes.CoInitializeEx(COINIT_APARTMENTTHREADED)`. The asynchronous MCP handler awaits the call's future.
+- All tool calls run on **one dedicated thread**: in M1, `worker.py`'s `ToolWorker`, a thread that runs a queue of
+  calls inside `com_apartment` (below), which initializes COM as a single-threaded apartment and uninitializes it
+  when the server stops. (An executor initializer, planned first, has no matching hook to uninitialize COM.) The
+  asynchronous MCP handler awaits the call's future.
   Calls run one at a time, in arrival order. No COM object crosses threads, as in `struct_gui`.
 - The COM helper `com_apartment` and the instance listing (`ProgramInstance`, `list_instances`) were in
   `struct_gui/core/live_link.py`, which `struct_agent` must not import. M0 moved them unchanged into
@@ -271,9 +305,9 @@ other clients' pages state no limit.
 
 Rule (decided 9 December 2026):
 
-- **The inspectors return results that fit.** M2 adds filter arguments to `inspect_analysis_results`,
+- **The inspectors return results that fit.** M2a adds filter arguments to `inspect_analysis_results`,
   `inspect_design_results`, and `inspect_detailing_results` (for example members, stories, and the N governing
-  items), with a default that fits the limit on the model of the table above. These are agent tool schemas: M2 runs
+  items), with a default that fits the limit on the model of the table above. These are agent tool schemas: M2a runs
   the oracle (`research_paper/tests/test_benchmark_suite.py`) and logs the change in
   `research_paper/experiment_run.md`.
 - **A limit of 40 000 characters** of serialized JSON per result (about 10 000 tokens), used only as a last resort.
@@ -296,7 +330,7 @@ Rule (decided 9 December 2026):
   callbacks in the tools and is left for later. The SDK's progress API (page `/handlers/progress/`) was not read
   for this plan; M4 confirms it.
 - **Timeouts.** The specification asks clients to time out tool calls. Whether progress resets the timeout differs
-  by client. The Codex configuration has `tool_timeout_sec`, default 60 s [O5]. M5 measures it with
+  by client. The Codex configuration has `tool_timeout_sec`, default 60 s [O5]. M6 measures it with
   `verify_with_csi` in both smoke-test clients.
 - **Cancellation.** A running call cannot be interrupted safely: COM calls and numerical code do not stop midway,
   and the COM objects belong to the worker thread. On cancellation, the server:
@@ -378,8 +412,8 @@ engineer's files, the program instances) depends on guidance or on an optional M
 | P8 | Do not call `preliminary_sizing` when sizes were given | Guidance. |
 | P9 | `apply_gravity_loads` needs occupancy, superimposed dead load, and a 2D tributary width | Tool. |
 | P10 | `set_seismic_criteria` before ELF, design RSA, and seismic combinations | Tool: measured 9 December 2026, `apply_lateral_loads` and `run_response_spectrum` refuse without criteria. |
-| P11 | Validate the model before analysis | Guidance: `run_analysis` does not call `validate_model` (Q13). |
-| P12 | Cracked sections and second-order effects for concrete design | Guidance: `run_design` does not check the stiffness basis (Q13). |
+| P11 | Validate the model before analysis | Tool, from M2a (Q13): `run_analysis` runs `validate_model` itself, refuses on errors, and reports the warnings. |
+| P12 | Cracked sections and second-order effects for concrete design | Tool, from M2a (Q13): `run_design` states the stiffness basis and whether moment magnification was applied for the results it designs from, and warns for gross sections, citing ACI 318-25 §6.6.3.1.1. It does not refuse. |
 | P13 | Never design stale or unsuitable results | Tool: `design_case_refusal` in `run_design`. |
 | P14 | Report the defaults applied | Server: the size limit always keeps `defaults_applied` (§2.6). |
 | P15 | ETABS is read from the last save; say so | Tool returns `saved_state`. Server: kept as a scalar above the size limit. |
@@ -459,7 +493,8 @@ measurements in §2.6). The tests are skipped with a stated reason when `mcp` is
 | T12 binding | With two fake instances and no `process_id`, `import_open_model` is refused with the list. A later `select_objects` gets the bound process ID. Another process ID is refused. |
 | T13 file policy | The server refuses to start without `--work-dir`, with a message on how to set it. An export outside the work folder, or onto a file the server did not write, is refused. A relative path resolves against `--work-dir`. |
 | T14 prompts | Each toolset lists its prompt. `DEFAULT_SYSTEM_PROMPT` is unchanged (pinned hash). |
-| T15 config | `--print-config --work-dir <folder> --toolset <name>` prints the command (the interpreter's absolute path), the arguments, and the environment variables with the library folders on `PATH`. |
+| T15 config | `--print-config --work-dir <folder> --toolset <name>` prints the interpreter's absolute path and the `-m` arguments; in a conda environment (`conda-meta` in `sys.prefix`), also the environment variables with the library folders on `PATH`; for an interpreter outside conda (monkeypatched `sys.prefix`), no environment variables. |
+| T16 release build (build time, not in the fast suite) | The release's `python.exe`, started over stdio by the SDK's client in a subprocess, lists each toolset's tools and answers T3 and T4 as the source does. Its start-up time to the tool list is measured and stays under the shortest client start-up timeout recorded in §1.1. Each `.mcpb` passes the official `mcpb validate`. It is run on the user's managed computer, where new unsigned executables are refused (§1.3). |
 
 Live tests, only with `pytest --csi` (rule 11: record the engineer's process IDs first, and touch none of them):
 
@@ -468,20 +503,30 @@ Live tests, only with `pytest --csi` (rule 11: record the engineer's process IDs
   The model file, the lock state, and the read-back are unchanged.
 - L2: `verify_with_csi` through the server. No started instance is left. The engineer's instances still run.
 - L3: shutdown of the server during `verify_with_csi` closes the started instance.
+- L4 (M5): L1 and L2 repeated with the release, because comtypes generates its COM wrappers at run time and must be
+  able to do so from the release folder.
 
 ## 6. Milestones
 
-Each milestone ends with the fast suites of the packages it touches and of `struct_agent`. Only M2 changes agent tool
-schemas, so only M2 runs the oracle.
+Each milestone ends with the fast suites of the packages it touches and of `struct_agent`. Only M2a changes agent tool
+schemas and tool behaviour (the filters, P11, P12), so only M2a runs the oracle.
 
 | Milestone | Content | Files | Tests |
 |---|---|---|---|
 | M0 Preparation (done 9 December 2026) | `_serialize_for_llm` made public as `serialize_tool_result`; `com_apartment`, `ProgramInstance`, `list_instances`, and `saved_model_file` moved from `struct_gui` to `struct_link.backends.csi.instances`; `toolsets.py` | `struct_agent/llm/runner.py`, `llm/__init__.py`, `mcp_server/toolsets.py`; `struct_link/backends/csi/instances.py`; `struct_gui/core/live_link.py`, `workers/task_runner.py`, `bridge/agent_worker.py`, `ui/assistant_window.py`; tests; changelogs; READMEs | `struct_agent/tests/test_mcp_toolsets.py`, `struct_link/tests/test_instances.py`; the `struct_agent`, `struct_link`, and `struct_gui` fast suites |
-| M1 Server core | `mcp` pinned as the optional extra `struct_agent[mcp]`, installed in `structeng`; entry point; `--toolset` and `--work-dir` required; stdio; worker thread; tool list and calls from the registry; errors; serialization and encoding; stdout to stderr; annotations | `pyproject.toml`, `mcp_server/server.py`, `worker.py`, `output.py`, README, CHANGELOG | T1, T3, T4, T5, T7, T8, T9 |
-| M2 Output and files | Filter arguments of the three inspectors (agent schemas: oracle, and an entry in `research_paper/experiment_run.md`); size limit and overflow file; work folder and write policy; `save_project`, `open_project` | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `output.py`, `host_tools.py`, `research_paper/experiment_run.md` | T6, T13; tests of the filters; the oracle |
+| M1 Server core (done 9 December 2026) | `mcp` pinned as the optional extra `struct_agent[mcp]`, installed in `structeng`; entry point; `--toolset` and `--work-dir` required; stdio; worker thread; tool list and calls from the registry; errors; serialization and encoding; stdout to stderr; annotations | `pyproject.toml`, `mcp_server/server.py`, `worker.py`, `output.py`, `__main__.py`, README, CHANGELOG | T1, T3, T4, T5, T7, T8, T9 (`tests/test_mcp_server.py`) |
+| M2a Agent tools | Filter arguments of the three inspectors, with defaults that fit the limit of §2.6; P11 (`run_analysis` validates the model) and P12 (`run_design` states the stiffness basis and warns for gross sections, §3.3); the agent, the studio, and the server get them alike; one oracle run and one entry in `research_paper/experiment_run.md` for all three | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `research_paper/experiment_run.md`; `struct_gui` only if it must show the new warnings | tests of the filters, P11, and P12; the `struct_agent` and `struct_gui` fast suites; the oracle |
+| M2b Server output and files | Size limit and overflow file (§2.6); work folder and write policy (§2.5); `save_project`, `open_project` | `output.py`, `host_tools.py`, `server.py` | T6, T13 |
 | M3 Assistant toolset | `list_programs` and the binding; assistant prompt and `instructions`; `select_objects` | `host_tools.py`, `server.py`, `llm/prompts.py` (new function only) | T11, T12, T14; L1 |
 | M4 Long calls | Progress notifications; cancellation; tracking and shutdown cleanup of started instances | `worker.py`, `server.py` | T10; L2, L3 |
-| M5 Smoke test in two clients | `--print-config`; README with the Claude Desktop and Codex `config.toml` mappings and the data note; smoke test by the user in Claude Desktop and in the ChatGPT desktop app, in a Codex session and an ordinary Chat session [O7] (both toolsets, a refusal, a large result, and `verify_with_csi` against the client's tool timeout); ROADMAP mark | `launch_config.py`, README, CHANGELOG, `ROADMAP.md` | T15; the user's smoke-test record |
+| M5 Windows release build | Complete dependency declarations in every package's `pyproject.toml` (today `struct_agent` declares only `struct_core`, `aci318`, `struct_draw`, and `fem2d`), so that a clean environment installs the server; a build environment (Python 3.11 venv, packages from PyPI wheels, not conda; the ten packages installed from their repositories, not editable) with a committed lock file; the release folder: the Python 3.11 embeddable distribution, its `._pth` file set to find the installed packages, and every package installed into it from the lock file (PyInstaller only as the fallback of §1.3); two `.mcpb` bundles of type `binary` (§1.3) that start the release's `python.exe -m struct_agent.mcp_server`, whose `user_config` asks for the work folder and passes it as `--work-dir`, packed and validated with the official `mcpb` tool (build time only); `--print-config` in both cases; the third-party licence texts in the bundle; no CSI file and nothing from `references/` in it; a version taken from the `struct_agent` release tag | `struct_agent/packaging/` (build script in Python, manifest template, lock file), `launch_config.py`, every package's `pyproject.toml`, READMEs, CHANGELOGs | T15, T16; L4 |
+| M6 Smoke test in two clients | README: installing the `.mcpb` in Claude Desktop, pointing other clients at the executable (Codex `config.toml`), the developer route, and the data note; smoke test by the user with the release build in Claude Desktop and in the ChatGPT desktop app, in a Codex session and an ordinary Chat session [O7] (both toolsets, a refusal, a large result, and `verify_with_csi` against the client's tool timeout), on a Windows computer without conda; ROADMAP mark | README, CHANGELOG, `ROADMAP.md` | the user's smoke-test record |
+
+**Before a public release** (after M6, not part of v1's milestones): publish the bundles on the `struct_agent`
+GitHub Releases page, then list the server in Claude's connector directory and the MCP registry, as [B1] is. The
+release starts only the PSF-signed `python.exe` and our Python source, so no executable needs a certificate of
+ours. Signing the bundles themselves (`mcpb sign`) is optional; it, and the certificate the PyInstaller fallback
+would need, are the user's decision.
 
 ## 7. Decisions (answered 9 December 2026)
 
@@ -501,13 +546,22 @@ schemas, so only M2 runs the oracle.
 - **Q8.** `readOnlyHint: true` only for class R; class P gets `false`. The tools that replace the server's project
   get `destructiveHint: true` (§3.2, which adds `import_open_results` and `open_project` to the decision's list).
 - **Q9.** Not part of MCP: `ROADMAP.md` §1b P2 item "The recent-file lists in normal use".
-- **Q10.** The filter arguments of the three inspectors go into M2, with the oracle and an entry in
+- **Q10.** The filter arguments of the three inspectors go into M2a, with the oracle and an entry in
   `research_paper/experiment_run.md`.
 - **Q11.** No separate check of Antigravity CLI. It is one more stdio client.
 - **Q12.** The command is `struct-agent-mcp`.
-
-Open:
-
-- **Q13.** P11 (validate before analysis) and P12 (cracked sections for concrete design) are guidance only (§3.3).
-  Making them tool checks would change the agent's results and needs the oracle. Recommendation: leave them as
-  guidance in v1, and decide separately whether `run_design` should refuse a gross-section analysis.
+- **Q13.** P11 and P12 become tool behaviour in M2a, because the client's model never sees the system prompt and a
+  changed agent result is not a reason to keep a rule as guidance. P11: `run_analysis` runs `validate_model` itself,
+  refuses on errors, and reports the warnings. P12: `run_design` states the stiffness basis and whether moment
+  magnification was applied, and warns for gross sections. ACI 318-25 §6.6.3.1.1 requires the section properties
+  of Table 6.6.3.1.1(a) or (b) for factored-load analysis "unless a more rigorous analysis is used"; because such an
+  analysis is allowed, the tool warns and does not refuse. The message is checked against the code text in M2a.
+- **Q14. Distribution (9 December 2026).** Engineers get a Windows release: the PSF-signed Python embeddable
+  distribution with every package installed into the release folder, packed as two `.mcpb` bundles of type
+  `binary`, one per toolset, each asking for the work folder at install time (§1.3, M5). A PyInstaller executable
+  was set aside because the user's managed computer refuses new unsigned executables (found in M1); it stays the
+  fallback. Developers use the `structeng` command. PyPI is not needed; `ROADMAP.md` §8 keeps PyPI releases at P2.
+- **M1 questions (answered 9 December 2026).** A missing `--work-dir` folder is refused, not created (no hidden
+  action). The worker is a dedicated thread inside `com_apartment`, not a `ThreadPoolExecutor`, because an
+  initializer cannot uninitialize COM (§2.4). The README's client configuration uses `python.exe -m`, which runs on
+  computers that refuse new unsigned executables.

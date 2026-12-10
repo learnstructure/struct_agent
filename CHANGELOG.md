@@ -7,6 +7,25 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP server, milestone M1: the server core (`MCP_PLAN.md` §6, 9 December 2026):**
+  - `pyproject.toml`: the optional extra `struct_agent[mcp]` (`mcp>=2.3,<3`; installed in `structeng` as mcp 2.3.0)
+    and the console script `struct-agent-mcp`. The core install does not change, and the core never imports `mcp`.
+  - `mcp_server/server.py`: a stdio server on the SDK's low-level `Server`, started by `struct-agent-mcp` or
+    `python -m struct_agent.mcp_server` (`__main__.py`). `--toolset {assistant,design}` and `--work-dir` are
+    required, and the work folder must exist; otherwise the server does not start and says on stderr how to set
+    them in the client's configuration. `ToolHost` holds one `AgentRunner`, whose project persists between calls,
+    limited to the toolset's tools. The tool list is the toolset's registry schemas (`get_tool_schemas`) with the
+    hints of §3.2 (`readOnlyHint` for class R, `destructiveHint` for `REPLACES_PROJECT`, `openWorldHint` false).
+    Every call goes through `AgentRunner.apply_tool_call`, so a tool outside the toolset is refused with
+    `tool_not_available` and a new registry tool needs no server code. At start, the server keeps a duplicate of
+    descriptor 1 for the protocol and points descriptor 1, the Win32 standard handle, and `sys.stdout` to stderr.
+  - `mcp_server/worker.py`: `ToolWorker`, one thread that runs every call in arrival order inside
+    `struct_link.backends.csi.instances.com_apartment`.
+  - `mcp_server/output.py`: a result is serialized with `serialize_tool_result`, as for the agent's model, and
+    encoded as strict JSON; a non-finite number becomes `"NaN"`, `"Infinity"`, or `"-Infinity"`. A failure is
+    returned with `isError: true`.
+  - Tests: `tests/test_mcp_server.py` (T1, T3, T4, T5, T7, T8, and T9 of §5, and the required arguments), with the
+    SDK's in-memory client; T7 starts the server over stdio. Skipped without the `mcp` extra.
 - **MCP server, milestone M0 (`MCP_PLAN.md`, 9 December 2026):** the design plan `MCP_PLAN.md` (decisions of
   9 December 2026 recorded in §7), and `mcp_server/toolsets.py`: the toolsets `assistant` (9 tools) and `design`
   (27 tools), the five `propose_*` tools not offered in v1, the safety class of each of the 41 registry tools, and

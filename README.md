@@ -92,8 +92,9 @@ struct_agent/
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
 |   +-- testing/              # Shipped test doubles: the fake SAP2000/ETABS program (edit_fakes, CallRecorder)
-|   +-- mcp_server/           # MCP server (MCP_PLAN.md; in progress): toolsets.py, the toolsets and the safety
-|   |                         # class of each tool
+|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 and M1 done): toolsets.py (toolsets, safety classes),
+|   |                         # server.py (stdio server, struct-agent-mcp), worker.py (the COM thread of every
+|   |                         # call), output.py (JSON of a result), __main__.py (python -m)
 |   +-- edits/                # Edits of the open CSI model (MODEL_EDITS_PLAN.md): change lists, the confirmation
 |   |                         # state machine (EditSession), apply with copy, unlock, read-back, rollback, log, undo
 |   +-- model_check/          # Deterministic CSI model checks (MC01–MC10), read-only queries, Markdown/HTML reports
@@ -747,6 +748,59 @@ for event in runner.run_stream("Apply wind lateral loads and export DXF drawings
         print(f"[STAGE] Advanced to: {event.stage}")
 ```
 
+### MCP Server (`struct-agent-mcp`)
+
+The MCP server offers the agent's tools to an MCP client (Claude Desktop, the ChatGPT desktop app and Codex, Gemini
+CLI, VS Code, or any client that starts a local stdio server), so that the client's language model plans the calls.
+Plan and milestones: `MCP_PLAN.md`. Milestone M1, the server core, is done. The size limit and the write policy of
+the work folder (M2), the assistant toolset's instance binding and prompt (M3), progress and cancellation (M4), and
+the Windows release (M5) are not yet built.
+
+**Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
+any chat.
+
+Install the optional extra into the `structeng` environment (from the workspace root). The core install does not
+change:
+
+```powershell
+pip install -e "struct_agent[mcp]"
+```
+
+Start the server with one toolset and a work folder. Both arguments are required, and the folder must exist:
+
+```powershell
+struct-agent-mcp --toolset design --work-dir C:\Users\<name>\Documents\structures
+python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>\Documents\structures
+```
+
+- `--toolset assistant`: reads and checks the model open in SAP2000 or ETABS (9 tools). `--toolset design`:
+  modeling, analysis, design, and exchange on the server's own project (27 tools). The `propose_*` edit tools are not
+  offered. A tool outside the toolset is not listed, and a call to it is refused with `tool_not_available`.
+- The server keeps one project in memory between calls, until the client stops it.
+- Each result is the tool's `ToolResult` as JSON, the same JSON the agent's model receives; a failure has
+  `isError: true`. A non-finite number is written as the string `"NaN"`, `"Infinity"`, or `"-Infinity"`.
+- stdout carries only the protocol. Every other output, including `print` calls in the core packages, goes to
+  stderr, which clients usually keep in their server log.
+
+A client starts the command itself, without activating `structeng`, so its configuration gives the environment's
+`python.exe` and the library folders on `PATH` (without them `python.exe` crashes on import). For example, in
+Claude Desktop's `claude_desktop_config.json` (with `E` the `structeng` folder):
+
+```json
+{
+  "mcpServers": {
+    "struct-agent-design": {
+      "command": "E\\python.exe",
+      "args": ["-m", "struct_agent.mcp_server", "--toolset", "design", "--work-dir", "C:\\Users\\<name>\\Documents\\structures"],
+      "env": {"PATH": "E;E\\Library\\mingw-w64\\bin;E\\Library\\usr\\bin;E\\Library\\bin;E\\Scripts"}
+    }
+  }
+}
+```
+
+Other clients take the same command, arguments, and environment. `verify_with_csi` runs for minutes, so raise the
+client's tool timeout if it has one (Codex: `tool_timeout_sec`, default 60 s).
+
 ### Dynamic Time-History Analysis & Seismic Design
 
 `struct_agent` connects `structdyn` directly into the structural workflow. You can run modal analysis or earthquake time-history integration (with El Centro, Kobe, or custom acceleration records) and automatically envelope the peak dynamic internal forces into an `AnalysisResult` that directly feeds downstream ACI 318-19 RC design:
@@ -964,6 +1018,8 @@ pytest struct_agent/tests/ -v --csi
 | `test_workflow_state.py` | State machine: valid transitions, invalid transitions, idempotency |
 | `test_llm_runner.py` | Autonomous multi-turn agent loop, event streaming, provider factory, and mock tool reasoning |
 | `test_framing_drawing_tool.py` | GA framing plan & elevation generation directly from StructuralModel |
+| `test_mcp_toolsets.py` | The MCP toolsets: every registry tool placed once, a safety class for each, no edit tool offered |
+| `test_mcp_server.py` | The MCP server (skipped without the `mcp` extra): tool lists and hints, calls equal to the runner's JSON, refusals, toolset enforcement, stdout guard over stdio, non-finite numbers, one COM thread, required arguments |
 
 ---
 
@@ -972,6 +1028,8 @@ pytest struct_agent/tests/ -v --csi
 ```powershell
 # From struct_agent/ with structeng conda environment active
 pip install -e .
+# With the MCP server (optional extra; adds the mcp package and the struct-agent-mcp command)
+pip install -e ".[mcp]"
 ```
 
 All library dependencies (`struct_core`, `struct_load`, `struct_link`, `fem2d`, `fem3d`, `aci318`, `struct_draw`)
