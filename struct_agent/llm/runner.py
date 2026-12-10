@@ -263,6 +263,16 @@ class AgentRunner:
             "select_objects": select_objects,
         }
 
+    def add_host_tools(self, functions: Dict[str, Callable[..., ToolResult]]) -> None:
+        """Tools of one host for this runner instance only (the MCP server's ``save_project`` and ``open_project``,
+        ``MCP_PLAN.md`` §2.5). They run through :meth:`apply_tool_call` with the registry tools' checks; the host
+        offers one by adding its schema to ``tools``, and a call to one it does not offer is ``tool_not_available``.
+        A registry name is refused: a host tool never replaces a registry tool."""
+        taken = sorted(set(functions) & set(self._tool_map))
+        if taken:
+            raise ValueError(f"Host tools {taken} have the names of tools already registered.")
+        self._tool_map.update(functions)
+
     def reset(self) -> None:
         self.project = None
         self.read_report = None

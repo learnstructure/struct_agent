@@ -92,9 +92,10 @@ struct_agent/
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
 |   +-- testing/              # Shipped test doubles: the fake SAP2000/ETABS program (edit_fakes, CallRecorder)
-|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 and M1 done): toolsets.py (toolsets, safety classes),
+|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 to M2b done): toolsets.py (toolsets, safety classes),
 |   |                         # server.py (stdio server, struct-agent-mcp), worker.py (the COM thread of every
-|   |                         # call), output.py (JSON of a result), __main__.py (python -m)
+|   |                         # call), output.py (JSON of a result, size limit), work_folder.py (path policy),
+|   |                         # host_tools.py (save_project, open_project), __main__.py (python -m)
 |   +-- edits/                # Edits of the open CSI model (MODEL_EDITS_PLAN.md): change lists, the confirmation
 |   |                         # state machine (EditSession), apply with copy, unlock, read-back, rollback, log, undo
 |   +-- model_check/          # Deterministic CSI model checks (MC01–MC10), read-only queries, Markdown/HTML reports
@@ -760,9 +761,9 @@ for event in runner.run_stream("Apply wind lateral loads and export DXF drawings
 
 The MCP server offers the agent's tools to an MCP client (Claude Desktop, the ChatGPT desktop app and Codex, Gemini
 CLI, VS Code, or any client that starts a local stdio server), so that the client's language model plans the calls.
-Plan and milestones: `MCP_PLAN.md`. Milestone M1, the server core, is done. The size limit and the write policy of
-the work folder (M2), the assistant toolset's instance binding and prompt (M3), progress and cancellation (M4), and
-the Windows release (M5) are not yet built.
+Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), and the size limit, the work
+folder's path policy, and `save_project` and `open_project` (M2b) are done. The assistant toolset's instance binding
+and prompt (M3), progress and cancellation (M4), and the Windows release (M5) are not yet built.
 
 **Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
 any chat.
@@ -782,11 +783,36 @@ python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>
 ```
 
 - `--toolset assistant`: reads and checks the model open in SAP2000 or ETABS (9 tools). `--toolset design`:
-  modeling, analysis, design, and exchange on the server's own project (27 tools). The `propose_*` edit tools are not
-  offered. A tool outside the toolset is not listed, and a call to it is refused with `tool_not_available`.
-- The server keeps one project in memory between calls, until the client stops it.
+  modeling, analysis, design, and exchange on the server's own project (27 registry tools and the server tools
+  `save_project` and `open_project`). The `propose_*` edit tools are not offered. A tool outside the toolset is not
+  listed, and a call to it is refused with `tool_not_available`.
+- The server keeps one project in memory between calls, until the client stops it. `save_project(path)` writes it as
+  a JSON file, and `open_project(path)` reads such a file and replaces the server's project. They are tools of the
+  server only (`mcp_server/host_tools.py`); the agent's tool list does not change. Each call goes through the
+  runner's `apply_tool_call`, as a registry call does.
+- **The work folder.** A relative path resolves against `--work-dir`, and the tool receives the resolved absolute
+  path. The path arguments are a closed mapping in `mcp_server/work_folder.py`. Written: `output_path` of
+  `export_to_sap2000`, `export_to_etabs`, and `generate_drawings`, `path` of `export_model_check_report` and
+  `save_project`. Read: `s2k_path` of `import_from_sap2000`, `e2k_path` of `import_from_etabs`, `path` of
+  `open_project`, and `ground_motion` of `run_time_history` and `run_response_spectrum` when it names a record file
+  (`.at2` or `.csv`, the tools' rule `tools.dynamics.is_record_file`; a built-in event name passes unchanged). A read
+  path may lie outside the work folder.
+- **The written-file rule.** A written path is resolved (`..`, symbolic links, and junctions) and refused outside the
+  work folder. It is also refused when the file exists and this server process did not write it, so the server never
+  overwrites your `.s2k`, `.e2k`, drawings, or reports. Both refusals have `error_type="path_not_allowed"` and a
+  message that names the path and the work folder and asks for a new file name inside it. The server may write again
+  to a file it wrote. The set of written files lives only in the process: a new server never overwrites the files of
+  an earlier one.
 - Each result is the tool's `ToolResult` as JSON, the same JSON the agent's model receives; a failure has
   `isError: true`. A non-finite number is written as the string `"NaN"`, `"Infinity"`, or `"-Infinity"`.
+- **Large results (`mcp_results/`).** A result whose JSON text has more than 40 000 characters (about 10 000 tokens)
+  is never cut. The server writes the full JSON to `<work-dir>/mcp_results/<tool>_<YYYYMMDD-HHMMSS-ffffff>.json`, a
+  new file each time, and returns `output_too_large: true`, the size, the limit, and the file's path; the result's
+  `status`, `tool`, `error`, and `next_suggested_stage`; in `data`, every scalar and the lists `defaults_applied`,
+  `not_checked`, `not_read`, `messages`, `warnings`, and `notes`, whole; in `omitted`, every other list or object by
+  its key, item count, and characters; and for the three result inspectors, `filter_arguments` (`element_ids`,
+  `stories`, `member_types`, `max_items`). If even that reply is above the limit, it keeps only the path, the counts,
+  the filter arguments, and the error. With their default filters, the inspectors' results stay under the limit.
 - stdout carries only the protocol. Every other output, including `print` calls in the core packages, goes to
   stderr, which clients usually keep in their server log.
 
@@ -1026,8 +1052,8 @@ pytest struct_agent/tests/ -v --csi
 | `test_workflow_state.py` | State machine: valid transitions, invalid transitions, idempotency |
 | `test_llm_runner.py` | Autonomous multi-turn agent loop, event streaming, provider factory, and mock tool reasoning |
 | `test_framing_drawing_tool.py` | GA framing plan & elevation generation directly from StructuralModel |
-| `test_mcp_toolsets.py` | The MCP toolsets: every registry tool placed once, a safety class for each, no edit tool offered |
-| `test_mcp_server.py` | The MCP server (skipped without the `mcp` extra): tool lists and hints, calls equal to the runner's JSON, refusals, toolset enforcement, stdout guard over stdio, non-finite numbers, one COM thread, required arguments |
+| `test_mcp_toolsets.py` | The MCP toolsets: every registry and server tool placed once, a safety class for each, no edit tool offered; the path and filter mappings name parameters of their tools, and every tool that writes a file has a written path |
+| `test_mcp_server.py` | The MCP server (skipped without the `mcp` extra): tool lists and hints, calls equal to the runner's JSON, refusals, toolset enforcement, stdout guard over stdio, non-finite numbers, one COM thread, required arguments; the size limit and its file, the work folder's path policy, and `save_project` and `open_project` |
 
 ---
 

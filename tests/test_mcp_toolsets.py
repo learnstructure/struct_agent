@@ -1,13 +1,18 @@
 """
-Tests of the MCP server's toolsets (``MCP_PLAN.md`` §3.2 and §4, milestone M0): every name is a registry tool, every
-registry tool is placed once, and every tool of a toolset has a safety class. No ``mcp`` package is needed.
+Tests of the MCP server's toolsets (``MCP_PLAN.md`` §3.2 and §4, milestones M0 and M2b): every name is a registry or
+server tool, every registry and server tool is placed once, every tool of a toolset has a safety class, and the
+closed mappings of path and filter arguments name parameters of their tools. No ``mcp`` package is needed.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 
+import pytest
+
 from struct_agent.llm import AgentRunner, BaseLLMProvider, get_tool_schemas
+from struct_agent.mcp_server.host_tools import HOST_TOOL_SCHEMAS, HOST_TOOLS
+from struct_agent.mcp_server.output import FILTER_ARGUMENTS
 from struct_agent.mcp_server.toolsets import (
     CHANGES_MODEL,
     CHANGES_PROJECT,
@@ -20,20 +25,34 @@ from struct_agent.mcp_server.toolsets import (
     TOOLSETS,
     WRITES_FILE,
 )
+from struct_agent.mcp_server.work_folder import READ_PATHS, RECORD_PATHS, WRITTEN_PATHS
 
 REGISTRY = [t["function"]["name"] for t in get_tool_schemas()]
+SERVER_TOOLS = ["save_project", "open_project"]  # MCP_PLAN.md §4, Q5
+SCHEMAS = {**{t["function"]["name"]: t["function"] for t in get_tool_schemas()},
+           **{name: t["function"] for name, t in HOST_TOOL_SCHEMAS.items()}}
 
 
 def test_every_name_is_a_registry_tool() -> None:
     named = [n for tools in TOOLSETS.values() for n in tools] + list(NOT_OFFERED) + list(TOOL_CLASSES)
     named += list(REPLACES_PROJECT)
-    assert sorted(set(named) - set(REGISTRY)) == []
+    assert sorted(set(named) - set(REGISTRY) - set(SERVER_TOOLS)) == []
 
 
-def test_every_registry_tool_is_placed_exactly_once() -> None:
+def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_tools() -> None:
+    assert sorted(HOST_TOOLS) == sorted(HOST_TOOL_SCHEMAS) == sorted(SERVER_TOOLS)
+    assert not set(SERVER_TOOLS) & set(REGISTRY)  # the agent's tool list does not change (Q5)
+    assert set(SERVER_TOOLS) <= set(TOOLSETS["design"]) and not set(SERVER_TOOLS) & set(TOOLSETS["assistant"])
+    for name, schema in HOST_TOOL_SCHEMAS.items():
+        assert schema["function"]["name"] == name
+        assert schema["function"]["parameters"]["required"] == ["path"]
+        assert list(schema["function"]["parameters"]["properties"]) == ["path"]
+
+
+def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
     placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
-    assert sorted(n for n in REGISTRY if placed[n] != 1) == []
-    assert len(REGISTRY) == 41 and sum(placed.values()) == 41
+    assert sorted(n for n in REGISTRY + SERVER_TOOLS if placed[n] != 1) == []
+    assert len(REGISTRY) == 41 and sum(placed.values()) == 41 + len(SERVER_TOOLS)
 
 
 def test_every_tool_of_a_toolset_has_a_class() -> None:
@@ -41,7 +60,30 @@ def test_every_tool_of_a_toolset_has_a_class() -> None:
     for tools in (*TOOLSETS.values(), NOT_OFFERED):
         for name in tools:
             assert TOOL_CLASSES[name] in classes, name
-    assert sorted(TOOL_CLASSES) == sorted(REGISTRY)
+    assert sorted(TOOL_CLASSES) == sorted(REGISTRY + SERVER_TOOLS)
+    assert (TOOL_CLASSES["save_project"], TOOL_CLASSES["open_project"]) == (WRITES_FILE, CHANGES_PROJECT)
+    assert "open_project" in REPLACES_PROJECT and "save_project" not in REPLACES_PROJECT
+
+
+@pytest.mark.parametrize("mapping", [WRITTEN_PATHS, READ_PATHS, RECORD_PATHS],
+                         ids=["written", "read", "record"])
+def test_every_mapped_path_parameter_is_in_its_tools_schema(mapping) -> None:
+    for tool, parameter in mapping.items():
+        assert parameter in SCHEMAS[tool]["parameters"]["properties"], (tool, parameter)
+
+
+def test_every_tool_that_writes_a_file_has_a_written_path() -> None:
+    writers = {n for n, c in TOOL_CLASSES.items() if c == WRITES_FILE}
+    assert sorted(writers - set(WRITTEN_PATHS)) == []
+    assert sorted(set(WRITTEN_PATHS) - writers) == []  # and nothing else writes through the mapping
+
+
+def test_every_filter_argument_is_in_its_tools_schema() -> None:
+    assert sorted(FILTER_ARGUMENTS) == ["inspect_analysis_results", "inspect_design_results",
+                                        "inspect_detailing_results"]
+    for tool, parameters in FILTER_ARGUMENTS.items():
+        for parameter in parameters:
+            assert parameter in SCHEMAS[tool]["parameters"]["properties"], (tool, parameter)
 
 
 def test_v1_offers_no_tool_that_would_change_the_engineers_model() -> None:

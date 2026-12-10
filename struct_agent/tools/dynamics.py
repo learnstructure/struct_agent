@@ -52,6 +52,18 @@ def ensure_seismic_mass_source(project: Any, mass_source: Optional[Any]) -> None
     project.model.mass_source = create_asce7_mass_source(project.model)
 
 
+# Suffixes of the ground motion record files the tools read (PEER .AT2, two-column .csv); any other string is the
+# name of a built-in event
+RECORD_FILE_SUFFIXES = (".at2", ".csv")
+
+
+def is_record_file(ground_motion: Any) -> bool:
+    """Whether a ``ground_motion`` argument names a record file (a path with a suffix of
+    :data:`RECORD_FILE_SUFFIXES`) rather than a built-in event, an array, or a ``GroundMotion``. The tools and the
+    MCP server's path policy both decide with this rule."""
+    return isinstance(ground_motion, (str, Path)) and Path(str(ground_motion)).suffix.lower() in RECORD_FILE_SUFFIXES
+
+
 def _resolve_ground_motion(
     ground_motion: Any,
     *,
@@ -78,7 +90,7 @@ def _resolve_ground_motion(
         )
     if isinstance(ground_motion, (str, Path)):
         text = str(ground_motion)
-        if Path(text).suffix.lower() in (".at2", ".csv"):
+        if is_record_file(text):
             return GroundMotion.from_file(text, scale_factor=scale_factor)
         comp = component or {"x": "hor1", "y": "hor2", "z": "up"}.get(str(direction).lower(), "hor1")
         return GroundMotion.from_event(text, component=comp, scale_factor=scale_factor)

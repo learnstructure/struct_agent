@@ -2,9 +2,11 @@
 The MCP server of the struct_agent tools (``MCP_PLAN.md`` §2, milestone M1): a stdio server on the SDK's low-level
 ``Server``, one toolset per process (``--toolset``), and a required work folder (``--work-dir``).
 
-The tools come from the agent's registry: the tool list is the toolset's members with their schemas from
-``get_tool_schemas``, and every call goes through ``AgentRunner.apply_tool_call`` on one worker thread, so a new
-registry tool needs no server code. stdout carries only the protocol; every other output goes to stderr.
+The tools come from the agent's registry and from the server's own tools (``host_tools.py``): the tool list is the
+toolset's members with their schemas from ``get_tool_schemas`` and ``HOST_TOOL_SCHEMAS``, and every call goes through
+``AgentRunner.apply_tool_call`` on one worker thread, so a new registry tool needs no server code. Path arguments
+follow the work-folder policy (``work_folder.py``), and a result above the size limit goes to a file (``output.py``).
+stdout carries only the protocol; every other output goes to stderr.
 
 Start it with ``struct-agent-mcp --toolset design --work-dir <folder>`` or
 ``python -m struct_agent.mcp_server --toolset design --work-dir <folder>``.
@@ -22,7 +24,9 @@ from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 
 from .. import __version__
 from ..llm import AgentRunner, BaseLLMProvider, get_tool_schemas
+from .host_tools import HOST_TOOL_SCHEMAS, HOST_TOOLS
 from .toolsets import READS, REPLACES_PROJECT, TOOL_CLASSES, TOOLSETS
+from .work_folder import WorkFolder
 
 try:  # the optional extra struct_agent[mcp] (MCP_PLAN.md §2.2); main() reports its absence
     import anyio
@@ -30,7 +34,7 @@ try:  # the optional extra struct_agent[mcp] (MCP_PLAN.md §2.2); main() reports
     from mcp.server.lowlevel import Server
     from mcp.server.stdio import stdio_server
 
-    from .output import encode_tool_result
+    from .output import encode_tool_result, limit_output
     from .worker import ToolWorker
 except ImportError as exc:  # pragma: no cover - only without the extra
     _MCP_IMPORT_ERROR: Optional[ImportError] = exc
@@ -65,17 +69,18 @@ class _NoLanguageModel(BaseLLMProvider):
 
 class ToolHost:
     """The server's state (``MCP_PLAN.md`` §2.5): one ``AgentRunner``, whose project persists between calls, limited
-    to one toolset, and the worker thread that runs every call."""
+    to one toolset; the work folder with the files this process wrote; and the worker thread that runs every call."""
 
     def __init__(self, toolset: str, work_dir: Path) -> None:
         if toolset not in TOOLSETS:
             raise ValueError(f"Unknown toolset {toolset!r}; choose one of {', '.join(sorted(TOOLSETS))}.")
         self.toolset = toolset
-        self.work_dir = work_dir
+        self.work_folder = WorkFolder(work_dir)
         self.runner = AgentRunner(provider=_NoLanguageModel())
-        offered = set(TOOLSETS[toolset])
+        self.runner.add_host_tools(HOST_TOOLS)
+        schemas = {**{t["function"]["name"]: t for t in get_tool_schemas()}, **HOST_TOOL_SCHEMAS}
         # apply_tool_call refuses every other tool with tool_not_available, also when a client calls it by name
-        self.runner.tools = [t for t in get_tool_schemas() if t["function"]["name"] in offered]
+        self.runner.tools = [schemas[name] for name in TOOLSETS[toolset]]
         self.worker = ToolWorker()
 
     def list_tools(self) -> List["types.Tool"]:
@@ -91,9 +96,14 @@ class ToolHost:
         ]
 
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> "types.CallToolResult":
-        """Run one call through the runner (on the worker thread) and return it as an MCP result."""
-        result = self.runner.apply_tool_call(name, dict(arguments))
-        data, text = encode_tool_result(result)
+        """Run one call through the runner (on the worker thread) and return it as an MCP result. The paths of a tool
+        the toolset offers are resolved or refused first (``work_folder.py``); a tool it does not offer is left to the
+        runner's ``tool_not_available``."""
+        arguments, refusal = (self.work_folder.prepare(name, arguments) if name in TOOLSETS[self.toolset]
+                              else (dict(arguments), None))
+        result = refusal if refusal is not None else self.runner.apply_tool_call(name, arguments)
+        self.work_folder.record(name, arguments, result)
+        data, text = limit_output(name, *encode_tool_result(result), self.work_folder)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
             structured_content=data,

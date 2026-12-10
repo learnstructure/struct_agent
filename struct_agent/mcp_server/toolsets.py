@@ -1,8 +1,9 @@
 """
 The toolsets of the MCP server and the safety class of each tool (``MCP_PLAN.md`` §3.2 and §4). Data only: the server
-lists and calls the tools of one toolset from the agent's registry (``get_tool_schemas``, ``AgentRunner``), so a new
-registry tool needs one line here and no server code. ``tests/test_mcp_toolsets.py`` fails until every registry tool
-is placed in a toolset or in :data:`NOT_OFFERED`.
+lists and calls the tools of one toolset from the agent's registry (``get_tool_schemas``, ``AgentRunner``) and from the
+server's own tools (``host_tools.py``), so a new registry tool needs one line here and no server code.
+``tests/test_mcp_toolsets.py`` fails until every registry and server tool is placed in a toolset or in
+:data:`NOT_OFFERED`.
 """
 
 from __future__ import annotations
@@ -60,10 +61,14 @@ TOOL_CLASSES: Dict[str, str] = {
     "propose_load_edit": CHANGES_MODEL,
     "propose_combination_edit": CHANGES_MODEL,
     "propose_undo": CHANGES_MODEL,
+    # Server tools (host_tools.py)
+    "save_project": WRITES_FILE,
+    "open_project": CHANGES_PROJECT,
 }
 
 # The tools whose result replaces the server's project (AgentRunner.apply_tool_call takes the result's new project):
-# MCP destructiveHint (MCP_PLAN.md §3.2, Q8). modify_project changes the project in place and is not one of them.
+# MCP destructiveHint (MCP_PLAN.md §3.2, Q8). modify_project changes the project in place and is not one of them;
+# open_project is a server tool.
 REPLACES_PROJECT: Tuple[str, ...] = (
     "create_project",
     "create_frame_model",
@@ -72,6 +77,7 @@ REPLACES_PROJECT: Tuple[str, ...] = (
     "import_open_results",
     "import_from_sap2000",
     "import_from_etabs",
+    "open_project",
 )
 
 # One toolset per server process (--toolset; MCP_PLAN.md §4)
@@ -117,6 +123,9 @@ TOOLSETS: Dict[str, Tuple[str, ...]] = {
         "import_from_etabs",
         "export_to_etabs",
         "verify_with_csi",
+        # Server tools (host_tools.py)
+        "save_project",
+        "open_project",
     ),
 }
 

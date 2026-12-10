@@ -7,6 +7,29 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP milestone M2b: output size, work folder, and the server tools (`MCP_PLAN.md` §2.5, §2.6, §6; 10 December
+  2026). The server only; no agent tool schema, prompt, or default changed:**
+  - Size limit (`mcp_server/output.py`, `limit_output`): a result whose JSON text has more than 40 000 characters
+    goes whole to `<work-dir>/mcp_results/<tool>_<YYYYMMDD-HHMMSS-ffffff>.json`, a new file each time, recorded as
+    written by the server. The reply carries `output_too_large`, the size, the limit, the path, the top-level fields
+    other than `data`, the scalars of `data`, the closed set of kept keys (`KEPT_KEYS`: `defaults_applied`,
+    `not_checked`, `not_read`, `messages`, `warnings`, `notes`) whole, every other entry as key, item count, and
+    characters (`omitted`), and the filter arguments of the three inspectors (`FILTER_ARGUMENTS`). When that reply is
+    still above the limit, only the path, the counts, the filter arguments, and the error remain.
+  - Work-folder policy (new `mcp_server/work_folder.py`): closed mappings of written paths (`WRITTEN_PATHS`), read
+    paths (`READ_PATHS`), and `ground_motion` record files (`RECORD_PATHS`). Relative paths resolve against
+    `--work-dir`, and the tool gets the resolved absolute path. A written path outside the work folder (after `..`,
+    links, and junctions), or onto an existing file this process did not write, is refused with
+    `error_type="path_not_allowed"`. The set of written files lives in the process only.
+  - `tools/dynamics.py` `is_record_file` (and `RECORD_FILE_SUFFIXES`): the tools' rule for a `ground_motion` that
+    names a record file, now public and used by `_resolve_ground_motion` and the server.
+  - Server tools `save_project` and `open_project` (new `mcp_server/host_tools.py`), in the design toolset, built on
+    `tools/model.py` `save_project` and `load_project`. `open_project` is in `REPLACES_PROJECT` (destructive hint).
+  - `AgentRunner.add_host_tools(functions)`: tools of one host for one runner instance. They go through
+    `apply_tool_call` with the registry tools' checks; the server registers its tools on every toolset's runner and
+    offers them by schema, so a call outside the toolset is `tool_not_available`.
+  - Tests: T6 and T13 (`MCP_PLAN.md` §5) and the server tools in `tests/test_mcp_server.py`; the mappings and the
+    server tools in `tests/test_mcp_toolsets.py`.
 - **MCP milestone M2a: inspector filters, validation before analysis, and the design's analysis basis (`MCP_PLAN.md`
   §2.6, §3.3 P11 and P12, §6; 9 December 2026). The agent, the studio, and the MCP server get them alike:**
   - `inspect_analysis_results`, `inspect_design_results`, and `inspect_detailing_results` take `element_ids`,
