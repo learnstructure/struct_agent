@@ -786,6 +786,12 @@ python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>
   modeling, analysis, design, and exchange on the server's own project (27 registry tools and the server tools
   `save_project` and `open_project`). The `propose_*` edit tools are not offered. A tool outside the toolset is not
   listed, and a call to it is refused with `tool_not_available`.
+- **Arguments are checked against the tool's schema** (`AgentRunner.apply_tool_call`, the same for the agent, the
+  studio, and the server). Every top-level argument must be a property of the schema the runner offers. Any other
+  name, `project` included, is refused with `invalid_arguments`; the message lists the schema's parameters and
+  suggests the closest one ("did you mean"). Parameters of a tool function that its schema does not offer (for
+  example `program_path` of `verify_with_csi`, or `mass_source` of `apply_lateral_loads`) are for direct Python
+  calls only.
 - The server keeps one project in memory between calls, until the client stops it. `save_project(path)` writes it as
   a JSON file, and `open_project(path)` reads such a file and replaces the server's project. They are tools of the
   server only (`mcp_server/host_tools.py`); the agent's tool list does not change. Each call goes through the
@@ -1052,6 +1058,7 @@ pytest struct_agent/tests/ -v --csi
 | `test_workflow_state.py` | State machine: valid transitions, invalid transitions, idempotency |
 | `test_llm_runner.py` | Autonomous multi-turn agent loop, event streaming, provider factory, and mock tool reasoning |
 | `test_framing_drawing_tool.py` | GA framing plan & elevation generation directly from StructuralModel |
+| `test_schema_arguments.py` | Arguments outside a tool's schema (function parameters the schema does not offer, `project`, names a `**kwargs` would take) are refused, also through the MCP server; the hint names a schema property |
 | `test_mcp_toolsets.py` | The MCP toolsets: every registry and server tool placed once, a safety class for each, no edit tool offered; the path and filter mappings name parameters of their tools, and every tool that writes a file has a written path |
 | `test_mcp_server.py` | The MCP server (skipped without the `mcp` extra): tool lists and hints, calls equal to the runner's JSON, refusals, toolset enforcement, stdout guard over stdio, non-finite numbers, one COM thread, required arguments; the size limit and its file, the work folder's path policy, and `save_project` and `open_project` |
 

@@ -6,6 +6,20 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- **Arguments are checked against the offered schema (M2b review follow-up, `MCP_PLAN.md` §3.3 P18; 10 December
+  2026).** `AgentRunner._execute_tool` checked arguments against the tool function's signature, so a caller (the
+  agent's model or an MCP client) could pass parameters the schema does not offer (33 parameters of 13 tools, for
+  example `verify_with_csi(program_path=...)`, which starts that executable), `project` itself, and any name to
+  `create_model_from_plan_draft`, whose `**kwargs` skipped the check. Now every top-level argument must be a
+  property of the tool's schema in `runner.tools` (registry or host tool); any other name is refused with
+  `invalid_arguments`, and the "did you mean" hint and the parameter list come from the schema. The order is
+  unchanged: `tool_not_available` first, then the argument check. No schema changed; the hidden parameters stay for
+  direct Python calls. Tests: `tests/test_schema_arguments.py` (the list of hidden parameters is built from the
+  signatures). `tests/test_llm_runner.py`: the minimax C04 call with a top-level `elements` is now refused at the
+  argument check, and the undefined-node refusal is tested through the schema's `model`. `tests/test_mcp_server.py`
+  T9 passes its tag as a schema property, and its wait is bounded.
+
 ### Added
 - **MCP milestone M2b: output size, work folder, and the server tools (`MCP_PLAN.md` §2.5, §2.6, §6; 10 December
   2026). The server only; no agent tool schema, prompt, or default changed:**

@@ -256,26 +256,26 @@ def test_t9_every_call_runs_on_one_com_thread_and_concurrent_calls_run_in_order(
     events = []
     first_running = threading.Event()
 
-    def inspect_project(project=None, **arguments):
-        tag = arguments["tag"]
+    def inspect_dynamic_results(project=None, analysis_case_id=None):  # the tag passes as a schema property
+        tag = analysis_case_id
         events.append((tag, "start", threading.get_ident(), _apartment_type()))
         if tag == "a":
             first_running.set()
             time.sleep(0.3)
         events.append((tag, "end", threading.get_ident(), None))
-        return ToolResult.success("inspect_project", {"tag": tag})
+        return ToolResult.success("inspect_dynamic_results", {"tag": tag})
 
-    host.runner._tool_map["inspect_project"] = inspect_project
+    host.runner._tool_map["inspect_dynamic_results"] = inspect_dynamic_results
 
     async def body(client):
         results = {}
 
         async def call(tag):
-            results[tag] = await client.call_tool("inspect_project", {"tag": tag})
+            results[tag] = await client.call_tool("inspect_dynamic_results", {"analysis_case_id": tag})
 
         async with anyio.create_task_group() as group:
             group.start_soon(call, "a")
-            await anyio.to_thread.run_sync(first_running.wait)
+            assert await anyio.to_thread.run_sync(first_running.wait, 30), "call a never started"
             group.start_soon(call, "b")  # arrives while "a" runs
         return results
 

@@ -484,7 +484,12 @@ def test_create_project_keeps_the_model_it_is_given():
     assert {"E", "fy", "cover"} <= applied
     sec = runner.project.model.sections[0]
     assert (sec.rebar_material_id, sec.cover) == ("REBAR", pytest.approx(1.5))
-    # minimax C04: an element between two undefined nodes is refused, and the model stays as it was
-    bad = runner.apply_tool_call("create_project", {"elements": [{"id": "T", "start_node": "X", "end_node": "Y", "section_id": "COL"}]})
+    # minimax C04: an element between two undefined nodes is refused, and the model stays as it was. minimax passed
+    # 'elements' at the top level, which the schema does not offer: since the M2b review follow-up (MCP_PLAN.md §3.3,
+    # P18) that call is refused at the argument check; through the schema's 'model' the element itself is refused
+    element = {"id": "T", "start_node": "X", "end_node": "Y", "section_id": "COL"}
+    top_level = runner.apply_tool_call("create_project", {"elements": [element]})
+    assert not top_level.ok and top_level.error.error_type == "invalid_arguments"
+    bad = runner.apply_tool_call("create_project", {"model": {"elements": [element]}})
     assert not bad.ok and "X" in bad.error.message and len(runner.project.model.nodes) == 2
     assert runner.apply_tool_call("create_project", {"title": "empty"}).data["n_nodes"] == 0

@@ -299,6 +299,18 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
   - Later calls that omit `process_id` (`select_objects`, and later the `propose_*` tools) get the bound process ID
     filled in by the server. A call that names another process is refused until the engineer reads that model with
     `import_open_model`.
+  - Details (decided 10 December 2026, for M3):
+    - The server fills `process_id` before every `import_open_model` or `import_open_results` that omits it, so that
+      no tool attaches to "the active instance". It counts the instances of the named program by process ID
+      (`struct_link`'s `program_pids`, which attaches to nothing). Exactly one: its ID is filled in. None: refused
+      ("no running SAP2000"). Several: refused with `list_instances` of that program as structured data, and the
+      message asks for `process_id`.
+    - The binding is the program key and the process ID that the server passed to a successful read. It is set
+      only after success, from the call's own arguments (rule 13), and replaced by the next successful read.
+    - `select_objects` without `process_id` gets the bound ID; without a binding it is refused ("read the model
+      first with import_open_model"); with another ID it is refused until that model is read.
+    - `list_programs` is class R (it attaches to each instance, reads, and releases; it changes nothing).
+    - The binding logic lives in its own module (`mcp_server/binding.py`), like the path policy.
 - **What a client should not assume:** `confirm_edit`, `reject_edit`, and `queue_host_note` stay host methods.
   The server never calls `confirm_edit` in v1.
 
@@ -447,7 +459,7 @@ engineer's files, the program instances) depends on guidance or on an optional M
 | P15 | ETABS is read from the last save; say so | Tool returns `saved_state`. Server: kept as a scalar above the size limit. |
 | P16 | Refuse an ETABS read with unsaved edits; read results only from a locked model | Tool. |
 | P17 | Use the connected instance's process ID (`struct_gui` custom instructions) | Server: the binding of §2.5. |
-| P18 | Malformed arguments, unknown parameters, tools not available | Server: `apply_tool_call` (§2.3). Found in the M2b review (10 December 2026): it checked arguments against the tool function's signature, not its schema, so a caller could pass parameters the schema does not offer (13 tools; for example `verify_with_csi(program_path=...)`, which starts that executable) and `project` itself. Decided: every top-level argument must be a property of the tool's offered schema, for the agent and the server alike; the M2b review follow-up makes it so. |
+| P18 | Malformed arguments, unknown parameters, tools not available | Server: `apply_tool_call` (§2.3). Found in the M2b review (10 December 2026): it checked arguments against the tool function's signature, not its schema, so a caller could pass parameters the schema does not offer (13 tools; for example `verify_with_csi(program_path=...)`, which starts that executable) and `project` itself. Decided: every top-level argument must be a property of the tool's offered schema, for the agent and the server alike. Done 10 December 2026 (M2b review follow-up): `apply_tool_call` refuses any other name, `project` included, with `invalid_arguments`, after `tool_not_available`; the hint and the parameter list come from the schema; no schema changed (`tests/test_schema_arguments.py`). |
 
 **The prompt as an MCP prompt.** The server offers one prompt per toolset, for the clients that show prompts:
 
@@ -457,6 +469,14 @@ engineer's files, the program instances) depends on guidance or on an optional M
   binding rule.
 
 `DEFAULT_SYSTEM_PROMPT` stays byte for byte the same, so the benchmark is unaffected. A test pins its hash.
+
+**The server's `instructions`** (decided 10 December 2026, for M3). The system prompt has 16 055 characters, too
+long to send at every initialization. `instructions` is a short text per toolset:
+- `design`: the guidance rows of the table above (P1, P5, P7, P8), and that the full workflow is the prompt `design`;
+- `assistant`: P1, the binding rule, and that the model is read from SAP2000 or ETABS without being changed.
+
+The lines that the system prompt, the assistant prompt, and `instructions` share are constants in `prompts.py`,
+used by all three, never copied (the system prompt stays byte for byte the same).
 
 ### 3.4 Rule 11 in a long-running server
 

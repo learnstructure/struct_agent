@@ -145,6 +145,30 @@ def serialize_tool_result(obj: Any) -> Any:
     return str(obj)
 
 
+def _unknown_argument_refusal(tool_name: str, valid: List[str], arguments: Dict[str, Any]) -> Optional[ToolResult]:
+    """The refusal of a call whose arguments name anything but the offered schema's properties ``valid``
+    (``MCP_PLAN.md`` §3.3, P18), or None. A parameter of the tool function that the schema does not offer (for example
+    ``verify_with_csi``'s ``program_path``, or ``project`` itself) stays for direct Python calls only, and a function's
+    ``**kwargs`` takes only the schema's properties. The hint and the parameter list come from the schema."""
+    unknown = [key for key in arguments if key not in valid]
+    if not unknown:
+        return None
+    names = []
+    for key in unknown:
+        close = difflib.get_close_matches(key.lower(), valid, n=1, cutoff=0.6)
+        names.append(repr(key) + (f" (did you mean {close[0]!r}?)" if close else ""))
+    return ToolResult.failure(
+        tool_name,
+        AgentError(
+            error_type="invalid_arguments",
+            message=(
+                f"Tool {tool_name!r} has no parameter {', '.join(names)}, so the call was not executed. "
+                + (f"Its parameters are: {', '.join(valid)}." if valid else "It takes no parameters.")
+            ),
+        ),
+    )
+
+
 class AgentRunner:
     """
     Autonomous Structural Engineering Agent orchestrator.
@@ -331,7 +355,8 @@ class AgentRunner:
                 ),
             )
 
-        if tool_name not in {t["function"]["name"] for t in self.tools}:
+        offered = {t["function"]["name"]: t["function"] for t in self.tools}
+        if tool_name not in offered:
             return ToolResult.failure(
                 tool_name,
                 AgentError(
@@ -368,26 +393,11 @@ class AgentRunner:
                     ),
                 )
 
-        params = inspect.signature(fn).parameters
-        if not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-            valid = [name for name in params if name != "project"]
-            unknown = [key for key in arguments if key not in params]
-            if unknown:
-                names = []
-                for key in unknown:
-                    close = difflib.get_close_matches(key.lower(), valid, n=1, cutoff=0.6)
-                    names.append(repr(key) + (f" (did you mean {close[0]!r}?)" if close else ""))
-                return ToolResult.failure(
-                    tool_name,
-                    AgentError(
-                        error_type="invalid_arguments",
-                        message=(
-                            f"Tool {tool_name!r} has no parameter {', '.join(names)}, "
-                            f"so the call was not executed. Its parameters are: {', '.join(valid)}."
-                        ),
-                    ),
-                )
+        refusal = _unknown_argument_refusal(tool_name, list(offered[tool_name]["parameters"]["properties"]), arguments)
+        if refusal is not None:
+            return refusal
 
+        params = inspect.signature(fn).parameters
         call_args = dict(arguments)
         if "project" in params and "project" not in call_args:
             call_args["project"] = self.project
