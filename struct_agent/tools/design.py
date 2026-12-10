@@ -7,7 +7,7 @@ perform ACI 318 calculations itself.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 
 from .. import defaults
 from ..validation.design import validate_design
@@ -278,6 +278,7 @@ def run_design(
     if refusal is not None:
         return ToolResult.failure("run_design", refusal)
     res = project.analysis_results[case_id]
+    analysis_basis, basis_warnings = design_analysis_basis(case_id, res)
 
     # Foundation inputs: the given values, else the defaults (recorded)
     units = project.metadata.units
@@ -383,9 +384,30 @@ def run_design(
             "n_element_results": len(design_res.element_results),
             "n_detailing_results": len(detail_res.element_results),
             "foundations": foundations,
+            "analysis_basis": analysis_basis,
+            **({"warnings": basis_warnings} if basis_warnings else {}),
         },
         next_suggested_stage="DESIGN_COMPLETE",
     )
+
+
+def design_analysis_basis(case_id: str, result: Any) -> tuple:
+    """P12 (MCP_PLAN.md §3.3): the stiffness basis of the analysis result a design uses and whether its member
+    forces include moment magnification (ACI 318-25 §6.6.4), and a warning when it used gross sections. ACI 318-25
+    §6.6.3.1.1 (p. 85) requires the section properties of Table 6.6.3.1.1(a) or (b) for factored-load analysis
+    unless a more rigorous analysis is used; because such an analysis is allowed, the design is warned, not refused.
+    Returns ``(basis, warnings)``."""
+    from struct_core.analysis_result import parse_stiffness_basis
+
+    cracked, _shear = parse_stiffness_basis(result.stiffness_basis)
+    basis = {"analysis_case_id": case_id, "stiffness_basis": result.stiffness_basis,
+             "moment_magnified": result.moment_magnified}
+    warnings = [] if cracked else [
+        f"'{case_id}' was analysed with gross section stiffness. ACI 318-25 §6.6.3.1.1 requires the moments of "
+        "inertia and areas of Table 6.6.3.1.1(a) or (b) for a factored-load analysis, \"unless a more rigorous "
+        "analysis is used\". Run run_analysis with cracked_sections=true and design that analysis, or state the "
+        "more rigorous analysis these forces come from."]
+    return basis, warnings
 
 
 def _footing_summary(design_res: Any) -> dict[str, Any]:
@@ -523,8 +545,18 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     return summary
 
 
-def inspect_design_results(project: Any, design_case_id: str) -> ToolResult:
-    """Return a structured summary of a design case for the agent."""
+def inspect_design_results(
+    project: Any,
+    design_case_id: str,
+    element_ids: Optional[List[str]] = None,
+    stories: Optional[List[str]] = None,
+    member_types: Optional[List[str]] = None,
+    max_items: Optional[int] = None,
+) -> ToolResult:
+    """Return a structured summary of a design case for the agent: the governing summary of the whole design and at
+    most ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``), largest governing DCR first, selected by
+    ``element_ids``, ``stories``, and ``member_types`` (``result_filters``). The ``filter`` record counts the members
+    left out, and the failing ones among them."""
     if project is None or not getattr(project, "design_results", None):
         return ToolResult.failure(
             "inspect_design_results",
@@ -565,13 +597,24 @@ def inspect_design_results(project: Any, design_case_id: str) -> ToolResult:
                          thickness=round(dims[2] * to_model, 4), length_unit=str(units.length))
         elements[str(elem_id)] = entry
 
+    from .result_filters import filter_refusal, member_index, select_members
+
+    index = member_index(project, list(elements), {eid: e["member_type"] for eid, e in elements.items()})
+    refusal = filter_refusal("inspect_design_results", index, element_ids, stories, max_items)
+    if refusal is not None:
+        return ToolResult.failure("inspect_design_results", refusal)
+    order = sorted(elements, key=lambda eid: -elements[eid]["governing_dcr"])
+    kept, record = select_members(index, order, element_ids, stories, member_types, max_items,
+                                  order_rule="largest governing_dcr first",
+                                  failing={eid: not e["passed"] for eid, e in elements.items()})
     return ToolResult.success(
         "inspect_design_results",
         data={
             "design_case_id": design_case_id,
             "design_code": getattr(design_res, "design_code", None),
             **governing_frame_summary(design_res),
-            "elements": elements,
+            "elements": {eid: {**elements[eid], "story": index[eid][1]} for eid in kept},
+            "filter": record,
         },
     )
 
@@ -579,8 +622,17 @@ def inspect_design_results(project: Any, design_case_id: str) -> ToolResult:
 def inspect_detailing_results(
     project: Any,
     design_case_id: Optional[str] = None,
+    element_ids: Optional[List[str]] = None,
+    stories: Optional[List[str]] = None,
+    member_types: Optional[List[str]] = None,
+    max_items: Optional[int] = None,
 ) -> ToolResult:
-    """Return a structured summary of detailing results and rebar schedules for the agent."""
+    """Return a structured summary of detailing results for the agent: the project totals (reinforcement weight,
+    schedule lines, weight by bar size) and the bar schedule of at most ``max_items`` members (default
+    ``defaults.INSPECTOR_MAX_ITEMS``), selected by ``element_ids``, ``stories``, and ``member_types``
+    (``result_filters``), largest governing DCR of the same design case first. The project schedule is the members'
+    schedules put together (aci318 builds it so), so the members' lines carry all of it; the ``filter`` record counts
+    the members left out."""
     if project is None or not getattr(project, "detailing_results", None):
         return ToolResult.failure(
             "inspect_detailing_results",
@@ -607,41 +659,37 @@ def inspect_detailing_results(
             ),
         )
 
-    agg_schedule = getattr(detail_res, "aggregate_schedule", None)
-    schedule_summary = []
-    total_weight = 0.0
-    if agg_schedule is not None:
-        total_weight = float(getattr(agg_schedule, "total_weight", 0.0) or 0.0)
-        for item in getattr(agg_schedule, "items", []):
-            schedule_summary.append({
-                "mark": getattr(item, "mark", ""),
-                "bar_size": getattr(item, "bar_size", 0),
-                "quantity": getattr(item, "quantity", 0),
-                "cut_length": float(getattr(item, "cut_length", 0.0) or 0.0),
-                "total_length": float(getattr(item, "total_length", 0.0) or 0.0),
-                "weight": float(getattr(item, "weight", 0.0) or 0.0),
-                "shape_code": getattr(item, "shape_code", ""),
-                "location": getattr(item, "location", ""),
-            })
+    agg_schedule = detail_res.aggregate_schedule
+    total_weight = agg_schedule.total_weight if agg_schedule is not None else 0.0
+    weight_by_bar_size: Dict[int, float] = {}
+    for item in agg_schedule.items if agg_schedule is not None else []:
+        weight_by_bar_size[item.bar_size] = round(weight_by_bar_size.get(item.bar_size, 0.0) + item.weight, 2)
 
-    elements: dict[str, Any] = {}
-    for elem_id, elem_det in getattr(detail_res, "element_results", {}).items():
-        elem_items = []
-        elem_sched = getattr(elem_det, "bar_schedule", None)
-        if elem_sched is not None:
-            for item in getattr(elem_sched, "items", []):
-                elem_items.append({
-                    "mark": getattr(item, "mark", ""),
-                    "bar_size": getattr(item, "bar_size", 0),
-                    "quantity": getattr(item, "quantity", 0),
-                    "cut_length": float(getattr(item, "cut_length", 0.0) or 0.0),
-                    "weight": float(getattr(item, "weight", 0.0) or 0.0),
-                })
+    elements: Dict[str, Any] = {}
+    for elem_id, elem_det in detail_res.element_results.items():
+        sched = elem_det.bar_schedule
         elements[str(elem_id)] = {
-            "member_type": getattr(elem_det, "member_type", None),
-            "total_weight": float(getattr(elem_sched, "total_weight", 0.0) or 0.0) if elem_sched else 0.0,
-            "items": elem_items,
+            "member_type": elem_det.member_type,
+            "total_weight": sched.total_weight,
+            "items": [{"mark": i.mark, "bar_size": i.bar_size, "quantity": i.quantity, "cut_length": i.cut_length,
+                       "total_length": i.total_length, "weight": i.weight, "shape_code": i.shape_code,
+                       "location": i.location} for i in sched.items],
         }
+
+    from .result_filters import filter_refusal, member_index, select_members
+
+    index = member_index(project, list(elements), {eid: e["member_type"] for eid, e in elements.items()})
+    refusal = filter_refusal("inspect_detailing_results", index, element_ids, stories, max_items)
+    if refusal is not None:
+        return ToolResult.failure("inspect_detailing_results", refusal)
+    design_res = project.design_results.get(target_case_id)
+    if design_res is not None:
+        dcr = {str(k): r.governing_dcr for k, r in design_res.element_results.items()}
+        order = sorted(elements, key=lambda eid: -dcr[eid] if eid in dcr else 0.0)  # a member without a design last
+        order_rule = f"largest governing_dcr of design case '{target_case_id}' first"
+    else:
+        order, order_rule = list(elements), f"detailing order (no design case '{target_case_id}' to rank by DCR)"
+    kept, record = select_members(index, order, element_ids, stories, member_types, max_items, order_rule)
 
     det_units = getattr(detail_res, "units", None)
     bar_system = getattr(detail_res, "bar_system", "US")
@@ -657,8 +705,9 @@ def inspect_detailing_results(
             "length_unit": length_unit,
             "weight_unit": weight_unit,
             "total_weight": total_weight,
-            "n_schedule_items": len(schedule_summary),
-            "schedule": schedule_summary,
-            "elements": elements,
+            "n_schedule_items": len(agg_schedule.items) if agg_schedule is not None else 0,
+            "weight_by_bar_size": dict(sorted(weight_by_bar_size.items())),
+            "elements": {eid: {**elements[eid], "story": index[eid][1]} for eid in kept},
+            "filter": record,
         },
     )

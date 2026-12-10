@@ -52,6 +52,12 @@ UNITS = EngineeringDefault("units", "kN, m", None, "SI default unit system")
 # Concrete design code edition of run_design (the current edition; ACI 318-19 is also supported)
 DESIGN_CODE = "ACI 318-25"
 
+# Result inspectors (MCP_PLAN.md §2.6, M2a): the number of members a result lists, governing first, and the force
+# quantity that orders the members of inspect_analysis_results. Display choices, not engineering values: every
+# result states them in its filter record, with the count of the members it left out.
+INSPECTOR_MAX_ITEMS = 50
+ANALYSIS_SORT_BY = "moment"
+
 # Trial section sizes for preliminary frame sizing and vision compilation
 TRIAL_COLUMN_SIZE = EngineeringDefault("column_size", 0.45, "m", "preliminary trial column dimension", "length", "kN, m")
 TRIAL_BEAM_WIDTH = EngineeringDefault("beam_width", 0.30, "m", "preliminary trial beam width", "length", "kN, m")
@@ -65,7 +71,8 @@ REBAR_UNIT_WEIGHT = EngineeringDefault("rebar unit_weight", 490.0, "pcf", "steel
 
 # Concrete (f'c is required; E follows from it, see concrete_modulus)
 CONCRETE_UNIT_WEIGHT = EngineeringDefault(
-    "concrete unit_weight", 150.0, "pcf", "normal-weight concrete (ACI 318-25 §19.2.4)", "weight_density", "lbf, ft")
+    "concrete unit_weight", 150.0, "pcf",
+    "reinforced normal-weight concrete (stone aggregate), ASCE 7-22 Table C3.1-2", "weight_density", "lbf, ft")
 CONCRETE_NU = EngineeringDefault("concrete nu", 0.2, None, "common practice for concrete")
 CONCRETE_E_SOURCE = "ACI 318-25 §19.2.2.1: Ec = 57,000 sqrt(f'c) psi (normal-weight concrete)"
 
@@ -102,13 +109,13 @@ ECCENTRICITY_RATIO = EngineeringDefault(
     "eccentricity_ratio",
     0.05,
     None,
-    "ASCE 7-22 §12.8.4.2 (5% of building dimension perpendicular to seismic force)",
+    "ASCE 7-22 §12.8.4.2.2 item 2 (5% of building dimension perpendicular to seismic force)",
 )
 MODAL_DAMPING_RATIO = EngineeringDefault(
     "damping_ratio",
     0.05,
     None,
-    "ASCE 7-22 §12.9.1.3 (5% modal damping for CQC modal combination)",
+    "ASCE 7-22 Commentary C12.9.1.3 (CQC modal damping equal to the 5% of the design spectrum)",
 )
 
 # Model checker (MODEL_CHECK_PLAN.md §8 Q1, approved 27 November 2026)

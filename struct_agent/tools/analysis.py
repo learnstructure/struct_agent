@@ -8,9 +8,11 @@ itself; the fem2d library owns all of that.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, List, Optional
 
+from .. import defaults
 from ..validation.analysis import validate_analysis
+from ..validation.model import analysis_issues, validate_model
 from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
@@ -133,6 +135,23 @@ def run_analysis(
     refusal = shell_model_refusal("run_analysis", project)
     if refusal is not None:
         return refusal
+    # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
+    gate_type = "response_spectrum" if analysis_type in ("response_spectrum", "rsa") else analysis_type
+    gate_errors, gate_warnings = analysis_issues(validate_model(project), gate_type, project.model)
+    warnings = [f"validate_model: {i['message']} (not read by a {gate_type} analysis)" for i in gate_warnings]
+    if gate_errors:
+        causes = [i["message"] for i in gate_errors]
+        return ToolResult.failure(
+            "run_analysis",
+            AgentError(
+                error_type="invalid_model",
+                message=f"validate_model found {len(gate_errors)} error(s) in what a {gate_type} analysis reads; "
+                        "the model was not analysed. Correct them and run the analysis again.",
+                possible_causes=causes[:10] + ([f"... and {len(causes) - 10} more (validation_errors)"]
+                                               if len(causes) > 10 else []),
+            ),
+            data={"validation_errors": gate_errors, **({"warnings": warnings} if warnings else {})},
+        )
 
     # Resolve solver
     resolved_solver = solver.lower().strip()
@@ -186,6 +205,7 @@ def run_analysis(
                 struct = model_from_core(
                     proj,
                     load_case_id=target_lc_id,
+                    validate=False,  # validated above (P11): issues this analysis does not read are warnings
                     include_self_weight=include_self_weight,
                     include_shear_deformation=include_shear_deformation,
                     flexural_stiffness_modifiers=modifiers,
@@ -389,6 +409,7 @@ def run_analysis(
                 from fem2d.adapters import model_from_core as fem2d_model_from_core
                 structure = fem2d_model_from_core(
                     project,
+                    validate=False,  # validated above (P11)
                     include_shear_deformation=include_shear_deformation,
                     mass_source=mass_source,
                     flexural_stiffness_modifiers=modifiers,
@@ -573,6 +594,8 @@ def run_analysis(
     }
     if cracked_notes:
         out_data["notes"] = list(cracked_notes)
+    if warnings:
+        out_data["warnings"] = warnings
     if second_order_report is not None:
         out_data["second_order"] = second_order_report.as_dict()["stories"]
     if drift_defaults:
@@ -710,8 +733,20 @@ def _reaction_summary(project: Any, result: Any, details: bool) -> dict:
     return out
 
 
-def inspect_analysis_results(project: Any, analysis_case_id: str) -> ToolResult:
-    """Return a structured summary of an analysis case for the agent."""
+def inspect_analysis_results(
+    project: Any,
+    analysis_case_id: str,
+    element_ids: Optional[List[str]] = None,
+    stories: Optional[List[str]] = None,
+    member_types: Optional[List[str]] = None,
+    max_items: Optional[int] = None,
+    sort_by: Optional[str] = None,
+) -> ToolResult:
+    """Return a structured summary of an analysis case for the agent: the extreme member forces of at most
+    ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``), largest ``sort_by`` force first (``'moment'``,
+    ``'shear'``, or ``'axial'``; default ``defaults.ANALYSIS_SORT_BY``), selected by ``element_ids``, ``stories``,
+    and ``member_types`` (``result_filters``); the support reactions; and the modes or the time history. The ``filter``
+    record counts the members left out."""
     if project is None or not getattr(project, "analysis_results", None):
         return ToolResult.failure(
             "inspect_analysis_results",
@@ -734,15 +769,35 @@ def inspect_analysis_results(project: Any, analysis_case_id: str) -> ToolResult:
             ),
         )
 
-    summary: dict[str, Any] = {"analysis_case_id": analysis_case_id, "elements": {}}
+    from .result_filters import ANALYSIS_SORT_FIELDS, filter_refusal, member_index, select_members
+
+    quantity = defaults.ANALYSIS_SORT_BY if sort_by is None else sort_by
+    if quantity not in ANALYSIS_SORT_FIELDS:
+        return ToolResult.failure("inspect_analysis_results", AgentError(
+            error_type="invalid_input",
+            message=f"sort_by must be one of {sorted(ANALYSIS_SORT_FIELDS)}; got {sort_by!r}."))
+    rows: dict[str, dict] = {}
     for elem_id, elem_res in result.element_results.items():
         forces = getattr(elem_res, "forces", None) or getattr(elem_res, "section_forces", []) or []
-        summary["elements"][str(elem_id)] = {
+        rows[str(elem_id)] = {
             "n_stations": len(forces),
             "max_axial": float(getattr(elem_res, "max_axial", 0.0) or 0.0),
             "max_moment": float(getattr(elem_res, "max_moment", 0.0) or 0.0),
             "max_shear": float(getattr(elem_res, "max_shear", 0.0) or 0.0),
         }
+    index = member_index(project, list(rows))
+    refusal = filter_refusal("inspect_analysis_results", index, element_ids, stories, max_items)
+    if refusal is not None:
+        return ToolResult.failure("inspect_analysis_results", refusal)
+    field = ANALYSIS_SORT_FIELDS[quantity]
+    order = sorted(rows, key=lambda eid: -abs(rows[eid][field]))
+    kept, record = select_members(index, order, element_ids, stories, member_types, max_items,
+                                  order_rule=f"largest |{field}| first")
+    summary: dict[str, Any] = {
+        "analysis_case_id": analysis_case_id,
+        "elements": {eid: {"member_type": index[eid][0], "story": index[eid][1], **rows[eid]} for eid in kept},
+        "filter": record,
+    }
 
     if getattr(result, "modal_result", None) and getattr(result.modal_result, "modes", None):
         summary["modal"] = {

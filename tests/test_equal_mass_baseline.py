@@ -68,6 +68,11 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     n_terms = len(model_dict["nodes"]) + len(model_dict.get("elements", []))
     expected = copy.deepcopy(BASELINE["results"][name])
     actual = tool_outputs(rebuild(BASELINE["projects"][name], d6=False))
+    # Since M2a, run_analysis reports validate_model's issues it does not read: the former diaphragm_3d model has
+    # UZ, RX, RY mass on its unconnected joint CM1 (D6), which fem3d drops; the modes are unchanged
+    warnings = actual["run_analysis_modal"]["data"].pop("warnings", [])
+    assert [w.startswith("validate_model: Node 'CM1' is an unconnected joint") for w in warnings] == (
+        [True] if name == "diaphragm_3d" else [])
 
     # define_mass_source now always reports directional dicts:
     # - seismic_weight & story_masses: {"X": ...} in 2D, {"X": ..., "Y": ...} in 3D (above the base, D4 R1)
@@ -103,6 +108,9 @@ def test_d6_changes_only_the_mean_total_and_the_center_of_mass_it_divides():
     project = BASELINE["projects"]["diaphragm_3d"]
     former = tool_outputs(rebuild(project, d6=False))
     new = tool_outputs(rebuild(project, d6=True))
+    # The former model's out-of-plane mass on CM1 is reported (run_analysis warnings, M2a); the new one has none
+    assert len(former["run_analysis_modal"]["data"].pop("warnings")) == 1
+    assert "warnings" not in new["run_analysis_modal"]["data"]
     tz_f = former["define_mass_source"]["data"]["total_mass"]["Z"]
     tz_n = new["define_mass_source"]["data"]["total_mass"]["Z"]
     n_terms = len(project["model"]["nodes"]) + len(project["model"].get("elements", []))

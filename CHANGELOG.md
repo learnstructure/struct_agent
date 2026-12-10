@@ -7,6 +7,52 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP milestone M2a: inspector filters, validation before analysis, and the design's analysis basis (`MCP_PLAN.md`
+  §2.6, §3.3 P11 and P12, §6; 9 December 2026). The agent, the studio, and the MCP server get them alike:**
+  - `inspect_analysis_results`, `inspect_design_results`, and `inspect_detailing_results` take `element_ids`,
+    `stories`, `member_types`, and `max_items` (and `sort_by` for the analysis: `moment`, `shear`, `axial`). They
+    list at most `defaults.INSPECTOR_MAX_ITEMS` = 50 members by default, governing first (largest force; largest
+    design DCR), and every result carries a `filter` record: the filters, the order, the counts matched, returned,
+    and left out (by member type; the failing ones for the design), and how to list the rest. An unknown member ID
+    or story, or `max_items` below 1, is refused. New module `tools/result_filters.py`; stories are assigned by
+    `model_check._query_helpers._StoryResolver` (the rule of `describe_model`), whose read report is now optional.
+    Each analysis member gets `member_type` and `story`. Sizes on the 4 x 4 bay, 8-story frame of §2.6, before and
+    after: 64 081 and 8 950 (analysis), 49 900 and 7 774 (design), 419 570 and 28 746 (detailing) characters.
+  - `inspect_detailing_results` no longer repeats the project schedule (`schedule`, 1 410 lines on that frame) next
+    to the members' schedules: aci318 builds the project schedule from the members' lines, which now carry all its
+    fields (`total_length`, `shape_code`, `location` added). It adds `weight_by_bar_size`.
+  - P11: `run_analysis` runs `validate_model` first. An issue the requested analysis reads refuses it
+    (`error_type="invalid_model"`, the validation messages and the structured issues); an issue it does not read is
+    reported in `warnings` and the analysis runs (the user's decisions of 9 December 2026). The closed mapping is
+    `validation.model.ANALYSIS_READS`; an issue outside it refuses. fem2d is called with `validate=False`, so a 2D
+    model with an issue fem2d does not read (for example a group naming a missing joint) is analysed and warned
+    instead of refused.
+  - `validate_model` returns `issues`, the structured `struct_core.ValidationIssue` of each error, beside `errors`.
+  - P12: `run_design` returns `analysis_basis` (the analysis case, its `stiffness_basis`, and `moment_magnified`)
+    and, for a gross-section basis, a warning citing ACI 318-25 §6.6.3.1.1. It does not refuse.
+  - Tests: `tests/test_inspector_filters.py`, `tests/test_analysis_design_basis.py`, `tests/test_schema_defaults.py`.
+
+### Changed
+- **Tool schema text from the applied values (M2a item 5, 9 December 2026):**
+  - `create_frame_model`'s `col_b` and `col_h` said "trial size 0.40 m"; the tool applies 0.45 m
+    (`defaults.TRIAL_COLUMN_SIZE`). Every default a schema description names is now built from the value the tool
+    applies (`llm/default_text.py`: `value_text`, `sizing_minimum_text`), and so are the JSON defaults of `units`,
+    `eccentricity_ratio`, and `damping_ratio`. The text now reads 0.45 m, 0.3 m, 0.5 m, 0.15 kcf, and 23.56 kN/m3
+    where it read 0.40 m, 0.30 m, 0.50 m, 0.150 kcf, and 23.6 kN/m3, and the reported beta default reads 1.
+  - `inspect_project` returns the sections (ID, type, material, dimensions), the materials, the load cases (ID,
+    load type, number of loads, self-weight), the load combination IDs, and the analysis case IDs, beside the counts;
+    its description states exactly that. Its units come from `project.metadata.units.label`, not from a
+    `getattr(..., "kN, m")` fallback.
+  - The inspector, `validate_model`, `run_analysis`, and `run_design` descriptions state the filters, the validation,
+    and the analysis basis.
+  - `defaults.CONCRETE_UNIT_WEIGHT`: source "reinforced normal-weight concrete (stone aggregate), ASCE 7-22 Table
+    C3.1-2" (was "normal-weight concrete (ACI 318-25 §19.2.4)"; §19.2.4 defines lambda). The value, 150 pcf, is
+    unchanged. `ECCENTRICITY_RATIO` cites §12.8.4.2.2 item 2 (was §12.8.4.2), and `MODAL_DAMPING_RATIO` cites
+    Commentary C12.9.1.3 (was §12.9.1.3, which requires CQC but states no damping).
+  - `tests/test_equal_mass_baseline.py`: the former `diaphragm_3d` model's modal analysis now carries one warning
+    (added mass on the unconnected joint CM1); its numbers are unchanged.
+
+### Added
 - **MCP server, milestone M1: the server core (`MCP_PLAN.md` §6, 9 December 2026):**
   - `pyproject.toml`: the optional extra `struct_agent[mcp]` (`mcp>=2.3,<3`; installed in `structeng` as mcp 2.3.0)
     and the console script `struct-agent-mcp`. The core install does not change, and the core never imports `mcp`.

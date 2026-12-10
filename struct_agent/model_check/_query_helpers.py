@@ -87,7 +87,7 @@ def _resolve_levels(model: Any) -> Tuple[Optional[float], str, List[Tuple[str, f
 @dataclass
 class _StoryResolver:
     model: Any
-    read_report: ModelReadReport
+    read_report: Optional[ModelReadReport]  # None for a model the agent built (no program story labels)
     nodes_map: Dict[str, Any]
     base_elevation: Optional[float]
     base_elevation_source: str
@@ -97,7 +97,7 @@ class _StoryResolver:
     match_tol: float
 
     @classmethod
-    def from_model(cls, model: Any, read_report: ModelReadReport) -> "_StoryResolver":
+    def from_model(cls, model: Any, read_report: Optional[ModelReadReport]) -> "_StoryResolver":
         nodes_map = {str(n.id): n for n in model.nodes}
         base_elev, base_src, stories, stories_src, levels = _resolve_levels(model)
         return cls(
@@ -113,6 +113,8 @@ class _StoryResolver:
         )
 
     def _program_story(self, kind: str, obj_id: Any) -> Optional[str]:
+        if self.read_report is None:
+            return None
         by_id = self.read_report.object_labels[kind] if kind in self.read_report.object_labels else None
         lbl = by_id.get(str(obj_id)) if by_id is not None else None
         return str(lbl.story) if lbl is not None and lbl.story else None

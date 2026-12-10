@@ -299,6 +299,12 @@ Measured on 9 December 2026 (`structeng`, characters of the serialized result; a
 | `check_model` | `struct_link/examples/output/etabs_sap_files/reference_etabs_model.e2k` | 8 880 |
 | `describe_model`, each of 8 topics | same | 698 to 7 592 |
 
+After M2a (9 December 2026, the frame built with `create_frame_model`, office gravity loads, the ACI 318 LRFD
+combinations, a cracked-section static analysis, and `run_design`), with the default filters (50 members, governing
+first): `inspect_analysis_results` 64 081 → 8 950, `inspect_design_results` 49 900 → 7 774,
+`inspect_detailing_results` 419 570 → 28 746, `inspect_project` 959 → 1 780 (now with its lists). The whole detailing
+result (`max_items=545`) is 299 883, because the project schedule is no longer repeated beside the members' schedules.
+
 Claude Code's documentation (https://code.claude.com/docs/en/mcp, read 9 December 2026) warns above 10 000 tokens,
 limits a result to 25 000 tokens by default, and saves a text result longer than 50 000 characters to a file. The
 other clients' pages state no limit.
@@ -412,8 +418,8 @@ engineer's files, the program instances) depends on guidance or on an optional M
 | P8 | Do not call `preliminary_sizing` when sizes were given | Guidance. |
 | P9 | `apply_gravity_loads` needs occupancy, superimposed dead load, and a 2D tributary width | Tool. |
 | P10 | `set_seismic_criteria` before ELF, design RSA, and seismic combinations | Tool: measured 9 December 2026, `apply_lateral_loads` and `run_response_spectrum` refuse without criteria. |
-| P11 | Validate the model before analysis | Tool, from M2a (Q13): `run_analysis` runs `validate_model` itself, refuses on errors, and reports the warnings. |
-| P12 | Cracked sections and second-order effects for concrete design | Tool, from M2a (Q13): `run_design` states the stiffness basis and whether moment magnification was applied for the results it designs from, and warns for gross sections, citing ACI 318-25 §6.6.3.1.1. It does not refuse. |
+| P11 | Validate the model before analysis | Tool, since M2a (Q13): `run_analysis` runs `validate_model` itself. It refuses on the errors the requested analysis reads and reports the others as warnings (decisions of 9 December 2026: a closed mapping by issue kind and object kind, `validation.model.ANALYSIS_READS`; added mass on a degree of freedom without stiffness is a warning for every analysis). |
+| P12 | Cracked sections and second-order effects for concrete design | Tool, since M2a (Q13): `run_design` states the stiffness basis and whether moment magnification was applied for the results it designs from, and warns for gross sections, citing ACI 318-25 §6.6.3.1.1. It does not refuse. |
 | P13 | Never design stale or unsuitable results | Tool: `design_case_refusal` in `run_design`. |
 | P14 | Report the defaults applied | Server: the size limit always keeps `defaults_applied` (§2.6). |
 | P15 | ETABS is read from the last save; say so | Tool returns `saved_state`. Server: kept as a scalar above the size limit. |
@@ -515,7 +521,7 @@ schemas and tool behaviour (the filters, P11, P12), so only M2a runs the oracle.
 |---|---|---|---|
 | M0 Preparation (done 9 December 2026) | `_serialize_for_llm` made public as `serialize_tool_result`; `com_apartment`, `ProgramInstance`, `list_instances`, and `saved_model_file` moved from `struct_gui` to `struct_link.backends.csi.instances`; `toolsets.py` | `struct_agent/llm/runner.py`, `llm/__init__.py`, `mcp_server/toolsets.py`; `struct_link/backends/csi/instances.py`; `struct_gui/core/live_link.py`, `workers/task_runner.py`, `bridge/agent_worker.py`, `ui/assistant_window.py`; tests; changelogs; READMEs | `struct_agent/tests/test_mcp_toolsets.py`, `struct_link/tests/test_instances.py`; the `struct_agent`, `struct_link`, and `struct_gui` fast suites |
 | M1 Server core (done 9 December 2026) | `mcp` pinned as the optional extra `struct_agent[mcp]`, installed in `structeng`; entry point; `--toolset` and `--work-dir` required; stdio; worker thread; tool list and calls from the registry; errors; serialization and encoding; stdout to stderr; annotations | `pyproject.toml`, `mcp_server/server.py`, `worker.py`, `output.py`, `__main__.py`, README, CHANGELOG | T1, T3, T4, T5, T7, T8, T9 (`tests/test_mcp_server.py`) |
-| M2a Agent tools | Filter arguments of the three inspectors, with defaults that fit the limit of §2.6; P11 (`run_analysis` validates the model) and P12 (`run_design` states the stiffness basis and warns for gross sections, §3.3); the agent, the studio, and the server get them alike; one oracle run and one entry in `research_paper/experiment_run.md` for all three | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `research_paper/experiment_run.md`; `struct_gui` only if it must show the new warnings | tests of the filters, P11, and P12; the `struct_agent` and `struct_gui` fast suites; the oracle |
+| M2a Agent tools (done 9 December 2026) | Filter arguments of the three inspectors, with defaults that fit the limit of §2.6; P11 (`run_analysis` validates the model) and P12 (`run_design` states the stiffness basis and warns for gross sections, §3.3); the agent, the studio, and the server get them alike; one oracle run and one entry in `research_paper/experiment_run.md` for all three | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `research_paper/experiment_run.md`; `struct_gui` only if it must show the new warnings | tests of the filters, P11, and P12; the `struct_agent` and `struct_gui` fast suites; the oracle |
 | M2b Server output and files | Size limit and overflow file (§2.6); work folder and write policy (§2.5); `save_project`, `open_project` | `output.py`, `host_tools.py`, `server.py` | T6, T13 |
 | M3 Assistant toolset | `list_programs` and the binding; assistant prompt and `instructions`; `select_objects` | `host_tools.py`, `server.py`, `llm/prompts.py` (new function only) | T11, T12, T14; L1 |
 | M4 Long calls | Progress notifications; cancellation; tracking and shutdown cleanup of started instances | `worker.py`, `server.py` | T10; L2, L3 |

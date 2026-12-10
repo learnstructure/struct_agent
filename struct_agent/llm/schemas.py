@@ -11,7 +11,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from struct_link.backends.csi.edits import NEW_LOAD_DIRECTIONS, PATTERN_TYPE_LABELS
 from struct_link.backends.csi.results_read import COMBO_TYPES
 
+from .. import defaults as D
 from ..defaults import DESIGN_CODE
+from ..tools.result_filters import ANALYSIS_MEMBER_TYPES, ANALYSIS_SORT_FIELDS, DESIGN_MEMBER_TYPES
+from .default_text import sizing_minimum_text, value_text
 
 # Enumerations of the edit tools, from the closed maps of struct_link (MODEL_EDITS_PLAN.md §5)
 PATTERN_TYPES = [PATTERN_TYPE_LABELS[code] for code in sorted(PATTERN_TYPE_LABELS)]
@@ -26,12 +29,41 @@ _SEISMIC_WEIGHT_DESC = (
     "included. It is not total_dead_load."
 )
 
+# Defaults named in the descriptions, built from the values the tools apply (default_text), never written by hand
+_COVER = value_text(D.COVER, "kN, m")
+_UNIT_WEIGHT = value_text(D.CONCRETE_UNIT_WEIGHT, "kip, ft", "kN, m")
+_UNITS_DESC = f"Canonical engineering unit pair, e.g. 'kN, m' or 'kip, in' (default: {value_text(D.UNITS)})"
+_MATERIAL_TYPE_DESC = (f"'concrete' (needs fc), 'rebar' (reinforcing steel, {D.REBAR_FY.source} unless fy is given) "
+                       f"or 'elastic' (needs E)")
+_MATERIAL_UNIT_WEIGHT_DEFAULTS = (f"default {value_text(D.CONCRETE_UNIT_WEIGHT)} concrete, "
+                                  f"{value_text(D.REBAR_UNIT_WEIGHT)} steel")
+_SECTION_COVER_DESC = ("Clear cover of a concrete section in the model length unit. Give it only when the user states "
+                       f"a cover; without it a resized section keeps its cover and a new section takes the default "
+                       f"{_COVER}")
+
+
+# Filter arguments of the result inspectors (tools/result_filters.py; MCP_PLAN.md §2.6, M2a)
+def _filter_properties(member_types: tuple) -> Dict[str, Any]:
+    return {
+        "element_ids": {"type": "array", "items": {"type": "string"},
+                        "description": "Only these members (IDs of the result, e.g. a beam 'BX_1_1_2' or a footing)"},
+        "stories": {"type": "array", "items": {"type": "string"},
+                    "description": "Only the members of these stories, by story name (a column belongs to the story "
+                                   "at its top, a beam to the level it frames, a footing to the base level)"},
+        "member_types": {"type": "array", "items": {"type": "string", "enum": list(member_types)},
+                         "description": "Only these member types"},
+        "max_items": {"type": "integer",
+                      "description": f"Most members to list, governing first (default {D.INSPECTOR_MAX_ITEMS}). The "
+                                     "result's filter record counts the matching members left out and says how to "
+                                     "list them."},
+    }
+
 ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
             "name": "create_frame_model",
-            "description": "Create a fully connected 2D or 3D multi-bay, multi-story reinforced concrete frame with grid nodes, columns, beams and supports. The concrete strength fc is required; rebar (Grade 60), unit weight (150 pcf), clear cover (1.5 in) and the trial member sizes take documented defaults when not given, and the result lists every default used.",
+            "description": f"Create a fully connected 2D or 3D multi-bay, multi-story reinforced concrete frame with grid nodes, columns, beams and supports. The concrete strength fc is required; rebar ({D.REBAR_FY.source}), unit weight ({value_text(D.CONCRETE_UNIT_WEIGHT)}), clear cover ({value_text(D.COVER)}) and the trial member sizes take documented defaults when not given, and the result lists every default used.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -42,10 +74,10 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "dimension": {"type": "string", "enum": ["2d", "3d"], "description": "Dimensionality: '2d' for plane frame, '3d' for space frame", "default": "2d"},
                     "support_type": {"type": "string", "enum": ["fixed", "pinned"], "description": "Base boundary conditions", "default": "fixed"},
                     "title": {"type": "string", "description": "Project title (e.g. '2-Bay 2-Story RC Frame')"},
-                    "col_b": {"type": "number", "description": "Column cross-section width in model length units (trial size 0.40 m when omitted)"},
-                    "col_h": {"type": "number", "description": "Column cross-section depth in model length units (trial size 0.40 m when omitted)"},
-                    "beam_b": {"type": "number", "description": "Beam cross-section width in model length units (trial size 0.30 m when omitted)"},
-                    "beam_h": {"type": "number", "description": "Beam cross-section depth in model length units (trial size 0.50 m when omitted)"},
+                    "col_b": {"type": "number", "description": f"Column cross-section width in model length units (trial size {value_text(D.TRIAL_COLUMN_SIZE)} when omitted)"},
+                    "col_h": {"type": "number", "description": f"Column cross-section depth in model length units (trial size {value_text(D.TRIAL_COLUMN_SIZE)} when omitted)"},
+                    "beam_b": {"type": "number", "description": f"Beam cross-section width in model length units (trial size {value_text(D.TRIAL_BEAM_WIDTH)} when omitted)"},
+                    "beam_h": {"type": "number", "description": f"Beam cross-section depth in model length units (trial size {value_text(D.TRIAL_BEAM_DEPTH)} when omitted)"},
                     "bays_x": {"type": "integer", "description": "Number of bays along X axis (for 3D or 2D, defaults to num_bays)"},
                     "bays_y": {"type": "integer", "description": "Number of bays along Y axis (for 3D, defaults to num_bays)"},
                     "bay_width_x": {"type": "number", "description": "Bay width along X axis in model length units (defaults to bay_width)"},
@@ -54,14 +86,14 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "bay_widths_y": {"type": "array", "items": {"type": "number"}, "description": "Non-uniform bay widths along Y for 3D frames in model length units, one value per bay; overrides bays_y/bay_width_y"},
                     "story_heights": {"type": "array", "items": {"type": "number"}, "description": "Story heights in model length units from the ground story up, one value per story; overrides num_stories/story_height"},
                     "fc": {"type": "number", "description": "Concrete compressive strength f'c, strictly in the model stress unit (e.g. kPa for 'kN, m'; ksi for 'kip, in'). Required."},
-                    "fy": {"type": "number", "description": "Longitudinal rebar yield strength fy in the model stress unit (default Grade 60, 60 ksi)"},
+                    "fy": {"type": "number", "description": f"Longitudinal rebar yield strength fy in the model stress unit (default {D.REBAR_FY.source}, {value_text(D.REBAR_FY)})"},
                     "fyt": {"type": "number", "description": "Transverse (tie / stirrup) rebar yield strength in the model stress unit (default fy)"},
-                    "unit_weight": {"type": "number", "description": "Concrete unit weight in the model weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'). Default 150 pcf = 0.150 kcf = 23.6 kN/m3"},
-                    "cover": {"type": "number", "description": "Clear cover to the ties / stirrups in the model length unit. Give it only when the user states a cover; otherwise omit it (default 1.5 in = 0.0381 m)"},
+                    "unit_weight": {"type": "number", "description": f"Concrete unit weight in the model weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'). Default {_UNIT_WEIGHT}"},
+                    "cover": {"type": "number", "description": f"Clear cover to the ties / stirrups in the model length unit. Give it only when the user states a cover; otherwise omit it (default {_COVER})"},
                     "rigid_diaphragm": {"type": "boolean", "description": "Optional rigid floor diaphragm override on 3D frames: omit for automatic ASCE 7-22 §12.3.1.2 eligibility check, pass false to opt out, or pass true to force rigid Z diaphragms on 3D floors."},
                     "slab_type": {"type": "string", "enum": ["concrete_slab", "concrete_filled_metal_deck", "untopped_metal_deck", "wood"], "description": "Floor slab construction type used to evaluate ASCE 7-22 §12.3.1.2 rigid diaphragm eligibility on 3D models."},
                     "diaphragm_opening_ratio": {"type": "number", "description": "Largest floor diaphragm cutout/opening area fraction in [0.0, 1.0] for ASCE 7-22 Table 12.3-1 Type 3 discontinuity check."},
-                    "units": {"type": "string", "description": "Canonical engineering unit pair, e.g. 'kN, m' or 'kip, in' (default: 'kN, m')", "default": "kN, m"},
+                    "units": {"type": "string", "description": _UNITS_DESC, "default": D.UNITS.value},
                 },
                 "required": ["fc"],
             },
@@ -76,7 +108,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "title": {"type": "string", "description": "Project title (e.g. 'Office Building Structural Frame')"},
-                    "units": {"type": "string", "description": "Unit system specification, e.g. 'kN, m' or 'kip, in' (default: 'kN, m')", "default": "kN, m"},
+                    "units": {"type": "string", "description": f"Unit system specification, e.g. 'kN, m' or 'kip, in' (default: {value_text(D.UNITS)})", "default": D.UNITS.value},
                     "x_grids": {
                         "type": "array",
                         "description": "Grid lines along X axis (e.g. A, B, C or 1, 2, 3) with exact dimension coordinates",
@@ -143,15 +175,15 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                             "required": ["start_grid_x", "start_grid_y", "end_grid_x", "end_grid_y"],
                         },
                     },
-                    "default_col_b": {"type": "number", "description": "Width of every column without its own section_b, in model length units (default 0.45 m)"},
-                    "default_col_h": {"type": "number", "description": "Depth of every column without its own section_h, in model length units (default 0.45 m)"},
-                    "default_beam_b": {"type": "number", "description": "Width of every beam without its own section_b, in model length units (default 0.30 m)"},
-                    "default_beam_h": {"type": "number", "description": "Depth of every beam without its own section_h, in model length units (default 0.50 m)"},
+                    "default_col_b": {"type": "number", "description": f"Width of every column without its own section_b, in model length units (default {value_text(D.TRIAL_COLUMN_SIZE)})"},
+                    "default_col_h": {"type": "number", "description": f"Depth of every column without its own section_h, in model length units (default {value_text(D.TRIAL_COLUMN_SIZE)})"},
+                    "default_beam_b": {"type": "number", "description": f"Width of every beam without its own section_b, in model length units (default {value_text(D.TRIAL_BEAM_WIDTH)})"},
+                    "default_beam_h": {"type": "number", "description": f"Depth of every beam without its own section_h, in model length units (default {value_text(D.TRIAL_BEAM_DEPTH)})"},
                     "fc": {"type": "number", "description": "Concrete compressive strength f'c, strictly in the draft's stress unit (e.g. kPa for 'kN, m'). Required."},
-                    "fy": {"type": "number", "description": "Longitudinal rebar yield strength in the draft's stress unit (default Grade 60)"},
+                    "fy": {"type": "number", "description": f"Longitudinal rebar yield strength in the draft's stress unit (default {D.REBAR_FY.source}, {value_text(D.REBAR_FY)})"},
                     "fyt": {"type": "number", "description": "Transverse rebar yield strength in the draft's stress unit (default fy)"},
-                    "unit_weight": {"type": "number", "description": "Concrete unit weight in the draft's weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'). Default 150 pcf = 0.150 kcf = 23.6 kN/m3"},
-                    "cover": {"type": "number", "description": "Clear cover to the ties / stirrups in the model length unit. Give it only when the user states a cover; otherwise omit it (default 1.5 in = 0.0381 m)"},
+                    "unit_weight": {"type": "number", "description": f"Concrete unit weight in the draft's weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'). Default {_UNIT_WEIGHT}"},
+                    "cover": {"type": "number", "description": f"Clear cover to the ties / stirrups in the model length unit. Give it only when the user states a cover; otherwise omit it (default {_COVER})"},
                     "rigid_diaphragm": {"type": "boolean", "description": "Optional rigid floor diaphragm override on 3D buildings: omit for automatic ASCE 7-22 §12.3.1.2 eligibility check, pass false to opt out, or pass true to force rigid Z diaphragms."},
                     "slab_type": {"type": "string", "enum": ["concrete_slab", "concrete_filled_metal_deck", "untopped_metal_deck", "wood"], "description": "Floor slab construction type used to evaluate ASCE 7-22 §12.3.1.2 rigid diaphragm eligibility."},
                     "diaphragm_opening_ratio": {"type": "number", "description": "Largest floor diaphragm cutout/opening area fraction in [0.0, 1.0] for ASCE 7-22 Table 12.3-1 Type 3 discontinuity check."},
@@ -171,7 +203,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "properties": {
                     "title": {"type": "string", "description": "Project title (e.g. '2-Story RC Office Frame')"},
                     "author": {"type": "string", "description": "Engineer or author name"},
-                    "units": {"type": "string", "description": "Canonical engineering unit pair, e.g. 'kN, m' or 'kip, in' (default: 'kN, m')", "default": "kN, m"},
+                    "units": {"type": "string", "description": _UNITS_DESC, "default": D.UNITS.value},
                     "dimension": {"type": "string", "enum": ["2D", "3D"], "description": "Model dimension: '2D' (X-Y plane) or '3D' (X-Y-Z space)."},
                     "model": {
                         "type": "object",
@@ -211,20 +243,20 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                                     "type": "object",
                                     "properties": {
                                     "id": {"type": "string", "description": "Material identifier (e.g. 'C35', 'A615Gr60')"},
-                                    "type": {"type": "string", "enum": ["concrete", "rebar", "elastic"], "description": "'concrete' (needs fc), 'rebar' (reinforcing steel, Grade 60 unless fy is given) or 'elastic' (needs E)"},
+                                    "type": {"type": "string", "enum": ["concrete", "rebar", "elastic"], "description": _MATERIAL_TYPE_DESC},
                                     "fc": {"type": "number", "description": "Concrete compressive strength f'c (project stress unit)"},
                                     "fy": {"type": "number", "description": "Rebar yield strength fy (project stress unit)"},
                                     "fu": {"type": "number", "description": "Rebar tensile strength fu"},
-                                    "E": {"type": "number", "description": "Elastic modulus (default for concrete: from f'c, ACI 318-25 §19.2.2.1; for rebar 29,000 ksi)"},
+                                    "E": {"type": "number", "description": f"Elastic modulus (default for concrete: from f'c, ACI 318-25 §19.2.2.1; for rebar {value_text(D.REBAR_E)})"},
                                     "nu": {"type": "number", "description": "Poisson's ratio"},
-                                    "unit_weight": {"type": "number", "description": "Unit weight in the project weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'); default 150 pcf concrete, 490 pcf steel"},
+                                    "unit_weight": {"type": "number", "description": f"Unit weight in the project weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'); {_MATERIAL_UNIT_WEIGHT_DEFAULTS}"},
                                     },
                                     "required": ["id"],
                                 },
                             },
                             "sections": {
                                 "type": "array",
-                                "description": "Cross-sections, model length units: rectangular (b, h), circular (d) or general (A, I3, I2, J); each with its material_id. Concrete sections take Grade 60 rebar and 1.5 in cover unless given.",
+                                "description": f"Cross-sections, model length units: rectangular (b, h), circular (d) or general (A, I3, I2, J); each with its material_id. Concrete sections take {D.REBAR_FY.source} rebar and {value_text(D.COVER)} cover unless given.",
                                 "items": {
                                     "type": "object",
                                     "properties": {
@@ -240,7 +272,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                                     "material_id": {"type": "string", "description": "The section's material (required for a new section)"},
                                     "rebar_material_id": {"type": "string", "description": "Longitudinal rebar material of a concrete section"},
                                     "transverse_rebar_material_id": {"type": "string", "description": "Tie / stirrup rebar material of a concrete section"},
-                                    "cover": {"type": "number", "description": "Clear cover of a concrete section in the model length unit. Give it only when the user states a cover; without it a resized section keeps its cover and a new section takes the default 1.5 in = 0.0381 m"},
+                                    "cover": {"type": "number", "description": _SECTION_COVER_DESC},
                                     },
                                     "required": ["id", "material_id"],
                                 },
@@ -307,7 +339,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_project",
-            "description": "Inspect the active Project: lists node counts, element connectivity, section profiles, materials, and load cases.",
+            "description": "Inspect the active Project: title, author, and units; the counts of nodes, elements, materials, sections, supports, load cases, load combinations, analysis cases, and stored analysis, design, and detailing results; the sections (id, type, material, dimensions in the model length unit), the materials (id, type, E, f'c or fy and fu, unit weight; model units), the load cases (id, load type, number of loads, self-weight), the load combination IDs, the analysis case IDs, and the diaphragms. Element connectivity is not listed.",
             "parameters": {
                 "type": "object",
                 "properties": {},
@@ -355,7 +387,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                                 "material_id": {"type": "string", "description": "The section's material (required for a new section)"},
                                 "rebar_material_id": {"type": "string", "description": "Longitudinal rebar material of a concrete section"},
                                 "transverse_rebar_material_id": {"type": "string", "description": "Tie / stirrup rebar material of a concrete section"},
-                                "cover": {"type": "number", "description": "Clear cover of a concrete section in the model length unit. Give it only when the user states a cover; without it a resized section keeps its cover and a new section takes the default 1.5 in = 0.0381 m"},
+                                "cover": {"type": "number", "description": _SECTION_COVER_DESC},
                             },
                             "required": ["id"],
                         },
@@ -383,13 +415,13 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                             "type": "object",
                             "properties": {
                                 "id": {"type": "string", "description": "Material identifier (e.g. 'C35', 'A615Gr60')"},
-                                "type": {"type": "string", "enum": ["concrete", "rebar", "elastic"], "description": "'concrete' (needs fc), 'rebar' (reinforcing steel, Grade 60 unless fy is given) or 'elastic' (needs E)"},
+                                "type": {"type": "string", "enum": ["concrete", "rebar", "elastic"], "description": _MATERIAL_TYPE_DESC},
                                 "fc": {"type": "number", "description": "Concrete compressive strength f'c strictly in the model stress unit"},
                                 "fy": {"type": "number", "description": "Rebar yield strength fy strictly in the model stress unit"},
                                 "fu": {"type": "number", "description": "Rebar tensile strength fu strictly in the model stress unit"},
-                                "E": {"type": "number", "description": "Elastic modulus in the model stress unit (default for concrete: from f'c, ACI 318-25 §19.2.2.1; for rebar 29,000 ksi)"},
+                                "E": {"type": "number", "description": f"Elastic modulus in the model stress unit (default for concrete: from f'c, ACI 318-25 §19.2.2.1; for rebar {value_text(D.REBAR_E)})"},
                                 "nu": {"type": "number", "description": "Poisson's ratio"},
-                                "unit_weight": {"type": "number", "description": "Unit weight in the model weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'); default 150 pcf concrete, 490 pcf steel"},
+                                "unit_weight": {"type": "number", "description": f"Unit weight in the model weight-density unit (kN/m3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'); {_MATERIAL_UNIT_WEIGHT_DEFAULTS}"},
                             },
                             "required": ["id"],
                         },
@@ -406,8 +438,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "min_beam_width": {"type": "number", "description": "Least beam width, model length unit (default 0.25 m / 10 in)"},
-                    "min_col_dim": {"type": "number", "description": "Least column dimension, model length unit (default 0.35 m / 14 in)"},
+                    "min_beam_width": {"type": "number", "description": f"Least beam width, model length unit (default {sizing_minimum_text(1)})"},
+                    "min_col_dim": {"type": "number", "description": f"Least column dimension, model length unit (default {sizing_minimum_text(3)})"},
                 },
             },
         },
@@ -466,7 +498,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "description": (
                 "Set or update Project.seismic_criteria (ASCE 7-22 Chapter 11 and §12.2): site spectral accelerations "
                 "(sds, sd1, optional s1, ss, tl, site_class — omit all site args for recorded-motion RSA or explicit "
-                "seismic patterns), Risk Category (default 'II', reported) and I_e, optional vertical_seismic_effect "
+                f"seismic patterns), Risk Category (default {value_text(D.RISK_CATEGORY)}, reported) and I_e, optional vertical_seismic_effect "
                 "('asce7' or 'omit' when site values are omitted), and the seismic force-resisting system per horizontal "
                 "direction (system_type required when site values are given; may be omitted alongside all site values). "
                 "Computes the Seismic Design Category (§11.6) and reports Table 12.2-1 system limitations without refusing."
@@ -480,7 +512,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "ss": {"type": "number", "description": "Mapped MCE_R short-period spectral acceleration SS (g), §11.4.3 (recorded only)"},
                     "tl": {"type": "number", "description": "Long-period transition period TL (s), Figures 22-14 to 22-17; needed only for periods above 4 s"},
                     "site_class": {"type": "string", "enum": ["A", "B", "BC", "C", "CD", "D", "DE", "E", "F"], "description": "ASCE 7-22 §11.4.2 site class; needed only with the §12.8.1.3 SDS cap"},
-                    "risk_category": {"type": "string", "enum": ["I", "II", "III", "IV"], "description": "Risk Category (ASCE 7-22 Table 1.5-1); defaults to 'II' (reported) on first call"},
+                    "risk_category": {"type": "string", "enum": ["I", "II", "III", "IV"], "description": f"Risk Category (ASCE 7-22 Table 1.5-1); defaults to {value_text(D.RISK_CATEGORY)} (reported) on first call"},
                     "importance_factor": {"type": "number", "description": "Seismic importance factor Ie (ASCE 7-22 Table 1.5-2: 1.00, 1.25, 1.50); derived from risk_category when omitted"},
                     "system_type": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "Seismic force-resisting system (ASCE 7-22 Table 12.2-1) applied to both horizontal directions ('x' only in 2D); required whenever site values are given unless system_type_x / system_type_y are passed"},
                     "system_type_x": {"type": "string", "enum": ["rc_smf", "rc_imf", "rc_omf", "steel_smf", "steel_imf", "steel_omf", "steel_ebf", "steel_brbf"], "description": "X-direction seismic force-resisting system (ASCE 7-22 Table 12.2-1)"},
@@ -519,7 +551,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "code": {"type": "string", "description": "Building standard", "default": "ASCE7-22"},
                     "distribution": {"type": "string", "enum": ["face", "uniform"], "description": "Seismic force distribution across story nodes: 'face' for exterior perimeter nodes or 'uniform' across all floor nodes", "default": "face"},
                     "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
-                    "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": 0.05},
+                    "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": D.ECCENTRICITY_RATIO.value},
                     "wind_speed": {"type": "number", "description": "Basic wind speed in m/s (optional)"},
                     "tributary_width": {"type": "number", "description": "Loaded width of the frame for wind, model length unit (required with wind_speed)"},
                     "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction and hold no loads other than those of an earlier ELF run."},
@@ -552,7 +584,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "validate_model",
-            "description": "Run strict engineering validation on the structural model (referential integrity, supports, zero-length elements, boundary mechanisms).",
+            "description": "Run strict engineering validation on the structural model (referential integrity, supports, zero-length elements, boundary mechanisms). Returns the errors and, per error, its structured issue (kind, objects, message). run_analysis runs it itself.",
             "parameters": {
                 "type": "object",
                 "properties": {},
@@ -563,7 +595,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_analysis",
-            "description": "Execute finite element analysis (static forces or eigenvalue modal analysis) via fem2d or fem3d.",
+            "description": "Execute finite element analysis (static forces or eigenvalue modal analysis) via fem2d or fem3d. It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an error the analysis does not read (e.g. a group, a story name, a design-only section input) is reported in warnings and the analysis runs.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -598,11 +630,14 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_analysis_results",
-            "description": "Retrieve maximum axial forces, shear forces, bending moments, and modal periods and mass participation ratios from an analysis case.",
+            "description": "Retrieve maximum axial forces, shear forces, and bending moments of the members (largest first, filtered by member, story, and type), the support reactions, and modal periods and mass participation ratios from an analysis case.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "analysis_case_id": {"type": "string", "description": "Identifier of the analysis case to inspect"},
+                    **_filter_properties(ANALYSIS_MEMBER_TYPES),
+                    "sort_by": {"type": "string", "enum": list(ANALYSIS_SORT_FIELDS),
+                                "description": f"Force that orders the members, largest magnitude first (default '{D.ANALYSIS_SORT_BY}')"},
                 },
                 "required": ["analysis_case_id"],
             },
@@ -658,8 +693,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (also for periods, ASCE 7-22 §12.7.3); with design-level criteria, story drift (§12.12.1) and stability (§12.8.7) are checked", "default": False},
                     "second_order": {"type": "boolean", "description": "Include ACI 318-25 §6.6.4 moment magnification in the design envelope. Requires cracked_sections=true.", "default": False},
                     "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused."},
-                    "damping_ratio": {"type": "number", "description": "Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default 0.05); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5).", "default": 0.05},
-                    "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": 0.05},
+                    "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default {value_text(D.MODAL_DAMPING_RATIO)}); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5).", "default": D.MODAL_DAMPING_RATIO.value},
+                    "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": D.ECCENTRICITY_RATIO.value},
                     "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g to model-unit conversion is automatic)", "default": 1.0},
                     "solver": {"type": "string", "enum": ["auto", "fem2d", "fem3d"], "description": "Solver selection", "default": "auto"},
                     "envelope_to_design": {"type": "boolean", "description": "Whether to envelope modal forces for downstream ACI 318 design", "default": True},
@@ -686,17 +721,17 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_design",
-            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Beams are reinforced for the analysis envelope; column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_lateral_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), and detailing reinforcement schedules.",
+            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Beams are reinforced for the analysis envelope; column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_lateral_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), and detailing reinforcement schedules. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "design_case_id": {"type": "string", "description": "Identifier for the design check results", "default": "ACI318_25"},
                     "design_code": {"type": "string", "description": "Design code edition", "default": DESIGN_CODE},
                     "analysis_case_id": {"type": "string", "description": "Which analysis case internal forces to design for"},
-                    "allowable_bearing_pressure": {"type": "number", "description": "Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default 150 kPa, reported as a preliminary assumption."},
-                    "footing_cover": {"type": "number", "description": "Clear cover of the footing reinforcement in the model length unit (default 3 in = 0.0762 m, concrete cast against earth)"},
-                    "soil_depth": {"type": "number", "description": "Depth of soil above the top of the footings in the model length unit (default 0.5 m, reported as an assumption). With the footing's own weight it loads the soil and resists uplift and overturning."},
-                    "soil_unit_weight": {"type": "number", "description": "Unit weight of the soil above the footings in the model weight-density unit (kN/m^3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'). Default 18 kN/m^3, reported as an assumption."},
+                    "allowable_bearing_pressure": {"type": "number", "description": f"Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default {value_text(D.ALLOWABLE_BEARING_PRESSURE)}, reported as a preliminary assumption."},
+                    "footing_cover": {"type": "number", "description": f"Clear cover of the footing reinforcement in the model length unit (default {value_text(D.FOOTING_COVER, 'kN, m')}, concrete cast against earth)"},
+                    "soil_depth": {"type": "number", "description": f"Depth of soil above the top of the footings in the model length unit (default {value_text(D.SOIL_DEPTH)}, reported as an assumption). With the footing's own weight it loads the soil and resists uplift and overturning."},
+                    "soil_unit_weight": {"type": "number", "description": f"Unit weight of the soil above the footings in the model weight-density unit (kN/m^3 for 'kN, m'; kcf, i.e. pcf / 1000, for 'kip, ft'). Default {value_text(D.SOIL_UNIT_WEIGHT)}, reported as an assumption."},
                 },
                 "required": ["design_case_id"],
             },
@@ -706,11 +741,12 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_design_results",
-            "description": "Inspect the ACI 318 design evaluation: checks governing Demand-Capacity Ratio (DCR), pass/fail status, and failing members.",
+            "description": "Inspect the ACI 318 design evaluation: the governing Demand-Capacity Ratio (DCR) and pass/fail status of the whole design, and the members' DCR and status (largest DCR first, filtered by member, story, and type; footings with their dimensions).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "design_case_id": {"type": "string", "description": "Identifier of the design check to inspect"},
+                    **_filter_properties(DESIGN_MEMBER_TYPES),
                 },
                 "required": ["design_case_id"],
             },
@@ -720,11 +756,12 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_detailing_results",
-            "description": "Inspect structural detailing results, bar bending schedules (BBS), and rebar tonnage breakdowns across members and footings.",
+            "description": "Inspect structural detailing results: the total reinforcement weight, the number of schedule lines, and the weight by bar size of the project, and the bar bending schedule (BBS) of the members and footings (largest design DCR first, filtered by member, story, and type).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "design_case_id": {"type": "string", "description": "Optional identifier of the design check / detailing case to inspect"},
+                    **_filter_properties(DESIGN_MEMBER_TYPES),
                 },
             },
         },
@@ -771,7 +808,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "project_title": {"type": "string", "description": "Optional custom project title"},
                     "fy": {"type": "number", "description": "Yield strength of the reinforcement for concrete sections the file gives no bars for, strictly in the model stress unit"},
                     "fyt": {"type": "number", "description": "Yield strength of their ties / stirrups in the model stress unit (default fy)"},
-                    "cover": {"type": "number", "description": "Clear cover of those sections in the model length unit (default 1.5 in = 0.0381 m)"},
+                    "cover": {"type": "number", "description": f"Clear cover of those sections in the model length unit (default {_COVER})"},
                     "allow_partial_import": {"type": "boolean", "description": "Allow importing partial model when the file contains unsupported tables (e.g. springs, areas), recording unhandled items in notes", "default": False},
                 },
                 "required": ["s2k_path"],
@@ -805,7 +842,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "project_title": {"type": "string", "description": "Optional custom project title"},
                     "fy": {"type": "number", "description": "Yield strength of the reinforcement for concrete sections the file gives no bars for, strictly in the model stress unit"},
                     "fyt": {"type": "number", "description": "Yield strength of their ties / stirrups in the model stress unit (default fy)"},
-                    "cover": {"type": "number", "description": "Clear cover of those sections in the model length unit (default 1.5 in = 0.0381 m)"},
+                    "cover": {"type": "number", "description": f"Clear cover of those sections in the model length unit (default {_COVER})"},
                     "allow_partial_import": {"type": "boolean", "description": "Allow importing partial model when the file contains unsupported tables (e.g. springs, areas), recording unhandled items in notes", "default": False},
                 },
                 "required": ["e2k_path"],
@@ -951,11 +988,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "drift_limit_structure_type": {
                         "type": "string",
                         "enum": ["four_stories_or_less", "masonry_cantilever_shear_wall", "other_masonry_shear_wall", "all_other"],
-                        "description": "Row of ASCE 7-22 Table 12.12-1 for RC03, which the model does not state; pass it only when the engineer states the structure type. Omitted: the reported default 'all_other' (all other structures)",
+                        "description": f"Row of ASCE 7-22 Table 12.12-1 for RC03, which the model does not state; pass it only when the engineer states the structure type. Omitted: the reported default {value_text(D.DRIFT_LIMIT_STRUCTURE_TYPE)} (all other structures)",
                     },
                     "beta_stability": {
                         "type": "number",
-                        "description": "Beta of ASCE 7-22 Eq. 12.8-19 for RC05 (ratio of shear demand to shear capacity), positive and not less than 1.25/Omega_0; pass it only when the engineer states it. Omitted: the reported default 1.0 (permitted as conservative)",
+                        "description": f"Beta of ASCE 7-22 Eq. 12.8-19 for RC05 (ratio of shear demand to shear capacity), positive and not less than 1.25/Omega_0; pass it only when the engineer states it. Omitted: the reported default {value_text(D.BETA_STABILITY)} (permitted as conservative)",
                     },
                 },
             },
@@ -1005,7 +1042,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "propose_fix",
-            "description": "Propose the fix that a finding of check_results or check_model states as a number, for the model open in SAP2000 or ETABS. Today: RC02, the response spectrum case's scale factor multiplied by V/V_t (ASCE 7-22 §12.9.1.4.1), rounded up to 4 significant figures. Reads the program and changes nothing: returns a change list (object, old value, new value, the save and copy before the edit, and the unlock that deletes the results of a locked model). Only the engineer applies or rejects it, in the program window; this tool cannot apply it, and a reply in the chat is not a confirmation. Needs import_open_results and check_results (RC checks) or import_open_model and check_model (MC checks) first.",
+            "description": f"Propose the fix that a finding of check_results or check_model states as a number, for the model open in SAP2000 or ETABS. Today: RC02, the response spectrum case's scale factor multiplied by V/V_t (ASCE 7-22 §12.9.1.4.1), rounded up to {value_text(D.SCALE_FACTOR_SIGNIFICANT_FIGURES)} significant figures. Reads the program and changes nothing: returns a change list (object, old value, new value, the save and copy before the edit, and the unlock that deletes the results of a locked model). Only the engineer applies or rejects it, in the program window; this tool cannot apply it, and a reply in the chat is not a confirmation. Needs import_open_results and check_results (RC checks) or import_open_model and check_model (MC checks) first.",
             "parameters": {
                 "type": "object",
                 "properties": {

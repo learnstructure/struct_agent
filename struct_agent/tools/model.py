@@ -1027,12 +1027,16 @@ def save_project(project: Project, path: str) -> ToolResult:
     )
 
 
+# Dimensions listed by inspect_project for each section type (struct_core sections; model length unit and powers)
+_SECTION_DIMENSIONS = {"rectangular": ("b", "h"), "circular": ("d",), "general": ("A", "I3", "I2", "J")}
+
+
 def inspect_project(project: Project) -> ToolResult:
     """
-    Produce a human-readable summary of the project for the agent layer.
-
-    The summary intentionally returns structured data rather than prose
-    so the agent can reason about it without parsing text.
+    Summary of the project for the agent: title, author, units, and the counts of the model and of the stored
+    results; compact lists of the sections (ID, type, material, dimensions), materials (``_material_summary``), load
+    cases (ID, load type, number of loads, self-weight), load combination IDs, and analysis case IDs; and the
+    diaphragms. Element connectivity is not listed: it is too large for a real model.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -1044,8 +1048,7 @@ def inspect_project(project: Project) -> ToolResult:
             ),
         )
 
-    units_val = getattr(project.metadata, "units", "kN, m")
-    units_label = str(getattr(units_val, "label", units_val))
+    units_label = project.metadata.units.label
 
     model = project.model
     summary: Dict[str, Any] = {
@@ -1063,6 +1066,16 @@ def inspect_project(project: Project) -> ToolResult:
         "n_analysis_results": len(project.analysis_results),
         "n_design_results": len(project.design_results),
         "n_detailing_results": len(project.detailing_results),
+        "sections": [{"id": sec.id, "type": sec.type, "material_id": sec.material_id,
+                      **{dim: getattr(sec, dim) for dim in _SECTION_DIMENSIONS[sec.type]}}
+                     for sec in model.sections],
+        "materials": [_material_summary(m) for m in model.materials],
+        "load_cases": [{"id": lc.id, "load_type": lc.load_type,
+                        "n_loads": len(lc.point_loads) + len(lc.element_loads) + len(lc.element_point_loads)
+                        + len(lc.area_loads) + len(lc.shell_loads),
+                        "include_self_weight": lc.include_self_weight} for lc in model.load_cases],
+        "load_combination_ids": [c.id for c in model.load_combinations],
+        "analysis_case_ids": [ac.id for ac in model.analysis_cases],
     }
     # Shell elements are reported only when present, so that frame-model summaries are unchanged
     if model.shell_elements or model.shell_sections:
