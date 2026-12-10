@@ -30,7 +30,7 @@ from .base import AgentError, ToolResult
 from .link import _import_report
 
 
-def _attach_args(tool_name: str, program: Any, process_id: Any) -> Union[ToolResult, Tuple[str, Any, Any]]:
+def attach_args(tool_name: str, program: Any, process_id: Any) -> Union[ToolResult, Tuple[str, Any, Any]]:
     """Validate ``program`` and ``process_id`` of an open-model tool. Returns a failure ToolResult, or the program
     key, a new (unconnected) live session, and the CSI error class to catch."""
     if not isinstance(program, str) or not program.strip():
@@ -114,7 +114,7 @@ def import_open_model(
         Success ToolResult containing ``project``, ``read_report`` (:class:`struct_core.ModelReadReport`),
         and model/report summary counts.
     """
-    args = _attach_args("import_open_model", program, process_id)
+    args = attach_args("import_open_model", program, process_id)
     if isinstance(args, ToolResult):
         return args
     prog_key, session, CsiApiError = args
@@ -223,7 +223,7 @@ def import_open_results(
         Success ToolResult with ``project`` (holding ``read_report`` and ``results_read_report``), ``read_report``,
         and ``results`` (a summary: case status, counts, and the reasons of everything not read).
     """
-    args = _attach_args("import_open_results", program, process_id)
+    args = attach_args("import_open_results", program, process_id)
     if isinstance(args, ToolResult):
         return args
     prog_key, session, CsiApiError = args

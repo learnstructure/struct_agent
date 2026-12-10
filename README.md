@@ -761,9 +761,10 @@ for event in runner.run_stream("Apply wind lateral loads and export DXF drawings
 
 The MCP server offers the agent's tools to an MCP client (Claude Desktop, the ChatGPT desktop app and Codex, Gemini
 CLI, VS Code, or any client that starts a local stdio server), so that the client's language model plans the calls.
-Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), and the size limit, the work
-folder's path policy, and `save_project` and `open_project` (M2b) are done. The assistant toolset's instance binding
-and prompt (M3), progress and cancellation (M4), and the Windows release (M5) are not yet built.
+Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), the size limit, the work
+folder's path policy, and `save_project` and `open_project` (M2b), and the assistant toolset's `list_programs`,
+instance binding, prompts, and instructions (M3) are done. Progress and cancellation (M4) and the Windows release (M5)
+are not yet built.
 
 **Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
 any chat.
@@ -782,9 +783,9 @@ struct-agent-mcp --toolset design --work-dir C:\Users\<name>\Documents\structure
 python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>\Documents\structures
 ```
 
-- `--toolset assistant`: reads and checks the model open in SAP2000 or ETABS (9 tools). `--toolset design`:
-  modeling, analysis, design, and exchange on the server's own project (27 registry tools and the server tools
-  `save_project` and `open_project`). The `propose_*` edit tools are not offered. A tool outside the toolset is not
+- `--toolset assistant`: reads and checks the model open in SAP2000 or ETABS (9 registry tools and the server tool
+  `list_programs`). `--toolset design`: modeling, analysis, design, and exchange on the server's own project (27
+  registry tools and the server tools `save_project` and `open_project`). The `propose_*` edit tools are not offered. A tool outside the toolset is not
   listed, and a call to it is refused with `tool_not_available`.
 - **Arguments are checked against the tool's schema** (`AgentRunner.apply_tool_call`, the same for the agent, the
   studio, and the server). Every top-level argument must be a property of the schema the runner offers. Any other
@@ -796,6 +797,29 @@ python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>
   a JSON file, and `open_project(path)` reads such a file and replaces the server's project. They are tools of the
   server only (`mcp_server/host_tools.py`); the agent's tool list does not change. Each call goes through the
   runner's `apply_tool_call`, as a registry call does.
+- **`list_programs`** (assistant toolset) lists the running SAP2000 and ETABS instances as data: for each, `program`,
+  `key` (`'sap2000'` or `'etabs'`), `version`, `process_id`, `model_file` (null for a model never saved), and
+  `problem` (why the instance could not be read, for example an open dialog). Each instance is attached to, read, and
+  released (`struct_link.backends.csi.instances.list_instances`); nothing is changed.
+- **The binding to one instance** (`mcp_server/binding.py`). Without a process ID, a read would attach to whichever
+  instance COM calls active. So, before `import_open_model` or `import_open_results` without `process_id`, the server
+  counts the instances of the named program by process ID (no attach). One: its ID is filled in. None: refused with
+  `error_type="no_program_instance"`. Several: refused with `error_type="several_program_instances"`, the instances
+  of that program in `data.instances` (each counted process read with `struct_link`'s `read_instance`; the other
+  program's instances are not attached to), and a message that asks for `process_id`. A call that names `process_id` is
+  passed on. After a successful read, the server is bound to the program and process ID it passed to that read; the
+  next successful read replaces the binding, and a failed read keeps it. `select_objects` without `process_id` gets the
+  bound ID; before any read it is refused with `no_model_read`, and with another ID with `process_not_read`, until that
+  model is read with `import_open_model`. The binding lives only in the server process.
+- **Instructions and prompts** (`MCP_PLAN.md` §3.3). The client's model never sees the agent's system prompt, and
+  every safety rule is enforced in code. The engineering guidance goes to the client in two places. The server's
+  `instructions`, sent at initialization, are short. `design`: never invent numbers, the `slab_type` rule, no
+  invented story heights from a floor plan, no `preliminary_sizing` when sizes are given, and that the full workflow is
+  the prompt `design`. `assistant`: never invent numbers, the model is read without being changed, and the binding
+  rule. Each server also offers one MCP prompt, named as its toolset: `design` is the agent's system prompt
+  (`build_system_prompt()`), and `assistant` is `build_assistant_prompt()`, the open-model lines of the system prompt
+  without the edit line, with the binding rule. The shared lines are constants in `llm/prompts.py`, and the agent's
+  system prompt is unchanged (its SHA-256 is pinned in `tests/test_mcp_assistant.py`).
 - **The work folder.** A relative path resolves against `--work-dir`, and the tool receives the resolved absolute
   path. The path arguments are a closed mapping in `mcp_server/work_folder.py`. Written: `output_path` of
   `export_to_sap2000`, `export_to_etabs`, and `generate_drawings`, `path` of `export_model_check_report` and
@@ -1061,6 +1085,8 @@ pytest struct_agent/tests/ -v --csi
 | `test_schema_arguments.py` | Arguments outside a tool's schema (function parameters the schema does not offer, `project`, names a `**kwargs` would take) are refused, also through the MCP server; the hint names a schema property |
 | `test_mcp_toolsets.py` | The MCP toolsets: every registry and server tool placed once, a safety class for each, no edit tool offered; the path and filter mappings name parameters of their tools, and every tool that writes a file has a written path |
 | `test_mcp_server.py` | The MCP server (skipped without the `mcp` extra): tool lists and hints, calls equal to the runner's JSON, refusals, toolset enforcement, stdout guard over stdio, non-finite numbers, one COM thread, required arguments; the size limit and its file, the work folder's path policy, and `save_project` and `open_project` |
+| `test_mcp_assistant.py` | The MCP assistant toolset (skipped without the `mcp` extra): `check_model` and `describe_model` on the ETABS reference file read through a fake session, equal to the runner's JSON; the binding (several, one, or no instance; a named process; `select_objects` on the bound process, before any read, and with another process); `list_programs`; the prompts and instructions of each toolset, and the pinned hash of the system prompt |
+| `test_mcp_assistant_live.py` | `--csi`: L1, the assistant toolset through the server on a SAP2000 27 and an ETABS 23 instance started by the test (`list_programs` to `select_objects`); the model files, the lock, the case status, and the model read back are unchanged |
 
 ---
 

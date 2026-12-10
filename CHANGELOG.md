@@ -21,6 +21,42 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   T9 passes its tag as a schema property, and its wait is bounded.
 
 ### Added
+- **MCP milestone M3: the assistant toolset (`MCP_PLAN.md` §2.5, §3.3, §6; 10 December 2026). The server and new
+  prompt constants only; the agent's system prompt, tool schemas, and defaults are unchanged:**
+  - Server tool `list_programs` (`mcp_server/host_tools.py`, class R, assistant toolset): the running SAP2000 and
+    ETABS instances from `struct_link`'s `list_instances`, as data (`program`, `key`, `version`, `process_id`,
+    `model_file`, `problem`). No parameters.
+  - The binding to one instance (new `mcp_server/binding.py`, applied before the runner's call, as the work-folder
+    policy is). `import_open_model` and `import_open_results` without `process_id`: the instances of the named
+    program are counted with `program_pids` (no attach); one is filled in; none is refused with
+    `no_program_instance`; several are refused with `several_program_instances` and that program's instances in
+    `data.instances`. A named `process_id` is passed on. A successful read binds the server to the program key and
+    process ID it passed to the read (from the call's arguments, never from a message); a failed read keeps the
+    binding. `select_objects` without `process_id` gets the bound ID; before any read it is refused with
+    `no_model_read`, and with another ID with `process_not_read`. The binding lives only in the process.
+  - MCP prompts and instructions (`MCP_PLAN.md` §3.3): one prompt per toolset through the SDK's `on_list_prompts`
+    and `on_get_prompt` (`design`: `build_system_prompt()`; `assistant`: the new `llm/prompts.py`
+    `build_assistant_prompt()`), and short `instructions` per toolset, passed to the SDK's `Server(instructions=...)`.
+    An unknown prompt name, or any prompt argument, is a protocol error (`INVALID_PARAMS`).
+  - `llm/prompts.py`: the lines that the system prompt shares with the assistant prompt and the instructions are
+    constants (`NO_INVENTED_NUMBERS`, `NO_INVENTED_STORIES`, `NO_SIZING_WHEN_GIVEN`, `SLAB_TYPE_RULE`,
+    `OPEN_MODEL_READ`, `OPEN_RESULTS_READ`, `SELECT_OBJECTS`), put into the template by `build_system_prompt`; new
+    `READ_WITHOUT_CHANGE` and `BINDING_RULE`. `DEFAULT_SYSTEM_PROMPT` is byte for byte the same (SHA-256
+    `20e6a4ed…c822b7`, pinned in a test), and so is `build_system_prompt` with `allow_resizing=False` or custom
+    instructions.
+  - Tests: `tests/test_mcp_assistant.py` (T11, T12, T14, `list_programs`); `tests/test_mcp_server.py` T1 and
+    `tests/test_mcp_toolsets.py` T2 now place `list_programs`; live L1 `tests/test_mcp_assistant_live.py` (`--csi`).
+    L1 runs the client on a second thread while the test's thread dispatches window messages: the test's thread
+    holds its own API object of the program, and the server worker's attach waits on a call into its apartment.
+  - Review of 10 December 2026:
+    - The several-instances refusal reads only the counted processes (`struct_link`'s `read_instance`, formerly
+      `_read_instance`), so `data.instances` equals the count and the other program's instances are not attached
+      to. T12 checks that `list_instances` is not called.
+    - `tools/model_check.py`: `_attach_args` is public as `attach_args` (used by `binding.py`).
+    - `llm/prompts.py`: new constant `NUMBERS_FROM_TOOLS` ("Every number you report comes from a tool result."),
+      used with P1 in both `instructions` and in `build_assistant_prompt`. `DEFAULT_SYSTEM_PROMPT` is unchanged.
+    - ETABS L1 found that every ETABS read cleared the engineer's selection; fixed in `struct_link`
+      (`selection.kept_selection`, see its changelog).
 - **MCP milestone M2b: output size, work folder, and the server tools (`MCP_PLAN.md` §2.5, §2.6, §6; 10 December
   2026). The server only; no agent tool schema, prompt, or default changed:**
   - Size limit (`mcp_server/output.py`, `limit_output`): a result whose JSON text has more than 40 000 characters

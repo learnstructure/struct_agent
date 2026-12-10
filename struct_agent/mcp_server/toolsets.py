@@ -64,6 +64,7 @@ TOOL_CLASSES: Dict[str, str] = {
     # Server tools (host_tools.py)
     "save_project": WRITES_FILE,
     "open_project": CHANGES_PROJECT,
+    "list_programs": READS,              # attaches to each running instance, reads, and releases
 }
 
 # The tools whose result replaces the server's project (AgentRunner.apply_tool_call takes the result's new project):
@@ -93,6 +94,8 @@ TOOLSETS: Dict[str, Tuple[str, ...]] = {
         "export_model_check_report",
         "describe_edits",
         "select_objects",
+        # Server tool (host_tools.py)
+        "list_programs",
     ),
     # Modeling, analysis, design, and exchange on the server's own project
     "design": (

@@ -5,8 +5,10 @@ The MCP server of the struct_agent tools (``MCP_PLAN.md`` §2, milestone M1): a 
 The tools come from the agent's registry and from the server's own tools (``host_tools.py``): the tool list is the
 toolset's members with their schemas from ``get_tool_schemas`` and ``HOST_TOOL_SCHEMAS``, and every call goes through
 ``AgentRunner.apply_tool_call`` on one worker thread, so a new registry tool needs no server code. Path arguments
-follow the work-folder policy (``work_folder.py``), and a result above the size limit goes to a file (``output.py``).
-stdout carries only the protocol; every other output goes to stderr.
+follow the work-folder policy (``work_folder.py``), the open-model calls follow the binding to one SAP2000 or ETABS
+instance (``binding.py``), and a result above the size limit goes to a file (``output.py``). The server sends short
+instructions at initialization and offers one prompt per toolset (``MCP_PLAN.md`` §3.3, milestone M3). stdout carries
+only the protocol; every other output goes to stderr.
 
 Start it with ``struct-agent-mcp --toolset design --work-dir <folder>`` or
 ``python -m struct_agent.mcp_server --toolset design --work-dir <folder>``.
@@ -20,10 +22,22 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, List, Optional, Sequence
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .. import __version__
 from ..llm import AgentRunner, BaseLLMProvider, get_tool_schemas
+from ..llm.prompts import (
+    BINDING_RULE,
+    NO_INVENTED_NUMBERS,
+    NUMBERS_FROM_TOOLS,
+    NO_INVENTED_STORIES,
+    NO_SIZING_WHEN_GIVEN,
+    READ_WITHOUT_CHANGE,
+    SLAB_TYPE_RULE,
+    build_assistant_prompt,
+    build_system_prompt,
+)
+from .binding import Binding
 from .host_tools import HOST_TOOL_SCHEMAS, HOST_TOOLS
 from .toolsets import READS, REPLACES_PROJECT, TOOL_CLASSES, TOOLSETS
 from .work_folder import WorkFolder
@@ -32,6 +46,7 @@ try:  # the optional extra struct_agent[mcp] (MCP_PLAN.md §2.2); main() reports
     import anyio
     import mcp_types as types
     from mcp.server.lowlevel import Server
+    from mcp.shared.exceptions import MCPError
     from mcp.server.stdio import stdio_server
 
     from .output import encode_tool_result, limit_output
@@ -54,6 +69,35 @@ _HOW_TO_SET = (
 )
 
 
+# The server's instructions, sent at initialization (MCP_PLAN.md §3.3, decided 10 December 2026): short, per toolset,
+# built from the lines the agent's system prompt also uses (llm/prompts.py), never copies of them
+INSTRUCTIONS: Dict[str, str] = {
+    "design": "\n".join((
+        "Modeling, analysis, design, and exchange on the server's own project.",
+        f"- {NO_INVENTED_NUMBERS} {NUMBERS_FROM_TOOLS}",
+        f"- {SLAB_TYPE_RULE}",
+        f"- Floor plans (create_model_from_plan_draft): {NO_INVENTED_STORIES}",
+        f"- {NO_SIZING_WHEN_GIVEN}",
+        "The full workflow is the MCP prompt 'design'.",
+    )),
+    "assistant": "\n".join((
+        "Reads and checks the model that the engineer has open in SAP2000 or ETABS.",
+        f"- {NO_INVENTED_NUMBERS} {NUMBERS_FROM_TOOLS}",
+        f"- {READ_WITHOUT_CHANGE}",
+        f"- {BINDING_RULE}",
+        "The full guidance is the MCP prompt 'assistant'.",
+    )),
+}
+
+# One MCP prompt per toolset, named as the toolset: (description, text builder)
+PROMPTS: Dict[str, Tuple[str, Callable[[], str]]] = {
+    "design": ("The agent's system prompt: the workflow from model creation to design, drawings, and export.",
+               build_system_prompt),
+    "assistant": ("Guidance for reading, checking, and querying the model open in SAP2000 or ETABS.",
+                  build_assistant_prompt),
+}
+
+
 class _NoLanguageModel(BaseLLMProvider):
     """The provider of the server's runner: the client's model plans the calls, so this one never generates."""
 
@@ -69,13 +113,15 @@ class _NoLanguageModel(BaseLLMProvider):
 
 class ToolHost:
     """The server's state (``MCP_PLAN.md`` §2.5): one ``AgentRunner``, whose project persists between calls, limited
-    to one toolset; the work folder with the files this process wrote; and the worker thread that runs every call."""
+    to one toolset; the work folder with the files this process wrote; the binding to one SAP2000 or ETABS instance;
+    and the worker thread that runs every call."""
 
     def __init__(self, toolset: str, work_dir: Path) -> None:
         if toolset not in TOOLSETS:
             raise ValueError(f"Unknown toolset {toolset!r}; choose one of {', '.join(sorted(TOOLSETS))}.")
         self.toolset = toolset
         self.work_folder = WorkFolder(work_dir)
+        self.binding = Binding()
         self.runner = AgentRunner(provider=_NoLanguageModel())
         self.runner.add_host_tools(HOST_TOOLS)
         schemas = {**{t["function"]["name"]: t for t in get_tool_schemas()}, **HOST_TOOL_SCHEMAS}
@@ -96,13 +142,18 @@ class ToolHost:
         ]
 
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> "types.CallToolResult":
-        """Run one call through the runner (on the worker thread) and return it as an MCP result. The paths of a tool
-        the toolset offers are resolved or refused first (``work_folder.py``); a tool it does not offer is left to the
-        runner's ``tool_not_available``."""
-        arguments, refusal = (self.work_folder.prepare(name, arguments) if name in TOOLSETS[self.toolset]
-                              else (dict(arguments), None))
+        """Run one call through the runner (on the worker thread) and return it as an MCP result. For a tool the
+        toolset offers, the process ID is filled in or the call refused first (``binding.py``), then the paths are
+        resolved or refused (``work_folder.py``); a tool it does not offer is left to the runner's
+        ``tool_not_available``."""
+        arguments, refusal = dict(arguments), None
+        if name in TOOLSETS[self.toolset]:
+            arguments, refusal = self.binding.prepare(name, arguments)
+            if refusal is None:
+                arguments, refusal = self.work_folder.prepare(name, arguments)
         result = refusal if refusal is not None else self.runner.apply_tool_call(name, arguments)
         self.work_folder.record(name, arguments, result)
+        self.binding.record(name, arguments, result)
         data, text = limit_output(name, *encode_tool_result(result), self.work_folder)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
@@ -134,13 +185,36 @@ def build_server(host: ToolHost) -> "Server":
     async def on_call_tool(ctx: Any, params: "types.CallToolRequestParams") -> "types.CallToolResult":
         return await host.worker.run(host.call_tool, params.name, params.arguments or {})
 
+    async def on_list_prompts(ctx: Any, params: Any) -> "types.ListPromptsResult":
+        description, _ = PROMPTS[host.toolset]
+        return types.ListPromptsResult(prompts=[types.Prompt(name=host.toolset, description=description)])
+
+    async def on_get_prompt(ctx: Any, params: "types.GetPromptRequestParams") -> "types.GetPromptResult":
+        return toolset_prompt(host.toolset, params.name, params.arguments)
+
     return Server(
         SERVER_NAME,
         version=__version__,
         title=f"Structural engineering tools ({host.toolset})",
+        instructions=INSTRUCTIONS[host.toolset],
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
+        on_list_prompts=on_list_prompts,
+        on_get_prompt=on_get_prompt,
     )
+
+
+def toolset_prompt(toolset: str, name: str, arguments: Optional[Dict[str, str]]) -> "types.GetPromptResult":
+    """The prompt of the server's toolset as one user message. Another name, or any argument (the prompt takes
+    none), is a protocol error with code ``INVALID_PARAMS``."""
+    if name != toolset:
+        raise MCPError(types.INVALID_PARAMS, f"Unknown prompt {name!r}: this {toolset} server offers the prompt "
+                                             f"{toolset!r} only.")
+    if arguments:
+        raise MCPError(types.INVALID_PARAMS, f"The prompt {name!r} takes no arguments; got {sorted(arguments)}.")
+    description, build = PROMPTS[toolset]
+    return types.GetPromptResult(description=description, messages=[
+        types.PromptMessage(role="user", content=types.TextContent(type="text", text=build()))])
 
 
 def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:

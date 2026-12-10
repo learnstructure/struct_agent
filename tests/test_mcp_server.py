@@ -34,13 +34,13 @@ from struct_agent.mcp_server.toolsets import TOOLSETS  # noqa: E402
 from struct_agent.tools.base import AgentError, ToolResult  # noqa: E402
 
 FRAME = {"num_bays": 1, "bay_width": 5.0, "num_stories": 1, "story_height": 3.0, "fc": 30000.0}
-SERVER_TOOLS = {"save_project", "open_project"}  # MCP_PLAN.md §4: design toolset only
+PATH_TOOLS = {"save_project", "open_project"}  # MCP_PLAN.md §4: server tools of the design toolset
 
 # MCP_PLAN.md §3.2 and Q8, written out so that the test does not restate toolsets.py
 READ_ONLY = {
     "design": {"inspect_project", "validate_model", "inspect_analysis_results", "inspect_dynamic_results",
                "inspect_design_results", "inspect_detailing_results"},
-    "assistant": {"describe_model", "describe_results", "describe_edits"},
+    "assistant": {"describe_model", "describe_results", "describe_edits", "list_programs"},
 }
 DESTRUCTIVE = {
     "design": {"create_project", "create_frame_model", "create_model_from_plan_draft", "import_from_sap2000",
@@ -96,9 +96,11 @@ def test_t1_each_toolset_lists_its_tools_with_the_registry_schemas_and_the_hints
     registry = {t["function"]["name"]: t["function"] for t in get_tool_schemas()}
     assert sorted(t.name for t in tools) == sorted(TOOLSETS[toolset])
     for tool in tools:
-        if tool.name in SERVER_TOOLS:  # MCP_PLAN.md §2.5: one required string parameter, path
+        if tool.name in PATH_TOOLS:  # MCP_PLAN.md §2.5: one required string parameter, path
             assert tool.input_schema["required"] == ["path"] and list(tool.input_schema["properties"]) == ["path"]
             assert tool.input_schema["properties"]["path"]["type"] == "string" and tool.description
+        elif tool.name == "list_programs":  # MCP_PLAN.md §2.5 (M3): a server tool without parameters
+            assert tool.input_schema == {"type": "object", "properties": {}} and tool.description
         else:
             assert tool.input_schema == registry[tool.name]["parameters"], tool.name
             assert tool.description == registry[tool.name]["description"], tool.name

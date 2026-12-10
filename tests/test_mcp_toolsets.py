@@ -28,7 +28,8 @@ from struct_agent.mcp_server.toolsets import (
 from struct_agent.mcp_server.work_folder import READ_PATHS, RECORD_PATHS, WRITTEN_PATHS
 
 REGISTRY = [t["function"]["name"] for t in get_tool_schemas()]
-SERVER_TOOLS = ["save_project", "open_project"]  # MCP_PLAN.md §4, Q5
+SERVER_TOOLS = ["save_project", "open_project", "list_programs"]  # MCP_PLAN.md §4, Q5, and §2.5 (M3)
+PATH_TOOLS = ["save_project", "open_project"]  # the design toolset's server tools, with one parameter, path
 SCHEMAS = {**{t["function"]["name"]: t["function"] for t in get_tool_schemas()},
            **{name: t["function"] for name, t in HOST_TOOL_SCHEMAS.items()}}
 
@@ -42,11 +43,14 @@ def test_every_name_is_a_registry_tool() -> None:
 def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_tools() -> None:
     assert sorted(HOST_TOOLS) == sorted(HOST_TOOL_SCHEMAS) == sorted(SERVER_TOOLS)
     assert not set(SERVER_TOOLS) & set(REGISTRY)  # the agent's tool list does not change (Q5)
-    assert set(SERVER_TOOLS) <= set(TOOLSETS["design"]) and not set(SERVER_TOOLS) & set(TOOLSETS["assistant"])
+    assert set(PATH_TOOLS) <= set(TOOLSETS["design"]) and not set(PATH_TOOLS) & set(TOOLSETS["assistant"])
+    assert "list_programs" in TOOLSETS["assistant"] and "list_programs" not in TOOLSETS["design"]
     for name, schema in HOST_TOOL_SCHEMAS.items():
         assert schema["function"]["name"] == name
-        assert schema["function"]["parameters"]["required"] == ["path"]
-        assert list(schema["function"]["parameters"]["properties"]) == ["path"]
+    for name in PATH_TOOLS:
+        assert HOST_TOOL_SCHEMAS[name]["function"]["parameters"]["required"] == ["path"]
+        assert list(HOST_TOOL_SCHEMAS[name]["function"]["parameters"]["properties"]) == ["path"]
+    assert HOST_TOOL_SCHEMAS["list_programs"]["function"]["parameters"] == {"type": "object", "properties": {}}
 
 
 def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
@@ -63,6 +67,7 @@ def test_every_tool_of_a_toolset_has_a_class() -> None:
     assert sorted(TOOL_CLASSES) == sorted(REGISTRY + SERVER_TOOLS)
     assert (TOOL_CLASSES["save_project"], TOOL_CLASSES["open_project"]) == (WRITES_FILE, CHANGES_PROJECT)
     assert "open_project" in REPLACES_PROJECT and "save_project" not in REPLACES_PROJECT
+    assert TOOL_CLASSES["list_programs"] == READS and "list_programs" not in REPLACES_PROJECT  # MCP_PLAN.md §2.5
 
 
 @pytest.mark.parametrize("mapping", [WRITTEN_PATHS, READ_PATHS, RECORD_PATHS],
