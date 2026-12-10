@@ -272,6 +272,21 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
   and its message says how to set the argument in the client's configuration (Q7). Relative paths resolve against
   the work folder. Tools that write may write only inside it. They never overwrite a file that this server process
   did not write. This protects the engineer's `.s2k`, `.e2k`, and drawings from a wrong path the model invents.
+  Details (decided 10 December 2026, for M2b):
+  - The path arguments are a closed mapping in the server, tool by tool, split into written paths
+    (`export_to_sap2000.output_path`, `export_to_etabs.output_path`, `generate_drawings.output_path`,
+    `export_model_check_report.path`, `save_project.path`) and read paths (`import_from_sap2000.s2k_path`,
+    `import_from_etabs.e2k_path`, `open_project.path`, and `ground_motion` of `run_time_history` and
+    `run_response_spectrum` when it names a record file). A test fails when a mapped parameter is missing from its
+    tool's schema, or when a tool of class F has no written path in the mapping.
+  - Whether `ground_motion` names a file or a built-in event is decided by the tools' own rule (the record suffixes
+    `.at2` and `.csv` of `_resolve_ground_motion`), made public and called by the server. The server does not guess.
+  - Read paths may lie outside the work folder (the engineer's models are elsewhere); a relative one resolves
+    against the work folder. Written paths are resolved (`..`, links, and junctions included) and refused outside the
+    work folder. A written path that exists and is not in the set of files this process wrote is refused. Both
+    refusals are structured errors that name the path, the work folder, and what to do.
+  - The server passes the resolved absolute path to the tool. The set of written files lives only in the process: a
+    new server process does not overwrite the files of an earlier one.
 - **The engineer's SAP2000 or ETABS.** The server holds no COM object between calls. Each open-model tool attaches,
   reads, and releases, as `struct_gui` does. The server keeps a **binding**: the program and process ID of the last
   successful `import_open_model` or `import_open_results`.
@@ -326,6 +341,11 @@ Rule (decided 9 December 2026):
   - the filter argument that would narrow the result, where the tool has one.
 - If even that summary exceeds the limit, the server returns only the path, the counts, the filter, and `error`, if
   any.
+- Details (decided 10 December 2026, for M2b): the limit is measured on the JSON text the server sends. The full
+  result goes to `<work-dir>/mcp_results/<tool>_<YYYYMMDD-HHMMSS-ffffff>.json`, a new file each time, recorded as
+  written by the server. The top-level fields of the result other than `data` (status, tool, error) are kept whole.
+  The filter arguments are a closed mapping in the server (the three inspectors: `element_ids`, `stories`,
+  `member_types`, `max_items`); a test fails when a mapped argument is missing from its tool's schema.
 
 ### 2.7 Progress and cancellation
 
@@ -521,7 +541,7 @@ schemas and tool behaviour (the filters, P11, P12), so only M2a runs the oracle.
 |---|---|---|---|
 | M0 Preparation (done 9 December 2026) | `_serialize_for_llm` made public as `serialize_tool_result`; `com_apartment`, `ProgramInstance`, `list_instances`, and `saved_model_file` moved from `struct_gui` to `struct_link.backends.csi.instances`; `toolsets.py` | `struct_agent/llm/runner.py`, `llm/__init__.py`, `mcp_server/toolsets.py`; `struct_link/backends/csi/instances.py`; `struct_gui/core/live_link.py`, `workers/task_runner.py`, `bridge/agent_worker.py`, `ui/assistant_window.py`; tests; changelogs; READMEs | `struct_agent/tests/test_mcp_toolsets.py`, `struct_link/tests/test_instances.py`; the `struct_agent`, `struct_link`, and `struct_gui` fast suites |
 | M1 Server core (done 9 December 2026) | `mcp` pinned as the optional extra `struct_agent[mcp]`, installed in `structeng`; entry point; `--toolset` and `--work-dir` required; stdio; worker thread; tool list and calls from the registry; errors; serialization and encoding; stdout to stderr; annotations | `pyproject.toml`, `mcp_server/server.py`, `worker.py`, `output.py`, `__main__.py`, README, CHANGELOG | T1, T3, T4, T5, T7, T8, T9 (`tests/test_mcp_server.py`) |
-| M2a Agent tools (done 9 December 2026) | Filter arguments of the three inspectors, with defaults that fit the limit of §2.6; P11 (`run_analysis` validates the model) and P12 (`run_design` states the stiffness basis and warns for gross sections, §3.3); the agent, the studio, and the server get them alike; one oracle run and one entry in `research_paper/experiment_run.md` for all three | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `research_paper/experiment_run.md`; `struct_gui` only if it must show the new warnings | tests of the filters, P11, and P12; the `struct_agent` and `struct_gui` fast suites; the oracle |
+| M2a Agent tools (done 9 December 2026; review follow-ups done 10 December 2026) | Filter arguments of the three inspectors, with defaults that fit the limit of §2.6; P11 (`run_analysis` validates the model) and P12 (`run_design` states the stiffness basis and warns for gross sections, §3.3); the agent, the studio, and the server get them alike; one oracle run and one entry in `research_paper/experiment_run.md` for all three | `tools/analysis.py`, `tools/design.py`, `llm/schemas.py`, `research_paper/experiment_run.md`; `struct_gui` only if it must show the new warnings | tests of the filters, P11, and P12; the `struct_agent` and `struct_gui` fast suites; the oracle |
 | M2b Server output and files | Size limit and overflow file (§2.6); work folder and write policy (§2.5); `save_project`, `open_project` | `output.py`, `host_tools.py`, `server.py` | T6, T13 |
 | M3 Assistant toolset | `list_programs` and the binding; assistant prompt and `instructions`; `select_objects` | `host_tools.py`, `server.py`, `llm/prompts.py` (new function only) | T11, T12, T14; L1 |
 | M4 Long calls | Progress notifications; cancellation; tracking and shutdown cleanup of started instances | `worker.py`, `server.py` | T10; L2, L3 |

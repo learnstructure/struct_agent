@@ -14,7 +14,7 @@ from struct_core import RectangularSection, classify_frame_members, conversion_f
 
 from .. import defaults
 from .base import AgentError, ToolResult
-from .model import modify_project
+from .model import merge_defaults_applied, modify_project
 
 # The rounding step and least dimensions of the sizes (struct_agent.defaults): (step, least beam width, least beam
 # depth, least column size), for metric and for US customary models
@@ -133,7 +133,11 @@ def preliminary_sizing(
     if not applied.ok:
         return ToolResult.failure("preliminary_sizing", applied.error)
     data = {key: value for key, value in applied.data.items() if key != "summary"}
-    data["defaults_applied"] += [rule.record(model_units=units).model_dump() for rule in applied_rules]
+    records = [rule.record(model_units=units) for rule in applied_rules]
+    given = {(rule.name, None) for rule, value in ((rules[1], min_beam_width), (rules[3], min_col_dim))
+             if value is not None}
+    merge_defaults_applied(project, records, given)  # a minimum the caller gives removes its earlier record
+    data["defaults_applied"] += [record.model_dump() for record in records]
     data["sections_sized"] = sizes
     if skipped:
         data["skipped_sections"] = skipped  # circular or general sections keep their properties

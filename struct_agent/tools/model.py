@@ -8,7 +8,7 @@ inspection, and modification.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from struct_core import (
     AppliedDefault,
@@ -1289,13 +1289,7 @@ def modify_project(
             if s_data.get("cover") is not None:
                 overridden.add(("cover", sid))
                 overridden.add(("cover", None))
-    prev_defaults = [
-        d for d in (getattr(project, "defaults_applied", None) or [])
-        if (d.name, d.applies_to) not in overridden
-    ]
-    seen_def = {(d.name, d.applies_to) for d in applied}
-    merged_def = [d for d in prev_defaults if (d.name, d.applies_to) not in seen_def] + list(applied)
-    project.defaults_applied = merged_def
+    merge_defaults_applied(project, applied, overridden)
     section_usage = _usage(project.model, "section_id")
     for sec_summary in updated_sections:
         sec_summary["n_elements"] = section_usage.get(sec_summary["id"], 0)
@@ -1324,6 +1318,18 @@ def modify_project(
         },
         next_suggested_stage="MODEL_CREATED",
     )
+
+
+def merge_defaults_applied(project: Any, applied: List[Any], overridden: Set[Tuple[str, Optional[str]]]) -> None:
+    """Record the defaults a tool applied to a project it changed (``project.defaults_applied``): a record keyed by
+    (name, applies_to) that the caller overrode (``overridden``) or that ``applied`` replaces is dropped, so that a
+    repeated call leaves one record per key; then ``applied`` is appended."""
+    prev_defaults = [
+        d for d in (getattr(project, "defaults_applied", None) or [])
+        if (d.name, d.applies_to) not in overridden
+    ]
+    seen_def = {(d.name, d.applies_to) for d in applied}
+    project.defaults_applied = [d for d in prev_defaults if (d.name, d.applies_to) not in seen_def] + list(applied)
 
 
 def _usage(model: StructuralModel, attr: str) -> Dict[str, int]:

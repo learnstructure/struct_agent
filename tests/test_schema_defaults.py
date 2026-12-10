@@ -241,6 +241,51 @@ def test_preliminary_sizing_reports_the_minimums_it_applies():
     assert "min_col_dim" not in reported  # given by the caller
 
 
+def test_preliminary_sizing_records_its_defaults_on_the_project_once():
+    """The records go to project.defaults_applied (run_design, the reports and the studio read them there) with the
+    merge of modify_project: sizing twice leaves one record per (name, applies_to), and a minimum the caller gives
+    later removes its record."""
+    from struct_agent.tools.sizing import preliminary_sizing
+
+    project = create_frame_model(num_bays=1, bay_width=4.0, num_stories=1, story_height=3.0, fc=27580.0).data["project"]
+    before = [(d.name, d.applies_to) for d in project.defaults_applied]
+    sizing = ["sizing_step", "min_beam_depth", "min_beam_width", "min_col_dim"]
+    for _ in range(2):
+        assert preliminary_sizing(project).ok
+        keys = [(d.name, d.applies_to) for d in project.defaults_applied]
+        assert len(keys) == len(set(keys)) and keys == before + [(name, None) for name in sizing]
+    result = preliminary_sizing(project, min_col_dim=0.4)
+    assert [d["name"] for d in result.data["defaults_applied"]] == sizing[:3]
+    assert [d.name for d in project.defaults_applied][len(before):] == sizing[:3]
+
+
+# ------------------------------------------------------------------------------------------------- system prompt
+def _prompt_defaults() -> list:
+    """The defaults DEFAULT_SYSTEM_PROMPT names, as it writes them, from defaults.py in the unit the text states."""
+    from struct_agent.unit_text import _number
+
+    def g(default, units: str) -> str:
+        return _number(float(default.in_units(units)))
+
+    return [
+        f"Default units are '{D.UNITS.value}'",
+        f"Grade {g(D.REBAR_FY, 'kip, in')} rebar",  # the grade of ASTM A615 bars is fy in ksi
+        f"{g(D.CONCRETE_UNIT_WEIGHT, 'lbf, ft')} pcf concrete",
+        f"{g(D.COVER, 'kip, in')} in cover",
+        f"{g(D.ALLOWABLE_BEARING_PRESSURE, 'kN, m')} kPa allowable bearing pressure",
+        f"{g(D.SOIL_DEPTH, 'kN, m')} m of {g(D.SOIL_UNIT_WEIGHT, 'kN, m')} kN/m³ soil above the footings",
+        f"Risk Category {D.RISK_CATEGORY.value}",
+    ]
+
+
+def test_the_defaults_the_system_prompt_names_equal_defaults_py():
+    """The prompt is kept byte-identical (MCP_PLAN.md §3.3 plans to pin its hash), so its defaults are written by
+    hand: each must equal its defaults.py value, and a changed value fails here."""
+    from struct_agent.llm.prompts import DEFAULT_SYSTEM_PROMPT
+
+    assert [text for text in _prompt_defaults() if text not in DEFAULT_SYSTEM_PROMPT] == []
+
+
 # ------------------------------------------------------------------------------------ plan drafts (vision model)
 # The FloorPlanDraft fields that name a default the plan compiler applies: (field, text, default)
 DRAFT_NAMED = [

@@ -3,8 +3,9 @@ Unit labels, and the text of the default values that descriptions name, built fr
 (``struct_agent.defaults``), so that a description and its value cannot drift (MCP_PLAN.md M2a). A description says
 "trial size {value_text(defaults.TRIAL_COLUMN_SIZE)}" instead of writing the number by hand.
 
-The module imports no tool, so that the tool schemas (``llm/schemas.py``) and the drafting schemas the vision model
-reads (``vision/schemas.py``, imported by ``tools/model.py``) can both use it.
+The module imports no tool, so that the tool schemas (``llm/schemas.py``) and the field descriptions of the drafting
+schemas (``vision/schemas.py``, imported by ``tools/model.py``) can both use it. No model reads the drafting schemas'
+descriptions; the model reads the ``create_model_from_plan_draft`` tool schema.
 """
 
 from __future__ import annotations

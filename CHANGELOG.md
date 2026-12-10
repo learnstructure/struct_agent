@@ -33,6 +33,16 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - Tests: `tests/test_inspector_filters.py`, `tests/test_analysis_design_basis.py`, `tests/test_schema_defaults.py`.
 
 ### Changed
+- **Third follow-up of the M2a review (10 December 2026):**
+  - `preliminary_sizing` records its defaults on `project.defaults_applied` too (run_design, the reports and the
+    studio read them there), besides its result. The merge of `modify_project` is now the helper
+    `tools/model.py` `merge_defaults_applied(project, applied, overridden)`, used by both: sizing again leaves one
+    record per (name, applies_to), and a `min_beam_width` or `min_col_dim` the caller gives later removes its record.
+  - `DEFAULT_SYSTEM_PROMPT` is unchanged (byte-identical); a test holds the defaults it names (units, Grade 60 rebar,
+    150 pcf concrete, 1.5 in cover, 150 kPa bearing pressure, 0.5 m of 18 kN/m³ soil, Risk Category II) against
+    `defaults.py` through `in_units`, so a changed default fails it.
+  - `unit_text.py` docstring: no model reads the drafting schemas' field descriptions.
+  - Tests: `tests/test_schema_defaults.py`.
 - **Second follow-up of the M2a review (10 December 2026):**
   - `run_analysis` takes `"static"` and `"modal"`, as its schema says. It no longer hands `"response_spectrum"` or
     `"rsa"` over to `run_response_spectrum`, which dropped `cracked_sections`, `second_order`, `mass_source`,
