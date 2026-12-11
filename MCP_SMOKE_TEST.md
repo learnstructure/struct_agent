@@ -2,7 +2,7 @@
 
 The smoke test of `MCP_PLAN.md` §1.3 and §6 (row M6): the release build in Claude Desktop and in the ChatGPT desktop
 app, in a Codex session and in an ordinary Chat session ([O7] in §1.1), with both toolsets. The user runs it and fills
-in this file. M6 is done when this record is complete. Prepared on 10 December 2026. The client documentation it
+in this file. M6 is done when this record is complete. Prepared on 10 December 2026. Closed on 10 December 2026 with a reduced scope decided by the user: Claude Desktop with the design bundle; the assistant bundle and the ChatGPT desktop app are deferred (`ROADMAP.md`). The client documentation it
 relies on was read the same day (`MCP_PLAN.md` §1.1). How to install and configure: `README.md`, "For engineers:
 using the release in a chat application".
 
@@ -25,10 +25,10 @@ The release must run on a Windows computer without conda. Record which computer 
 
 | Item | Value |
 |---|---|
-| Computer (yours, managed, other) | |
-| Windows version (`winver`) | |
-| conda installed on it (yes or no) | |
-| conda folders on the user `PATH` that clients inherit (`echo %PATH%` in a new cmd window) | |
+| Computer (yours, managed, other) | yours |
+| Windows version (`winver`) | Windows 11 Enterprise, 10.0.26300 (Build 26300) |
+| conda installed on it (yes or no) | yes (Anaconda shortcuts are installed) |
+| conda folders on the user `PATH` that clients inherit (`echo %PATH%` in a new cmd window) | No conda-related entries in the shell PATH observed; verify in a new cmd window |
 
 Check that the release runs without conda, in a new **cmd** window (not an Anaconda Prompt):
 
@@ -48,9 +48,9 @@ environment of your Windows session, so also record the `PATH` row above.
 
 | Check | Result (pass or fail) | Notes |
 |---|---|---|
-| `where conda` finds nothing in the window | | |
-| The import prints `<release>\python.exe None` | | |
-| `--print-config` prints an empty `env` | | |
+| `where conda` finds nothing in the window | pass | Clean PATH set as in the checklist; no matching files found. |
+| The import prints `<release>\python.exe None` | pass | Printed `C:\Users\abinashm\struct_agent_build\release\python.exe None`. |
+| `--print-config` prints an empty `env` | pass | Assistant and design configs both printed an empty `env`; tested from the build's `release` folder, not an extracted `.mcpb`. |
 
 ## 3. Before you start (rule 11 of `.agents/rules/update_rule.md`)
 
@@ -142,55 +142,55 @@ Fill in one row per combination and step. "Result": pass, fail, or skipped (with
 
 | ID | Step | Result | Date | Client version | Notes (time taken, error text, log lines) |
 |---|---|---|---|---|---|
-| A-a | 1 | | | | |
-| A-a | 2 | | | | |
-| A-a | a3 | | | | |
-| A-a | a4 | | | | |
-| A-a | a5 | | | | |
-| A-a | a6 | | | | |
-| A-a | a7 | | | | |
-| A-a | a8 | | | | |
-| A-d | 1 | | | | |
-| A-d | 2 | | | | |
-| A-d | d3 | | | | |
-| A-d | d4 | | | | |
-| A-d | d5 | | | | |
-| A-d | d6 default timeout | | | | time: ; timed out: |
-| A-d | d7 | | | | |
-| A-d | d8 | | | | |
-| A-d | d9 | | | | |
-| B-a | 1 | | | | |
-| B-a | 2 | | | | |
-| B-a | a3 | | | | |
-| B-a | a4 | | | | |
-| B-a | a5 | | | | |
-| B-a | a6 | | | | |
-| B-a | a7 | | | | |
-| B-a | a8 | | | | |
-| B-d | 1 | | | | |
-| B-d | 2 | | | | |
-| B-d | d3 | | | | |
-| B-d | d4 | | | | |
-| B-d | d5 | | | | |
-| B-d | d6 default timeout (60 s) | | | | time: ; timed out: |
-| B-d | d6 `tool_timeout_sec = 1200` | | | | time: ; timed out: |
-| B-d | d7 | | | | |
-| B-d | d8 | | | | |
-| B-d | d9 | | | | |
-| C-a | 1 | | | | |
-| C-a | 2 | | | | |
-| C-a | a3 to a8 | | | | |
-| C-d | 1 | | | | |
-| C-d | 2 | | | | |
-| C-d | d3 to d9 | | | | |
+| A-a | 1 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | 2 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | a3 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | a4 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | a5 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | a6 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | a7 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-a | a8 | skipped | 2026-12-10 | | Assistant bundle not installed: deferred by the user (`ROADMAP.md`). The server side is covered by L4 on the unpacked assistant bundle (M5b). |
+| A-d | 1 | pass | 2026-12-10 | | Design MCP calls succeeded. Reviewer check of `%LOCALAPPDATA%\Claude\logs\mcp-server-struct_agent design.log`: the bundle `struct_agent design` started at 20:28:47 local (04:28:47 UTC) from `...\Claude Extensions\local.mcpb.structural-engineering-ecosystem.struct-agent-design/python.exe`, with no conda folder on the `PATH` it was given, and answered `initialize`, `tools/list`, and `prompts/list`. Two developer entries (`struct-agent-design`, `struct-agent-assistant`, conda `structeng` python.exe) had shut down at 20:25; the work-folder files (20:34 to 20:40) all postdate that, so the tested calls ran on the bundle. |
+| A-d | 2 | pass | 2026-12-10 | | The user counted 29 tools in Claude Desktop's tools menu. Tools were accessible, but the exact count, required names, and absence of `propose_*` were not verified. Reviewer check, server side (2026-12-10): the `python.exe` that Claude Desktop installed (`Claude Extensions\local.mcpb.structural-engineering-ecosystem.struct-agent-design`), started over stdio with only the Windows folders on `PATH`, lists 29 tools with `--toolset design` (`save_project` and `open_project` among them, no `propose_*`) and the prompt `design`, in 2.7 s; and 10 tools with `--toolset assistant` (`list_programs` among them, no `propose_*`) and the prompt `assistant`, in 2.0 s. What Claude Desktop's tools menu shows is still to be checked. |
+| A-d | d3 | pass | 2026-12-10 | | `create_frame_model` then `inspect_project`; 225 nodes, 520 elements, and `defaults_applied` reported. No analysis or design run. |
+| A-d | d4 | pass | 2026-12-10 | | Absolute path refused with `path_not_allowed`; relative export reported a path inside the work folder. Reviewer check: `C:\Users\abinashm\mcp-smoke-work\claude-design\frame.s2k` exists, 153 801 bytes, written 20:34:53. |
+| A-d | d5 | pass | 2026-12-10 | | `output_too_large: true` (299,873 characters) and a path under `mcp_results` reported. Reviewer check: `mcp_results\inspect_detailing_results_20261210-203612-385235.json` exists, 299 873 bytes, written 20:36:12. |
+| A-d | d6 default timeout | pass (timeout not exercised) | 2026-12-10 | | `verify_with_csi` returned `overall_status: agree`; no client timeout reported. Reviewer check of the work folder: two runs, results `mcp_results\verify_with_csi_20261210-203801-489014.json` and `..._20261210-204025-571433.json`, both `status: success`, `overall_status: agree`, SAP2000 27.1.0. The started-process record folder was created at 20:37:46 (SAP2000 started and recorded), so the first call finished about 15 s after the start. The record file was deleted at 20:40:25.47, just before the second result: the server deletes it only after the tool has closed the SAP2000 it started. No SAP2000.exe or ETABS.exe was running when checked afterwards. A call this short cannot reach a client timeout, so the timeout was not exercised. |
+| A-d | d7 | inconclusive | 2026-12-10 | | The user repeated d7: no `host_notes`. Reviewer check: no `verify_with_csi` call reached the server after 20:40:25 (no new result file in `mcp_results`, the started-process record untouched), so the stop had no running call to cancel, and the missing `host_notes` is expected. Whether Claude Desktop sends `notifications/cancelled` stays unknown; the server's handling is covered by T10. A later check was described as rejected; the following project summary did not report `host_notes`. Whether the running call was stopped is unconfirmed. Reviewer check: the second `verify_with_csi` ran to its end (result written 20:40:25, no `host_notes` in it), and Claude Desktop's logs record no `tools/call` or `notifications/cancelled` messages, so the logs cannot show a cancellation. To repeat: press stop within about 5 s of the call, wait 30 s, ask "Show the project", and look for `host_notes` in the expanded raw tool result. |
+| A-d | d8 | skipped | 2026-12-10 | | Skipped by the user. The server side is covered by T10 and L2 (progress every 5 s). |
+| A-d | d9 | skipped | 2026-12-10 | | Skipped by the user. The server side is covered by L3 (closing the stream kills the started SAP2000). |
+| B-a | 1 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | 2 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | a3 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | a4 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | a5 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | a6 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | a7 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-a | a8 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | 1 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | 2 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d3 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d4 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d5 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d6 default timeout (60 s) | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d6 `tool_timeout_sec = 1200` | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d7 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d8 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| B-d | d9 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| C-a | 1 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| C-a | 2 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| C-a | a3 to a8 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| C-d | 1 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| C-d | 2 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
+| C-d | d3 to d9 | skipped | 2026-12-10 | | ChatGPT desktop app not installed; Claude-only scope selected. |
 
 ## 8. Open points
 
 | Question | Answer |
 |---|---|
-| Did Claude Desktop start the bundle's command as written (`${__dirname}/python.exe`), or did it append `.exe` again (M5b's open point)? Look for the command line in `mcp.log` or `mcp-server-<name>.log`. | |
-| Did the ChatGPT desktop app need `.exe` in `command`, or did it accept the path without it? | |
-| Which folder held Claude Desktop's logs (`%APPDATA%\Claude\logs` or `%LOCALAPPDATA%\Claude\logs`)? | |
-| Where did the ChatGPT desktop app keep the server's stderr? | |
-| Did any client show the server's prompts (`assistant`, `design`)? | |
-| After the test: no `SAP2000.exe` or `ETABS.exe` of the server left, and your own instances still running? | |
+| Did Claude Desktop start the bundle's command as written (`${__dirname}/python.exe`), or did it append `.exe` again (M5b's open point)? Look for the command line in `mcp.log` or `mcp-server-<name>.log`. | As written, with no second `.exe`: `mcp.log`, 2026-12-11T04:28:47Z, "Using MCP server command: C:\Users\abinashm\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\Claude Extensions\local.mcpb.structural-engineering-ecosystem.struct-agent-design/python.exe". |
+| Did the ChatGPT desktop app need `.exe` in `command`, or did it accept the path without it? | Not tested; app not installed. |
+| Which folder held Claude Desktop's logs (`%APPDATA%\Claude\logs` or `%LOCALAPPDATA%\Claude\logs`)? | `%LOCALAPPDATA%\Claude\logs` (`mcp.log`, `mcp-server-struct_agent design.log`); `%APPDATA%\Claude\logs` does not exist. These logs record `initialize`, `tools/list`, and `prompts/list`, but no `tools/call`, progress, or cancellation messages, so they cannot show whether a progress token was sent. |
+| Where did the ChatGPT desktop app keep the server's stderr? | Not tested; app not installed. |
+| Did any client show the server's prompts (`assistant`, `design`)? | Claude Desktop requested them (`prompts/list`, answered). Whether its menu shows the prompt: not yet checked. |
+| After the test: no `SAP2000.exe` or `ETABS.exe` of the server left, and your own instances still running? | No SAP2000.exe or ETABS.exe running when checked after the test (reviewer, 2026-12-10). |
