@@ -767,8 +767,8 @@ CLI, VS Code, or any client that starts a local stdio server), so that the clien
 Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), the size limit, the work
 folder's path policy, and `save_project` and `open_project` (M2b), the assistant toolset's `list_programs`, instance
 binding, prompts, and instructions (M3), and progress, cancellation, and the cleanup of the instances the server starts
-(M4), and the Windows release folder with `--print-config` (M5a) are done. The `.mcpb` bundles (M5b) are not yet
-built.
+(M4), the Windows release folder with `--print-config` (M5a), and the two `.mcpb` bundles (M5b) are done. The smoke
+test in two clients (M6) is next.
 
 **Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
 any chat.
@@ -920,18 +920,21 @@ The release folder runs the server without Python, conda, or any package install
 client starts it as `<release>\python.exe -m struct_agent.mcp_server --toolset <name> --work-dir <folder>`, with no
 environment variable; `<release>\python.exe -m struct_agent.mcp_server --print-config ...` prints that entry.
 
-Build it from the workspace root, in a shell where the `structeng` interpreter runs (its library folders on `PATH`):
+Build it from the workspace root, in a shell where the `structeng` interpreter runs (its library folders on `PATH`).
+The output folder is required, has no default, and must not be inside OneDrive (the build writes about 10 000
+files):
 
 ```powershell
-python struct_agent\packaging\build_release.py build    # makes struct_agent\packaging\build\release
-python struct_agent\packaging\build_release.py lock     # only to refresh the lock files after a dependency change
+python struct_agent\packaging\build_release.py build --out C:\builds\struct_agent    # release\ and bundles\
+python struct_agent\packaging\build_release.py lock --out C:\builds\struct_agent     # only after a dependency change
 ```
 
 - **What it needs:** CPython 3.11 for Windows x64 (the `structeng` interpreter) to create the build environment, a
-  venv in `packaging/build/venv` whose build tools (pip, setuptools, wheel) come from PyPI wheels pinned with hashes
-  in `packaging/build-tools.lock.txt`; `git`; PowerShell (the signature check); access to python.org and PyPI; the
-  nine package repositories next to each other, each with every change committed; and the workspace's
-  `references/` folder, against which the release is checked. Nothing is taken from conda.
+  venv in `<out>\venv` whose build tools (pip, setuptools, wheel) come from PyPI wheels pinned with hashes in
+  `packaging/build-tools.lock.txt`; Node.js 18 or later with its `npm` (`node` on `PATH`, or `--node <node.exe>`),
+  for the official `mcpb` CLI; `git`; PowerShell (the signature check); access to python.org, PyPI, and the npm
+  registry; the nine package repositories next to each other, each with every change committed; and the
+  workspace's `references/` folder, against which the release is checked. Nothing is taken from conda.
 - **The lock files** (committed): `packaging/release.lock.txt` holds every third-party wheel of `struct_agent[mcp]`
   for CPython 3.11 on Windows x64, with its exact version and SHA-256. `lock` writes it with `pip lock` (PEP 751)
   from the nine packages' declared dependencies, at the versions installed in `structeng` where it has them, so the
@@ -941,17 +944,32 @@ python struct_agent\packaging\build_release.py lock     # only to refresh the lo
   publishes none for 3.11.9), and the PSF signature of `python.exe`, `pythonw.exe`, and `python311.dll`; set
   `python311._pth` to `python311.zip`, `.`, `Lib\site-packages`, and `import site` (which also runs pywin32's `.pth`
   file); install every wheel of the lock with `--require-hashes` and the nine packages as wheels built from their
-  folders (not editable); check that every declared requirement is installed; remove the console launchers pip
-  writes (new unsigned executables); compile the bytecode; import the server, pywin32, comtypes, and structdyn's
-  ground motion records with the release's `python.exe` without conda on `PATH`; refuse a release that holds a CSI
-  model file (`.sdb`, `.edb`, `.$2k`, `.e2k`, `.s2k`, and the ETABS text and backup files) or anything from a
-  `references` folder; and write `build_manifest.json` (the commit of each repository, the hashes of the lock files
-  and the distribution, the signers, and the folder's size).
+  folders (not editable); check that every declared requirement is installed; remove the third-party test suites
+  and pywin32's `Pythonwin.exe` and `pythonservice.exe` (`packaging/release_contents.py`, `PRUNE`, each with its
+  reason) and the console launchers pip writes (new unsigned executables); gather the licence texts of Python and of
+  every installed distribution into `licenses\` with `licenses\INDEX.md`, refusing a distribution without one;
+  compile the bytecode (hash-based `.pyc` files, which stay valid when a client unpacks the bundle with new file
+  times); import the server, pywin32, comtypes, and structdyn's ground motion records with the release's
+  `python.exe` without conda on `PATH`; refuse a release that holds a CSI model file (`.sdb`, `.edb`, `.$2k`,
+  `.e2k`, `.s2k`, and the ETABS text and backup files) or anything from a `references` folder; write
+  `build_manifest.json` (the version, the commit of each repository, the hashes of the lock files and the
+  distribution, the signers, the paths pruned, and the folder's size); and pack the two bundles.
+- **The bundles** (`<out>\bundles\`, `packaging/release_bundles.py`): `struct-agent-assistant.mcpb` and
+  `struct-agent-design.mcpb`, MCPB bundles of server type `binary` for Windows, each the release folder with a
+  `manifest.json` that starts `python.exe -m struct_agent.mcp_server` with its toolset. At install, each asks for
+  one thing: the **work folder** (`--work-dir`), an existing folder that the engineer chooses; nothing is
+  preselected. The build validates and packs them with the official `mcpb` CLI (`@anthropic-ai/mcpb`, pinned in
+  `packaging/mcpb-cli/package-lock.json`, installed into `<out>\mcpb-cli` by `npm ci` with no install scripts),
+  then unpacks each and checks that it holds exactly the release and its manifest. The version comes from
+  struct_agent's release tags `vX.Y.Z` (`X.Y.Z` at a tagged commit; otherwise a development build such as
+  `0.0.0-dev.69+gcc08d7c`); the build never creates a tag. The bundles are not signed.
 - The release's interpreter runs isolated (the `._pth` file): `PYTHONPATH`, `PYTHONHOME`, and the user's
   site-packages are ignored. comtypes writes the COM wrappers of SAP2000 and ETABS into the release's
   `Lib\site-packages\comtypes\gen` at the first live call, so the folder must be writable; otherwise comtypes falls
   back to `%APPDATA%\Python\Python311\comtypes_cache`.
-- Tests of a built folder: `pytest --release struct_agent\packaging\build\release` runs T16; with `--csi` also L4.
+- Tests of a build: `pytest --release <out>\release` runs T16, and with `--csi` also L4. With `--release
+  <out>\bundles\<name>.mcpb` the same tests run from the bundle unpacked into a temporary folder (as a client
+  installs it) after `mcpb validate`, and T16 also starts the server from the manifest's command.
 
 ### Dynamic Time-History Analysis & Seismic Design
 

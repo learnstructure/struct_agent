@@ -1,7 +1,8 @@
 """
-T16 (``MCP_PLAN.md`` §5, milestone M5a; the ``.mcpb`` part follows in M5b): the release folder that
-``packaging/build_release.py build`` made, run only with ``pytest --release <folder>`` (build time, not in the fast
-suite).
+T16 (``MCP_PLAN.md`` §5, milestones M5a and M5b): the release folder that ``packaging/build_release.py build`` made,
+run only with ``pytest --release <folder>`` (build time, not in the fast suite). With ``--release <name>.mcpb`` the
+same tests run from the folder the bundle unpacks into (the ``release_folder`` fixture unpacks and validates it with
+the official ``mcpb`` CLI), and the server also starts from the bundle manifest's command and arguments.
 
 The release's ``python.exe`` is started over stdio by the SDK's client, as ``python.exe -m struct_agent.mcp_server``,
 in an environment without a conda folder on ``PATH`` and without ``PYTHONHOME`` or ``PYTHONPATH``. It lists each
@@ -102,6 +103,40 @@ def test_t16_the_release_lists_each_toolsets_tools_as_the_source_within_the_star
     assert _tool_record(tools) == _tool_record(source)
     print(f"T16 {toolset}: {len(tools)} tools; start-up to the tool list {elapsed:.2f} s "
           f"(shortest client start-up timeout {SHORTEST_STARTUP_TIMEOUT_S:.0f} s)")
+    assert elapsed < SHORTEST_STARTUP_TIMEOUT_S
+
+
+def test_t16_the_bundle_starts_its_toolset_as_its_manifest_says(release_folder, tmp_path) -> None:
+    """M5b: on an unpacked bundle (``--release <name>.mcpb``), the server starts from the manifest's command and
+    arguments, with ``${__dirname}`` and ``${user_config.work_dir}`` replaced as the MCPB specification states, and
+    lists its toolset's tools within the start-up timeout."""
+    if not (release_folder / "manifest.json").is_file():
+        pytest.skip("Not an unpacked bundle; run pytest --release <name>.mcpb")
+    manifest = json.loads((release_folder / "manifest.json").read_text(encoding="utf-8"))
+    built = json.loads((release_folder / "build_manifest.json").read_text(encoding="utf-8"))
+    config = manifest["server"]["mcp_config"]
+    toolset = config["args"][config["args"].index("--toolset") + 1]
+    assert (manifest["name"], manifest["version"], manifest["server"]["type"], manifest["compatibility"]) == (
+        f"struct-agent-{toolset}", built["version"], "binary", {"platforms": ["win32"]})
+    work = tmp_path / "work"
+    work.mkdir()
+    values = {"${__dirname}": str(release_folder), "${user_config.work_dir}": str(work)}
+    command, args = config["command"], list(config["args"])
+    for variable, value in values.items():
+        command, args = command.replace(variable, value), [a.replace(variable, value) for a in args]
+    assert "${" not in command + "".join(args) and Path(command) == release_folder / "python.exe"
+
+    async def listed():
+        started = time.perf_counter()
+        params = StdioServerParameters(command=command, args=args, env=_environment(), cwd=str(tmp_path))
+        with anyio.fail_after(120), open(tmp_path / "stderr.txt", "w", encoding="utf-8") as errlog:
+            async with Client(stdio_client(params, errlog=errlog)) as client:
+                return (await client.list_tools()).tools, time.perf_counter() - started
+
+    tools, elapsed = anyio.run(listed)
+    assert sorted(t.name for t in tools) == sorted(TOOLSETS[toolset])
+    print(f"T16 bundle {manifest['name']} {manifest['version']}: {len(tools)} tools; start-up to the tool list "
+          f"{elapsed:.2f} s (shortest client start-up timeout {SHORTEST_STARTUP_TIMEOUT_S:.0f} s)")
     assert elapsed < SHORTEST_STARTUP_TIMEOUT_S
 
 

@@ -18,6 +18,7 @@ The test's thread holds its own API object of the program in its single-threaded
 worker thread attaches in another. The attach waits on a call into the test's apartment, so the test runs the client
 on a second thread and dispatches window messages meanwhile (``_pumping``), as the ``struct_gui`` live test does
 through the Qt event loop. Without it the first attach waits forever. The server's own main thread makes no COM call.
+Each test opens that apartment itself (``com_apartment``, M5b), so that it passes after T16 in the same run.
 """
 
 from __future__ import annotations
@@ -145,9 +146,14 @@ def _l1(session_cls: type, key: str, tmp_path: Path, monkeypatch: Any) -> None:
     assert before <= program_pids(image)  # the engineer's instances still run
 
 
+# The test's own COM apartment (as L4's tests): comtypes initializes COM only on the thread that first imports it, which
+# may be the worker thread of an earlier test's in-process server (T16 in the same run)
+
 def test_l1_assistant_toolset_on_sap2000(tmp_path: Path, monkeypatch: Any) -> None:
-    _l1(Sap2000LiveSession, "sap2000", tmp_path, monkeypatch)
+    with csi_instances.com_apartment():
+        _l1(Sap2000LiveSession, "sap2000", tmp_path, monkeypatch)
 
 
 def test_l1_assistant_toolset_on_etabs(tmp_path: Path, monkeypatch: Any) -> None:
-    _l1(EtabsLiveSession, "etabs", tmp_path, monkeypatch)
+    with csi_instances.com_apartment():
+        _l1(EtabsLiveSession, "etabs", tmp_path, monkeypatch)

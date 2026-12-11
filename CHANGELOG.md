@@ -7,6 +7,36 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP milestone M5b: the two `.mcpb` bundles (`MCP_PLAN.md` §1.3, §5, §6; 10 December 2026). The build only; no
+  tool schema, prompt, default, solver, or design check changed:**
+  - The bundles (new `packaging/release_bundles.py`): `struct-agent-assistant.mcpb` and `struct-agent-design.mcpb`,
+    server type `binary`, MCPB manifest version 0.3, Windows only (`compatibility.platforms: ["win32"]`). Each starts
+    `${__dirname}/python.exe -m struct_agent.mcp_server --toolset <name> --work-dir ${user_config.work_dir}`; the
+    work folder is a `user_config` entry of type `directory`, required, with no default (Q7). The version comes from
+    struct_agent's release tags `vX.Y.Z`: `X.Y.Z` when HEAD carries one; otherwise a development build,
+    `X.Y.(Z+1)-dev.N+g<commit>` after the highest release tag, or `0.0.0-dev.N+g<commit>` without one. The paper
+    tags are not release tags, and the build never creates or moves a tag. Validated, packed, and unpacked with the
+    official `mcpb` CLI 2.1.2, pinned with its dependency tree in `packaging/mcpb-cli/package-lock.json` and
+    installed by `npm ci --ignore-scripts` into the output folder; it needs Node.js 18 or later (`node` on `PATH`, or
+    `--node`). Each bundle is unpacked again and refused unless it holds exactly the release and its manifest and
+    passes the M5a checks (no CSI file, nothing from `references/`); `bundles/bundles.json` records them.
+  - The output folder (`build_release.py --out`) is required, has no default, and is refused inside a OneDrive folder
+    (the `OneDrive*` environment variables; `release_checks.check_output_folder`). The build environment, downloads,
+    release, and bundles all go there; `packaging/build/` is no longer used.
+  - Pruning (new `packaging/release_contents.py`, `PRUNE`): the test suites of scipy, pandas, numpy, matplotlib and
+    its toolkits, comtypes, pywin32, jsonschema, jsonschema-specifications, and referencing, and pywin32's
+    `Pythonwin.exe` and `pythonservice.exe`, each pattern with its reason. A pattern that matches nothing is refused.
+    The release shrinks from 310.6 MiB to 270.4 MiB before the bytecode (3 908 files).
+  - Licence texts (`collect_licences`): the licence files of Python and of every installed distribution, the nine
+    packages included, in the release's `licenses/` folder with `licenses/INDEX.md` (distribution, version,
+    licence, files). A distribution without a licence file is refused by name.
+  - The bytecode is compiled as unchecked hash-based `.pyc` files (PEP 552), because a client unpacks the bundle with
+    new file times, which would make timestamp-based `.pyc` files stale.
+  - Tests: `tests/test_release_bundles.py` (the output folder, the pruning, the licences, the manifest, and the
+    version rule, on fake folders and repositories). `pytest --release <name>.mcpb` unpacks and validates the bundle
+    with the official CLI and runs T16 from the unpacked folder, with a new T16 test that starts the server from the
+    manifest's command and arguments. L1 (`tests/test_mcp_assistant_live.py`) opens its own COM apartment, so that
+    it passes after T16 in the same run.
 - **MCP milestone M5a: the Windows release folder (`MCP_PLAN.md` §1.3, §2.1, §6; 10 December 2026). No tool schema,
   prompt, default, solver, or design check changed:**
   - `--print-config` (new `mcp_server/launch_config.py`): `struct-agent-mcp --print-config --work-dir <folder>

@@ -1,0 +1,8 @@
+{
+  "name": "struct-agent-mcpb-cli",
+  "private": true,
+  "description": "The official MCPB command-line tool, pinned for build_release.py (build time only; never shipped).",
+  "dependencies": {
+    "@anthropic-ai/mcpb": "2.1.2"
+  }
+}

@@ -20,9 +20,9 @@ def pytest_addoption(parser) -> None:
     parser.addoption(
         "--release",
         default=None,
-        metavar="FOLDER",
-        help="Also run the build-time tests of the Windows release folder FOLDER (packaging/build_release.py build): "
-             "T16, and with --csi also L4.",
+        metavar="FOLDER_OR_MCPB",
+        help="Also run the build-time tests of the Windows release folder, or of a .mcpb bundle unpacked as a client "
+             "installs it (packaging/build_release.py build): T16, and with --csi also L4.",
     )
 
 
@@ -56,12 +56,25 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 
 @pytest.fixture(scope="session")
-def release_folder(request):
+def release_folder(request, tmp_path_factory):
     """The release folder of ``pytest --release <folder>``: one that ``build_release.py build`` finished (it holds
-    ``build_manifest.json``)."""
+    ``build_manifest.json``). With ``--release <name>.mcpb``, the folder the bundle unpacks into (T16, M5b): the
+    official ``mcpb`` CLI that packed it (``bundles.json`` next to it) unpacks it into a temporary folder, as a client
+    installs it, and validates its ``manifest.json``."""
+    import json
+    import subprocess
     from pathlib import Path
 
     folder = Path(request.config.getoption("--release")).resolve()
+    if folder.suffix.lower() == ".mcpb":
+        cli = json.loads((folder.parent / "bundles.json").read_text(encoding="utf-8"))["mcpb_cli"]
+        unpacked = tmp_path_factory.mktemp(folder.stem)
+        for args in (("unpack", folder, unpacked), ("validate", unpacked / "manifest.json")):
+            done = subprocess.run([cli["node"], cli["script"], *map(str, args)], capture_output=True, text=True,
+                                  encoding="utf-8", check=False)
+            print(f"mcpb {args[0]}: exit {done.returncode}; {done.stdout.strip()[-300:]}")
+            assert done.returncode == 0, done.stdout + done.stderr
+        folder = unpacked
     if not (folder / "python.exe").is_file() or not (folder / "build_manifest.json").is_file():
         raise pytest.UsageError(f"--release {folder}: not a finished release folder (python.exe and "
                                 f"build_manifest.json are needed); run packaging/build_release.py build.")

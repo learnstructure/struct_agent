@@ -5,7 +5,8 @@ them on a fake folder:
 - :func:`check_repositories`: every package repository is clean, and its commit is recorded;
 - :func:`check_release_folder`: the release holds no CSI model file and nothing from a ``references`` folder;
 - :func:`clean_environment`: the environment in which the release's ``python.exe`` runs (no conda folder on
-  ``PATH``, no ``PYTHONHOME`` or ``PYTHONPATH``), also used by the build-time test T16.
+  ``PATH``, no ``PYTHONHOME`` or ``PYTHONPATH``), also used by the build-time test T16;
+- :func:`check_output_folder` (M5b): the build output is not inside a OneDrive folder.
 
 Standard library only: the build's base interpreter runs this module.
 """
@@ -132,3 +133,17 @@ def clean_environment(environ: Dict[str, str]) -> Tuple[Dict[str, str], List[str
 
 def inside_conda(folder: Path) -> bool:
     return any((p / "conda-meta").is_dir() or (p / "condabin").is_dir() for p in (folder, *folder.parents))
+
+
+def check_output_folder(folder: Path, environ: Dict[str, str]) -> List[str]:
+    """Refuse (:class:`BuildError`) a build output folder inside a OneDrive folder: the build writes about 15 000
+    files, which a synced folder uploads and may lock while the build runs. The OneDrive folders are the values of
+    the environment variables whose name starts with ``OneDrive`` (``OneDrive``, ``OneDriveCommercial``,
+    ``OneDriveConsumer``), compared without regard to case. Returns those folders, for the build record."""
+    onedrive = sorted({v for k, v in environ.items() if k.upper().startswith("ONEDRIVE") and v})
+    target = Path(os.path.normcase(os.path.abspath(folder)))
+    inside = [f for f in onedrive if target.is_relative_to(Path(os.path.normcase(os.path.abspath(f))))]
+    if inside:
+        raise BuildError(f"The output folder {folder} is inside the OneDrive folder {inside[0]}. Choose a folder "
+                         f"outside OneDrive, for example on a local drive that is not synced.")
+    return onedrive

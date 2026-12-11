@@ -3,26 +3,32 @@ Build the Windows release folder of the MCP server (``MCP_PLAN.md`` §1.3 and §
 embeddable distribution from python.org, whose ``python.exe`` is signed by the Python Software Foundation, with every
 package installed into it, so that a client starts ``python.exe -m struct_agent.mcp_server`` without conda.
 
-    python struct_agent/packaging/build_release.py lock    # refresh the two lock files (needs PyPI)
-    python struct_agent/packaging/build_release.py build   # build packaging/build/release (needs python.org, PyPI)
+    python struct_agent/packaging/build_release.py lock --out <folder>    # refresh the lock files (PyPI, npm)
+    python struct_agent/packaging/build_release.py build --out <folder>   # build <folder>/release and the bundles
 
 Run it with a CPython 3.11 for Windows x64 (the ``structeng`` interpreter, with its library folders on ``PATH``).
-That interpreter only creates the build environment, ``packaging/build/venv``: a venv whose build tools (pip,
-setuptools, wheel) come from PyPI wheels pinned with hashes in ``build-tools.lock.txt``. Nothing is taken from conda.
+That interpreter only creates the build environment, ``<folder>/venv``: a venv whose build tools (pip, setuptools,
+wheel) come from PyPI wheels pinned with hashes in ``build-tools.lock.txt``. Nothing is taken from conda. The output
+folder is required, has no default, and must not be inside a OneDrive folder (M5b). The bundles need Node.js 18 or
+later (``node`` on ``PATH``, or ``--node``) for the pinned ``mcpb`` CLI (``release_bundles.py``).
 
 ``build``:
-1. refuses a package repository with uncommitted changes, and records each commit;
+1. refuses an output folder inside OneDrive and a package repository with uncommitted changes, records each commit,
+   and takes the bundles' version from struct_agent's release tags (``release_bundles.bundle_version``);
 2. downloads the embeddable distribution (or reuses the download), checks its size and the MD5 that python.org
    publishes and the SHA-256 recorded here, and checks the Authenticode signature of its executables;
 3. installs every third-party wheel from ``release.lock.txt`` with ``--require-hashes``, and the nine packages as
    wheels built from their folders (not editable), into ``release/Lib/site-packages``, and sets the ``._pth`` file;
-4. checks that the installed distributions satisfy every declared requirement, removes the console launchers that
-   pip writes (new unsigned executables), compiles the bytecode, and imports the server and pywin32 with the release's
-   ``python.exe`` in a clean environment;
+4. checks that the installed distributions satisfy every declared requirement, removes the paths of
+   ``release_contents.PRUNE`` and the console launchers that pip writes (new unsigned executables), gathers the
+   licence texts into ``release/licenses`` (``release_contents.collect_licences``), compiles the bytecode (unchecked
+   hash-based ``.pyc`` files, PEP 552, because a client unpacks the bundle with new file times), and imports the
+   server and pywin32 with the release's ``python.exe`` in a clean environment;
 5. refuses a release folder with a CSI model file or anything from a ``references`` folder, and writes
-   ``build_manifest.json``.
-
-The build output (``packaging/build/``) is ignored by git.
+   ``build_manifest.json``;
+6. packs the two ``.mcpb`` bundles into ``<folder>/bundles`` with the official CLI, unpacks each, and refuses one that
+   does not hold exactly the release and its manifest or that fails the checks of step 5 (``bundles.json`` records
+   them).
 """
 
 from __future__ import annotations
@@ -41,19 +47,21 @@ import urllib.request
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # release_checks.py, next to this file
+from release_bundles import bundle_version, find_node, install_cli, lock_cli, pack_bundles  # noqa: E402
 from release_checks import (  # noqa: E402
     BuildError,
+    check_output_folder,
     check_release_folder,
     check_repositories,
     clean_environment,
     reference_folders,
 )
+from release_contents import collect_licences, prune  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE / "build"
 SOURCE_ROOT = HERE.parent.parent  # the workspace that holds the package repositories
 PACKAGES = ("struct_core", "struct_load", "fem2d", "fem3d", "structdyn", "aci318", "struct_draw", "struct_link",
             "struct_agent")
@@ -72,6 +80,8 @@ EMBED_SIZE = 11_249_023
 EMBED_MD5 = "6d9aa08531d48fcc261ba667e2df17c4"
 EMBED_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 EMBED_VERSION = "3.11.9"
+# Python's licence for the release's licence index: the PSF licence (SPDX PSF-2.0) in the distribution's LICENSE.txt
+PYTHON_LICENCE = (EMBED_VERSION, "PSF-2.0", "LICENSE.txt")
 SIGNED = ("python.exe", "pythonw.exe", "python311.dll")
 SIGNER = "Python Software Foundation"
 # The ._pth file: the standard library zip, the folder of python.exe, the installed packages, and site, which also
@@ -98,10 +108,10 @@ def check_base_interpreter() -> None:
                          f"{sys.platform} {platform.machine()}.")
 
 
-def venv_python(fresh: bool) -> Path:
+def venv_python(build: Path, fresh: bool) -> Path:
     """The build environment's interpreter, created if missing (or recreated with ``fresh``), with the build tools
     of ``build-tools.lock.txt`` when that file exists."""
-    venv = BUILD / "venv"
+    venv = build / "venv"
     if fresh and venv.exists():
         shutil.rmtree(venv)
     if not venv.exists():
@@ -138,45 +148,47 @@ def lock_requirements(data: Dict[str, Any], header: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def base_constraints() -> Path:
+def base_constraints(build: Path) -> Path:
     """A constraints file with the version of every distribution installed in the base interpreter (``structeng``),
     the nine packages and the build tools excepted, so that the release runs the library versions that the packages'
     test suites run. A distribution the release does not need is ignored by pip."""
     skip = {p.replace("_", "-") for p in PACKAGES} | {"pip", "setuptools", "wheel"}
     pins = sorted({f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions()
                    if d.metadata["Name"].lower().replace("_", "-") not in skip}, key=str.lower)
-    path = BUILD / "base-constraints.txt"
+    path = build / "base-constraints.txt"
     path.write_text("\n".join(pins) + "\n", encoding="utf-8")
     return path
 
 
-def lock(root: Path) -> None:
+def lock(root: Path, build: Path, node: Optional[Path]) -> None:
     """Refresh both lock files with ``pip lock`` (PEP 751) in the build environment; the release's versions follow
-    the base interpreter's (:func:`base_constraints`)."""
-    python = venv_python(fresh=True)
+    the base interpreter's (:func:`base_constraints`). Then refresh the mcpb CLI's ``package-lock.json``."""
+    node = find_node(node)
+    python = venv_python(build, fresh=True)
     # The pip that venv bundles may predate pip lock (pip 25.1); the lock's own pip is pinned below
     run([python, "-m", "pip", "install", "--upgrade", "--only-binary=:all:", "pip"])
     pip_version = run([python, "-m", "pip", "--version"]).split()[1]
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     note = f"# Generated by build_release.py lock with pip {pip_version} ({stamp}). Do not edit by hand."
-    tools = pip_lock(python, BUILD, *BUILD_TOOLS)
+    tools = pip_lock(python, build, *BUILD_TOOLS)
     BUILD_TOOLS_LOCK.write_text(lock_requirements(tools, note), encoding="utf-8")
-    python = venv_python(fresh=True)  # now with the locked build tools
-    release = pip_lock(python, root, "--no-build-isolation", "-c", str(base_constraints()),
+    python = venv_python(build, fresh=True)  # now with the locked build tools
+    release = pip_lock(python, root, "--no-build-isolation", "-c", str(base_constraints(build)),
                        *[f"./{p}" for p in PACKAGES if p != "struct_agent"], "./struct_agent[mcp]")
     RELEASE_LOCK.write_text(lock_requirements(release, note + f"\n# The third-party wheels of {ROOT_REQUIREMENT} "
                                                           f"for CPython 3.11 on Windows x64, at the versions of the "
                                                           f"base interpreter (the environment "
                                                           f"{Path(sys.prefix).name!r}) where it has them."),
                             encoding="utf-8")
-    print(f"Wrote {BUILD_TOOLS_LOCK.name} and {RELEASE_LOCK.name}.")
+    lock_cli(node)
+    print(f"Wrote {BUILD_TOOLS_LOCK.name}, {RELEASE_LOCK.name}, and mcpb-cli/package-lock.json.")
 
 
 # Embeddable Python ------------------------------------------------------------------------------------------------
 
-def embeddable_zip() -> Path:
+def embeddable_zip(build: Path) -> Path:
     """The embeddable distribution, downloaded once into ``build/downloads``, checked every time."""
-    path = BUILD / "downloads" / EMBED_URL.rsplit("/", 1)[1]
+    path = build / "downloads" / EMBED_URL.rsplit("/", 1)[1]
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         print(f"Downloading {EMBED_URL}", flush=True)
@@ -206,10 +218,10 @@ def check_signatures(folder: Path) -> Dict[str, str]:
     return found
 
 
-def unpack_embeddable(release: Path) -> Dict[str, str]:
+def unpack_embeddable(build: Path, release: Path) -> Dict[str, str]:
     if release.exists():
         shutil.rmtree(release)
-    with zipfile.ZipFile(embeddable_zip()) as archive:
+    with zipfile.ZipFile(embeddable_zip(build)) as archive:
         archive.extractall(release)
     signers = check_signatures(release)
     (release / PTH_NAME).write_text(PTH_TEXT, encoding="ascii")
@@ -218,14 +230,14 @@ def unpack_embeddable(release: Path) -> Dict[str, str]:
 
 # Packages -------------------------------------------------------------------------------------------------------
 
-def install_packages(python: Path, root: Path, site_packages: Path) -> None:
+def install_packages(build: Path, python: Path, root: Path, site_packages: Path) -> None:
     """Build the nine packages as wheels and install them with every locked wheel, all hash-checked, in one pip run."""
-    wheels = BUILD / "wheels"
+    wheels = build / "wheels"
     if wheels.exists():
         shutil.rmtree(wheels)
     run([python, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-w", wheels,
          *[root / p for p in PACKAGES]])
-    local = BUILD / "local-wheels.txt"
+    local = build / "local-wheels.txt"
     local.write_text("".join(f"{w.as_posix()} --hash=sha256:{hashlib.sha256(w.read_bytes()).hexdigest()}\n"
                              for w in sorted(wheels.glob("*.whl"))), encoding="utf-8")
     run([python, "-m", "pip", "install", "--require-hashes", "--no-deps", "--only-binary=:all:", "--no-compile",
@@ -320,45 +332,74 @@ def folder_size(folder: Path) -> Dict[str, int]:
     return {"files": len(files), "bytes": sum(p.stat().st_size for p in files)}
 
 
-def build(root: Path) -> Path:
+def build(root: Path, out: Path, node: Optional[Path]) -> Path:
     check_base_interpreter()
     commits = check_repositories(root, PACKAGES)
-    python = venv_python(fresh=False)
-    release = BUILD / "release"
-    signers = unpack_embeddable(release)
+    version = bundle_version(root / "struct_agent")
+    project = tomllib.loads((root / "struct_agent" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    cli = install_cli(find_node(node), out)  # before the long steps, so that a missing Node.js stops the build early
+    python = venv_python(out, fresh=False)
+    release = out / "release"
+    signers = unpack_embeddable(out, release)
     site_packages = release / "Lib" / "site-packages"
-    install_packages(python, root, site_packages)
+    install_packages(out, python, root, site_packages)
     check_requirements(python, site_packages)
+    installed = folder_size(release)
+    pruned = prune(site_packages)
     executables = remove_launchers(release)
-    release_python(release, "-m", "compileall", "-q", "-j", "0", site_packages)
+    size_pruned = folder_size(release)
+    licences = collect_licences(release, site_packages, PYTHON_LICENCE)
+    release_python(release, "-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "unchecked-hash",
+                   site_packages)
     smoke = smoke_check(release)
-    check_release_folder(release, reference_folders(root, PACKAGES))
+    references = reference_folders(root, PACKAGES)
+    check_release_folder(release, references)
     manifest = {
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "version": version,
         "python": {"version": EMBED_VERSION, "url": EMBED_URL, "size": EMBED_SIZE, "md5": EMBED_MD5,
                    "sha256": EMBED_SHA256, "signers": signers, "pth": PTH_TEXT.splitlines()},
         "repositories": commits,
         "lock_files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (BUILD_TOOLS_LOCK, RELEASE_LOCK)},
         "other_executables": executables,
+        "pruned": pruned,
+        "licences": len(licences),
         "smoke_check": smoke,
+        "size_installed": installed,
+        "size_pruned": size_pruned,
         "size": folder_size(release),
         "start": {"command": "python.exe", "args": ["-m", "struct_agent.mcp_server", "--toolset", "<assistant|design>",
                                                      "--work-dir", "<folder>"]},
     }
     (release / "build_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"Built {release}: {manifest['size']['files']} files, {manifest['size']['bytes'] / 2**20:.1f} MiB.")
+    print(f"Built {release}: {manifest['size']['files']} files, {manifest['size']['bytes'] / 2**20:.1f} MiB "
+          f"(installed {installed['bytes'] / 2**20:.1f} MiB, pruned {size_pruned['bytes'] / 2**20:.1f} MiB before "
+          f"the bytecode); {len(licences)} licence entries.")
+    bundles = pack_bundles(cli, release, out, version, project["authors"][0]["name"], project["license"]["text"],
+                           references)
+    for toolset, bundle in bundles["bundles"].items():
+        print(f"Packed {bundle['file']} ({toolset}, version {version}): {bundle['bytes'] / 2**20:.1f} MiB, "
+              f"{bundle['files']} files.")
     return release
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the Windows release folder of the MCP server.")
+    parser = argparse.ArgumentParser(description="Build the Windows release folder and bundles of the MCP server.")
     parser.add_argument("command", choices=("lock", "build"))
+    parser.add_argument("--out", type=Path, required=True,
+                        help="the build output folder (the build environment, downloads, release, and bundles); "
+                             "required, and outside OneDrive")
+    parser.add_argument("--node", type=Path,
+                        help="node.exe of Node.js 18 or later, for the mcpb CLI (if not given: node on PATH)")
     parser.add_argument("--source-root", type=Path, default=SOURCE_ROOT,
                         help="the workspace that holds the nine package repositories and references/ "
                              f"(default: {SOURCE_ROOT})")
     args = parser.parse_args(argv)
     try:
-        (lock if args.command == "lock" else build)(args.source_root.resolve())
+        out = args.out.resolve()
+        print(f"Output folder {out}; checked outside the OneDrive folders "
+              f"{check_output_folder(out, dict(os.environ))}", flush=True)
+        (lock if args.command == "lock" else build)(args.source_root.resolve(), out, args.node)
     except BuildError as exc:
         print(f"build_release.py {args.command} failed: {exc}", file=sys.stderr)
         return 1
