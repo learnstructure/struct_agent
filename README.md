@@ -92,12 +92,13 @@ struct_agent/
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
 |   +-- testing/              # Shipped test doubles: the fake SAP2000/ETABS program (edit_fakes, CallRecorder)
-|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 to M4 done): toolsets.py (toolsets, safety classes),
+|   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 to M5a done): toolsets.py (toolsets, safety classes),
 |   |                         # server.py (stdio server, struct-agent-mcp), worker.py (the COM thread of every
 |   |                         # call), long_calls.py (progress, cancellation, host notes), started.py (the
 |   |                         # instances the server starts: record file, shutdown kill), output.py (JSON of a
 |   |                         # result, size limit), work_folder.py (path policy), binding.py (one instance),
-|   |                         # host_tools.py (save_project, open_project, list_programs), __main__.py (python -m)
+|   |                         # host_tools.py (save_project, open_project, list_programs), launch_config.py
+|   |                         # (--print-config), __main__.py (python -m)
 |   +-- edits/                # Edits of the open CSI model (MODEL_EDITS_PLAN.md): change lists, the confirmation
 |   |                         # state machine (EditSession), apply with copy, unlock, read-back, rollback, log, undo
 |   +-- model_check/          # Deterministic CSI model checks (MC01–MC10), read-only queries, Markdown/HTML reports
@@ -766,7 +767,8 @@ CLI, VS Code, or any client that starts a local stdio server), so that the clien
 Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), the size limit, the work
 folder's path policy, and `save_project` and `open_project` (M2b), the assistant toolset's `list_programs`, instance
 binding, prompts, and instructions (M3), and progress, cancellation, and the cleanup of the instances the server starts
-(M4) are done. The Windows release (M5) is not yet built.
+(M4), and the Windows release folder with `--print-config` (M5a) are done. The `.mcpb` bundles (M5b) are not yet
+built.
 
 **Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
 any chat.
@@ -895,6 +897,61 @@ Claude Desktop's `claude_desktop_config.json` (with `E` the `structeng` folder):
 
 Other clients take the same command, arguments, and environment. `verify_with_csi` runs for minutes, so raise the
 client's tool timeout if it has one (Codex: `tool_timeout_sec`, default 60 s).
+
+**`--print-config`** prints this configuration for the interpreter that runs it, as JSON, and starts nothing. Both
+arguments are required, as for the server:
+
+```powershell
+python -m struct_agent.mcp_server --print-config --toolset design --work-dir C:\Users\<name>\Documents\structures
+```
+
+It gives `command` (the absolute path of that `python.exe`), `args` (`-m struct_agent.mcp_server --toolset ...
+--work-dir ...`, the folder resolved), and `env`. In a conda environment (`conda-meta` in the interpreter's prefix),
+`env` holds `PATH` with the environment's five folders shown above; for any other interpreter, the release's
+included, it is empty. Copy the three into the client's entry: in `claude_desktop_config.json` as `command`, `args`,
+and `env`; in Codex's `~/.codex/config.toml` as `command` and `args` under `[mcp_servers.<name>]` and the variables
+under `[mcp_servers.<name>.env]`.
+
+#### The Windows release folder (`packaging/`)
+
+The release folder runs the server without Python, conda, or any package installed on the computer (`MCP_PLAN.md`
+§1.3). It holds the official Python 3.11.9 embeddable distribution for Windows x64 from python.org, whose
+`python.exe` is signed by the Python Software Foundation, and every package installed into `Lib\site-packages`. A
+client starts it as `<release>\python.exe -m struct_agent.mcp_server --toolset <name> --work-dir <folder>`, with no
+environment variable; `<release>\python.exe -m struct_agent.mcp_server --print-config ...` prints that entry.
+
+Build it from the workspace root, in a shell where the `structeng` interpreter runs (its library folders on `PATH`):
+
+```powershell
+python struct_agent\packaging\build_release.py build    # makes struct_agent\packaging\build\release
+python struct_agent\packaging\build_release.py lock     # only to refresh the lock files after a dependency change
+```
+
+- **What it needs:** CPython 3.11 for Windows x64 (the `structeng` interpreter) to create the build environment, a
+  venv in `packaging/build/venv` whose build tools (pip, setuptools, wheel) come from PyPI wheels pinned with hashes
+  in `packaging/build-tools.lock.txt`; `git`; PowerShell (the signature check); access to python.org and PyPI; the
+  nine package repositories next to each other, each with every change committed; and the workspace's
+  `references/` folder, against which the release is checked. Nothing is taken from conda.
+- **The lock files** (committed): `packaging/release.lock.txt` holds every third-party wheel of `struct_agent[mcp]`
+  for CPython 3.11 on Windows x64, with its exact version and SHA-256. `lock` writes it with `pip lock` (PEP 751)
+  from the nine packages' declared dependencies, at the versions installed in `structeng` where it has them, so the
+  release runs the library versions the test suites run.
+- **The steps of `build`:** refuse a package repository with uncommitted changes; check the embeddable
+  distribution's size and the MD5 that python.org publishes, its SHA-256 recorded in the script (python.org
+  publishes none for 3.11.9), and the PSF signature of `python.exe`, `pythonw.exe`, and `python311.dll`; set
+  `python311._pth` to `python311.zip`, `.`, `Lib\site-packages`, and `import site` (which also runs pywin32's `.pth`
+  file); install every wheel of the lock with `--require-hashes` and the nine packages as wheels built from their
+  folders (not editable); check that every declared requirement is installed; remove the console launchers pip
+  writes (new unsigned executables); compile the bytecode; import the server, pywin32, comtypes, and structdyn's
+  ground motion records with the release's `python.exe` without conda on `PATH`; refuse a release that holds a CSI
+  model file (`.sdb`, `.edb`, `.$2k`, `.e2k`, `.s2k`, and the ETABS text and backup files) or anything from a
+  `references` folder; and write `build_manifest.json` (the commit of each repository, the hashes of the lock files
+  and the distribution, the signers, and the folder's size).
+- The release's interpreter runs isolated (the `._pth` file): `PYTHONPATH`, `PYTHONHOME`, and the user's
+  site-packages are ignored. comtypes writes the COM wrappers of SAP2000 and ETABS into the release's
+  `Lib\site-packages\comtypes\gen` at the first live call, so the folder must be writable; otherwise comtypes falls
+  back to `%APPDATA%\Python\Python311\comtypes_cache`.
+- Tests of a built folder: `pytest --release struct_agent\packaging\build\release` runs T16; with `--csi` also L4.
 
 ### Dynamic Time-History Analysis & Seismic Design
 
@@ -1121,6 +1178,10 @@ pytest struct_agent/tests/ -v --csi
 | `test_mcp_long_calls.py` | T10 (skipped without the `mcp` extra): progress with and without a token, a call waiting in the queue, a cancelled call (direct and JSON-RPC cancellation) that finishes, changes the project or the binding, and leaves one host note, and a call cancelled in the queue that never runs |
 | `test_mcp_started.py` | The instances the server starts: the record file, the unidentified start, the shutdown kill of recorded instances only, the console handler, closing the stdio stream with a started process running (a real child process), and the listing at the next start |
 | `test_mcp_long_calls_live.py` | `--csi`: L2, `verify_with_csi` through the server (progress; the started SAP2000 recorded and closed); L3, the stdio stream closed during `verify_with_csi`: the server kills the started SAP2000 and nothing else |
+| `test_mcp_launch_config.py` | T15: `--print-config` prints the interpreter's path and the `-m` arguments; `PATH` with the five folders for a conda interpreter, no variable otherwise; both arguments required; the printed configuration starts the server |
+| `test_release_checks.py` | The release build's checks on fake folders: a repository with uncommitted changes refused; a CSI model file, a `references` folder, or a copy of a reference file in the release refused; the release's environment without conda or `PYTHON*` variables; the lock file's wheels and hashes |
+| `test_release_t16.py` | `--release <folder>`: T16, the release's `python.exe` without conda over stdio: the tool lists and T3 and T4 equal the source's; start-up to the tool list under 10 s |
+| `test_mcp_release_live.py` | `--csi --release <folder>`: L4, L1 and L2 with the release's `python.exe`; comtypes writes the wrappers into the release folder |
 
 ---
 
@@ -1133,8 +1194,8 @@ pip install -e .
 pip install -e ".[mcp]"
 ```
 
-All library dependencies (`struct_core`, `struct_load`, `struct_link`, `fem2d`, `fem3d`, `aci318`, `struct_draw`)
-must be installed first. Use the workspace-level `environment.yml` to
+All library dependencies (`struct_core`, `struct_load`, `struct_link`, `fem2d`, `fem3d`, `structdyn`, `aci318`,
+`struct_draw`) must be installed first, from their folders: `pyproject.toml` declares them, but most are not on PyPI. Use the workspace-level `environment.yml` to
 create the full `structeng` environment.
 
 ---

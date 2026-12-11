@@ -35,6 +35,7 @@ from struct_link.backends.csi.live_session import StartedProcess  # noqa: E402
 from struct_link.backends.csi.sap2000.live_com import Sap2000LiveSession  # noqa: E402
 
 from struct_agent.mcp_server import started  # noqa: E402
+from struct_agent.mcp_server.work_folder import WorkFolder  # noqa: E402
 
 from test_mcp_server import make_host  # noqa: E402,F401
 
@@ -295,3 +296,48 @@ def test_the_next_start_lists_a_running_process_that_an_ended_server_recorded(tm
     assert f"SAP2000 (process ID {left.pid}," in listed[0] and str(folder / "server_left.json") in listed[0]
     assert sorted(p.name for p in folder.iterdir()) == ["server_left.json", "server_running.json"]
     assert all(process_identity(p.pid) is not None for p in (left, reused, other))  # listed, never killed
+
+
+_SERVER = {"pid": 11, "image_name": "python.exe", "start_time": 5, "started_at": None}
+_PROCESS = {"pid": 22, "image_name": "SAP2000.exe", "start_time": 7, "started_at": None, "program": "SAP2000"}
+
+
+def _without(entry: dict, key: str) -> dict:
+    return {k: v for k, v in entry.items() if k != key}
+
+
+@pytest.mark.parametrize("record", [
+    {"server": _without(_SERVER, "pid"), "processes": [_PROCESS]},
+    {"server": _without(_SERVER, "image_name"), "processes": [_PROCESS]},
+    {"server": _SERVER, "processes": [_without(_PROCESS, "pid")]},
+    {"server": _SERVER, "processes": [_without(_PROCESS, "start_time")]},
+    {"server": _SERVER, "processes": [_without(_PROCESS, "program")]},
+    {"server": _SERVER, "processes": [_without(_PROCESS, "started_at")]},
+    {"server": _SERVER, "processes": [{**_PROCESS, "pid": "22"}]},
+    {"server": _SERVER, "processes": {"pid": 22}},
+    {"server": _SERVER, "processes": [22]},
+], ids=["server-pid", "server-image", "process-pid", "process-start", "process-program", "process-started-at",
+        "pid-text", "processes-object", "process-number"])
+def test_a_record_file_that_lacks_a_field_is_logged_and_left_alone(tmp_path, monkeypatch, caplog, record) -> None:
+    """M4 review: a record file whose JSON lacks a field, or gives it the wrong type, must not stop the server at
+    start. It is logged and left as it is, as an unreadable file is. The server of the record has ended and its
+    process still runs, so every field would be read."""
+    monkeypatch.setattr(started, "runs_as_recorded", lambda pid, image_name, start_time: pid == _PROCESS["pid"])
+    folder = tmp_path / started.RECORD_FOLDER
+    folder.mkdir()
+    path = folder / "server_11.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger=started.__name__):
+        assert started.report_left_running(WorkFolder(tmp_path)) == []
+    assert path.read_text(encoding="utf-8") == json.dumps(record)
+    assert [r.getMessage() for r in caplog.records] == [
+        f"The record file {path} could not be read ({caplog.records[0].args[1]}); it is left as it is."]
+
+
+def test_a_complete_record_file_is_still_listed(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(started, "runs_as_recorded", lambda pid, image_name, start_time: pid == _PROCESS["pid"])
+    folder = tmp_path / started.RECORD_FOLDER
+    folder.mkdir()
+    (folder / "server_11.json").write_text(json.dumps({"server": _SERVER, "processes": [_PROCESS]}), encoding="utf-8")
+    assert started.report_left_running(WorkFolder(tmp_path)) == [
+        {**_PROCESS, "record_file": str(folder / "server_11.json")}]

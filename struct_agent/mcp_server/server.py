@@ -13,13 +13,15 @@ server starts are closed at shutdown (``started.py``; milestone M4). stdout carr
 output goes to stderr.
 
 Start it with ``struct-agent-mcp --toolset design --work-dir <folder>`` or
-``python -m struct_agent.mcp_server --toolset design --work-dir <folder>``.
+``python -m struct_agent.mcp_server --toolset design --work-dir <folder>``. With ``--print-config`` it prints the
+configuration with which a client starts it (``launch_config.py``) and exits.
 """
 
 from __future__ import annotations
 
 import argparse
 import io
+import json
 import logging
 import os
 import sys
@@ -41,6 +43,7 @@ from ..llm.prompts import (
 )
 from .binding import Binding
 from .host_tools import HOST_TOOL_SCHEMAS, HOST_TOOLS
+from .launch_config import launch_config
 from .started import StartedRecord, install_console_handler, kill_started, report_left_running
 from .toolsets import READS, REPLACES_PROJECT, TOOL_CLASSES, TOOLSETS
 from .work_folder import WorkFolder
@@ -237,8 +240,9 @@ def toolset_prompt(toolset: str, name: str, arguments: Optional[Dict[str, str]])
 
 
 def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
-    """The command line. ``--toolset`` and ``--work-dir`` are required, and the work folder must exist (Q7);
-    otherwise the program exits with status 2 and a message on stderr that says how to set them."""
+    """The command line. ``--toolset`` and ``--work-dir`` are required, also with ``--print-config``, and the work
+    folder must exist (Q7); otherwise the program exits with status 2 and a message on stderr that says how to set
+    them."""
     parser = argparse.ArgumentParser(
         prog="struct-agent-mcp",
         description="MCP server of the struct_agent tools (stdio).",
@@ -247,6 +251,9 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     )
     parser.add_argument("--toolset", choices=sorted(TOOLSETS), help="the one toolset this server offers")
     parser.add_argument("--work-dir", help="the existing folder for the files the server reads and writes")
+    parser.add_argument("--print-config", action="store_true",
+                        help="print the command, arguments, and environment with which an MCP client starts this "
+                             "server (JSON), and exit")
     args = parser.parse_args(argv)
     missing = [flag for flag, value in (("--toolset", args.toolset), ("--work-dir", args.work_dir)) if not value]
     if missing:
@@ -284,6 +291,9 @@ async def serve_stdio(server: "Server", wire: BinaryIO) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.print_config:
+        print(json.dumps(launch_config(args.toolset, args.work_dir), indent=2))
+        return 0
     if _MCP_IMPORT_ERROR is not None:
         print(f"struct-agent-mcp needs the optional mcp package ({_MCP_IMPORT_ERROR}). Install it with\n"
               '  pip install "struct_agent[mcp]"', file=sys.stderr)

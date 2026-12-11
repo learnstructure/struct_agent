@@ -29,7 +29,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import struct_link.backends.csi.com as csi_com
 import struct_link.backends.csi.live_session as csi_live
@@ -150,6 +150,32 @@ class StartedRecord:
             os.replace(partial, self.path)
 
 
+def _read_record(path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """The server entry and the process entries of a record file, with every field that :func:`left_running` and
+    :func:`report_left_running` read. Raises ``KeyError``, ``TypeError``, or ``ValueError`` for a file that lacks
+    one or gives it the wrong type, and ``OSError`` for a file that cannot be read."""
+    record = json.loads(path.read_text(encoding="utf-8"))
+    server, processes = record["server"], record["processes"]
+    _check_entry(server, ())
+    if not isinstance(processes, list):
+        raise TypeError(f"'processes' is {type(processes).__name__}, not a list")
+    for process in processes:
+        _check_entry(process, ("program", "started_at"))
+    return server, processes
+
+
+def _check_entry(entry: Any, text_fields: Tuple[str, ...]) -> None:
+    """Check one entry: an integer ``pid``, a text ``image_name``, an integer or null ``start_time``, and the text
+    (or null ``started_at``) of ``text_fields``."""
+    if not isinstance(entry, dict):
+        raise TypeError(f"an entry is {type(entry).__name__}, not an object")
+    checks = {"pid": (int,), "image_name": (str,), "start_time": (int, type(None)), "program": (str,),
+              "started_at": (str, type(None))}
+    for field in ("pid", "image_name", "start_time", *text_fields):
+        if isinstance(entry[field], bool) or not isinstance(entry[field], checks[field]):
+            raise TypeError(f"'{field}' is {type(entry[field]).__name__} in {entry}")
+
+
 def left_running(work_folder: WorkFolder) -> List[Dict[str, Any]]:
     """The processes recorded by servers that no longer run, if the same process still runs (same executable name
     and creation time), each with the file that records it. A file whose processes have all ended is deleted. A
@@ -159,8 +185,7 @@ def left_running(work_folder: WorkFolder) -> List[Dict[str, Any]]:
     found: List[Dict[str, Any]] = []
     for path in sorted(folder.glob("server_*.json")) if folder.is_dir() else ():
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-            server, processes = record["server"], record["processes"]
+            server, processes = _read_record(path)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.warning("The record file %s could not be read (%s); it is left as it is.", path, exc)
             continue

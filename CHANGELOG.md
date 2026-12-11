@@ -7,6 +7,28 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP milestone M5a: the Windows release folder (`MCP_PLAN.md` §1.3, §2.1, §6; 10 December 2026). No tool schema,
+  prompt, default, solver, or design check changed:**
+  - `--print-config` (new `mcp_server/launch_config.py`): `struct-agent-mcp --print-config --work-dir <folder>
+    --toolset <name>` prints, as JSON, the `command` (the absolute path of the running interpreter), the `args` (`-m
+    struct_agent.mcp_server --toolset ... --work-dir ...`), and the `env`: in a conda environment (`conda-meta` in
+    `sys.prefix`), `PATH` with the environment's five folders; otherwise none. Both arguments are required, as for
+    the server. T15: `tests/test_mcp_launch_config.py`, where the printed configuration also starts the server over
+    stdio.
+  - The build (new `packaging/`). `build_release.py lock` refreshes `build-tools.lock.txt` and `release.lock.txt`
+    with `pip lock` (PEP 751) in a venv, at the base interpreter's versions where it has them. `build_release.py
+    build` makes `packaging/build/release` (ignored by git): the Python 3.11.9 embeddable distribution for Windows
+    x64 from python.org (size and MD5 as published, SHA-256 pinned, `python.exe`, `pythonw.exe`, and `python311.dll`
+    validly signed by the Python Software Foundation); `python311._pth` with `Lib\site-packages` and `import site`;
+    every third-party wheel of the lock with `--require-hashes`; and the nine packages as wheels built from their
+    repositories, not editable. It refuses a repository with uncommitted changes and records each commit in
+    `build_manifest.json`, checks that the installed distributions satisfy every declared requirement, removes pip's
+    console launchers, compiles the bytecode, imports the server, pywin32, comtypes, and structdyn's records with the
+    release's `python.exe` in a clean environment, and refuses a release folder with a CSI model file, a `references`
+    folder, or a copy of a file of a `references` folder (`packaging/release_checks.py`).
+  - Tests: `tests/test_release_checks.py` (the build's checks on fake folders); T16 (`tests/test_release_t16.py`) and
+    L4 (`tests/test_mcp_release_live.py`) run only with `pytest --release <folder>` (new option and marker
+    `release`), L4 also with `--csi`.
 - **MCP milestone M4: long calls (`MCP_PLAN.md` §2.7, §3.4, §6; 10 December 2026). The server only; no tool schema,
   prompt, default, solver, or design check changed:**
   - Progress (new `mcp_server/long_calls.py`, `CallQueue`): while a call runs or waits on the worker thread, the
@@ -30,6 +52,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     (`tests/test_mcp_long_calls_live.py`, `--csi`).
 
 ### Changed
+- **Complete dependency declarations** (`MCP_PLAN.md` §6, M5a; 10 December 2026), found by an AST scan of the
+  package's imports: `pyproject.toml` also declares `fem3d`, `structdyn`, `struct_load`, `struct_link[com]`,
+  `numpy>=1.24`, and `pydantic>=2.0`; the `mcp` extra also declares `mcp-types>=2.3,<3` and `anyio>=4.0`, which
+  `mcp_server` imports directly. No code changed.
 - **MCP server internals (M4).** `ToolWorker.run` is removed; the server awaits calls through
   `long_calls.CallQueue`. `ToolWorker.shutdown(timeout)` waits at most `timeout` seconds and returns whether the
   thread ended (`server.SHUTDOWN_WAIT_S` = 10 s). `ToolHost.call_tool` returns a `CallOutcome` (the tool result, the
@@ -37,6 +63,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   pending notes.
 
 ### Fixed
+- **A record file without a field stopped the MCP server at start** (M4 review, 10 December 2026).
+  `mcp_server/started.py`: `left_running` read `server["pid"]` and each process's fields outside its `try`. The new
+  `_read_record` checks, inside the `try`, every field that `left_running` and `report_left_running` read (types
+  included); such a file is logged and left as it is, as an unreadable one is. Regression tests in
+  `tests/test_mcp_started.py`.
 - **A closed stream no longer waits for a running call (M4).** The handler awaited the worker's future in a thread
   that ignored cancellation (`anyio.to_thread.run_sync` without `abandon_on_cancel`), so when the client closed the
   stream during a long call, the server stayed until the call ended. The handler now gives up its wait at once.

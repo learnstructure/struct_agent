@@ -17,6 +17,13 @@ def pytest_addoption(parser) -> None:
         default=False,
         help="Also run the tests that start or attach to SAP2000 or ETABS (slow; needs the programs installed).",
     )
+    parser.addoption(
+        "--release",
+        default=None,
+        metavar="FOLDER",
+        help="Also run the build-time tests of the Windows release folder FOLDER (packaging/build_release.py build): "
+             "T16, and with --csi also L4.",
+    )
 
 
 def pytest_configure(config) -> None:
@@ -35,12 +42,30 @@ def pytest_configure(config) -> None:
 
 
 def pytest_collection_modifyitems(config, items) -> None:
+    if config.getoption("--release") is None:
+        skip_release = pytest.mark.skip(reason="Test of the release folder; run pytest --release <folder> to include it.")
+        for item in items:
+            if "release" in item.keywords:
+                item.add_marker(skip_release)
     if config.getoption("--csi"):
         return
     skip_live = pytest.mark.skip(reason="Live SAP2000/ETABS test; run pytest --csi to include it.")
     for item in items:
         if "live" in item.keywords:
             item.add_marker(skip_live)
+
+
+@pytest.fixture(scope="session")
+def release_folder(request):
+    """The release folder of ``pytest --release <folder>``: one that ``build_release.py build`` finished (it holds
+    ``build_manifest.json``)."""
+    from pathlib import Path
+
+    folder = Path(request.config.getoption("--release")).resolve()
+    if not (folder / "python.exe").is_file() or not (folder / "build_manifest.json").is_file():
+        raise pytest.UsageError(f"--release {folder}: not a finished release folder (python.exe and "
+                                f"build_manifest.json are needed); run packaging/build_release.py build.")
+    return folder
 
 
 @pytest.fixture(scope="session", autouse=True)

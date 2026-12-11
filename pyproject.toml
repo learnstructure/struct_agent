@@ -16,6 +16,12 @@ dependencies = [
     "aci318",
     "struct_draw",
     "fem2d",
+    "fem3d",
+    "structdyn",
+    "struct_load",
+    "struct_link[com]",
+    "numpy>=1.24",
+    "pydantic>=2.0",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +32,8 @@ dev = [
 # The MCP server (struct_agent.mcp_server, MCP_PLAN.md §2.2); the core of struct_agent never imports mcp
 mcp = [
     "mcp>=2.3,<3",
+    "mcp-types>=2.3,<3",
+    "anyio>=4.0",
 ]
 
 [project.scripts]
@@ -37,4 +45,7 @@ include = ["struct_agent*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: tests that launch a local SAP2000 instance"]
+markers = [
+    "live: tests that launch a local SAP2000 instance",
+    "release: build-time tests of the Windows release folder (pytest --release <folder>)",
+]
