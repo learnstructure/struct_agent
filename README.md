@@ -767,11 +767,85 @@ CLI, VS Code, or any client that starts a local stdio server), so that the clien
 Plan and milestones: `MCP_PLAN.md`. The server core (M1), the inspector filters (M2a), the size limit, the work
 folder's path policy, and `save_project` and `open_project` (M2b), the assistant toolset's `list_programs`, instance
 binding, prompts, and instructions (M3), and progress, cancellation, and the cleanup of the instances the server starts
-(M4), the Windows release folder with `--print-config` (M5a), and the two `.mcpb` bundles (M5b) are done. The smoke
-test in two clients (M6) is next.
+(M4), the Windows release folder with `--print-config` (M5a), and the two `.mcpb` bundles (M5b) are done. M6 (this
+user documentation and the smoke-test checklist, `MCP_SMOKE_TEST.md`) is prepared; it is done when the smoke test in
+Claude Desktop and the ChatGPT desktop app is recorded.
 
 **Your data.** The server runs on your computer, but every tool result goes to the client's model provider, as with
-any chat.
+any chat. That includes model data, results, and file paths that a tool returns.
+
+#### For engineers: using the release in a chat application
+
+The release runs on Windows x64 and needs no Python, conda, or package installed. It comes as two files, one per
+toolset. Install both to have both; each runs as its own server.
+
+- `struct-agent-assistant.mcpb`: reads and checks the model you have open in SAP2000 or ETABS, without changing it.
+- `struct-agent-design.mcpb`: modeling, analysis, ACI 318 design, drawings, and SAP2000 or ETABS exchange on the
+  server's own project.
+
+**The work folder.** Each server asks for one existing folder. It writes only there (exports, reports, saved
+projects, and results too large for the chat) and never overwrites a file it did not write. It reads models from
+anywhere. There is no default folder. Use a folder for this work only, outside your model folders.
+
+**Claude Desktop** (Help Center, "Getting started with local MCP servers on Claude Desktop"):
+
+1. Open *Settings > Desktop app* and select *Manage* next to *Extensions* (older layout: *Settings > Extensions*).
+   Select *Advanced settings*, then *Install Extension…* in the *Extension Developer* section.
+2. Choose the `.mcpb` file and follow the prompts. When asked for the **Work folder**, choose your folder.
+3. To change the folder later, open the same *Extensions* page and select the extension to see its settings.
+   If the tools do not appear, restart Claude Desktop.
+
+**Other clients** (the ChatGPT desktop app, the Codex CLI, and any client that starts a local stdio server) start
+the release's `python.exe` themselves. A `.mcpb` file is a zip archive: unpack it into a folder outside OneDrive (for
+example `tar -xf struct-agent-design.mcpb -C C:\struct_agent\design` in a cmd window, after creating the folder).
+Then let the release print the entry for your client:
+
+```powershell
+C:\struct_agent\design\python.exe -m struct_agent.mcp_server --print-config --toolset design --work-dir C:\Users\<name>\Documents\structures
+```
+
+It prints `command` (the release's `python.exe`), `args`, and `env` (empty for the release). Copy them:
+
+- **Claude Desktop without the extension:** into `%APPDATA%\Claude\claude_desktop_config.json` (*Settings >
+  Developer > Edit Config*), under `"mcpServers": {"struct-agent-design": {...}}`, as `command`, `args`, and `env`.
+  In JSON, each backslash of a path is written twice. Quit Claude Desktop completely and start it again.
+- **ChatGPT desktop app and Codex:** in the app, *Settings > MCP servers > Add server*, type *STDIO*, with the
+  command and the arguments; or in `~/.codex/config.toml`, which the desktop app, the Codex CLI, and the IDE
+  extension share. In TOML, single quotes keep backslashes as written:
+
+  ```toml
+  [mcp_servers.struct-agent-design]
+  command = 'C:\struct_agent\design\python.exe'
+  args = ['-m', 'struct_agent.mcp_server', '--toolset', 'design', '--work-dir', 'C:\Users\<name>\Documents\structures']
+  tool_timeout_sec = 1200
+  ```
+
+  A non-empty `env` goes under `[mcp_servers.struct-agent-design.env]`. Restart the server after saving.
+
+**Long calls and the tool timeout.** `verify_with_csi` starts SAP2000 or ETABS and runs for minutes. A client that
+stops waiting reports a failed call, while the server runs the call to its end. Raise the client's tool timeout:
+
+- Codex and the ChatGPT desktop app: `tool_timeout_sec` (seconds; default 60) in the server's entry, as above. The
+  start-up timeout is `startup_timeout_sec` (default 10 s); the release starts well within it.
+- Claude Desktop: its documentation names no tool timeout setting (read 10 December 2026).
+
+The server sends progress messages every 5 seconds when the client asks for them; whether they reset the client's
+timeout depends on the client.
+
+**If the server is killed.** When the client stops the server normally, the server closes any SAP2000 or ETABS
+that it started itself (only `verify_with_csi` starts one, hidden). If the server process is killed instead (Task
+Manager's *End task*, or a client that terminates it at once), that instance may run on, hidden, with no window.
+The server lists it on stderr at its next start on the same work folder, and the record stays in
+`<work-dir>\mcp_started_processes\`. See "A hard kill of the server" below for how to find and end it. Your own
+SAP2000 and ETABS are never closed. Claude Desktop keeps each server's stderr in `mcp-server-<name>.log` in its logs
+folder: `%APPDATA%\Claude\logs` according to modelcontextprotocol.io, `%LOCALAPPDATA%\Claude\logs` according to the
+Claude Help Center.
+
+**Recent-file lists.** Each SAP2000 or ETABS that `verify_with_csi` starts writes its temporary model into the
+recent-file list of `%LOCALAPPDATA%\Computers and Structures\ETABS 23\ETABS.ini` or `...\SAP2000 27\SAP2000v27.ini`,
+replacing your entries (`ROADMAP.md` §1b). Copy the two files first if you rely on the lists.
+
+#### For developers: the `structeng` environment
 
 Install the optional extra into the `structeng` environment (from the workspace root). The core install does not
 change:
@@ -896,7 +970,7 @@ Claude Desktop's `claude_desktop_config.json` (with `E` the `structeng` folder):
 ```
 
 Other clients take the same command, arguments, and environment. `verify_with_csi` runs for minutes, so raise the
-client's tool timeout if it has one (Codex: `tool_timeout_sec`, default 60 s).
+client's tool timeout ("Long calls and the tool timeout" above).
 
 **`--print-config`** prints this configuration for the interpreter that runs it, as JSON, and starts nothing. Both
 arguments are required, as for the server:
@@ -962,7 +1036,9 @@ python struct_agent\packaging\build_release.py lock --out C:\builds\struct_agent
   `packaging/mcpb-cli/package-lock.json`, installed into `<out>\mcpb-cli` by `npm ci` with no install scripts),
   then unpacks each and checks that it holds exactly the release and its manifest. The version comes from
   struct_agent's release tags `vX.Y.Z` (`X.Y.Z` at a tagged commit; otherwise a development build such as
-  `0.0.0-dev.69+gcc08d7c`); the build never creates a tag. The bundles are not signed.
+  `0.0.0-dev.69+gcc08d7c`); the build never creates a tag. At a release tag, the build refuses a tag that differs
+  from `project.version` in `pyproject.toml`. The build prints the path and version of the Node.js it uses. The
+  bundles are not signed.
 - The release's interpreter runs isolated (the `._pth` file): `PYTHONPATH`, `PYTHONHOME`, and the user's
   site-packages are ignored. comtypes writes the COM wrappers of SAP2000 and ETABS into the release's
   `Lib\site-packages\comtypes\gen` at the first live call, so the folder must be writable; otherwise comtypes falls

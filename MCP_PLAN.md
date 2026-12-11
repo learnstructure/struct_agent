@@ -91,6 +91,35 @@ Pages:
   "presents form and URL requests through host-rendered input during an active turn".
 - [V3] GitHub, "Plans for GitHub Copilot", https://docs.github.com/en/copilot/get-started/plans.
 
+**Read again for M6 (10 December 2026)**, for the README and `MCP_SMOKE_TEST.md`. No page showed a date of last
+update, except the Help Center's "Updated this week".
+
+- [C1] both pages, and https://github.com/modelcontextprotocol/mcpb (README). Installing a `.mcpb`: "Navigate to
+  Settings > Desktop app and select "Manage" next to Extensions (or Settings > Extensions in the older Settings
+  layout)", then "Advanced settings", the "Extension Developer" section, and "Install Extension…"; a required setting
+  is entered at install and can be changed later on the same page. This replaces the path that [B1] gives
+  (*Settings → Extensions → Advanced → Install Extensions*), which is the older layout. `claude_desktop_config.json`
+  opens from *Settings > Developer > Edit Config*; after saving, quit Claude Desktop completely and start it again.
+  Logs: "Files named `mcp-server-SERVERNAME.log` will contain the stderr output from the named server", in
+  `%APPDATA%\Claude\logs` (modelcontextprotocol.io) but `%LOCALAPPDATA%\Claude\logs` (Help Center): the two pages
+  differ, and the smoke test records which holds them. No page states a tool timeout setting, progress, or
+  cancellation. The mcpb README says the extension is opened "with Claude for macOS and Windows to show an
+  installation dialog".
+- [O5] https://learn.chatgpt.com/docs/extend/mcp?surface=app and the configuration reference
+  https://learn.chatgpt.com/docs/config-file/config-reference (https://developers.openai.com/codex/mcp and
+  `/codex/config-reference` now redirect to learn.chatgpt.com). The keys, read verbatim this time (§1.1 had them
+  from a summary): "`startup_timeout_sec` (optional): Timeout (seconds) for the server to start. Default: `10`." and
+  "`tool_timeout_sec` (optional): Timeout (seconds) for the server to run a tool. Default: `60`." Also
+  `startup_timeout_ms` ("Alias for `startup_timeout_sec` in milliseconds"), and `default_tools_approval_mode` and
+  per-tool `approval_mode` with the values `auto`, `prompt`, `writes`, and `approve`. New since 9 December: the desktop
+  app adds a server from its UI ("Open Settings, then select MCP servers", "Add server", STDIO or Streamable HTTP,
+  then "Restart"). Codex writes its log files to `$CODEX_HOME/log` by default (`log_dir`); where a server's stderr
+  goes is not stated, nor whether progress resets the timeout. The Windows path of `config.toml` is not stated. "ChatGPT
+  web doesn't read local Codex configuration files" is still there.
+- [O7] still open, labels unchanged (`app`, `bug`, `mcp`, `windows-os`), no maintainer reply seen and no linked fix;
+  further reports from Windows, macOS, and Linux users. Its later comments were read through an extracted summary
+  (latest comment 28 November 2026, not checked verbatim).
+
 The MCP specification in force is version 2026-07-28. It deprecates sampling and roots
 (https://modelcontextprotocol.io/docs/learn/client-concepts), and it sets no maximum size for a tool result
 (https://modelcontextprotocol.io/specification/latest/server/tools).
@@ -614,7 +643,7 @@ schemas and tool behaviour (the filters, P11, P12), so only M2a runs the oracle.
 | M3 Assistant toolset (done 10 December 2026) | `list_programs` and the binding; assistant prompt and `instructions`; `select_objects` | `host_tools.py`, `binding.py` (new), `server.py`, `toolsets.py`, `llm/prompts.py` (the shared lines as constants, and the new function) | T11, T12, T14 (`tests/test_mcp_assistant.py`); L1 (`tests/test_mcp_assistant_live.py`) |
 | M4 Long calls (done 10 December 2026) | Progress notifications; cancellation (no response, queued calls removed, running calls finish, host notes); tracking and shutdown cleanup of started instances, the record file, and the listing at the next start | `worker.py`, `server.py`, `output.py`, `long_calls.py` (new), `started.py` (new); `struct_link/backends/csi/live_session.py`, `com.py` | T10 (`tests/test_mcp_long_calls.py`), `tests/test_mcp_started.py`, `struct_link/tests/test_started_processes.py`; L2, L3 (`tests/test_mcp_long_calls_live.py`) |
 | M5 Windows release build (done 10 December 2026; split in the M4 review, 10 December 2026: **M5a** the dependency declarations, the build environment with its lock file, the release folder with the embeddable Python, `--print-config`, T15, T16 without the bundles, and L4, done 10 December 2026; **M5b** the two `.mcpb` bundles, their `user_config`, the licence texts, the version from the tag, and `mcpb validate`, done 10 December 2026, with the build output outside OneDrive and the third-party test suites pruned; T16 and L4 run from the unpacked bundles) | Complete dependency declarations in every package's `pyproject.toml` (today `struct_agent` declares only `struct_core`, `aci318`, `struct_draw`, and `fem2d`), so that a clean environment installs the server; a build environment (Python 3.11 venv, packages from PyPI wheels, not conda; the ten packages installed from their repositories, not editable) with a committed lock file; the release folder: the Python 3.11 embeddable distribution, its `._pth` file set to find the installed packages, and every package installed into it from the lock file (PyInstaller only as the fallback of §1.3); two `.mcpb` bundles of type `binary` (§1.3) that start the release's `python.exe -m struct_agent.mcp_server`, whose `user_config` asks for the work folder and passes it as `--work-dir`, packed and validated with the official `mcpb` tool (build time only); `--print-config` in both cases; the third-party licence texts in the bundle; no CSI file and nothing from `references/` in it; a version taken from the `struct_agent` release tag | `struct_agent/packaging/` (build script in Python, manifest template, lock file), `launch_config.py`, every package's `pyproject.toml`, READMEs, CHANGELOGs | T15, T16; L4 |
-| M6 Smoke test in two clients | README: installing the `.mcpb` in Claude Desktop, pointing other clients at the executable (Codex `config.toml`), the developer route, and the data note; smoke test by the user with the release build in Claude Desktop and in the ChatGPT desktop app, in a Codex session and an ordinary Chat session [O7] (both toolsets, a refusal, a large result, and `verify_with_csi` against the client's tool timeout), on a Windows computer without conda; ROADMAP mark | README, CHANGELOG, `ROADMAP.md` | the user's smoke-test record |
+| M6 Smoke test in two clients (prepared 10 December 2026: the final build `0.0.0-dev.70+gae05b17` with T16 on both bundles, the README for engineers, the release version check, and the checklist `MCP_SMOKE_TEST.md`; done after the user's smoke-test record) | README: installing the `.mcpb` in Claude Desktop, pointing other clients at the executable (Codex `config.toml`), the developer route, and the data note; smoke test by the user with the release build in Claude Desktop and in the ChatGPT desktop app, in a Codex session and an ordinary Chat session [O7] (both toolsets, a refusal, a large result, and `verify_with_csi` against the client's tool timeout), on a Windows computer without conda; ROADMAP mark | README, CHANGELOG, `ROADMAP.md` | the user's smoke-test record |
 
 **Before a public release** (after M6, not part of v1's milestones): publish the bundles on the `struct_agent`
 GitHub Releases page, then list the server in Claude's connector directory and the MCP registry, as [B1] is. The

@@ -65,9 +65,9 @@ def bundle_version(repo: Path) -> str:
     - no release tag at all: ``0.0.0-dev.N+g<commit>``, with ``N`` the number of commits of HEAD.
 
     ``<commit>`` is the abbreviated commit of HEAD. The build never creates, moves, or deletes a tag."""
-    at_head = [t for t in git(repo, "tag", "--points-at", "HEAD").split() if RELEASE_TAG.fullmatch(t)]
-    if at_head:
-        return ".".join(str(n) for n in _release_numbers(max(at_head, key=_release_numbers)))
+    tag = release_tag_at_head(repo)
+    if tag is not None:
+        return ".".join(str(n) for n in _release_numbers(tag))
     commit = git(repo, "rev-parse", "--short=7", "HEAD").strip()
     reachable = [t for t in git(repo, "tag", "--merged", "HEAD").split() if RELEASE_TAG.fullmatch(t)]
     if not reachable:
@@ -77,6 +77,23 @@ def bundle_version(repo: Path) -> str:
     major, minor, patch = (int(n) for n in _release_numbers(latest))
     count = git(repo, "rev-list", "--count", f"{latest}..HEAD").strip()
     return f"{major}.{minor}.{patch + 1}-dev.{count}+g{commit}"
+
+
+def release_tag_at_head(repo: Path) -> Optional[str]:
+    """The highest release tag ``vX.Y.Z`` on HEAD of ``repo``, or ``None`` for a development build."""
+    at_head = [t for t in git(repo, "tag", "--points-at", "HEAD").split() if RELEASE_TAG.fullmatch(t)]
+    return max(at_head, key=_release_numbers) if at_head else None
+
+
+def check_release_version(repo: Path, declared: str) -> None:
+    """At a release tag ``vX.Y.Z`` on HEAD of ``repo``, refuse a tag whose ``X.Y.Z`` is not ``declared``, the
+    ``project.version`` of the repository's ``pyproject.toml``, written exactly so. A development build (no release
+    tag on HEAD) is not checked."""
+    tag = release_tag_at_head(repo)
+    if tag is not None and tag[1:] != declared:
+        raise BuildError(f"HEAD of {repo} carries the release tag {tag}, but pyproject.toml declares version "
+                         f"{declared!r}. Set project.version to {tag[1:]!r} and commit it before tagging; the build "
+                         f"never moves a tag.")
 
 
 def _release_numbers(tag: str):
@@ -152,6 +169,7 @@ def find_node(node: Optional[Path]) -> Path:
                          f"{MIN_NODE_MAJOR} or later. Pass --node <path of node.exe>.")
     if not npm_script(found).is_file():
         raise BuildError(f"npm was not found next to {found} ({npm_script(found)}).")
+    print(f"Node.js {done.stdout.strip()} at {found}", flush=True)
     return found
 
 

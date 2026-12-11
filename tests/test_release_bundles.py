@@ -207,3 +207,74 @@ def test_the_bundle_version_follows_the_release_tags_and_marks_development_build
     tags = _git(repo, "tag").split()
     release_bundles.bundle_version(repo)
     assert _git(repo, "tag").split() == tags == ["v01.2.3", "v1.10.0", "v1.2.3", "v2.1-paper"]  # no tag made or moved
+
+
+# The release version check (M6, item 2) --------------------------------------------------------------------------
+
+def _repo_with_version(tmp_path: Path, declared: str) -> Path:
+    repo = tmp_path / "struct_agent"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "pyproject.toml").write_text(f'[project]\nname = "struct_agent"\nversion = "{declared}"\n'
+                                         f'authors = [{{ name = "A" }}]\nlicense = {{ text = "MIT" }}\n',
+                                         encoding="utf-8")
+    _commit(repo, "X = 1\n")
+    return repo
+
+
+def _build_until_the_version(monkeypatch) -> None:
+    """``build_release.build`` with the steps before the version check made inert, and the first step after it
+    (Node.js) stopping the build, so a test sees whether the check refused."""
+    monkeypatch.setattr(build_release, "check_base_interpreter", lambda: None)
+    monkeypatch.setattr(build_release, "check_repositories", lambda root, packages: {})
+
+    def past_the_check(node):
+        raise AssertionError("the build went past the version check")
+    monkeypatch.setattr(build_release, "find_node", past_the_check)
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not installed")
+def test_the_build_refuses_a_release_tag_that_differs_from_the_pyproject_version(monkeypatch, tmp_path) -> None:
+    repo = _repo_with_version(tmp_path, "0.1.0")
+    _git(repo, "tag", "v0.2.0")
+    _build_until_the_version(monkeypatch)
+    with pytest.raises(release_checks.BuildError, match=r"release tag v0\.2\.0, but pyproject\.toml declares "
+                                                        r"version '0\.1\.0'"):
+        build_release.build(tmp_path, tmp_path / "out", None)
+    assert _git(repo, "tag").split() == ["v0.2.0"]  # no tag made or moved
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not installed")
+@pytest.mark.parametrize("tags, declared", [
+    (["v0.1.0"], "0.1.0"),                    # a release build whose tag equals the declared version
+    ([], "0.1.0"),                            # a development build: no release tag on HEAD
+    (["v2.1-paper"], "0.1.0"),                # a paper tag is not a release tag
+])
+def test_the_version_check_passes_a_matching_release_tag_and_development_builds(monkeypatch, tmp_path, tags,
+                                                                              declared) -> None:
+    repo = _repo_with_version(tmp_path, declared)
+    for tag in tags:
+        _git(repo, "tag", tag)
+    _build_until_the_version(monkeypatch)
+    with pytest.raises(AssertionError, match="went past the version check"):
+        build_release.build(tmp_path, tmp_path / "out", None)
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not installed")
+def test_a_development_build_after_a_release_tag_is_not_checked(tmp_path) -> None:
+    repo = _repo_with_version(tmp_path, "0.1.0")
+    _git(repo, "tag", "v0.2.0")
+    _commit(repo, "X = 2\n")  # HEAD moved past the tag
+    release_bundles.check_release_version(repo, "0.1.0")
+    assert release_bundles.bundle_version(repo).startswith("0.2.1-dev.1+g")
+
+
+def test_the_build_prints_the_path_and_version_of_node(monkeypatch, tmp_path, capsys) -> None:
+    node = tmp_path / "nodejs" / "node.exe"
+    (node.parent / "node_modules" / "npm" / "bin").mkdir(parents=True)
+    node.write_bytes(b"")
+    release_bundles.npm_script(node).write_text("", encoding="utf-8")
+    monkeypatch.setattr(release_bundles.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(
+        command, 0, stdout="v22.22.0\n", stderr=""))
+    assert release_bundles.find_node(node) == node.resolve()
+    assert f"Node.js v22.22.0 at {node.resolve()}" in capsys.readouterr().out

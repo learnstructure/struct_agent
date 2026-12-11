@@ -7,6 +7,21 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **MCP milestone M6 prepared (`MCP_PLAN.md` §1.1, §6; 10 December 2026). No server code, tool schema, prompt,
+  default, solver, or design check changed:**
+  - The release version check (`packaging/release_bundles.py`, `check_release_version`, called by
+    `build_release.py build` before the long steps): when HEAD of struct_agent carries a release tag `vX.Y.Z`, the
+    build refuses a tag whose `X.Y.Z` differs from `project.version` in `pyproject.toml`. A development build is not
+    checked. `release_tag_at_head` is shared with `bundle_version`. The build prints the path and version of the
+    Node.js it uses (`find_node`). Tests in `tests/test_release_bundles.py`.
+  - README, MCP section: "For engineers: using the release in a chat application" (installing each `.mcpb` in Claude
+    Desktop and choosing the work folder; the `--print-config` entry in `claude_desktop_config.json` and in Codex's
+    `config.toml` or the ChatGPT desktop app's settings; the tool timeout per client; what a hard kill leaves; the
+    recent-file lists), "For developers: the `structeng` environment", and a fuller data note. Checked against the
+    client documentation read on 10 December 2026 (`MCP_PLAN.md` §1.1).
+  - `MCP_SMOKE_TEST.md`: the checklist and record of the smoke test in Claude Desktop and the ChatGPT desktop app
+    (Codex and Chat sessions), for both toolsets, with the build under test (`0.0.0-dev.70+gae05b17`, T16 passed on
+    both bundles).
 - **MCP milestone M5b: the two `.mcpb` bundles (`MCP_PLAN.md` §1.3, §5, §6; 10 December 2026). The build only; no
   tool schema, prompt, default, solver, or design check changed:**
   - The bundles (new `packaging/release_bundles.py`): `struct-agent-assistant.mcpb` and `struct-agent-design.mcpb`,

@@ -14,7 +14,9 @@ later (``node`` on ``PATH``, or ``--node``) for the pinned ``mcpb`` CLI (``relea
 
 ``build``:
 1. refuses an output folder inside OneDrive and a package repository with uncommitted changes, records each commit,
-   and takes the bundles' version from struct_agent's release tags (``release_bundles.bundle_version``);
+   refuses a release tag on struct_agent's HEAD that differs from its ``pyproject.toml`` version
+   (``release_bundles.check_release_version``), and takes the bundles' version from struct_agent's release tags
+   (``release_bundles.bundle_version``); it prints the path and version of the Node.js it uses;
 2. downloads the embeddable distribution (or reuses the download), checks its size and the MD5 that python.org
    publishes and the SHA-256 recorded here, and checks the Authenticode signature of its executables;
 3. installs every third-party wheel from ``release.lock.txt`` with ``--require-hashes``, and the nine packages as
@@ -50,7 +52,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # release_checks.py, next to this file
-from release_bundles import bundle_version, find_node, install_cli, lock_cli, pack_bundles  # noqa: E402
+from release_bundles import (  # noqa: E402
+    bundle_version,
+    check_release_version,
+    find_node,
+    install_cli,
+    lock_cli,
+    pack_bundles,
+)
 from release_checks import (  # noqa: E402
     BuildError,
     check_output_folder,
@@ -335,8 +344,9 @@ def folder_size(folder: Path) -> Dict[str, int]:
 def build(root: Path, out: Path, node: Optional[Path]) -> Path:
     check_base_interpreter()
     commits = check_repositories(root, PACKAGES)
-    version = bundle_version(root / "struct_agent")
     project = tomllib.loads((root / "struct_agent" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    check_release_version(root / "struct_agent", project["version"])
+    version = bundle_version(root / "struct_agent")
     cli = install_cli(find_node(node), out)  # before the long steps, so that a missing Node.js stops the build early
     python = venv_python(out, fresh=False)
     release = out / "release"
