@@ -292,6 +292,17 @@ def test_preliminary_sizing_uses_two_inch_steps_in_us_units():
     assert beam["h"] == pytest.approx(1.5)  # 20 ft / 14 = 1.43 ft, rounded up to 18 in
 
 
+def test_gravity_tool_raises_partition_weight_to_the_code_minimum_and_reports_it():
+    """ASCE 7-22 §12.7.2 item 2: an office partition weight below 0.48 kPa is raised to it, and the tool says so.
+    Beam 6 m, tributary width 5 m: 0.48 kPa * 5 m * 6 m = 14.4 kN."""
+    project = _build_bare_frame()
+    res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                              partition_weight=0.24)
+    assert res.ok, res.error
+    assert res.data["total_partition_weight"] == pytest.approx(14.4, rel=1e-9)
+    assert any("§12.7.2 item 2" in m and "0.24 kN/m²" in m and "0.48 kN/m²" in m for m in res.data["messages"])
+
+
 def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
     """A modal analysis attaches a default ASCE 7 mass source that lumps the lower half of the ground-story columns
     at the base; ELF then lost that weight (minimax B04: 715 kN instead of 751 kN) only because a modal ran first."""

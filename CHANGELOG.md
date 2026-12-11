@@ -6,6 +6,17 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- **Partition weight below the ASCE 7-22 minimum (ROADMAP §1c, 10 December 2026).** `apply_gravity_loads` passes the
+  messages of `struct_load`'s `LoadGenerator.apply_gravity_loads` into `data["messages"]`. They say when the
+  §12.7.2 item 2 minimum (10 psf, 0.48 kPa) is used, and why: a given `partition_weight` > 0 is a provision for
+  partitions (any occupancy, also with `custom_live_load`), and §4.3.2 requires one for an office whose specified
+  live load (Table 4.3-1, without the partition allowance, or `custom_live_load`) is below 80 psf (3.83 kPa). The tool docstring, the `partition_weight` schema
+  description (`llm/schemas.py`), and `README.md` state this rule. Regression test in
+  `tests/test_loads_integration.py`. In `tests/test_load_target_patterns.py`, the super_dead test gives the minimum,
+  so that the super_dead note stays its only message, and the "no partition case" test uses a live load of 4.0 kPa,
+  at the §4.3.2 Exception.
+
 ### Added
 - **MCP milestone M6 prepared (`MCP_PLAN.md` §1.1, §6; 10 December 2026). No server code, tool schema, prompt,
   default, solver, or design check changed:**

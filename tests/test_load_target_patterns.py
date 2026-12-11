@@ -64,8 +64,9 @@ def test_gravity_tool_reports_no_partition_case_when_none_is_created():
     """Regression: the partition case was found by the fixed ID 'PartitionWeight', not from the call."""
     project = _build_bare_frame()
     project.model.load_cases.append(LoadCase(id="PartitionWeight", load_type="partition"))
+    # Live load 4.0 kPa >= 3.83 kPa: no partition provision is required (ASCE 7-22 §4.3.2 Exception)
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
-                              custom_live_load=3.0, partition_case_id="PW")
+                              custom_live_load=4.0, partition_case_id="PW")
     assert res.ok, res.error
     assert res.data["partition_weight_case_id"] is None
     assert "total_partition_weight" not in res.data
@@ -252,8 +253,9 @@ def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
 def test_gravity_tool_states_that_a_super_dead_target_keeps_its_type():
     project = _build_bare_frame()
     project.model.load_cases.append(LoadCase(id="SDL", load_type="super_dead"))
+    # partition_weight at the §12.7.2 item 2 minimum: no partition message, so the super_dead note is the only one
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
-                              dead_case_id="SDL")
+                              dead_case_id="SDL", partition_weight=0.48)
     assert res.ok, res.error
     assert res.data["messages"] == [
         "Load pattern 'SDL' keeps its load type super_dead and now carries the dead loads: the superimposed dead "

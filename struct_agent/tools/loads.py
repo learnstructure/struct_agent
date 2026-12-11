@@ -89,9 +89,12 @@ def apply_gravity_loads(
         Explicitly force two-way floor panel distribution in 3D frames.
     partition_weight : float, optional
         Partition weight for the effective seismic weight (ASCE 7-22 §12.7.2 item 2), model pressure
-        unit. Defaults to the 10 psf (0.48 kPa) minimum for occupancies with a partition allowance;
-        with ``custom_live_load`` it must be given to be included. Stored as the seismic-weight-only
-        case ``partition_case_id``.
+        unit. A given value > 0 is a provision for partitions, and so is the §4.3.2 requirement for an
+        occupancy with a partition allowance (offices) whose specified live load (Table 4.3-1,
+        without the partition allowance, or ``custom_live_load``) is below 80 psf (3.83 kPa). Where either applies, the weight is the
+        greater of the given value and the §12.7.2 item 2 minimum of 10 psf (0.48 kPa), the minimum
+        when omitted, and ``messages`` reports when the minimum is used; elsewhere none is included.
+        Stored as the seismic-weight-only case ``partition_case_id``.
     dead_case_id, live_case_id, partition_case_id : str, optional
         Target load patterns, as in ``struct_load.LoadGenerator.apply_gravity_loads`` (its IDs 'Dead',
         'Live', and 'PartitionWeight' when omitted). A new ID creates the pattern. An existing pattern must
@@ -175,7 +178,7 @@ def apply_gravity_loads(
     }
     if partition_case_id is not None:
         totals["total_partition_weight"] = _case_total(project, partition_case_id)
-    messages = []
+    messages = list(generator.messages)
     if dead_case.load_type == "super_dead":
         carried = "the superimposed dead load and the member self-weight" if include_self_weight else (
             "the superimposed dead load")
