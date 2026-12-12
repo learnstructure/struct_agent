@@ -210,6 +210,7 @@ class StructAgent:
         supports = [Support.fixed(node_id=1), Support.fixed(node_id=4)]
         loads = LoadCase(
             id="Gravity",
+            load_type="dead",
             element_loads=[DistributedLoad(element_id=2, wy=-25.0)],
         )
         analysis_case = LinearStaticAnalysis(id="Static_1", load_case_id="Gravity")

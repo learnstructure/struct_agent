@@ -7,6 +7,28 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Fixed
+- **`generate_load_combinations` keeps manual combinations (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** The tool (agent, MCP design toolset, studio
+  wizards) removed every combination it had not created. It now replaces only its own (`struct_load`
+  `generated_by="combinations"`), keeps the others, and refuses a new ID equal to a kept one with nothing changed.
+  `data` lists `created_combination_ids`, `replaced_combination_ids`, and `kept_combination_ids` (replacing
+  `combination_ids`); `messages` reports the kept and replaced ones. The docstring and the schema description say
+  so; the MCP design toolset takes the same description.
+- **No type or direction guesses on the combination paths (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** The combinations refuse an untyped pattern, or a
+  wind or seismic pattern without a direction (`struct_load.check_combination_patterns`), instead of guessing them
+  from IDs: in `generate_load_combinations`; in `run_design`'s footing service combinations (`tools/design.py`
+  `_service_results`, which also dropped seismic patterns by a name guess under RSA); and in the response spectrum
+  design envelope
+  (`tools/dynamics.py` `_rsa_design_envelope`, gravity patterns). The demo pipeline (`agent.py`) types its
+  `Gravity` pattern as dead. Tests: `tests/test_generate_combinations_tool.py`; `tests/test_roll_angle_180.py`
+  gives its wind pattern a direction.
+- **`run_design` designs the members when the footing service combinations cannot be built (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** When a load
+  pattern of the stored results has no type, or a wind or seismic pattern has no direction, the ASCE 7-22 §2.4
+  service combinations of the footing bearing check (ACI 318-25 R13.2.6.1) cannot be built. The members are designed;
+  `foundations` reports `designed: false`, `not_checked: true`, and the reason, which is also a note of the design
+  result and of the governing summary (`notes`). The reason names each cause ("Footings not checked: untyped
+  pattern LIVE." or "... pattern WIND has no direction."). `_footings_not_checked` reads the pattern IDs with
+  `struct_load.untyped_patterns` and `undirected_lateral_patterns` on the same model as `_service_results`
+  (`_service_model`). Test: `tests/test_generate_combinations_tool.py`.
 - **Partition weight below the ASCE 7-22 minimum (ROADMAP §1c, 10 December 2026).** `apply_gravity_loads` passes the
   messages of `struct_load`'s `LoadGenerator.apply_gravity_loads` into `data["messages"]`. They say when the
   §12.7.2 item 2 minimum (10 psf, 0.48 kPa) is used, and why: a given `partition_weight` > 0 is a provision for

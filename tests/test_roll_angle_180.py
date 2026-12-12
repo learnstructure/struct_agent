@@ -62,7 +62,7 @@ def _portal_project(col_roll: float) -> Project:
                      element_loads=[DistributedLoad(element_id="B1", wy=-18.0)]),
             LoadCase(id="LIVE", load_type="live",
                      element_loads=[DistributedLoad(element_id="B1", wy=-10.0)]),
-            LoadCase(id="WIND", load_type="wind",
+            LoadCase(id="WIND", load_type="wind", direction="x",
                      point_loads=[PointLoad(node_id="2", fx=25.0)]),
         ],
         load_combinations=[

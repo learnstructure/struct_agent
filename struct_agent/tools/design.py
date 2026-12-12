@@ -52,6 +52,21 @@ def _service_level_combinations(result: Any, project: Optional[Any] = None) -> l
     return sorted(asd)
 
 
+def _service_model(project: Any) -> Any:
+    """A copy of the model for the service combinations: no combinations, and only the load cases that carry loads
+    and have a current stored analysis result."""
+    model = project.model.model_copy(deep=True)
+    model.load_combinations = []
+    model.load_cases = [
+        lc for lc in model.load_cases
+        if (getattr(lc, "element_loads", None) or getattr(lc, "point_loads", None)
+            or getattr(lc, "include_self_weight", False))
+        and lc.id in project.analysis_results
+        and is_current(project, project.analysis_results[lc.id])
+    ]
+    return model
+
+
 def _service_results(project: Any) -> list:
     """Service-level results for the footing bearing check (ACI 318-25 R13.2.6.1): the ASCE 7-22 §2.4 (ASD)
     combinations superposed from the stored load-case results. A response-spectrum direction (sign-less, with its
@@ -60,18 +75,9 @@ def _service_results(project: Any) -> list:
     Empty when a load case of the combinations has no current stored result."""
     from struct_core import LoadCase, vertical_axis
     from struct_core.analysis_result.superposition import superpose_results
-    from struct_load import LoadGenerator
+    from struct_load import LoadGenerator, check_combination_patterns
 
-    model = project.model.model_copy(deep=True)
-    model.load_combinations = []
-    # Keep only load cases that carry loads and have a current stored analysis result
-    model.load_cases = [
-        lc for lc in model.load_cases
-        if (getattr(lc, "element_loads", None) or getattr(lc, "point_loads", None)
-            or getattr(lc, "include_self_weight", False))
-        and lc.id in project.analysis_results
-        and is_current(project, project.analysis_results[lc.id])
-    ]
+    model = _service_model(project)
     sources = {lc.id: project.analysis_results.get(lc.id) for lc in model.load_cases}
     spectral = {}
     analysis = getattr(project, "seismic_analysis", None)
@@ -91,11 +97,11 @@ def _service_results(project: Any) -> list:
             for d_tag in ("x", "y"):
                 if str(cid).endswith(f"_E{d_tag.upper()}") and is_current(project, res_obj):
                     rsa_cases.append((cid, d_tag))
+    # Types and directions are read, never guessed from IDs (generate_combinations refuses the same patterns)
+    check_combination_patterns(model, need_directions=True)
     if rsa_cases:
-        from struct_core import classify_load_case
         # The spectrum is the seismic effect: equivalent-lateral-force cases kept in the model do not enter
-        model.load_cases = [lc for lc in model.load_cases
-                            if classify_load_case(lc, allow_unknown=True) != "seismic"]
+        model.load_cases = [lc for lc in model.load_cases if lc.load_type != "seismic"]
         for case_id, direction in rsa_cases:
             placeholder = f"EQ_{direction.upper()}_RSA"
             model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction.upper()))
@@ -303,7 +309,8 @@ def run_design(
     if soil_unit_weight is None:
         soil_unit_weight = defaults.SOIL_UNIT_WEIGHT.in_units(units)
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
-    service = _service_results(project) if project.model.supports else []
+    footings_not_checked = _footings_not_checked(project)
+    service = _service_results(project) if project.model.supports and footings_not_checked is None else []
 
     try:
         project.active_analysis_case = case_id
@@ -349,6 +356,8 @@ def run_design(
                 seen_defaults.add(key)
                 merged_defaults.append(d)
         design_res.inputs.defaults_applied = merged_defaults
+    if footings_not_checked is not None:
+        design_res.notes.append(footings_not_checked)
     project.design_results[design_case_id] = design_res
     project.detailing_results[design_case_id] = detail_res
     foundations = (
@@ -359,6 +368,8 @@ def run_design(
          "defaults_applied": [d.model_dump() for d in applied],
          **_footing_summary(design_res)}
         if service else
+        {"designed": False, "not_checked": True, "reason": footings_not_checked}
+        if footings_not_checked is not None else
         {"designed": False,
          "reason": "No service-level reactions: run_analysis keeps the load-case results the bearing check needs."}
     )
@@ -390,6 +401,26 @@ def run_design(
         },
         next_suggested_stage="DESIGN_COMPLETE",
     )
+
+
+def _footings_not_checked(project: Any) -> Optional[str]:
+    """Why the footings cannot be checked, or None: the ASCE 7-22 §2.4 service combinations of the bearing check
+    (ACI 318-25 R13.2.6.1) need each load pattern's type and each wind or seismic pattern's direction, which are
+    never guessed from IDs; the reason names each untyped pattern and each pattern without a direction. The members
+    are designed in any case."""
+    if not project.model.supports:
+        return None
+    from struct_load import undirected_lateral_patterns, untyped_patterns
+
+    model = _service_model(project)
+    causes = ([f"untyped pattern {cid}" for cid in untyped_patterns(model)]
+              + [f"pattern {cid} has no direction" for cid in undirected_lateral_patterns(model)])
+    if not causes:
+        return None
+    return (f"Footings not checked: {'; '.join(causes)}. The ASCE 7-22 §2.4 service combinations of the footing "
+            "bearing check (ACI 318-25 R13.2.6.1) read each pattern's type and each wind or seismic pattern's "
+            "direction, never guessed from its ID. Set them in the studio (Model > Load Patterns…) and run run_design "
+            "again; the members were designed.")
 
 
 def design_analysis_basis(case_id: str, result: Any) -> tuple:

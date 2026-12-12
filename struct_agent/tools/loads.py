@@ -654,6 +654,14 @@ def generate_load_combinations(
     Scan existing load cases in the project model and generate standard factored load combinations.
     Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect
     from ``Project.seismic_criteria`` per ASCE 7-22 Section 12.4 and Section 12.5.1.2(a) (p. 122).
+
+    Each load pattern needs its ``load_type``, and each wind or seismic pattern its ``direction``; neither
+    is guessed from the pattern ID or name (``LoadGenerator.generate_combinations``). The combinations
+    created carry ``generated_by='combinations'``; a rerun replaces only those and keeps every other
+    combination (the engineer's, an importer's, or one saved before the marker). A new combination ID
+    equal to a kept one is refused and nothing changes. The result lists the IDs created
+    (``created_combination_ids``), replaced (``replaced_combination_ids``), and kept
+    (``kept_combination_ids``).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -706,7 +714,9 @@ def generate_load_combinations(
             "standard": standard,
             "method": method,
             "n_combinations": len(combs),
-            "combination_ids": [c.id for c in combs],
+            "created_combination_ids": generator.combination_merge.created,
+            "replaced_combination_ids": generator.combination_merge.replaced,
+            "kept_combination_ids": generator.combination_merge.kept,
             **({"messages": list(generator.messages)} if getattr(generator, "messages", None) else {}),
         },
         next_suggested_stage="MODEL_VALIDATED",

@@ -241,6 +241,7 @@ def _rsa_design_envelope(
     from struct_load import (
         EV_OMITTED_MESSAGE,
         EV_SDC_B_MESSAGE,
+        check_combination_patterns,
         criteria_system,
         generate_asce7_combinations,
         seismic_design_category,
@@ -262,7 +263,8 @@ def _rsa_design_envelope(
             "call set_seismic_criteria first to build design combinations."
         ]
 
-    # Gravity patterns by load type (struct_core.classify_load_case), whatever their IDs
+    # Gravity patterns by their stated load type, whatever their IDs: an untyped pattern is refused, not guessed
+    check_combination_patterns(project.model, need_directions=False)
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     if not dead_ids:
         return None, {}, None, []

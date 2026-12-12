@@ -570,7 +570,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_load_combinations",
-            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load cases exist).",
+            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load cases exist). Reads each load pattern's type and the direction of each wind or seismic pattern, never guessed from the ID; an untyped pattern or a lateral pattern without a direction is refused. A rerun replaces only the combinations this tool created and keeps the others (defined by the engineer or imported); a new combination ID equal to a kept one is refused and nothing changes. Returns the IDs created, replaced, and kept.",
             "parameters": {
                 "type": "object",
                 "properties": {
