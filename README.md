@@ -428,13 +428,15 @@ conditions (p. 117) of each story.
   - `slab_type`: floor construction for the §12.3.1.2 construction condition (`concrete_slab`,
     `concrete_filled_metal_deck`, `untopped_metal_deck`, `wood`). When omitted, that condition is not checked.
   - `diaphragm_opening_ratio`: largest slab opening over the gross enclosed area (0 to 1), for Table 12.3-1 Type 3.
-- **Behaviour:** each diaphragm `D{i}` (i counts the named stories from the bottom, name `Diaphragm <story>`) joins
-  every joint at the story elevation (`struct_load.elevated_floors`). Only the diaphragms of the stories named are
-  replaced; the others are kept. A story cannot take a diaphragm when it has fewer than two joints above the base at
-  its elevation (as a story at the base level), or a joint with a fixed in-plane restraint (`struct_core.in_plane_support_dofs("Z")`: ux, uy, rz). `"all"`
-  skips such stories and reports each with its reason (`skipped_stories`, `messages`), and is refused only when no
-  story can take one. A listed story that cannot take one is refused, and so is a diaphragm that fails the model
-  validation (a joint in another diaphragm, an ID taken); nothing changes then. A 2D model is refused.
+- **Behaviour:** each diaphragm `D{i}` (i is the story's position among all stories of the model, from the bottom; name
+  `Diaphragm <story>`) joins every joint at the story elevation (`struct_load.elevated_floors`); when a kept diaphragm
+  has `D{i}`, the story takes the smallest free `D{k}` (`diaphragm_ids` lists the IDs given). Only the diaphragms of the
+  stories named are replaced; the others are kept. A story cannot take a diaphragm when it has fewer than two joints
+  above the base at its elevation (as a story at the base level), or a joint with a fixed in-plane restraint
+  (`struct_core.in_plane_support_dofs("Z")`: ux, uy, rz). `"all"` skips such stories and reports each with its reason
+  (`skipped_stories`, `messages`), and is refused only when no story can take one. A listed story that cannot take one
+  is refused, and so is a diaphragm that fails the model validation (a joint in another diaphragm, an ID taken);
+  nothing changes then. A 2D model is refused.
 - **Report:** `stories` lists, per story, the six conditions with `clause`, `requirement`, `scope`, `evaluated_by`,
   and `status` (`met`, `not_met`, or `not_checked` with its `reason`). The construction and the span-to-depth ratio
   (3 or less) belong to each diaphragm. Table 12.3-1 Types 2 to 5 (p. 118) belong to the structure (the clause names

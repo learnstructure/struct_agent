@@ -47,9 +47,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - `story_ids` is required: a list of story names (`model.stories`) or `"all"`. An unknown or repeated name, a
     model without named stories (the message names `create_frame_model`'s `Story{i}`, `create_model_from_plan_draft`,
     `create_project`, the SAP2000 and ETABS imports, and the studio's stories editor), and a 2D model are refused.
-  - Each story gets `D{i}` (i counts the named stories from the bottom, name `Diaphragm <story>`), joining every
-    joint at the story elevation (`struct_load.elevated_floors`). Only the diaphragms of the stories named are
-    replaced; the others are kept (the internal `apply_rigid_diaphragms` replaced every diaphragm).
+  - Each story gets `D{i}` (i is the story's position among all stories of the model, from the bottom; name `Diaphragm
+    <story>`), joining every joint at the story elevation (`struct_load.elevated_floors`). Only the diaphragms of the
+    stories named are replaced; the others are kept (the internal `apply_rigid_diaphragms` replaced every diaphragm).
+    When a kept diaphragm has `D{i}`, the story takes the smallest free `D{k}`; `diaphragm_ids` lists the IDs given and
+    `messages` names each such story. Before (fixed 12 December 2026, from the studio M3 review), `D{i}` could clash
+    with a kept diaphragm: with `Story2` defined alone (`D1`) and `Story1` added below it, `['Story1']` was refused with
+    "Duplicate Diaphragm ID found: 'D1'". The builders start with no diaphragms, so their stories still take `D1`..`Dn`
+    (the 16 builder cases are byte-identical to the code before the fix, apart from the build timestamp).
   - A story cannot take a diaphragm when it has fewer than two joints above the base at its elevation, or a joint
     with a fixed in-plane restraint (`struct_core.in_plane_support_dofs` of the vertical axis: ux, uy, rz). The tool
     takes 3D models with a vertical Z axis only (a Y-vertical model is refused). The base level is not part of
@@ -70,7 +75,8 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `skipped_floors`, for floors with an in-plane fixed support); the builders' models have supports only at the
     base, so nothing is skipped there.
   - The ELF and RSA messages on accidental torsion without a horizontal rigid diaphragm name the tool.
-  - Tests: `tests/test_define_rigid_diaphragms.py`; `tests/test_mcp_toolsets.py` counts 42 registry tools.
+  - Tests: `tests/test_define_rigid_diaphragms.py` (with the ID clash and a full redefinition with `"all"`, which
+    gives `D1`..`Dn`); `tests/test_mcp_toolsets.py` counts 42 registry tools.
     `README.md` and `MCP_PLAN.md` updated.
 
 - **MCP milestone M6 prepared (`MCP_PLAN.md` §1.1, §6; 10 December 2026). No server code, tool schema, prompt,

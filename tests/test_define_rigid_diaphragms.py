@@ -56,6 +56,46 @@ def test_two_of_three_stories_redefined_keep_the_third_storys_diaphragm():
     assert [d.id for d in model.diaphragms] == ["D1", "D2", "D3"]
 
 
+def _story2_defined_then_story1_added():
+    """Story2 defined alone (its order is 1: D1), then Story1 added below it, which makes Story2's order 2."""
+    project = _frame(2).data["project"]
+    model = project.model
+    story1, story2 = model.stories
+    model.stories = [story2]
+    first = define_rigid_diaphragms(project, ["Story2"], slab_type="concrete_slab")
+    assert first.ok, first.error
+    assert first.data["diaphragm_ids"] == ["D1"]
+    model.stories = [story1, story2]
+    return project
+
+
+def test_a_story_whose_order_id_is_kept_takes_the_smallest_free_id():
+    # D{order} of Story1 is D1, the ID of Story2's kept diaphragm: Story1 takes the smallest free ID, D2, and D1 stays
+    project = _story2_defined_then_story1_added()
+    model = project.model
+    kept = model.get_diaphragm("D1")
+    res = define_rigid_diaphragms(project, ["Story1"], slab_type="concrete_slab")
+    assert res.ok, res.error
+    assert res.data["diaphragm_ids"] == ["D2"] and res.data["stories"][0]["diaphragm_id"] == "D2"
+    assert res.data["kept_diaphragm_ids"] == ["D1"] and res.data["replaced_diaphragm_ids"] == []
+    assert model.get_diaphragm("D1") == kept and sorted(kept.node_ids) == sorted(_joints_at(model, 7.0))
+    d2 = model.get_diaphragm("D2")
+    assert sorted(d2.node_ids) == sorted(_joints_at(model, 3.5)) and d2.name == "Diaphragm Story1"
+    assert "Story 'Story1' takes D2: D1 is the ID of a kept diaphragm." in res.data["messages"]
+
+
+def test_a_full_redefinition_with_all_gives_d1_to_dn():
+    project = _story2_defined_then_story1_added()
+    assert define_rigid_diaphragms(project, ["Story1"], slab_type="concrete_slab").ok  # Story1 D2, Story2 D1
+    res = define_rigid_diaphragms(project, "all", slab_type="concrete_slab")
+    assert res.ok, res.error
+    model = project.model
+    assert res.data["diaphragm_ids"] == ["D1", "D2"] and sorted(res.data["replaced_diaphragm_ids"]) == ["D1", "D2"]
+    assert [(d.id, d.name) for d in model.diaphragms] == [("D1", "Diaphragm Story1"), ("D2", "Diaphragm Story2")]
+    assert sorted(model.get_diaphragm("D1").node_ids) == sorted(_joints_at(model, 3.5))
+    assert not any("takes D" in m for m in res.data["messages"])
+
+
 def test_unknown_story_and_a_model_without_stories_are_refused():
     project = _frame(2).data["project"]
     unknown = define_rigid_diaphragms(project, ["Story1", "Roof"])
@@ -143,7 +183,8 @@ def test_all_skips_the_base_level_with_fixed_supports_and_defines_the_others():
 
     assert res.ok, res.error
     assert res.data["story_ids"] == ["Story1", "Story2"]
-    assert res.data["diaphragm_ids"] == ["D2", "D3"]  # D{i}: i counts the named stories from the bottom, Base is 1
+    # D{i}: i is the story's position among all stories of the model, from the bottom (Base is 1)
+    assert res.data["diaphragm_ids"] == ["D2", "D3"]
     [skip] = res.data["skipped_stories"]
     assert skip["story"] == "Base" and "fewer than two joints above the base" in skip["reason"]
     assert "Story 'Base' skipped: fewer than two joints above the base" in res.data["messages"][0]

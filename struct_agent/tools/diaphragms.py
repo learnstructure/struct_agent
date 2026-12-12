@@ -180,15 +180,15 @@ def _define_story_diaphragms(
         raise ValueError(f"No named story can take a rigid diaphragm ({reasons}).")
     skipped = [{"story": n, "reason": r} for n, r in obstacles.items()]
     names = [n for n in names if n not in obstacles]
-    order = {st.name: idx for idx, st in enumerate(sorted(model.stories, key=lambda st: st.elevation), start=1)}
+    story_joints = {n.id for name in names for n in floors[name]}
+    replaced = [d for d in model.diaphragms if d.axis == "Z" and set(d.node_ids) & story_joints]
+    kept = [d for d in model.diaphragms if d not in replaced]
+    ids, id_notes = _story_diaphragm_ids(model, names, {d.id for d in kept})
     new = {
-        name: Diaphragm(id=f"D{order[name]}", name=f"Diaphragm {name}",
+        name: Diaphragm(id=ids[name], name=f"Diaphragm {name}",
                         node_ids=[n.id for n in floors[name]], axis="Z", rigidity="rigid")
         for name in names
     }
-    story_joints = {nid for d in new.values() for nid in d.node_ids}
-    replaced = [d for d in model.diaphragms if d.axis == "Z" and set(d.node_ids) & story_joints]
-    kept = [d for d in model.diaphragms if d not in replaced]
     candidate = model.model_copy(update={"diaphragms": kept + list(new.values())})
     new_ids = {d.id for d in new.values()}
     issues = [i.message for i in validate_structural_model_issues(candidate)
@@ -203,7 +203,27 @@ def _define_story_diaphragms(
         "kept_diaphragm_ids": [d.id for d in kept],
         "skipped_stories": skipped,
         "stories": _story_records(model, names, elig, {n: new[n].id for n in names}),
+        "id_notes": id_notes,
     }
+
+
+def _story_diaphragm_ids(model: StructuralModel, names: List[str], kept_ids: set) -> Tuple[Dict[str, str], List[str]]:
+    """The ID of the new diaphragm of each story named: ``D{i}`` (i is the story's position among all stories of the
+    model, from the bottom) when no kept diaphragm has it, otherwise the smallest free ``D{k}``, given bottom to top
+    after the free ``D{i}``. Returns the IDs by story and one note per story that does not take its ``D{i}``. A builder
+    starts with no diaphragms, so its stories take D1..Dn."""
+    order = {st.name: idx for idx, st in enumerate(sorted(model.stories, key=lambda st: st.elevation), start=1)}
+    ids = {name: f"D{order[name]}" for name in names if f"D{order[name]}" not in kept_ids}
+    taken = kept_ids | set(ids.values())
+    notes: List[str] = []
+    for name in names:
+        if name in ids:
+            continue
+        k = next(k for k in range(1, len(taken) + 2) if f"D{k}" not in taken)
+        ids[name] = f"D{k}"
+        taken.add(ids[name])
+        notes.append(f"Story '{name}' takes D{k}: D{order[name]} is the ID of a kept diaphragm.")
+    return ids, notes
 
 
 def _story_obstacles(model: StructuralModel, names: List[str], floors: Dict[str, List[Any]]) -> Dict[str, str]:
@@ -260,7 +280,9 @@ def define_rigid_diaphragms(
 ) -> ToolResult:
     """
     Define a rigid Z-diaphragm on each named story in ``story_ids`` (a list of story names, or ``'all'``), joining
-    the joints at the story elevation. The diaphragms of the other stories are kept. Reports the ASCE 7-22
+    the joints at the story elevation. The diaphragms of the other stories are kept. A story's diaphragm is ``D{i}``
+    (i is the story's position among all stories of the model, from the bottom), or the smallest free ``D{k}`` when
+    a kept diaphragm has ``D{i}`` (``messages`` says so); ``diaphragm_ids`` lists the IDs given. Reports the ASCE 7-22
     §12.3.1.2 conditions of each story as met, not met, or not checked (with the reason); the diaphragms are
     defined as asked in every case.
 
@@ -284,7 +306,7 @@ def define_rigid_diaphragms(
     data["clause"] = _CLAUSE
     data["conditions_met"] = all(rec["all_met"] for rec in data["stories"])
     data["messages"] = [f"Story '{s['story']}' skipped: {s['reason']}." for s in data["skipped_stories"]]
-    data["messages"] += _report_messages(data["stories"])
+    data["messages"] += data.pop("id_notes") + _report_messages(data["stories"])
     return ToolResult.success(_TOOL, data=data)
 
 
