@@ -801,7 +801,9 @@ def define_mass_source(
     factors : dict[str, float], optional
         Load case factors converting load to mass (e.g. {"DEAD": 1.0, "STORAGE_LIVE": 0.25, "PARTITION": 1.0}).
         Note: Per ASCE 7-22 Section 12.7.2, 25% live load factor applies strictly to storage areas;
-        general floor live load (office, residential, school) is 0% in seismic weight.
+        general floor live load (office, residential, school) is 0% in seismic weight. An ID that names no
+        load pattern of the model is refused. With ``asce7_auto`` they replace the automatic factors of those
+        patterns.
     include_element_mass : bool
         Whether to include structural element self-masses (rho * A * L) (default: True).
     include_added_mass : bool
@@ -809,8 +811,10 @@ def define_mass_source(
     lateral_only : bool
         Whether dynamic mass participates only in lateral translational/torsional DOFs (UX, UY, RZ in 3D; UX in 2D).
     asce7_auto : bool, default=False
-        Whether to automatically construct an ASCE 7-22 Section 12.7.2 compliant mass source
-        from model load cases (Dead 100%, Storage Live 25%, Partitions 100%, General Live 0%).
+        Whether to construct the ASCE 7-22 §12.7.2 mass source from the load type of each pattern
+        (``struct_load.create_asce7_mass_source``: dead and super_dead 100%, storage_live 25%, partition 100%,
+        fluid 100%, general live 0%; the pattern ID or name is not read). A pattern without a load type is
+        refused, and ``messages`` reports each pattern left out of W with the reason.
 
     Returns
     -------
@@ -844,6 +848,21 @@ def define_mass_source(
             ),
         )
 
+    pattern_ids = {lc.id for lc in project.model.load_cases}
+    unknown = [lc_id for lc_id in (factors or {}) if lc_id not in pattern_ids]
+    if unknown:
+        return ToolResult.failure(
+            "define_mass_source",
+            AgentError(
+                error_type="invalid_input",
+                message=(
+                    f"factors name no load pattern of the model: {unknown} (IDs are matched exactly, letter case "
+                    f"included). Load patterns: {sorted(str(i) for i in pattern_ids)}."
+                ),
+            ),
+        )
+
+    messages: list[str] = []
     try:
         if asce7_auto:
             ms = create_asce7_mass_source(
@@ -853,12 +872,17 @@ def define_mass_source(
                 lateral_only=lateral_only,
                 source_id=name,
                 name=f"ASCE 7-22 Effective Seismic Weight ({name})",
+                messages=messages,
             )
             if factors:
                 existing_f = {f.load_case_id: f for f in ms.factors}
                 for lc_id, f_val in factors.items():
                     existing_f[lc_id] = MassSourceFactor(load_case_id=lc_id, factor=float(f_val))
                 ms.factors = list(existing_f.values())
+                messages.append(
+                    f"The given factors {factors} replace the automatic §12.7.2 factors of those load patterns, "
+                    "including any pattern reported above as left out of W."
+                )
         else:
             factor_objs = []
             if factors:
@@ -904,6 +928,7 @@ def define_mass_source(
             "center_of_mass": eval_res.center_of_mass,
             "story_masses": {d: dict(sm) for d, sm in eval_res.story_masses.items()},
             "factors": {f.load_case_id: f.factor for f in ms.factors},
+            **({"messages": messages} if messages else {}),
         },
         next_suggested_stage="LOADS_APPLIED",
     )

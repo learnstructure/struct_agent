@@ -7,6 +7,18 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Fixed
+- **The automatic §12.7.2 mass sources picked patterns by name (ROADMAP §2 P1, step C6 before studio Phase 2 M4, 12 December 2026).** `struct_load.create_asce7_mass_source`
+  now selects patterns by `load_type` (see `struct_load` CHANGELOG). Effects on the tools:
+  - `apply_lateral_loads` without a mass source: the ELF seismic weight counts dead patterns whatever their ID, and
+    `messages` lists each pattern left out of W with the reason.
+  - `define_mass_source(asce7_auto=True)` returns the same report in `data["messages"]`, and a line when the given
+    `factors` replace automatic ones. A `factors` ID that names no pattern is refused (it was stored and skipped
+    without a message).
+  - The default mass source of `run_analysis` (modal), `run_response_spectrum`, and `run_time_history`
+    (`ensure_seismic_mass_source`, which now returns the report). `run_analysis` puts the report in
+    `data["notes"]` and the result notes; the other two put it in `data["messages"]`. A pattern without a load type
+    is refused with `invalid_input`.
+  Tests: `tests/test_mass_source_by_type.py`.
 - **`generate_load_combinations` keeps manual combinations (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** The tool (agent, MCP design toolset, studio
   wizards) removed every combination it had not created. It now replaces only its own (`struct_load`
   `generated_by="combinations"`), keeps the others, and refuses a new ID equal to a kept one with nothing changed.

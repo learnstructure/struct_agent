@@ -78,7 +78,7 @@ def test_rsa_design_envelope_refuses_an_untyped_gravity_pattern():
     """The response spectrum design envelope (ASCE 7-22 §2.3.6 with the spectral E) reads the gravity patterns by
     their stated load type; an untyped pattern named 'Live' is refused, not taken for a live pattern by its ID."""
     from struct_agent.tools.dynamics import run_response_spectrum
-    from struct_agent.tools.loads import apply_gravity_loads
+    from struct_agent.tools.loads import apply_gravity_loads, define_mass_source
     from struct_agent.tools.model import create_frame_model
     from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -86,6 +86,8 @@ def test_rsa_design_envelope_refuses_an_untyped_gravity_pattern():
                               dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
+    # A stated mass source, so the automatic §12.7.2 one (which refuses an untyped pattern too) is not built
+    assert define_mass_source(proj, factors={"Dead": 1.0}).ok
     next(lc for lc in proj.model.load_cases if lc.id == "Live").load_type = None
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
     assert not res.ok

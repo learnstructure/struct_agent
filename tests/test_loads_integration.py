@@ -196,7 +196,7 @@ def test_define_mass_source_tool():
 
     res = define_mass_source(
         project,
-        factors={"DEAD": 1.0, "LIVE": 0.25},
+        factors={"Dead": 1.0, "PartitionWeight": 1.0},
         include_element_mass=True,
     )
     assert res.ok is True

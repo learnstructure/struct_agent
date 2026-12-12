@@ -37,19 +37,24 @@ from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
 
-def ensure_seismic_mass_source(project: Any, mass_source: Optional[Any]) -> None:
+def ensure_seismic_mass_source(project: Any, mass_source: Optional[Any]) -> List[str]:
     """Attach an ASCE 7-22 §12.7.2 mass source when neither the call nor the model defines one.
 
-    Dead load 100 %, storage live 25 %, general floor live 0 %. Member self-mass comes from
-    element density, so self-weight loads inside dead cases are not counted twice.
+    ``struct_load.create_asce7_mass_source`` selects the patterns by their load type (dead and super_dead 100 %,
+    storage live 25 %, partitions 100 %, fluids 100 %, general floor live 0 %). Member self-mass comes from
+    element density, so self-weight loads inside dead cases are not counted twice. Returns the report of the
+    patterns left out of W (empty when no mass source is attached). Raises ValueError for a pattern without a
+    load type.
     """
+    messages: List[str] = []
     if mass_source is not None or getattr(project.model, "mass_source", None) is not None:
-        return
+        return messages
     if not getattr(project.model, "load_cases", None):
-        return
+        return messages
     from struct_load import create_asce7_mass_source
 
-    project.model.mass_source = create_asce7_mass_source(project.model)
+    project.model.mass_source = create_asce7_mass_source(project.model, messages=messages)
+    return messages
 
 
 # Suffixes of the ground motion record files the tools read (PEER .AT2, two-column .csv); any other string is the
@@ -654,7 +659,10 @@ def run_time_history(
         return warnings
 
     # 2. Resolve Solver & Build Structure
-    ensure_seismic_mass_source(project, mass_source)
+    try:
+        mass_messages = ensure_seismic_mass_source(project, mass_source)
+    except ValueError as exc:
+        return ToolResult.failure("run_time_history", AgentError(error_type="invalid_input", message=str(exc)))
 
     resolved_solver = solver.lower().strip()
     if resolved_solver == "auto":
@@ -894,6 +902,7 @@ def run_time_history(
         "n_element_results": len(element_results),
         **({"defaults_applied": [d.model_dump() for d in applied_defaults]} if applied_defaults else {}),
         **({"warnings": warnings} if warnings else {}),
+        **({"messages": mass_messages} if mass_messages else {}),
     }
 
     return ToolResult.success(
@@ -1369,12 +1378,14 @@ def run_response_spectrum(
         return warnings
 
     is_design_spectrum = spec_mode == "design"
-    ensure_seismic_mass_source(project, mass_source)
+    try:
+        rsa_messages: List[str] = ensure_seismic_mass_source(project, mass_source)
+    except ValueError as exc:
+        return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
     resolved_solver = solver.lower().strip()
     if resolved_solver == "auto":
         resolved_solver = _detect_solver(project)
 
-    rsa_messages: List[str] = []
     try:
         eff_ecc, z_diaphs = _resolve_rsa_eccentricity(
             project, eccentricity_ratio=eccentricity_ratio, resolved_solver=resolved_solver,

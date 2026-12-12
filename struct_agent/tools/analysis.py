@@ -426,7 +426,11 @@ def analyse_validated_model(
 
         from .dynamics import ensure_seismic_mass_source
 
-        ensure_seismic_mass_source(project, mass_source)
+        try:
+            # The patterns left out of the automatic §12.7.2 mass source join the result notes
+            cracked_notes.extend(ensure_seismic_mass_source(project, mass_source))
+        except ValueError as exc:
+            return ToolResult.failure("run_analysis", AgentError(error_type="invalid_input", message=str(exc)))
         try:
             if resolved_solver == "fem2d":
                 from fem2d.adapters import model_from_core as fem2d_model_from_core

@@ -67,6 +67,7 @@ def _create_3d_frame():
     load_cases = [
         LoadCase(
             id="Dead",
+            load_type="dead",
             point_loads=[
                 PointLoad(node_id="N5", fz=-20.0),
                 PointLoad(node_id="N6", fz=-20.0),
@@ -76,6 +77,7 @@ def _create_3d_frame():
         ),
         LoadCase(
             id="Lateral_X",
+            load_type="other",
             point_loads=[
                 PointLoad(node_id="N5", fx=15.0),
                 PointLoad(node_id="N7", fx=15.0),
