@@ -371,9 +371,9 @@ def build_project_from_draft(
     proj.model.dimension = "3D"
     proj.model.vertical_axis = "Z"
 
-    from ..tools.diaphragms import apply_rigid_diaphragms
+    from ..tools.diaphragms import builder_rigid_diaphragms
 
-    _, diaph_report, diaph_default = apply_rigid_diaphragms(
+    diaph_report, diaph_default = builder_rigid_diaphragms(
         proj.model,
         rigid_diaphragm=draft.rigid_diaphragm,
         slab_type=draft.slab_type,

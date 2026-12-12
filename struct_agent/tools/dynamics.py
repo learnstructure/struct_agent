@@ -1239,7 +1239,8 @@ def _resolve_rsa_eccentricity(
     if eff_ecc > 0.0 and not z_diaphs:
         raise ValueError(
             f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no horizontal rigid diaphragm "
-            "(ASCE 7-22 §12.8.4.2 / §12.9.1.5 require a 3D model with rigid axis='Z' diaphragms)."
+            "(ASCE 7-22 §12.8.4.2 / §12.9.1.5 require a 3D model with rigid axis='Z' diaphragms; "
+            "define_rigid_diaphragms defines them on named stories)."
         )
     return eff_ecc, z_diaphs
 

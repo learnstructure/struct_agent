@@ -44,7 +44,8 @@ def _given(**target_ids: Optional[str]) -> dict[str, str]:
 
 
 _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE = (
-    "Accidental torsion (ASCE 7-22 §12.8.4.2) was not applied because the model has no horizontal rigid diaphragm."
+    "Accidental torsion (ASCE 7-22 §12.8.4.2) was not applied because the model has no horizontal rigid diaphragm "
+    "(define_rigid_diaphragms defines them on named stories)."
 )
 
 
@@ -354,7 +355,7 @@ def apply_lateral_loads(
                             message=(
                                 f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no "
                                 "horizontal rigid diaphragm (ASCE 7-22 §12.8.4.2 requires a 3D model with rigid "
-                                "axis='Z' diaphragms)."
+                                "axis='Z' diaphragms; define_rigid_diaphragms defines them on named stories)."
                             ),
                         ),
                     )

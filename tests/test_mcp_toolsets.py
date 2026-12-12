@@ -56,7 +56,7 @@ def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_t
 def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
     placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
     assert sorted(n for n in REGISTRY + SERVER_TOOLS if placed[n] != 1) == []
-    assert len(REGISTRY) == 41 and sum(placed.values()) == 41 + len(SERVER_TOOLS)
+    assert len(REGISTRY) == 42 and sum(placed.values()) == 42 + len(SERVER_TOOLS)
 
 
 def test_every_tool_of_a_toolset_has_a_class() -> None:

@@ -60,6 +60,7 @@ from .tools.loads import (
     distribute_area_loads,
     generate_load_combinations,
 )
+from .tools.diaphragms import define_rigid_diaphragms
 from .tools.seismic_criteria import set_seismic_criteria
 from .tools.sizing import preliminary_sizing
 from .tools.drawing import generate_drawings, generate_framing_drawings
@@ -134,6 +135,7 @@ __all__ = [
     "inspect_project",
     "modify_project",
     "set_project_units",
+    "define_rigid_diaphragms",
     "set_seismic_criteria",
     "save_project",
     "load_project",

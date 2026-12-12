@@ -439,6 +439,41 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "define_rigid_diaphragms",
+            "description": (
+                "Define a rigid floor diaphragm (axis 'Z') on named stories of a 3D model, joining the joints at each "
+                "story elevation; the diaphragms of the other stories are kept. Reports the ASCE 7-22 §12.3.1.2 "
+                "conditions of each story (concrete slab or concrete-filled metal deck, span-to-depth ratio <= 3, no "
+                "Table 12.3-1 Type 2-5 horizontal irregularity) as met, not met, or not checked with the reason. The "
+                "diaphragms are defined as asked even when a condition is not met; report that condition to the "
+                "engineer. Refused for a model without named stories, for an unknown story name, and for a listed story that "
+                "cannot take a diaphragm (fewer than two joints above the base at its elevation, or a joint with a "
+                "fixed in-plane restraint)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "story_ids": {
+                        "anyOf": [
+                            {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                            {"type": "string", "enum": ["all"]},
+                        ],
+                        "description": (
+                            "Story names (the model's stories), or 'all' for every named story above the base. The base "
+                            "level is not part of 'all'. With 'all', a story that cannot take a diaphragm is skipped "
+                            "and reported with its reason; the call is refused only when no story can."
+                        ),
+                    },
+                    "slab_type": {"type": "string", "enum": ["concrete_slab", "concrete_filled_metal_deck", "untopped_metal_deck", "wood"], "description": "Floor slab construction, for the §12.3.1.2 construction condition; when omitted that condition is reported as not checked."},
+                    "diaphragm_opening_ratio": {"type": "number", "description": "Largest slab opening area over the gross enclosed diaphragm area (0 to 1), for Table 12.3-1 Type 3; when omitted, Type 3 is judged from framed bay cutouts on a stated concrete slab and is otherwise not checked."},
+                },
+                "required": ["story_ids"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "preliminary_sizing",
             "description": "Give the frame's column and beam sections rule-of-thumb starting sizes, keeping their IDs and materials: beams h = longest span / 14 and b = 0.55 h; square columns = tallest story / 10; rounded up to 0.05 m (2 in for US units). Self-weight and ELF loads are regenerated. Not for redesign after a design check.",
             "parameters": {

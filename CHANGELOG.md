@@ -40,6 +40,39 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   at the §4.3.2 Exception.
 
 ### Added
+- **`define_rigid_diaphragms`, rigid diaphragms on named stories (ROADMAP §2 P1, step C1 of studio Phase 2,
+  11 December 2026).** A public tool, `define_rigid_diaphragms(project, story_ids, *, slab_type=None,
+  diaphragm_opening_ratio=None)` (`tools/diaphragms.py`), registered in the agent (`AgentRunner`, schema) and in
+  the MCP design toolset (class P; the design toolset has 28 registry tools, the registry 42):
+  - `story_ids` is required: a list of story names (`model.stories`) or `"all"`. An unknown or repeated name, a
+    model without named stories (the message names `create_frame_model`'s `Story{i}`, `create_model_from_plan_draft`,
+    `create_project`, the SAP2000 and ETABS imports, and the studio's stories editor), and a 2D model are refused.
+  - Each story gets `D{i}` (i counts the named stories from the bottom, name `Diaphragm <story>`), joining every
+    joint at the story elevation (`struct_load.elevated_floors`). Only the diaphragms of the stories named are
+    replaced; the others are kept (the internal `apply_rigid_diaphragms` replaced every diaphragm).
+  - A story cannot take a diaphragm when it has fewer than two joints above the base at its elevation, or a joint
+    with a fixed in-plane restraint (`struct_core.in_plane_support_dofs` of the vertical axis: ux, uy, rz). The tool
+    takes 3D models with a vertical Z axis only (a Y-vertical model is refused). The base level is not part of
+    `"all"`: a story at or below the base has no joints above it. `"all"` skips such stories and reports each with
+    its reason (`skipped_stories`,
+    `messages`); it is refused only when no story can take one. A listed story that cannot take one is refused, and
+    so is a new diaphragm that fails `struct_core` validation (a joint in another diaphragm, an ID taken); nothing
+    changes then.
+  - The ASCE 7-22 §12.3.1.2 report (p. 117) per story: the construction and the span-to-depth ratio of the story,
+    and Table 12.3-1 Types 2-5 (p. 118) of the structure, each `met`, `not_met`, or `not_checked` with its reason,
+    its clause, and how it is evaluated. The diaphragms are defined as asked in every case; `messages` states each
+    condition not met or not checked, and that §12.3.1 then requires the analysis to consider the diaphragm
+    stiffness.
+  - One path: `apply_rigid_diaphragms` is removed. `create_frame_model` and `create_model_from_plan_draft` call
+    `builder_rigid_diaphragms` (their auto, forced, and opt-out choice), which defines the diaphragms through the
+    tool's core on `"all"`. Their models and `diaphragm_assumption` are unchanged (16 cases compared with HEAD at
+    two fixed hash seeds). A skipped story is listed in `diaphragm_assumption["skipped_stories"]` (was
+    `skipped_floors`, for floors with an in-plane fixed support); the builders' models have supports only at the
+    base, so nothing is skipped there.
+  - The ELF and RSA messages on accidental torsion without a horizontal rigid diaphragm name the tool.
+  - Tests: `tests/test_define_rigid_diaphragms.py`; `tests/test_mcp_toolsets.py` counts 42 registry tools.
+    `README.md` and `MCP_PLAN.md` updated.
+
 - **MCP milestone M6 prepared (`MCP_PLAN.md` §1.1, §6; 10 December 2026). No server code, tool schema, prompt,
   default, solver, or design check changed:**
   - The release version check (`packaging/release_bundles.py`, `check_release_version`, called by

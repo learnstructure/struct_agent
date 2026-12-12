@@ -239,7 +239,7 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
 
 ### 2.3 Tools from the existing registry
 
-- **Tool list.** `get_tool_schemas()` gives 41 schemas. For each tool of the chosen toolset, the server lists
+- **Tool list.** `get_tool_schemas()` gives 42 schemas. For each tool of the chosen toolset, the server lists
   `name = function.name`, `description = function.description`, and `inputSchema = function.parameters`, unchanged.
   It adds MCP annotations from the classification of §3.2.
 - **Calls.** The server holds one `AgentRunner`, built with a provider that never generates (the pattern of
@@ -453,7 +453,7 @@ Sources (read 10 December 2026, for M4): the MCP specification, version 2026-07-
   Protocol 2026-07-28 changed how a server elicits: the SDK keeps `ctx.elicit()` only for older connections and
   replaces it with a `Resolve(...)` dependency (SDK "What's new" page). v2 needs its own plan.
 
-### 3.2 Classification of the 41 tools
+### 3.2 Classification of the 42 tools
 
 Classes (in `mcp_server/toolsets.py` since M0, as `TOOL_CLASSES`):
 
@@ -469,7 +469,7 @@ Classes (in `mcp_server/toolsets.py` since M0, as `TOOL_CLASSES`):
 | `inspect_project`, `validate_model`, `inspect_analysis_results`, `inspect_dynamic_results`, `inspect_design_results`, `inspect_detailing_results`, `describe_model`, `describe_results`, `describe_edits` | R | yes |
 | `import_open_model`, `import_open_results` | P (they read the engineer's program without a change, and replace the server's project) | yes |
 | `check_model`, `check_results` | P (they store their report on the project) | yes |
-| `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `set_project_units`, `modify_project`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_lateral_loads`, `generate_load_combinations`, `run_analysis`, `run_time_history`, `run_response_spectrum`, `run_design` | P | yes |
+| `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_lateral_loads`, `generate_load_combinations`, `run_analysis`, `run_time_history`, `run_response_spectrum`, `run_design` | P | yes |
 | `import_from_sap2000`, `import_from_etabs` | P (they read a file) | yes |
 | `export_to_sap2000`, `export_to_etabs`, `generate_drawings`, `export_model_check_report` | F | yes |
 | `select_objects` | S | yes |
@@ -587,10 +587,10 @@ one conversation (P2). Each toolset is a tuple of tool names in `toolsets.py`.
 | Toolset | Registry tools | Server tools |
 |---|---|---|
 | `assistant`: the open-model assistant (9 tools) | `import_open_model`, `import_open_results`, `check_model`, `describe_model`, `check_results`, `describe_results`, `export_model_check_report`, `describe_edits`, `select_objects` | `list_programs` |
-| `design`: modeling, analysis, design, and exchange (27 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_lateral_loads`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
+| `design`: modeling, analysis, design, and exchange (28 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_lateral_loads`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
 | Not offered in v1 (5 tools) | `propose_fix`, `propose_frame_edit`, `propose_load_edit`, `propose_combination_edit`, `propose_undo` | |
 
-9 + 27 + 5 = 41, all registry tools. In v2 the five `propose_*` tools join `assistant`.
+9 + 28 + 5 = 42, all registry tools. In v2 the five `propose_*` tools join `assistant`.
 
 ## 5. Tests
 

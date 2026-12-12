@@ -77,7 +77,7 @@ struct_agent/
 |   +-- tools/
 |   |   +-- base.py           # ToolResult, AgentError
 |   |   +-- model.py          # create_project, create_frame_model, create_model_from_plan_draft, inspect_project, modify_project, set_project_units, save_project, load_project
-|   |   +-- diaphragms.py     # ASCE 7-22 §12.3.1.2 eligibility checker & rigid Z-diaphragm generator
+|   |   +-- diaphragms.py     # define_rigid_diaphragms (named stories, §12.3.1.2 report) & builder diaphragms
 |   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_lateral_loads, generate_load_combinations
 |   |   +-- seismic_criteria.py # set_seismic_criteria, SeismicCriteria & SeismicAnalysisRecord helpers
 |   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
@@ -148,6 +148,7 @@ struct_agent/
 |   +-- test_workflow_state.py    # State machine transition tests
 |   +-- test_fem3d_wiring.py      # 3D solver auto-detection, static & modal analysis tests
 |   +-- test_diaphragms.py        # ASCE 7-22 §12.3.1.2 eligibility, rigid diaphragm tools, prompt rule & live CSI tests
+|   +-- test_define_rigid_diaphragms.py # define_rigid_diaphragms: stories kept, refusals, §12.3.1.2 report
 |   +-- test_dynamics.py          # Dynamic time-history, modal response & peak force envelope tests
 |   +-- test_link_tools.py        # SAP2000 & ETABS import/export tool tests
 |   +-- test_loads_integration.py # Preliminary sizing & load generation tests
@@ -229,6 +230,7 @@ from struct_agent import (
     create_model_from_plan_draft, # Build 3D Project from VLM FloorPlanDraft
     inspect_project,          # Summary of project contents
     modify_project,           # Apply a mutator to the model
+    define_rigid_diaphragms,  # Rigid Z-diaphragms on named stories, ASCE 7-22 §12.3.1.2 report per story
     preliminary_sizing,       # Heuristic RC member sizing from spans
     apply_gravity_loads,      # ASCE 7 occupancy live load & self-weight
     set_seismic_criteria,     # Project.seismic_criteria (site, Risk Category/Ie, directional systems)
@@ -406,6 +408,42 @@ Explicitly defines or converts project units across all entities via `struct_cor
   # or:
   set_project_units(project, units="kN, m")
   ```
+
+#### `define_rigid_diaphragms`
+Defines a rigid Z-diaphragm on each named story (`model.stories`) of a 3D model and reports the ASCE 7-22 §12.3.1.2
+conditions (p. 117) of each story.
+- **Signature:**
+  ```python
+  define_rigid_diaphragms(project, story_ids, *, slab_type=None, diaphragm_opening_ratio=None) -> ToolResult
+  ```
+- **Example:**
+  ```python
+  define_rigid_diaphragms(project, ["Story1", "Story2"], slab_type="concrete_slab")
+  define_rigid_diaphragms(project, "all", slab_type="concrete_slab")
+  ```
+- **Arguments:**
+  - `story_ids` (required): a list of story names, or `"all"` for every named story above the base (the base level
+    is not part of `"all"`). An unknown or repeated name is refused. A model without named stories is refused; the
+    message names how to create them.
+  - `slab_type`: floor construction for the §12.3.1.2 construction condition (`concrete_slab`,
+    `concrete_filled_metal_deck`, `untopped_metal_deck`, `wood`). When omitted, that condition is not checked.
+  - `diaphragm_opening_ratio`: largest slab opening over the gross enclosed area (0 to 1), for Table 12.3-1 Type 3.
+- **Behaviour:** each diaphragm `D{i}` (i counts the named stories from the bottom, name `Diaphragm <story>`) joins
+  every joint at the story elevation (`struct_load.elevated_floors`). Only the diaphragms of the stories named are
+  replaced; the others are kept. A story cannot take a diaphragm when it has fewer than two joints above the base at
+  its elevation (as a story at the base level), or a joint with a fixed in-plane restraint (`struct_core.in_plane_support_dofs("Z")`: ux, uy, rz). `"all"`
+  skips such stories and reports each with its reason (`skipped_stories`, `messages`), and is refused only when no
+  story can take one. A listed story that cannot take one is refused, and so is a diaphragm that fails the model
+  validation (a joint in another diaphragm, an ID taken); nothing changes then. A 2D model is refused.
+- **Report:** `stories` lists, per story, the six conditions with `clause`, `requirement`, `scope`, `evaluated_by`,
+  and `status` (`met`, `not_met`, or `not_checked` with its `reason`). The construction and the span-to-depth ratio
+  (3 or less) belong to each diaphragm. Table 12.3-1 Types 2 to 5 (p. 118) belong to the structure (the clause names
+  structures without them) and are evaluated once for the whole model. The diaphragms are defined as asked in every
+  case; `messages` states each condition not met and not checked, and that §12.3.1 then requires the analysis to
+  consider the diaphragm stiffness. Also returned: `story_ids`, `diaphragm_ids`, `replaced_diaphragm_ids`,
+  `kept_diaphragm_ids`, `skipped_stories` (`story`, `reason`), `n_diaphragms`, `conditions_met`.
+- `create_frame_model` and `create_model_from_plan_draft` define their diaphragms through the same core
+  (`builder_rigid_diaphragms`, on all stories).
 
 #### `save_project` & `load_project`
 Full JSON serialization and deserialization round-trip for `struct_core.Project` containers.
@@ -863,7 +901,7 @@ python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>
 ```
 
 - `--toolset assistant`: reads and checks the model open in SAP2000 or ETABS (9 registry tools and the server tool
-  `list_programs`). `--toolset design`: modeling, analysis, design, and exchange on the server's own project (27
+  `list_programs`). `--toolset design`: modeling, analysis, design, and exchange on the server's own project (28
   registry tools and the server tools `save_project` and `open_project`). The `propose_*` edit tools are not offered. A tool outside the toolset is not
   listed, and a call to it is refused with `tool_not_available`.
 - **Arguments are checked against the tool's schema** (`AgentRunner.apply_tool_call`, the same for the agent, the

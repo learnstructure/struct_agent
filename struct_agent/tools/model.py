@@ -624,9 +624,9 @@ def create_frame_model(
                 stories=[Story(name=f"Story{i}", elevation=float(z)) for i, z in enumerate(z_coords[1:], start=1)],
                 units=active_units,
             )
-            from .diaphragms import apply_rigid_diaphragms
+            from .diaphragms import builder_rigid_diaphragms
 
-            _, diaph_report, diaph_default = apply_rigid_diaphragms(
+            diaph_report, diaph_default = builder_rigid_diaphragms(
                 model,
                 rigid_diaphragm=rigid_diaphragm,
                 slab_type=slab_type,

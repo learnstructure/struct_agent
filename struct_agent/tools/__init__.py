@@ -21,6 +21,7 @@ from .model import (
     set_project_units,
 )
 from ..validation.model import validate_model
+from .diaphragms import define_rigid_diaphragms
 from .seismic_criteria import set_seismic_criteria
 from .sizing import preliminary_sizing
 from .loads import (
@@ -71,6 +72,7 @@ __all__ = [
     "inspect_project",
     "modify_project",
     "set_project_units",
+    "define_rigid_diaphragms",
     "set_seismic_criteria",
     "validate_model",
     "preliminary_sizing",
