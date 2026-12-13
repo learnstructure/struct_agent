@@ -160,7 +160,7 @@ def test_apply_self_weight_tool():
 
 def test_apply_roof_loads_tool():
     project = _build_3d_frame()
-    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y")
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated")
     assert res.ok is True
     assert "cases_created" in res.data
     assert "snow" in res.data["cases_created"]

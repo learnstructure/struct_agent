@@ -613,7 +613,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "storage_live_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Storage live patterns of the automatic §12.7.2 source, included at 25% (item 1)", load_type="storage_live")},
                     "partition_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Partition patterns of the automatic §12.7.2 source, included at 100% (item 2)", load_type="partition")},
                     "snow_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Snow patterns of the automatic §12.7.2 source, included at 15% where p_f > 45 psf (item 4)", load_type="snow")},
-                    "flat_roof_snow_pressure": {"type": "number", "description": "Flat roof snow load p_f in the model pressure unit: the snow patterns enter W at 15% only where p_f exceeds 45 psf (2.16 kN/m², ASCE 7-22 §12.7.2 item 4). Read by the automatic source only. When it is not given, a snow pattern is left out of W and the result says so."},
+                    "flat_roof_snow_pressure": {"type": "number", "description": "Flat roof snow load p_f in the model pressure unit: the snow patterns enter W at 15% only where p_f exceeds 45 psf (2.16 kN/m², ASCE 7-22 §12.7.2 item 4). Read by the automatic source only. When it is not given, p_f is read from the snow patterns' recorded snow_record (largest when several, reported); a snow pattern without a record and without a stated p_f is refused."},
                     "custom_period": {"type": "number", "description": "Fundamental period T in seconds from a substantiated analysis; limited to C_u T_a (ASCE 7-22 §12.8.2), and the result says when the limit applied. Omit it to use T_a."},
                     "period_modal_case_id": {"type": "string", "description": "ID of a modal analysis case of the model: before each ELF computation it is run on the current model and T is the period of the mode with the largest mass participation in the direction, limited to C_u T_a (§12.8.2). Not with custom_period."},
                     "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction and hold no loads other than those of an earlier ELF run."},
@@ -628,13 +628,14 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "description": (
                 "Generate ASCE 7-22 MWFRS wind story forces (Chapter 27, Directional Procedure) in wind load patterns "
                 "from the basic wind speed and the frame's tributary width. The windward wall takes C_p = 0.8 with q_z "
-                "and the leeward wall the C_p of Fig. 27.3-1 for L/B with q_h, where L (parallel to the wind) and B "
-                "(normal to it) are the model's plan extents in each direction; a model without plan extent in a "
-                "direction (e.g. a plane frame) is refused. K_d = 0.85 (Table 26.6-1) and G = 0.85 (rigid building, "
-                "§26.11.4, not checked) are code values; the exposure, K_zt, and K_e take reported conventional values "
-                "when omitted. Seismic patterns are not touched. Returns wind_base_shear and wind_story_forces as "
-                "directional dicts ({'X': ...} or {'X': ..., 'Y': ...}), the V used with its unit, the factors with "
-                "their sources, and L, B, L/B, and the leeward C_p per direction."
+                "and the leeward wall the C_p of Fig. 27.3-1 for L/B with q_h, where L is the dimension parallel to the "
+                "wind and B is the building dimension normal to it (from the plan extents on 3D models, or from "
+                "building_width on planar models; building_width is refused on 3D plans with extent in both directions). "
+                "K_d = 0.85 (Table 26.6-1) and G = 0.85 (rigid building, §26.11.4, not checked) are code values; the "
+                "exposure, K_zt, and K_e take reported conventional values when omitted. Seismic patterns are not "
+                "touched. Returns wind_base_shear and wind_story_forces as directional dicts ({'X': ...} or {'X': ..., "
+                "'Y': ...}), the V used with its unit, the factors with their sources, and L, B, L/B, and the leeward "
+                "C_p per direction."
             ),
             "parameters": {
                 "type": "object",
@@ -642,6 +643,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "wind_speed": {"type": "number", "description": "Basic wind speed V (ASCE 7-22 §26.5) in mi/h in models with inch or foot lengths, in m/s in models with SI lengths (Eq. 26.10-1 or 26.10-1.SI), unless wind_speed_unit states the unit. Refused outside 20 to 150 m/s (44.7 to 335.5 mph)."},
                     "wind_speed_unit": {"type": "string", "enum": ["mph", "m/s"], "description": "Unit of wind_speed when it is not the model's (mph in models with inch or foot lengths, m/s with SI lengths); V is converted, and the result reports the V used with its unit."},
                     "tributary_width": {"type": "number", "description": "Loaded width of the frame for wind, model length unit"},
+                    "building_width": {"type": "number", "description": "Building plan dimension normal to the frame's plane (ASCE 7-22 Fig. 27.3-1 B, model length unit). Required for a planar model (2D frame or planar frame in 3D coordinates, where L is the frame's extent along the wind); refused for a model with plan extent in both directions (there B comes from the plan)."},
                     "exposure_category": {"type": "string", "enum": ["B", "C", "D"], "description": f"Exposure category of ASCE 7-22 §26.7.3 (B urban and suburban, C open terrain, D flat unobstructed areas and water surfaces). Default {value_text(D.EXPOSURE_CATEGORY)}, reported with its source: {D.EXPOSURE_CATEGORY.source}."},
                     "topographic_factor_kzt": {"type": "number", "description": f"Topographic factor K_zt of ASCE 7-22 §26.8.2 (Eq. 26.8-1, at least 1.0) for a site on a hill, ridge, or escarpment. Default {value_text(D.TOPOGRAPHIC_FACTOR_KZT)}, reported with its source: {D.TOPOGRAPHIC_FACTOR_KZT.source}."},
                     "ground_elevation_factor_ke": {"type": "number", "description": f"Ground elevation factor K_e of ASCE 7-22 §26.9 (Table 26.9-1). Default {value_text(D.GROUND_ELEVATION_FACTOR_KE)}, reported with its source: {D.GROUND_ELEVATION_FACTOR_KE.source}."},

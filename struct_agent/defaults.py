@@ -135,6 +135,14 @@ TOPOGRAPHIC_FACTOR_KZT = EngineeringDefault(
 GROUND_ELEVATION_FACTOR_KE = EngineeringDefault(
     "ground_elevation_factor_ke", 1.0, None,
     "ASCE 7-22 §26.9 and Table 26.9-1 Note 1: K_e = 1.00 is permitted for all ground elevations")
+# Roof snow (apply_roof_loads; D10 11 Dec 2026 revised 12 Dec 2026: C_t is computed from Tables 7.3-2/7.3-3, not defaulted).
+EXPOSURE_FACTOR_CE = EngineeringDefault(
+    "exposure_factor_ce",
+    1.0,
+    None,
+    "ASCE 7-22 Table 7.3-1 (p. 61): C_e = 1.0 for a partially exposed roof in Surface Roughness B or C "
+    "(or sheltered in D); confirm terrain and roof exposure",
+)
 TORSION_MODE = EngineeringDefault(
     "torsion_mode",
     "auto",

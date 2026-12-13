@@ -168,8 +168,8 @@ def test_member_resize_recomputes_elf_into_the_custom_patterns():
 def test_roof_tool_loads_custom_patterns_and_combinations_use_them():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
-    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", snow_case_id="S1",
-                           roof_live_case_id="LR1")
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y",
+                           thermal_condition="unheated", snow_case_id="S1", roof_live_case_id="LR1")
     assert res.ok, res.error
     assert res.data["load_case_ids"] == ["S1", "LR1"]
     assert (_types(project)["S1"], _types(project)["LR1"]) == ("snow", "roof_live")
@@ -179,7 +179,7 @@ def test_roof_tool_loads_custom_patterns_and_combinations_use_them():
 
 def test_roof_tool_default_ids_when_omitted():
     project = _build_3d_frame()
-    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y")
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated")
     assert res.ok, res.error
     assert res.data["load_case_ids"] == ["Snow", "RoofLive"]
 
@@ -189,7 +189,8 @@ def test_roof_tool_refuses_type_mismatch_and_duplicates():
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     res = apply_roof_loads(project, one_way_span="y", roof_live_case_id="Live")
     assert not res.ok and "load type 'live'" in res.error.message
-    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", snow_case_id="R", roof_live_case_id="R")
+    res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated",
+                           snow_case_id="R", roof_live_case_id="R")
     assert not res.ok and "name the same load pattern" in res.error.message
     assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight"]
 
@@ -252,7 +253,7 @@ def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
     for _ in range(2):
         assert apply_seismic_loads(project).ok
         assert apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0).ok
-        assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y").ok
+        assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated").ok
     assert sorted(_types(project)) == ["Dead", "EQ_X", "EQ_Y", "Live", "PartitionWeight", "RoofLive", "Snow",
                                        "Wind_X", "Wind_Y"]
 

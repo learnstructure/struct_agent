@@ -223,7 +223,7 @@ def apply_seismic_loads(
     storage_live_cases: Optional[list[str]] = None,
     partition_cases: Optional[list[str]] = None,
     snow_cases: Optional[list[str]] = None,
-    flat_roof_snow_pressure: float = 0.0,
+    flat_roof_snow_pressure: Optional[float] = None,
     custom_period: Optional[float] = None,
     period_modal_case_id: Optional[str] = None,
     seismic_case_id: Optional[str] = None,
@@ -237,13 +237,15 @@ def apply_seismic_loads(
     the current model, and the current criteria (``recompute_generated_loads``), as SAP2000 and ETABS do.
 
     ``mass_source_id`` names the mass source that gives W; None uses the automatic §12.7.2 source built from the load
-    types and ``storage_live_cases``, ``partition_cases``, ``snow_cases`` (with ``flat_roof_snow_pressure``), and the
-    result says when an active mass source was not used. The period T is T_a (§12.8.2.1) unless ``custom_period``
-    (s) or ``period_modal_case_id`` (a ModalAnalysis case, run first: the period of the mode with the largest mass
-    participation in the direction) is given; either is limited to C_u T_a (§12.8.2), and the result says so.
-    ``seismic_base_shear`` and ``seismic_story_forces`` are directional dictionaries (``{"X": ...}`` in 2D or one
-    direction, ``{"X": ..., "Y": ...}`` in 3D ``direction="both"``). ``seismic_case_id`` names the target pattern
-    (``EQ_X``/``EQ_Y`` when omitted; with ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``).
+    types and ``storage_live_cases``, ``partition_cases``, ``snow_cases`` (with ``flat_roof_snow_pressure``; when
+    None and snow patterns are part of W, p_f is read from their recorded ``snow_record``, largest when several, and
+    a snow pattern without a record is refused), and the result says when an active mass source was not used. The
+    period T is T_a (§12.8.2.1) unless ``custom_period`` (s) or ``period_modal_case_id`` (a ModalAnalysis case, run
+    first: the period of the mode with the largest mass participation in the direction) is given; either is limited
+    to C_u T_a (§12.8.2), and the result says so. ``seismic_base_shear`` and ``seismic_story_forces`` are directional
+    dictionaries (``{"X": ...}`` in 2D or one direction, ``{"X": ..., "Y": ...}`` in 3D ``direction="both"``).
+    ``seismic_case_id`` names the target pattern (``EQ_X``/``EQ_Y`` when omitted; with ``direction="both"`` the ID
+    gets the suffixes ``_X`` and ``_Y``).
     """
     from struct_core import ElfInputs
 
@@ -417,6 +419,7 @@ def apply_wind_loads(
     *,
     wind_speed: float,
     tributary_width: float,
+    building_width: Optional[float] = None,
     wind_speed_unit: Optional[str] = None,
     exposure_category: Optional[str] = None,
     topographic_factor_kzt: Optional[float] = None,
@@ -434,11 +437,12 @@ def apply_wind_loads(
     (§26.7.3), ``topographic_factor_kzt`` (K_zt, §26.8.2), and ``ground_elevation_factor_ke`` (K_e, §26.9) take the
     reported conventional values of ``defaults`` when omitted. K_d = 0.85 (Table 26.6-1) and G = 0.85 (rigid building,
     §26.11.4, not checked) are reported with their clauses. L/B of the leeward wall C_p (Fig. 27.3-1) is computed per
-    direction from the model's plan extents (L parallel to the wind, B normal to it); a plan without extent in a
-    direction is refused. ``wind_case_id`` names the target pattern (``Wind_X``/``Wind_Y`` when omitted; with
-    ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``). Seismic patterns are not touched.
-    ``wind_base_shear`` and ``wind_story_forces`` are directional dictionaries (``{"X": ...}`` or
-    ``{"X": ..., "Y": ...}``), as those of ``apply_seismic_loads``.
+    direction (L parallel to wind, B normal to it): from the model's plan extents on 3D models, or using
+    ``building_width`` (model length unit, normal to the frame's plane) on planar models; ``building_width`` is
+    refused for models with plan extent in both horizontal directions. ``wind_case_id`` names the target pattern
+    (``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``). Seismic
+    patterns are not touched. ``wind_base_shear`` and ``wind_story_forces`` are directional dictionaries (``{"X": ...}``
+    or ``{"X": ..., "Y": ...}``), as those of ``apply_seismic_loads``.
     """
     from struct_load.codes.asce7_wind import GUST_FACTOR_RIGID, GUST_FACTOR_SOURCE, KD_MWFRS_BUILDINGS, KD_SOURCE
 
@@ -507,6 +511,14 @@ def apply_wind_loads(
         return refuse(f"topographic_factor_kzt and ground_elevation_factor_ke must be numbers, got "
                       f"{topographic_factor_kzt!r} and {ground_elevation_factor_ke!r}.")
 
+    if building_width is not None:
+        try:
+            bw = float(building_width)
+        except (TypeError, ValueError):
+            return refuse(f"building_width must be a positive finite number, got {building_width!r}.")
+        if not (math.isfinite(bw) and bw > 0.0):
+            return refuse(f"building_width must be a positive finite number, got {building_width!r}.")
+
     generator = LoadGenerator(units=model_units)
     try:
         w_result, wind_res = generator.apply_lateral_wind(
@@ -514,6 +526,7 @@ def apply_wind_loads(
             basic_wind_speed=speed_used,
             exposure_category=exposure,
             tributary_width=tributary_width,
+            building_width=building_width,
             topographic_factor_kzt=kzt,
             ground_elevation_factor_ke=ke,
             direction=dir_choice,
@@ -567,6 +580,61 @@ def apply_wind_loads(
     return ToolResult.success("apply_wind_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
 
 
+def _resolve_roof_snow_inputs(
+    project: Any,
+    *,
+    has_snow: bool,
+    risk_category: Optional[str],
+    exposure_factor_ce: Optional[float],
+) -> tuple[Optional[float], Optional[str], list[Any], set[tuple[str, Optional[str]]], dict[str, str]]:
+    """Resolve ``risk_category`` and ``exposure_factor_ce`` defaults for ``apply_roof_loads``."""
+    from struct_core import normalize_risk_category
+
+    criteria = getattr(project, "seismic_criteria", None)
+    stored_rc = getattr(criteria, "risk_category", None) if criteria is not None else None
+    stated_rc = None
+    if risk_category is not None:
+        stated_rc = normalize_risk_category(risk_category)
+        if stored_rc is not None and stated_rc != stored_rc:
+            raise ValueError(
+                f"risk_category={stated_rc!r} differs from Project.seismic_criteria.risk_category={stored_rc!r} "
+                "(ASCE 7-22 Table 1.5-1). Omit risk_category to use the stored value, or update seismic_criteria."
+            )
+
+    if not has_snow:
+        return None, None, [], set(), {}
+
+    applied: list[Any] = []
+    overridden: set[tuple[str, Optional[str]]] = set()
+    sources: dict[str, str] = {}
+
+    if stated_rc is not None:
+        rc = stated_rc
+        sources["risk_category"] = "given"
+        if stored_rc is None:
+            overridden.add(("risk_category", None))
+    elif stored_rc is not None:
+        rc = stored_rc
+        sources["risk_category"] = "Project.seismic_criteria"
+    else:
+        rc = str(defaults.RISK_CATEGORY.value)
+        applied.append(defaults.RISK_CATEGORY.record())
+        sources["risk_category"] = defaults.RISK_CATEGORY.source
+
+    if exposure_factor_ce is not None:
+        ce = float(exposure_factor_ce)
+        if not (math.isfinite(ce) and ce > 0.0):
+            raise ValueError(f"exposure_factor_ce must be positive and finite, got {exposure_factor_ce!r}.")
+        overridden.add(("exposure_factor_ce", None))
+        sources["exposure_factor_ce"] = "given"
+    else:
+        applied.append(defaults.EXPOSURE_FACTOR_CE.record())
+        sources["exposure_factor_ce"] = defaults.EXPOSURE_FACTOR_CE.source
+        ce = float(defaults.EXPOSURE_FACTOR_CE.value)
+
+    return ce, rc, applied, overridden, sources
+
+
 def apply_roof_loads(
     project: Any,
     *,
@@ -576,8 +644,10 @@ def apply_roof_loads(
     ground_snow_load: Optional[float] = None,
     roof_live_load: Optional[float] = None,
     tributary_area: Optional[float] = None,
-    exposure_factor_ce: float = 1.0,
-    thermal_factor_ct: float = 1.0,
+    exposure_factor_ce: Optional[float] = None,
+    thermal_condition: Optional[Literal["heated_unventilated", "unheated", "freezer", "greenhouse"]] = None,
+    roof_r_value: Optional[float] = None,
+    thermal_factor_ct: Optional[float] = None,
     risk_category: Optional[str] = None,
     snow_case_id: Optional[str] = None,
     roof_live_case_id: Optional[str] = None,
@@ -586,15 +656,22 @@ def apply_roof_loads(
     Calculate and apply ASCE 7-22 Snow and/or Roof Live loads to roof framing beams (every value in the model's
     units).
 
-    ASCE 7-22 snow loads carry no importance factor; ``risk_category`` sets the minimum
-    low-slope roof snow load (Table 7.3-4). For 2D frames, ``tributary_width`` is required;
-    for 3D frames, specify ``one_way_span`` ('x' or 'y') or ``two_way=True``.
-    Without ``roof_live_load`` the minimum Lr is reduced for ``tributary_area`` (model area unit) only when
-    it is given (ASCE 7-22 Eq. 4.8-1).
-    ``snow_case_id`` and ``roof_live_case_id`` name the target patterns, as in
-    ``struct_load.LoadGenerator.apply_roof_loads`` ('Snow' and 'RoofLive' when omitted); an existing pattern
-    with a target ID must have the same load type and is replaced only when it holds no loads or only loads of
-    an earlier run.
+    ASCE 7-22 snow loads carry no importance factor; ``risk_category`` (from ``Project.seismic_criteria`` when
+    stored, else reported default ``defaults.RISK_CATEGORY``; a stated value that differs from the stored one is
+    refused) sets the minimum low-slope roof snow load (Table 7.3-4). ``exposure_factor_ce`` takes the reported
+    conventional value ``defaults.EXPOSURE_FACTOR_CE`` (1.0, Table 7.3-1) when omitted.
+
+    Thermal factor ``C_t`` has no default: when positive ``ground_snow_load`` is given, either pass
+    ``thermal_condition`` (``'heated_unventilated'`` with ``roof_r_value`` per Table 7.3-3, ``'unheated'`` = 1.2,
+    ``'freezer'`` = 1.3, or ``'greenhouse'`` = 0.85 per Table 7.3-2) or override directly with ``thermal_factor_ct``.
+    ``roof_r_value`` is read in ``h·ft²·°F/Btu`` in models with inch or foot lengths and in ``m²·K/W`` in SI models.
+    Stating both ``thermal_condition`` and ``thermal_factor_ct``, or neither when snow is loaded, is refused.
+
+    When positive snow is applied, the computed ``p_f`` and inputs are stored on the snow pattern's ``SnowRecord``.
+    For 2D frames, ``tributary_width`` is required; for 3D frames, specify ``one_way_span`` ('x' or 'y') or
+    ``two_way=True``. Without ``roof_live_load`` the minimum Lr is reduced for ``tributary_area`` (model area unit)
+    only when it is given (ASCE 7-22 Eq. 4.8-1). ``snow_case_id`` and ``roof_live_case_id`` name the target patterns,
+    as in ``struct_load.LoadGenerator.apply_roof_loads`` ('Snow' and 'RoofLive' when omitted).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -606,7 +683,7 @@ def apply_roof_loads(
         )
 
     try:
-        from struct_load import LoadGenerator
+        from struct_load import LoadGenerator, roof_r_value_unit
     except ImportError as exc:
         return ToolResult.failure(
             "apply_roof_loads",
@@ -616,12 +693,39 @@ def apply_roof_loads(
             ),
         )
 
-    applied = []
-    if risk_category is None:
-        risk_category = defaults.RISK_CATEGORY.value
-        applied.append(defaults.RISK_CATEGORY.record())
+    if ground_snow_load is not None:
+        try:
+            pg = float(ground_snow_load)
+        except (TypeError, ValueError):
+            return ToolResult.failure(
+                "apply_roof_loads",
+                AgentError(error_type="invalid_input",
+                           message=f"ground_snow_load must be a non-negative finite number, got {ground_snow_load!r}."),
+            )
+        if not (math.isfinite(pg) and pg >= 0.0):
+            return ToolResult.failure(
+                "apply_roof_loads",
+                AgentError(error_type="invalid_input",
+                           message=f"ground_snow_load must be non-negative and finite, got {ground_snow_load!r}."),
+            )
+
+    has_snow = ground_snow_load is not None and float(ground_snow_load) > 0.0
+    try:
+        ce, rc, applied, overridden, factor_sources = _resolve_roof_snow_inputs(
+            project,
+            has_snow=has_snow,
+            risk_category=risk_category,
+            exposure_factor_ce=exposure_factor_ce,
+        )
+    except ValueError as exc:
+        return ToolResult.failure(
+            "apply_roof_loads",
+            AgentError(error_type="invalid_input", message=str(exc)),
+        )
 
     from struct_core import parse_units
+    from .model import merge_defaults_applied
+    from ..unit_text import unit_label
 
     model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
     try:
@@ -634,10 +738,17 @@ def apply_roof_loads(
             one_way_span=one_way_span,
             two_way=two_way,
             tributary_area=tributary_area,
-            exposure_factor_ce=exposure_factor_ce,
+            exposure_factor_ce=ce,
+            thermal_condition=thermal_condition,
+            roof_r_value=roof_r_value,
             thermal_factor_ct=thermal_factor_ct,
-            risk_category=risk_category,
+            risk_category=rc,
             **_given(snow_case_id=snow_case_id, roof_live_case_id=roof_live_case_id),
+        )
+    except ValueError as exc:
+        return ToolResult.failure(
+            "apply_roof_loads",
+            AgentError(error_type="invalid_input", message=str(exc)),
         )
     except Exception as exc:
         return ToolResult.failure(
@@ -648,14 +759,41 @@ def apply_roof_loads(
             ),
         )
 
-    data = {
+    data: dict[str, Any] = {
         "cases_created": list(created.keys()),
         "load_case_ids": [c.id for c in created.values()],
     }
+    if "snow" in created and created["snow"].snow_record is not None:
+        snow_rec = created["snow"].snow_record
+        t_res = generator.snow_thermal_result
+        ct_info: dict[str, Any] = (
+            {
+                "value": snow_rec.thermal_factor_ct,
+                "source": t_res.source,
+                "table": t_res.table,
+                "row": t_res.row,
+                "column": t_res.column,
+            }
+            if t_res is not None
+            else {"value": snow_rec.thermal_factor_ct, "source": "given"}
+        )
+        snow_data: dict[str, Any] = {
+            "case_id": created["snow"].id,
+            "flat_roof_snow_load": snow_rec.flat_roof_snow_load,
+            "ground_snow_load": snow_rec.ground_snow_load,
+            "unit": unit_label(model_units, "pressure"),
+            "exposure_factor_ce": {"value": snow_rec.exposure_factor_ce, "source": factor_sources["exposure_factor_ce"]},
+            "thermal_condition": snow_rec.thermal_condition,
+            "thermal_factor_ct": ct_info,
+            "risk_category": {"value": snow_rec.risk_category, "source": factor_sources["risk_category"]},
+        }
+        if snow_rec.roof_r_value is not None:
+            snow_data["roof_r_value"] = {"value": snow_rec.roof_r_value, "unit": roof_r_value_unit(model_units)}
+        data["snow"] = snow_data
     if applied:
         data["defaults_applied"] = [d.model_dump() for d in applied]
-        if hasattr(project, "defaults_applied"):
-            project.defaults_applied.extend(applied)
+    if has_snow:
+        merge_defaults_applied(project, applied, overridden)
 
     return ToolResult.success(
         "apply_roof_loads",
@@ -713,11 +851,15 @@ def distribute_area_loads(
             ),
         )
 
+    dist = generator.area_load_distribution
     return ToolResult.success(
         "distribute_area_loads",
         data={
             "distributed_loads_created": n_loads,
             "target_case_id": target_case_id,
+            "pattern_ids": list(dist.pattern_ids) if dist is not None else [],
+            "created_pattern_ids": list(dist.created) if dist is not None else [],
+            "replaced_pattern_ids": list(dist.replaced) if dist is not None else [],
         },
         next_suggested_stage="LOADS_APPLIED",
     )
@@ -950,6 +1092,7 @@ def define_mass_source(
                 include_element_mass=include_element_mass,
                 include_added_mass=include_added_mass,
                 lateral_only=lateral_only,
+                units=project.metadata.units,
                 source_id=name,
                 name=f"ASCE 7-22 Effective Seismic Weight ({name})",
                 messages=messages,

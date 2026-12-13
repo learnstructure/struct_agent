@@ -167,7 +167,41 @@ def test_a_plane_frame_without_plan_extent_is_refused():
     project = _frame("kN, m", dimension="2d")
     res = apply_wind_loads(project, wind_speed=40.0, tributary_width=6.0)
     assert not res.ok and "no plan extent along" in res.error.message and "Fig. 27.3-1" in res.error.message
+    assert "building_width" in res.error.message
     assert not any(lc.load_type == "wind" for lc in project.model.load_cases)
+
+
+def test_a_2d_frame_with_building_width_gives_hand_l_over_b_cp_and_story_forces():
+    """Part A: 2D kip-ft frame (L = 60 ft) with building_width = 30 ft gives L/B = 2.0, Cp = -0.3 (Fig. 27.3-1), and
+    the hand story forces {1: 10.934, 2: 12.343, 3: 13.400} kips; a 3D frame refuses building_width."""
+    project = _frame("kip, ft", dimension="2d")
+    res = apply_wind_loads(project, wind_speed=115.0, tributary_width=30.0, building_width=30.0)
+    assert res.ok, res.error
+    assert res.data["wind_plan"] == {
+        "X": {"L": 60.0, "B": 30.0, "L_over_B": 2.0, "leeward_Cp": -0.3, "windward_Cp": 0.8}
+    }
+    q_per_kz = 0.00256 * 115.0 ** 2 / 1000.0
+    hand = _hand_forces(q_per_kz, KZ_B, -0.3, 30.0 * 20.0)
+    assert res.data["wind_story_forces"]["X"] == pytest.approx(hand, rel=0.006)
+    assert res.data["wind_story_forces"]["X"] == pytest.approx({1: 10.934, 2: 12.343, 3: 13.400}, rel=0.006)
+    assert res.data["wind_base_shear"]["X"] == pytest.approx(sum(hand.values()), rel=0.006)
+
+    # Wide building_width = 120 ft -> L/B = 0.5 -> leeward Cp = -0.5
+    wide = apply_wind_loads(_frame("kip, ft", dimension="2d"), wind_speed=115.0, tributary_width=30.0,
+                            building_width=120.0)
+    assert wide.ok, wide.error
+    assert wide.data["wind_plan"]["X"] == {
+        "L": 60.0, "B": 120.0, "L_over_B": 0.5, "leeward_Cp": -0.5, "windward_Cp": 0.8
+    }
+    hand_wide = _hand_forces(q_per_kz, KZ_B, -0.5, 30.0 * 20.0)
+    assert wide.data["wind_story_forces"]["X"] == pytest.approx(hand_wide, rel=0.006)
+
+    # 3D frame with plan extent in both directions refuses building_width
+    frame3d = _frame("kip, ft", dimension="3d")
+    before = frame3d.model.model_copy(deep=True)
+    refused = apply_wind_loads(frame3d, wind_speed=115.0, tributary_width=30.0, building_width=30.0)
+    assert not refused.ok and "building_width" in refused.error.message
+    assert frame3d.model == before
 
 
 def test_the_schemas_state_the_wind_unit_and_offer_the_new_inputs():
@@ -177,9 +211,12 @@ def test_the_schemas_state_the_wind_unit_and_offer_the_new_inputs():
     wind = tools["apply_wind_loads"]
     assert "mi/h in models with inch or foot lengths, in m/s in models with SI lengths" in wind["wind_speed"]["description"]
     assert wind["wind_speed_unit"]["enum"] == ["mph", "m/s"] and wind["exposure_category"]["enum"] == ["B", "C", "D"]
-    assert {"topographic_factor_kzt", "ground_elevation_factor_ke"} <= set(wind)
+    assert {"topographic_factor_kzt", "ground_elevation_factor_ke", "building_width"} <= set(wind)
+    assert "default" not in wind["building_width"]
+    assert "planar model" in wind["building_width"]["description"]
     assert defaults.TOPOGRAPHIC_FACTOR_KZT.source in wind["topographic_factor_kzt"]["description"]
     seismic = tools["apply_seismic_loads"]
     for name in ("storage_live_cases", "partition_cases", "snow_cases"):
         assert seismic[name]["type"] == "array" and "Refused with mass_source_id" in seismic[name]["description"]
     assert seismic["flat_roof_snow_pressure"]["type"] == "number" and "default" not in seismic["flat_roof_snow_pressure"]
+    assert "snow_record" in seismic["flat_roof_snow_pressure"]["description"]

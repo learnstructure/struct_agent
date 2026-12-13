@@ -53,7 +53,9 @@ def ensure_seismic_mass_source(project: Any, mass_source: Optional[Any]) -> List
         return messages
     from struct_load import create_asce7_mass_source
 
-    project.model.mass_source = create_asce7_mass_source(project.model, messages=messages)
+    project.model.mass_source = create_asce7_mass_source(
+        project.model, units=project.metadata.units, messages=messages
+    )
     return messages
 
 
