@@ -28,7 +28,27 @@ REALISTIC_RANGES = {
     "soil_unit_weight": ("soil unit weight", "weight_density", 10.0, 25.0, "kN, m", "kN/m^3"),
     # magnitude of a frame distributed force load (approved by the user, 2 December 2026)
     "line_load": ("frame line load magnitude", "line_load", 0.001, 100.0, "kip, ft", "kip/ft"),
+    # basic wind speed V, checked in m/s after the unit conversion (approved by the user, 12 December 2026); V is not
+    # in the model's units (check_wind_speed)
+    "wind_speed": ("basic wind speed V", "velocity", 20.0, 150.0, "kN, m", "m/s"),
 }
+
+
+def check_wind_speed(value: float, unit: str) -> None:
+    """Raise ValueError when the basic wind speed ``value`` in ``unit`` ('mph' or 'm/s') is outside its realistic
+    range (REALISTIC_RANGES['wind_speed'], in m/s)."""
+    from struct_load import convert_wind_speed
+
+    label, _, low, high, _, ref_label = REALISTIC_RANGES["wind_speed"]
+    in_ms = convert_wind_speed(value, unit, "m/s")
+    if low <= in_ms <= high:
+        return
+    given = f"{float(value):g} {unit}" + ("" if unit == ref_label else f" ({in_ms:.4g} {ref_label})")
+    raise ValueError(
+        f"{label} = {given} is outside realistic bounds ({low:g} to {high:g} {ref_label} = "
+        f"{_plain(convert_wind_speed(low, ref_label, 'mph'))} to {_plain(convert_wind_speed(high, ref_label, 'mph'))} "
+        f"mph). V is read in mi/h in a model with inch or foot lengths and in m/s in a model with SI lengths; "
+        f"wind_speed_unit states another unit.")
 
 
 def check_realistic(key: str, value: Optional[float], model_units: Any) -> None:

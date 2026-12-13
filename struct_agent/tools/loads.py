@@ -417,67 +417,153 @@ def apply_wind_loads(
     *,
     wind_speed: float,
     tributary_width: float,
+    wind_speed_unit: Optional[str] = None,
     exposure_category: Optional[str] = None,
+    topographic_factor_kzt: Optional[float] = None,
+    ground_elevation_factor_ke: Optional[float] = None,
     direction: str = "both",
     wind_case_id: Optional[str] = None,
 ) -> ToolResult:
     """
-    Generate ASCE 7 MWFRS wind story forces in wind load patterns.
+    Generate ASCE 7-22 MWFRS wind story forces (Chapter 27, Directional Procedure) in wind load patterns.
 
-    Needs the basic wind speed ``wind_speed`` and the frame's ``tributary_width`` (model length unit);
-    ``exposure_category`` takes the reported default when omitted. ``wind_case_id`` names the target pattern
-    (``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``).
-    Seismic patterns are not touched.
+    Needs the basic wind speed ``wind_speed`` and the frame's ``tributary_width`` (model length unit). V is read in
+    mi/h in a model with inch or foot lengths and in m/s in a model with SI lengths (the velocity pressure of ASCE 7-22
+    Eq. 26.10-1 or Eq. 26.10-1.SI, ``struct_load.wind_speed_unit``); ``wind_speed_unit`` ('mph' or 'm/s') states
+    another unit, and V is converted. V is refused outside 20 to 150 m/s (a unit slip). ``exposure_category``
+    (§26.7.3), ``topographic_factor_kzt`` (K_zt, §26.8.2), and ``ground_elevation_factor_ke`` (K_e, §26.9) take the
+    reported conventional values of ``defaults`` when omitted. K_d = 0.85 (Table 26.6-1) and G = 0.85 (rigid building,
+    §26.11.4, not checked) are reported with their clauses. L/B of the leeward wall C_p (Fig. 27.3-1) is computed per
+    direction from the model's plan extents (L parallel to the wind, B normal to it); a plan without extent in a
+    direction is refused. ``wind_case_id`` names the target pattern (``Wind_X``/``Wind_Y`` when omitted; with
+    ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``). Seismic patterns are not touched.
+    ``wind_base_shear`` and ``wind_story_forces`` are directional dictionaries (``{"X": ...}`` or
+    ``{"X": ..., "Y": ...}``), as those of ``apply_seismic_loads``.
     """
+    from struct_load.codes.asce7_wind import GUST_FACTOR_RIGID, GUST_FACTOR_SOURCE, KD_MWFRS_BUILDINGS, KD_SOURCE
+
+    from .units_input import check_wind_speed
+
     def refuse(message: str, error_type: str = "invalid_input") -> ToolResult:
         return ToolResult.failure("apply_wind_loads", AgentError(error_type=error_type, message=message))
 
     if project is None or getattr(project, "model", None) is None:
         return refuse("No valid Project provided to apply_wind_loads.", "missing_input")
-    if wind_speed is None or not float(wind_speed) > 0.0:
-        return refuse(f"Wind loads need a positive basic wind speed wind_speed, got {wind_speed!r}.")
     if tributary_width is None:
         return refuse("Wind loads need tributary_width (the loaded width of the frame).")
     try:
-        from struct_load import LoadGenerator
+        from struct_load import LoadGenerator, convert_wind_speed, detect_model_dimensionality
+        from struct_load import wind_speed_unit as read_unit_of
     except ImportError as exc:
         return refuse(f"struct_load is unavailable: {exc}", "dependency_error")
 
-    applied = []
-    if exposure_category is None:
-        exposure_category = defaults.EXPOSURE_CATEGORY.value
-        applied.append(defaults.EXPOSURE_CATEGORY.record())
-
     from struct_core import parse_units
+
+    from .model import merge_defaults_applied
+    from ..unit_text import unit_label
 
     model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None)
                               or defaults.UNITS.value)
+    read_unit = read_unit_of(model_units)
+    given_unit = read_unit if wind_speed_unit is None else str(wind_speed_unit).strip()
+    if given_unit not in ("mph", "m/s"):
+        return refuse(f"wind_speed_unit must be 'mph' or 'm/s', got {wind_speed_unit!r}.")
+    try:
+        speed = float(wind_speed)
+    except (TypeError, ValueError):
+        return refuse(f"Wind loads need a positive basic wind speed wind_speed, got {wind_speed!r}.")
+    if not (math.isfinite(speed) and speed > 0.0):
+        return refuse(f"Wind loads need a positive basic wind speed wind_speed, got {wind_speed!r}.")
+    try:
+        check_wind_speed(speed, given_unit)
+    except ValueError as exc:
+        return refuse(str(exc))
+    speed_used = convert_wind_speed(speed, given_unit, read_unit)
+
+    dir_choice = str(direction or "").strip().lower()
+    if dir_choice not in ("both", "x", "y"):
+        return refuse(f"direction must be 'x', 'y', or 'both', got {direction!r}.")
+    if dir_choice == "y" and detect_model_dimensionality(project.model) != "3d":
+        return refuse("Y-direction wind load is not applicable to 2D models where Y is the vertical gravity axis.")
+
+    applied = []
+    factor_sources: dict[str, str] = {}
+
+    def conventional(value: Any, default: Any) -> Any:
+        if value is not None:
+            factor_sources[default.name] = "given"
+            return value
+        applied.append(default.record())
+        factor_sources[default.name] = default.source
+        return default.value
+
+    exposure = str(conventional(exposure_category, defaults.EXPOSURE_CATEGORY)).strip().upper()
+    if exposure not in ("B", "C", "D"):
+        return refuse(f"exposure_category must be 'B', 'C', or 'D' (ASCE 7-22 §26.7.3), got {exposure_category!r}.")
+    try:
+        kzt = float(conventional(topographic_factor_kzt, defaults.TOPOGRAPHIC_FACTOR_KZT))
+        ke = float(conventional(ground_elevation_factor_ke, defaults.GROUND_ELEVATION_FACTOR_KE))
+    except (TypeError, ValueError):
+        return refuse(f"topographic_factor_kzt and ground_elevation_factor_ke must be numbers, got "
+                      f"{topographic_factor_kzt!r} and {ground_elevation_factor_ke!r}.")
+
     generator = LoadGenerator(units=model_units)
-    results_data: dict[str, Any] = {}
     try:
         w_result, wind_res = generator.apply_lateral_wind(
             project,
-            basic_wind_speed=wind_speed,
-            exposure_category=exposure_category,
+            basic_wind_speed=speed_used,
+            exposure_category=exposure,
             tributary_width=tributary_width,
-            direction=direction,
+            topographic_factor_kzt=kzt,
+            ground_elevation_factor_ke=ke,
+            direction=dir_choice,
             **_given(wind_case_id=wind_case_id),
         )
     except Exception as exc:
         return refuse(f"Failed to apply wind loads: {exc}", "load_generation_failure")
-    if isinstance(w_result, list):
-        results_data["wind_case_ids"] = [c.id for c in w_result]
-    else:
-        results_data["wind_case_id"] = w_result.id
-    results_data["wind_base_shear"] = wind_res.total_base_shear
-    results_data["wind_story_forces"] = wind_res.story_forces
-    if generator.messages:
-        results_data["messages"] = list(generator.messages)
-    if applied:
-        from .model import merge_defaults_applied
+    cases = w_result if isinstance(w_result, list) else [w_result]
+    by_dir = wind_res if isinstance(wind_res, dict) else {str(cases[0].direction).upper(): wind_res}
 
+    results_data: dict[str, Any] = {}
+    if len(cases) > 1:
+        results_data["wind_case_ids"] = [c.id for c in cases]
+    else:
+        results_data["wind_case_id"] = cases[0].id
+    results_data["wind_base_shear"] = {d: r.total_base_shear for d, r in by_dir.items()}
+    results_data["wind_story_forces"] = {d: dict(r.story_forces) for d, r in by_dir.items()}
+    results_data["wind_speed_used"] = {"value": round(speed_used, 6), "unit": read_unit}
+    if given_unit != read_unit:
+        results_data["wind_speed_given"] = {"value": speed, "unit": given_unit}
+    results_data["wind_factors"] = {
+        "exposure_category": {"value": exposure, "source": factor_sources["exposure_category"]},
+        "K_d": {"value": KD_MWFRS_BUILDINGS, "source": KD_SOURCE},
+        "G": {"value": GUST_FACTOR_RIGID, "source": GUST_FACTOR_SOURCE},
+        "K_zt": {"value": kzt, "source": factor_sources["topographic_factor_kzt"]},
+        "K_e": {"value": ke, "source": factor_sources["ground_elevation_factor_ke"]},
+    }
+    first = next(iter(by_dir.values()))
+    results_data["velocity_pressure"] = {
+        "unit": unit_label(model_units, "pressure"),
+        "K_z": dict(first.kz),
+        "q_z": {level: round(q, 6) for level, q in first.qz.items()},
+        "q_h": round(first.qh, 6),
+    }
+    results_data["wind_plan"] = {
+        d: {"L": r.plan_length, "B": r.plan_width, "L_over_B": round(r.l_over_b, 6),
+            "leeward_Cp": round(r.leeward_cp, 6), "windward_Cp": 0.8}
+        for d, r in by_dir.items()
+    }
+    messages = list(generator.messages)
+    if given_unit != read_unit:
+        messages.append(f"V = {speed:g} {given_unit} was converted to {speed_used:.4g} {read_unit}, the unit of ASCE 7-22 "
+                        f"Eq. {'26.10-1.SI' if read_unit == 'm/s' else '26.10-1'} in this model.")
+    messages.append("G = 0.85 assumes a rigid building (fundamental frequency of at least 1 Hz, ASCE 7-22 §26.2 and "
+                    "§26.11.4); this is not checked. A flexible building needs G_f of §26.11.5.")
+    results_data["messages"] = messages
+    if applied:
         results_data["defaults_applied"] = [d.model_dump() for d in applied]
-        merge_defaults_applied(project, applied, set())
+    # a factor given now replaces the record of its default from an earlier call
+    merge_defaults_applied(project, applied, {(name, None) for name, src in factor_sources.items() if src == "given"})
     return ToolResult.success("apply_wind_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
 
 

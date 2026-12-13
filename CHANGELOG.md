@@ -7,6 +7,29 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **Wind inputs in the schema, the wind speed unit by the model, and reported wind factors (ROADMAP §2 P1 "The
+  lateral tool schemas lack inputs and state the wind speed in m/s only", user decisions of 12 December 2026).**
+  - The `apply_wind_loads` schema described `wind_speed` as m/s, but struct_load reads V in mi/h in a model with inch
+    or foot lengths, so an agent in a kip-ft model that converted 115 mph to 51.4 m/s got (51.4/115)^2 = 0.20 of the
+    pressures. The schema now states the unit by the model's length unit, and the new optional `wind_speed_unit`
+    ('mph' or 'm/s') states another unit, converted to the one struct_load reads. The result reports the V used with
+    its unit (`wind_speed_used`, and `wind_speed_given` with a message when converted).
+  - Basic wind speed range 20 to 150 m/s (`units_input.REALISTIC_RANGES['wind_speed']`, `check_wind_speed`; approved
+    by the user on 12 December 2026), checked after the conversion.
+  - The schema offers `exposure_category` (B, C, D; default B, §26.7.3, reported), and the new arguments
+    `topographic_factor_kzt` and `ground_elevation_factor_ke` with the new reported conventional defaults
+    `defaults.TOPOGRAPHIC_FACTOR_KZT` (1.0, §26.8.2) and `defaults.GROUND_ELEVATION_FACTOR_KE` (1.0, §26.9 and Table
+    26.9-1 Note 1). A stated factor replaces the record of its default from an earlier call.
+  - The result reports K_d (0.85, Table 26.6-1) and G (0.85, §26.11.4) with their clauses, and says that the building
+    is assumed rigid and that this is not checked (`wind_factors`, `messages`); K_z, q_z, and q_h
+    (`velocity_pressure`); and per direction L, B, L/B, and the leeward C_p of Fig. 27.3-1 (`wind_plan`), which now
+    follows the model's plan instead of a fixed L/B = 1.0. A model without plan extent in a direction (a plane frame)
+    is refused. `wind_base_shear` and `wind_story_forces` are directional dictionaries, as those of
+    `apply_seismic_loads`. Direction 'y' in a 2D model is refused before the generator runs.
+  - The `apply_seismic_loads` schema offers `storage_live_cases`, `partition_cases`, `snow_cases`, and
+    `flat_roof_snow_pressure`, as the function takes them (C6: an omitted list takes the patterns by load type, a list
+    is used exactly, a list is refused with `mass_source_id`). `flat_roof_snow_pressure` has no schema default.
+    `tests/test_tool_contracts.py` no longer hides these and `exposure_category`.
 - **Generated loads follow the model at analysis time (ROADMAP §2, studio Phase 2 steps C2 and C3, decision D9, 12
   December 2026).**
   - **`apply_lateral_loads` is split** into `apply_seismic_loads` (ELF only) and `apply_wind_loads` (wind only), at every

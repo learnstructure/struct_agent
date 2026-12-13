@@ -126,6 +126,15 @@ SOIL_UNIT_WEIGHT = EngineeringDefault(
 # Seismic
 RISK_CATEGORY = EngineeringDefault("risk_category", "II", None, "ASCE 7-22 Table 1.5-1 (ordinary buildings)")
 EXPOSURE_CATEGORY = EngineeringDefault("exposure_category", "B", None, "ASCE 7-22 §26.7.3 (urban and suburban areas)")
+# Wind (apply_wind_loads; user decision, 12 December 2026): reported and overridable. K_d and G are code values of
+# the MWFRS of a rigid building, defined with their sources in struct_load (codes/asce7_wind.py), not defaults.
+TOPOGRAPHIC_FACTOR_KZT = EngineeringDefault(
+    "topographic_factor_kzt", 1.0, None,
+    "ASCE 7-22 §26.8.2: K_zt = 1.0 where the site does not meet all the conditions of §26.8.1 (isolated hill, ridge, "
+    "or escarpment); the site is not checked")
+GROUND_ELEVATION_FACTOR_KE = EngineeringDefault(
+    "ground_elevation_factor_ke", 1.0, None,
+    "ASCE 7-22 §26.9 and Table 26.9-1 Note 1: K_e = 1.00 is permitted for all ground elevations")
 TORSION_MODE = EngineeringDefault(
     "torsion_mode",
     "auto",

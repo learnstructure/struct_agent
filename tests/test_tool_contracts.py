@@ -56,9 +56,6 @@ _HIDDEN_ON_PURPOSE = {
     "create_frame_model": {"author"},
     "create_project": {"nodes", "elements", "materials", "sections", "supports", "diaphragms", "structural_model"},
     "preliminary_sizing": {"rho_kg_m3"},
-    "apply_seismic_loads": {"storage_live_cases", "partition_cases", "snow_cases",
-                            "flat_roof_snow_pressure"},  # snow is outside the agent scope
-    "apply_wind_loads": {"exposure_category"},
     "generate_load_combinations": {"reduce_live_in_seismic"},
     "run_analysis": {"include_shear_deformation"},
     "run_time_history": {"include_shear_deformation", "scale_factor"},
