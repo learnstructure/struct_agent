@@ -174,6 +174,51 @@ def test_imported_elf_patterns_are_not_recomputed_and_are_listed():
         assert report["not_recomputed"][cid].startswith("Imported from ETABS")
 
 
+def test_imported_e2k_eccentric_elf_not_recomputed_and_keeps_final_base_case_id(tmp_path):
+    from struct_link import EtabsFileReader, EtabsFileWriter
+    from struct_agent.tools.diaphragms import define_rigid_diaphragms
+    from struct_agent.tools.generated_loads import recompute_generated_loads
+
+    proj = create_frame_model(fc=30000.0, bays_x=2, bays_y=1, bay_width_x=5.0, bay_width_y=4.0, num_stories=1,
+                              story_height=3.5, dimension="3d").data["project"]
+    assert define_rigid_diaphragms(proj, "all").ok
+    assert define_mass_source(proj, name="MS1", include_element_mass=True).ok
+    proj.model.load_cases.append(LoadCase(id="Dead", load_type="dead", include_self_weight=True))
+    path = tmp_path / "ecc.e2k"
+    EtabsFileWriter().write_model(proj, path)
+    top_story = proj.model.stories[-1].name
+    text = path.read_text(encoding="utf-8")
+    text = text.replace(
+        "$ LOAD PATTERNS\n",
+        "$ LOAD PATTERNS\n"
+        '  LOADPATTERN "EQX"  TYPE  "Seismic"  SELFWEIGHT  0\n'
+        f'  SEISMIC "EQX"  "ASCE 7-22"  DIR "X X+ECC X-ECC"  ECC 0.05  PERIODTYPE "APPROXIMATE"  CTTYPE 1  '
+        f'TOPSTORY "{top_story}"  BOTTOMSTORY "Base"  METHODTYPE "2"  SITECLASS "D"  Sds 1  Sd1 0.4  TL 8  '
+        f'S1 0.35  R 8  I 1  OMEGA 3  CD 5.5\n',
+        1,
+    )
+    text = text.replace(
+        "$ LOAD CASES\n",
+        "$ LOAD CASES\n"
+        '  LOADCASE "EQX"  TYPE  "Linear Static"  INITCOND  "PRESET"  \n'
+        '  LOADCASE "EQX"  LOADPAT  "EQX"  SF  1 \n',
+        1,
+    )
+    path.write_text(text, encoding="utf-8")
+    imported_proj = EtabsFileReader().read_project(path)
+    assert "__struct_link_auto_" not in imported_proj.model_dump_json()
+    assert _case(imported_proj, "EQX").elf_record.base_case_id is None
+    assert _case(imported_proj, "EQX_ECC_POSY").elf_record.base_case_id == "EQX"
+    assert _case(imported_proj, "EQX_ECC_NEGY").elf_record.base_case_id == "EQX"
+
+    snapshot = {cid: _case(imported_proj, cid).model_dump() for cid in ("EQX", "EQX_ECC_POSY", "EQX_ECC_NEGY")}
+    report = recompute_generated_loads(imported_proj)
+    assert report["elf"] == {}
+    assert {cid: _case(imported_proj, cid).model_dump() for cid in snapshot} == snapshot
+    for cid in snapshot:
+        assert report["not_recomputed"][cid].startswith("Imported from ETABS")
+
+
 # 5 -------------------------------------------------------------------------------------------------------------------
 def test_an_unchanged_model_keeps_results_current_and_adds_no_default_twice():
     from struct_agent import defaults
