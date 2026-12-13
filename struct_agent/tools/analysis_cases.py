@@ -1,0 +1,331 @@
+"""
+Modal analysis case definition, deletion, mode-count capping, and mass-source resolution tools.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from .. import defaults
+from .base import AgentError, ToolResult
+from .generated_loads import AUTOMATIC_MASS_SOURCE
+
+
+def _require_project_and_case_id(tool_name: str, project: Any, case_id: Any) -> Tuple[Optional[str], Optional[ToolResult]]:
+    """Validate that ``project`` has a model and ``case_id`` is a non-empty string."""
+    if project is None or getattr(project, "model", None) is None:
+        return None, ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="missing_input",
+                message=f"No Project supplied to {tool_name}.",
+                possible_causes=["Project was never created/loaded"],
+            ),
+        )
+    if not isinstance(case_id, str) or not case_id.strip():
+        return None, ToolResult.failure(
+            tool_name,
+            AgentError(
+                error_type="invalid_input",
+                message=f"case_id must be a non-empty string, got {case_id!r}.",
+            ),
+        )
+    return case_id.strip(), None
+
+
+def _resolve_modal_case_inputs(
+    model: Any,
+    cid: str,
+    num_modes: Optional[int],
+    mass_source_id: Optional[str],
+) -> Tuple[int, Optional[str], str, List[Any], set, List[str]]:
+    """Resolve mode count, mass source ID, and messages for ``define_modal_analysis``."""
+    applied_defaults: List[Any] = []
+    overridden: set = set()
+    messages: List[str] = []
+
+    if num_modes is None:
+        eff_modes = int(defaults.MODAL_NUM_MODES.value)
+        applied_defaults.append(defaults.MODAL_NUM_MODES.record(cid))
+    else:
+        if isinstance(num_modes, bool) or not isinstance(num_modes, int) or num_modes <= 0:
+            raise ValueError(f"num_modes must be a positive integer, got {num_modes!r}.")
+        eff_modes = int(num_modes)
+        overridden.add((defaults.MODAL_NUM_MODES.name, cid))
+
+    defined_ids = [str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])]
+    if mass_source_id is not None:
+        if not isinstance(mass_source_id, str) or not mass_source_id.strip():
+            raise ValueError(f"mass_source_id must be a non-empty string or None, got {mass_source_id!r}.")
+        ms_id = mass_source_id.strip()
+        if ms_id not in defined_ids:
+            raise ValueError(
+                f"Mass source {ms_id!r} is not defined in model.mass_sources "
+                f"(defined: {sorted(defined_ids) or 'none'}). Define it with define_mass_source first, or omit "
+                "mass_source_id."
+            )
+        eff_ms_id: Optional[str] = ms_id
+        ms_desc = ms_id
+    else:
+        active = getattr(model, "mass_source", None)
+        if active is not None:
+            active_id = str(active.id)
+            if active_id not in defined_ids:
+                raise ValueError(
+                    f"Active mass source {active_id!r} is not in model.mass_sources "
+                    f"(defined: {sorted(defined_ids) or 'none'})."
+                )
+            eff_ms_id = active_id
+            ms_desc = active_id
+            messages.append(f"modal case {cid} uses the active mass source {active_id}")
+        else:
+            eff_ms_id = None
+            ms_desc = AUTOMATIC_MASS_SOURCE
+            messages.append(
+                f"modal case {cid} uses the {AUTOMATIC_MASS_SOURCE} (no active mass source is defined)"
+            )
+    return eff_modes, eff_ms_id, ms_desc, applied_defaults, overridden, messages
+
+
+def define_modal_analysis(
+    project: Any,
+    case_id: str,
+    num_modes: Optional[int] = None,
+    mass_source_id: Optional[str] = None,
+    name: Optional[str] = None,
+) -> ToolResult:
+    """Create or replace a ``ModalAnalysis`` case on ``project.model.analysis_cases``.
+
+    When ``num_modes`` is omitted, applies ``defaults.MODAL_NUM_MODES`` (12) and reports it in
+    ``defaults_applied``. When ``mass_source_id`` is omitted and the model has an active mass source
+    (``model.mass_source``), stores that source's ID and reports it; with no active mass source, stores
+    ``None`` (the automatic ASCE 7-22 §12.7.2 source) and reports it. A named ``mass_source_id`` must exist
+    in ``model.mass_sources``.
+    """
+    from struct_core import ModalAnalysis
+
+    from .model import merge_defaults_applied
+
+    cid, err = _require_project_and_case_id("define_modal_analysis", project, case_id)
+    if err is not None:
+        return err
+
+    model = project.model
+    cases = list(getattr(model, "analysis_cases", None) or [])
+    existing_idx = next((i for i, ac in enumerate(cases) if str(ac.id) == cid), None)
+    if existing_idx is not None and not isinstance(cases[existing_idx], ModalAnalysis):
+        return ToolResult.failure(
+            "define_modal_analysis",
+            AgentError(
+                error_type="invalid_input",
+                message=(
+                    f"Analysis case {cid!r} already exists as {type(cases[existing_idx]).__name__} "
+                    f"(type={cases[existing_idx].type!r}); cannot replace it with a ModalAnalysis case."
+                ),
+            ),
+        )
+
+    try:
+        eff_modes, eff_ms_id, ms_desc, applied_defaults, overridden, messages = _resolve_modal_case_inputs(
+            model, cid, num_modes, mass_source_id
+        )
+        modal_case = ModalAnalysis(
+            id=cid,
+            name=name.strip() if isinstance(name, str) and name.strip() else None,
+            num_modes=eff_modes,
+            mass_source_id=eff_ms_id,
+        )
+    except ValueError as exc:
+        return ToolResult.failure(
+            "define_modal_analysis",
+            AgentError(error_type="invalid_input", message=str(exc)),
+        )
+
+    action = "replaced" if existing_idx is not None else "created"
+    if existing_idx is not None:
+        cases[existing_idx] = modal_case
+    else:
+        cases.append(modal_case)
+    model.analysis_cases = cases
+    merge_defaults_applied(project, applied_defaults, overridden)
+
+    data: Dict[str, Any] = {
+        "case_id": cid,
+        "action": action,
+        "num_modes": eff_modes,
+        "mass_source_id": eff_ms_id,
+        "mass_source": ms_desc,
+        "name": modal_case.name,
+        "messages": messages,
+    }
+    if applied_defaults:
+        data["defaults_applied"] = [d.model_dump() for d in applied_defaults]
+    return ToolResult.success("define_modal_analysis", data=data)
+
+
+def _analysis_case_references(model: Any, cid: str) -> List[Dict[str, str]]:
+    """Return every RSA case or ELF load pattern referencing analysis case ``cid``."""
+    from struct_core import ResponseSpectrumAnalysis
+
+    refs: List[Dict[str, str]] = []
+    for ac in getattr(model, "analysis_cases", None) or []:
+        if isinstance(ac, ResponseSpectrumAnalysis) and ac.modal_case_id is not None and str(ac.modal_case_id) == cid:
+            refs.append({"kind": "response_spectrum", "id": str(ac.id), "field": "modal_case_id"})
+    for lc in getattr(model, "load_cases", None) or []:
+        rec = getattr(lc, "elf_record", None)
+        inputs = getattr(rec, "inputs", None) if rec is not None else None
+        if inputs is not None and inputs.period_modal_case_id is not None and str(inputs.period_modal_case_id) == cid:
+            refs.append({"kind": "load_pattern", "id": str(lc.id), "field": "elf_record.inputs.period_modal_case_id"})
+    return refs
+
+
+def delete_analysis_case(project: Any, case_id: str) -> ToolResult:
+    """Remove an analysis case from ``project.model.analysis_cases`` when nothing references it.
+
+    Refused while referenced by a ``ResponseSpectrumAnalysis.modal_case_id`` or an ELF load pattern's
+    ``ElfInputs.period_modal_case_id``, naming every reference.
+    """
+    from .model import merge_defaults_applied
+
+    cid, err = _require_project_and_case_id("delete_analysis_case", project, case_id)
+    if err is not None:
+        return err
+
+    model = project.model
+    cases = list(getattr(model, "analysis_cases", None) or [])
+    idx = next((i for i, ac in enumerate(cases) if str(ac.id) == cid), None)
+    if idx is None:
+        existing = [str(ac.id) for ac in cases]
+        return ToolResult.failure(
+            "delete_analysis_case",
+            AgentError(
+                error_type="unknown_case",
+                message=f"Analysis case {cid!r} does not exist (defined: {existing or 'none'}).",
+            ),
+        )
+
+    refs = _analysis_case_references(model, cid)
+    if refs:
+        desc = ", ".join(f"{r['kind']} {r['id']!r} ({r['field']})" for r in refs)
+        return ToolResult.failure(
+            "delete_analysis_case",
+            AgentError(
+                error_type="invalid_input",
+                message=f"Cannot delete analysis case {cid!r} because it is referenced by: {desc}.",
+                possible_causes=["Update or remove the referencing RSA cases or ELF load patterns first"],
+            ),
+            data={"case_id": cid, "references": refs},
+        )
+
+    removed = cases.pop(idx)
+    model.analysis_cases = cases
+    merge_defaults_applied(project, [], {(defaults.MODAL_NUM_MODES.name, cid)})
+    return ToolResult.success(
+        "delete_analysis_case",
+        data={
+            "case_id": cid,
+            "deleted_type": getattr(removed, "type", None),
+            "remaining_case_ids": [str(ac.id) for ac in cases],
+        },
+    )
+
+
+def cap_modal_modes(mdf: Any, requested_modes: int) -> Tuple[int, Optional[str]]:
+    """Cap ``requested_modes`` to the model's dynamic degrees of freedom (and sparse solver limit)."""
+    import numpy as np
+
+    diag_m = mdf.M.diagonal() if getattr(mdf, "is_sparse", False) else np.diag(mdf.M)
+    max_m = float(np.max(diag_m)) if len(diag_m) > 0 else 0.0
+    n_dyn = int(np.sum(diag_m > 1e-12 * max_m)) if max_m > 0.0 else 0
+    is_sparse = bool(getattr(mdf, "is_sparse", False))
+    max_solvable = min(n_dyn, max(1, mdf.ndof - 1)) if is_sparse else n_dyn
+    if n_dyn <= 0 or requested_modes <= max_solvable:
+        return min(requested_modes, max(1, max_solvable)), None
+    if is_sparse and n_dyn >= mdf.ndof:
+        return max_solvable, (
+            f"Requested {requested_modes} modes, capped to {max_solvable} (dynamic DOFs: {n_dyn}; "
+            f"sparse eigensolver computes at most ndof - 1 = {mdf.ndof - 1} modes)."
+        )
+    return max_solvable, (
+        f"Requested {requested_modes} modes, capped to {max_solvable} dynamic degrees of freedom of the model."
+    )
+
+
+def _automatic_asce7_mass_source(project: Any, messages: List[str]) -> Any:
+    """Build the automatic ASCE 7-22 §12.7.2 mass source without mutating ``project.model.mass_source``."""
+    from struct_core import MassSource
+
+    if not getattr(project.model, "load_cases", None):
+        return MassSource(
+            id="MS_ASCE7",
+            name="ASCE 7-22 Effective Seismic Weight",
+            include_element_mass=True,
+            include_added_mass=True,
+            factors=[],
+        )
+    from struct_load import create_asce7_mass_source
+
+    return create_asce7_mass_source(project.model, units=project.metadata.units, messages=messages)
+
+
+def _find_mass_source(model: Any, ms_id: str) -> Any:
+    """Look up a ``MassSource`` in ``model.mass_sources`` (or ``model.mass_source``), else raise ``ValueError``."""
+    for ms in getattr(model, "mass_sources", None) or []:
+        if str(ms.id) == ms_id:
+            return ms
+    active = getattr(model, "mass_source", None)
+    if active is not None and str(active.id) == ms_id:
+        return active
+    defined = sorted({str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])})
+    raise ValueError(
+        f"Mass source {ms_id!r} is not defined in the model (defined: {defined or 'none'})."
+    )
+
+
+def resolve_modal_mass_source(
+    project: Any,
+    *,
+    case_id: str,
+    stored_case: Optional[Any],
+    explicit_mass_source: Optional[Any],
+) -> Tuple[Any, str, List[str]]:
+    """Resolve the ``MassSource`` for a modal run without modifying ``project.model.mass_source``."""
+    model = project.model
+    messages: List[str] = []
+
+    if stored_case is not None:
+        if explicit_mass_source is not None:
+            exp_id = str(getattr(explicit_mass_source, "id", explicit_mass_source))
+            if stored_case.mass_source_id is not None and exp_id != str(stored_case.mass_source_id):
+                raise ValueError(
+                    f"Conflicting mass sources: modal case {case_id!r} uses mass_source_id="
+                    f"{stored_case.mass_source_id!r}, vs mass_source={exp_id!r}."
+                )
+            ms_obj = (
+                _find_mass_source(model, exp_id)
+                if isinstance(explicit_mass_source, str)
+                else explicit_mass_source
+            )
+            return ms_obj, str(getattr(ms_obj, "id", exp_id)), messages
+        if stored_case.mass_source_id is not None:
+            ms_obj = _find_mass_source(model, str(stored_case.mass_source_id))
+            return ms_obj, str(ms_obj.id), messages
+        ms_obj = _automatic_asce7_mass_source(project, messages)
+        return ms_obj, AUTOMATIC_MASS_SOURCE, messages
+
+    if explicit_mass_source is not None:
+        ms_obj = (
+            _find_mass_source(model, explicit_mass_source)
+            if isinstance(explicit_mass_source, str)
+            else explicit_mass_source
+        )
+        return ms_obj, str(getattr(ms_obj, "id", explicit_mass_source)), messages
+
+    active = getattr(model, "mass_source", None)
+    if active is not None:
+        messages.append(f"modal case {case_id} uses the active mass source {active.id}")
+        return active, str(active.id), messages
+
+    ms_obj = _automatic_asce7_mass_source(project, messages)
+    messages.insert(0, f"modal case {case_id} uses the {AUTOMATIC_MASS_SOURCE} (no active mass source is defined)")
+    return ms_obj, AUTOMATIC_MASS_SOURCE, messages

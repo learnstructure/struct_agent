@@ -81,10 +81,10 @@ def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]
         raise GeneratedLoadsRefused(
             f"period_modal_case_id {modal_case_id!r} names a {type(case).__name__}, not a ModalAnalysis case."
         )
-    key = f"__elf_period_{modal_case_id}"
+    key = str(modal_case_id)
     res = analyse_validated_model(
         work, analysis_case_id=key, analysis_type="modal", solver=_detect_solver(work, "modal"), warnings=[],
-        load_case_id=None, num_modes=int(case.num_modes), include_self_weight=True, include_shear_deformation=None,
+        load_case_id=None, num_modes=None, include_self_weight=True, include_shear_deformation=None,
         mass_source=None, cracked_sections=False, second_order=False,
     )
     if not res.ok:

@@ -280,7 +280,7 @@ def _rsa_design_envelope(
     for cid in dead_ids + live_ids:  # under run_response_spectrum's model check (P11): its warnings are reported once
         res = analyse_validated_model(
             project, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
-            num_modes=6, include_self_weight=True, include_shear_deformation=include_shear_deformation,
+            num_modes=None, include_self_weight=True, include_shear_deformation=include_shear_deformation,
             mass_source=None, cracked_sections=cracked_sections, second_order=False,
         )
         if not res.ok:
@@ -822,7 +822,15 @@ def run_time_history(
             element_results[str(eid)] = er
 
     # 7. Modal Eigenvalues & TimeHistoryResult schema
-    omega, phi = mdf.modal.modal_analysis(n_modes=min(3, mdf.ndof))
+    from .. import defaults
+    from .analysis_cases import cap_modal_modes
+
+    req_modes = int(defaults.MODAL_NUM_MODES.value)
+    applied_defaults.append(defaults.MODAL_NUM_MODES.record(analysis_case_id))
+    n_th_modes, mode_cap_note = cap_modal_modes(mdf, req_modes)
+    if mode_cap_note:
+        mass_messages.append(mode_cap_note)
+    omega, phi = mdf.modal.modal_analysis(n_modes=n_th_modes)
     freqs = omega / (2.0 * np.pi)
     periods = np.where(freqs > 1e-10, 1.0 / freqs, 0.0)
     modes = [

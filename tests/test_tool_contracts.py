@@ -67,7 +67,6 @@ _HIDDEN_ON_PURPOSE = {
 
 _NOT_OFFERED = {
     "apply_roof_loads": "Wind and snow are outside the primary LLM conversational workflow scope",
-    "define_mass_source": "Low-level mass source configuration; handled automatically via seismic tools",
     "distribute_area_loads": "Low-level area load distributor; handled via apply_gravity_loads",
     "generate_framing_drawings": "Specialized drafting function; agent uses generate_drawings",
     "recompute_generated_loads": "Called by the analysis and export tools before they solve or write (D9)",

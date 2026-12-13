@@ -588,10 +588,10 @@ one conversation (P2). Each toolset is a tuple of tool names in `toolsets.py`.
 | Toolset | Registry tools | Server tools |
 |---|---|---|
 | `assistant`: the open-model assistant (9 tools) | `import_open_model`, `import_open_results`, `check_model`, `describe_model`, `check_results`, `describe_results`, `export_model_check_report`, `describe_edits`, `select_objects` | `list_programs` |
-| `design`: modeling, analysis, design, and exchange (30 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `set_load_pattern_types`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
+| `design`: modeling, analysis, design, and exchange (33 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `define_mass_source`, `define_modal_analysis`, `delete_analysis_case`, `set_load_pattern_types`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
 | Not offered in v1 (5 tools) | `propose_fix`, `propose_frame_edit`, `propose_load_edit`, `propose_combination_edit`, `propose_undo` | |
 
-9 + 30 + 5 = 44, all registry tools. In v2 the five `propose_*` tools join `assistant`.
+9 + 33 + 5 = 47, all registry tools (50 total entries in `TOOL_CLASSES`, including 3 server tools). In v2 the five `propose_*` tools join `assistant`.
 
 ## 5. Tests
 

@@ -73,6 +73,10 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     warnings = actual["run_analysis_modal"]["data"].pop("warnings", [])
     assert [w.startswith("validate_model: Node 'CM1' is an unconnected joint") for w in warnings] == (
         [True] if name == "diaphragm_3d" else [])
+    # Since C7a, ad hoc modal runs report the active mass source chosen (without changing model.mass_source)
+    assert actual["run_analysis_modal"]["data"].pop("mass_source") == "MS1"
+    notes = actual["run_analysis_modal"]["data"].pop("notes", [])
+    assert notes == ["modal case MODAL_BASE uses the active mass source MS1"]
 
     # define_mass_source now always reports directional dicts:
     # - seismic_weight & story_masses: {"X": ...} in 2D, {"X": ..., "Y": ...} in 3D (above the base, D4 R1)

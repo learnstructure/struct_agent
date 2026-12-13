@@ -69,6 +69,9 @@ NAMED = [
     ("set_seismic_criteria", None, "'II'", D.RISK_CATEGORY, None),
     ("set_seismic_criteria", "risk_category", "'II'", D.RISK_CATEGORY, None),
     ("run_response_spectrum", "damping_ratio", "default 0.05", D.MODAL_DAMPING_RATIO, None),
+    ("define_modal_analysis", None, "default 12", D.MODAL_NUM_MODES, None),
+    ("define_modal_analysis", "num_modes", "default 12", D.MODAL_NUM_MODES, None),
+    ("run_analysis", "num_modes", "default 12", D.MODAL_NUM_MODES, None),
     ("apply_wind_loads", "exposure_category", "Default 'B'", D.EXPOSURE_CATEGORY, None),
     ("apply_wind_loads", "topographic_factor_kzt", "Default 1,", D.TOPOGRAPHIC_FACTOR_KZT, None),
     ("apply_wind_loads", "ground_elevation_factor_ke", "Default 1,", D.GROUND_ELEVATION_FACTOR_KE, None),
@@ -92,7 +95,6 @@ NAMED_IN_TWO_UNITS = [
 # default of the tool's signature (checked by test_json_defaults_equal_the_applied_values); checked by hand in M2a
 NAMED_OUTSIDE = {
     ("apply_gravity_loads", "partition_weight"),  # struct_load LoadGenerator.apply_gravity_loads: 10 psf / 0.48 kPa
-    ("run_analysis", "num_modes"),
     ("run_time_history", "record_scale"),
     ("run_response_spectrum", "spectrum_scale"),
     ("generate_drawings", None),  # struct_draw scales
@@ -165,6 +167,8 @@ def _json_default_problems() -> list:
                     ("apply_seismic_loads", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
+                    ("define_modal_analysis", "num_modes"): D.MODAL_NUM_MODES.value,
+                    ("run_analysis", "num_modes"): D.MODAL_NUM_MODES.value,
                     ("create_model_from_plan_draft", "units"): FloorPlanDraft.model_fields["units"].default}
     # Reported, not changed in M2a: the plan draft's support, read by vision/schemas.py
     known = {("create_model_from_plan_draft", "base_support")}

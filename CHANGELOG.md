@@ -7,6 +7,24 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Modal analysis case tools and single modal mode-count default (ROADMAP §2 P2, studio Phase 3 step C7a, decision D12, 13 December 2026).**
+  - `defaults.py`: added `MODAL_NUM_MODES = 12` (`EngineeringDefault` with `"as ETABS; ASCE 7-22 §12.9.1.1 requires 90% participation, checked separately"`), widening `EngineeringDefault.value` to `Union[int, float, str]`.
+  - `tools/analysis_cases.py` (`define_modal_analysis`, `delete_analysis_case`, `cap_modal_modes`, `resolve_modal_mass_source`, exported from `struct_agent.tools`, `struct_agent`, and registered in `AgentRunner._tool_map`):
+    - `define_modal_analysis(project, case_id, num_modes=None, mass_source_id=None, name=None)`: creates or replaces a `ModalAnalysis` case; applies and reports `MODAL_NUM_MODES` (12) when `num_modes` is omitted; uses the active `model.mass_source` when `mass_source_id` is omitted and reports it (else stores `None` and reports the automatic ASCE 7-22 §12.7.2 source); refuses an unknown named `mass_source_id`.
+    - `delete_analysis_case(project, case_id)`: removes an analysis case unless referenced by a `ResponseSpectrumAnalysis.modal_case_id` or an ELF pattern's `ElfInputs.period_modal_case_id` (refused naming every reference).
+  - `llm/schemas.py`, `mcp_server/toolsets.py`, `MCP_PLAN.md`: added LLM schemas and MCP `design` toolset entries (`CHANGES_PROJECT`) for `define_modal_analysis`, `delete_analysis_case`, and the previously Python-only `define_mass_source` (47 registry tools total: 9 assistant + 33 design + 5 not offered; 50 `TOOL_CLASSES` including 3 server tools).
+  - `llm/prompts.py`: added one bullet under Stage 4 on defining modal cases with `define_modal_analysis`; renewed `DEFAULT_SYSTEM_PROMPT` SHA-256 (`356c6d434def0c7cb24b612c295beb71331155309bb7d5a5433c888fba5930e2`).
+  - `validation/model.py`: added `("missing_reference", "analysis_case")` to `ANALYSIS_READS` for `modal` and `response_spectrum`, checking referenced mass sources for modal cases.
+
+### Changed
+- **Stored-case modal execution, no `model.mass_source` mutation, removed hidden mode-count defaults, and vertical-axis `modal_participation` (C7a, 13 December 2026).**
+  - `tools/analysis.py` (`run_analysis`, `analyse_validated_model`): changed `num_modes` default from `6` to `Optional[int] = None`; when `analysis_type="modal"` and `analysis_case_id` names a stored `ModalAnalysis`, uses its `num_modes` and `mass_source_id` (`None` = automatic §12.7.2 source); ad hoc modal runs default to `MODAL_NUM_MODES` (12, reported) and active source else automatic §12.7.2 source; caps requested counts above dynamic DOFs and reports it; stores `AnalysisResult(..., result_type="modal")` under `analysis_case_id` without mutating `project.model.mass_source`.
+  - `tools/analysis.py` (`modal_participation`): selects active horizontal directions from `struct_core.vertical_axis(project.model)` instead of `abs(n.z)`.
+  - `tools/dynamics.py` (`run_time_history`, `_rsa_design_envelope`): replaced `min(3, ndof)` in `run_time_history` with `MODAL_NUM_MODES` (12) capped by `cap_modal_modes` and reported; removed `num_modes=6` from static `_rsa_design_envelope` call.
+  - `tools/generated_loads.py` (`modal_periods`): calls `analyse_validated_model` using the stored `ModalAnalysis` case (`analysis_case_id=str(modal_case_id), num_modes=None, mass_source=None`).
+  Tests: `tests/test_modal_case.py`, `tests/test_schema_defaults.py`, `tests/test_mcp_toolsets.py`, `tests/test_mcp_assistant.py`, `tests/test_tool_contracts.py`, `tests/test_mass_source_by_type.py`, `tests/test_equal_mass_baseline.py`, `tests/test_loads_integration.py`.
+
+### Added (earlier)
 - **Agent tool `set_load_pattern_types` (ROADMAP §2 P1, 13 December 2026).**
   - `tools/load_patterns.py` (`set_load_pattern_types`, exported from `struct_agent.tools` and `struct_agent`, registered in `AgentRunner._tool_map`): sets `load_type` and `direction` on existing load patterns atomically using `struct_core.check_pattern_type` and `struct_load.engine.self_weight.carries_self_weight`. Matches `pattern_id` case-insensitively and refuses unknown IDs, case-only ID clashes (naming both), duplicate entries, generated patterns (holding `generated_by` loads, `elf_record`, or `snow_record`), invalid type/direction pairs, and self-weight on non-dead patterns. Reports changed patterns (old → new type and direction), remaining `untyped_patterns` and `undirected_lateral_patterns`, and generated combinations or mass sources that reference a changed pattern (noting to rerun `generate_load_combinations` / `define_mass_source`) without regenerating them.
   - `llm/schemas.py`: added `set_load_pattern_types` schema (44 tools total) with `VALID_LOAD_TYPES` and `PATTERN_DIRECTIONS` enums.

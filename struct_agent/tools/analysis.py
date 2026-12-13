@@ -80,7 +80,7 @@ def run_analysis(
     analysis_type: str = "static",
     solver: str = "auto",
     load_case_id: Optional[str] = None,
-    num_modes: int = 6,
+    num_modes: Optional[int] = None,
     include_self_weight: bool = True,
     include_shear_deformation: Optional[bool] = None,
     mass_source: Optional[Any] = None,
@@ -96,7 +96,9 @@ def run_analysis(
         A ``struct_core.Project`` containing the model.
     analysis_case_id
         A unique identifier used to store the resulting ``AnalysisResult``
-        on the project.
+        on the project. For ``analysis_type="modal"``, passing the ID of a stored
+        ``ModalAnalysis`` case runs that case with its stored ``num_modes`` and
+        mass source.
     analysis_type
         ``"static"`` (linear static) or ``"modal"`` (eigenvalue modal analysis).
     solver
@@ -105,7 +107,9 @@ def run_analysis(
         Which load case or combination from the model to apply.
         Defaults to ``"envelope"`` if combinations exist, else the first load case.
     num_modes
-        Number of modes to compute when ``analysis_type="modal"`` (default: 6).
+        Number of modes to compute when ``analysis_type="modal"`` (default:
+        ``defaults.MODAL_NUM_MODES``, 12; capped to the model's dynamic DOFs).
+        Omit when running a stored ``ModalAnalysis`` case to use its stored count.
     include_self_weight
         Whether to automatically compute and include element self-weight for any
         load case where ``include_self_weight=True`` (default: True).
@@ -195,7 +199,7 @@ def analyse_validated_model(
     solver: str,
     warnings: List[str],
     load_case_id: Optional[str],
-    num_modes: int,
+    num_modes: Optional[int],
     include_self_weight: bool,
     include_shear_deformation: Optional[bool],
     mass_source: Optional[Any],
@@ -232,6 +236,8 @@ def analyse_validated_model(
     second_order_report = None
     stability_checks: list = []
     drift_defaults: list = []  # defaults the drift checks applied (reported in the output)
+    modal_defaults: list = []
+    modal_mass_source_desc: Optional[str] = None
 
     # -------------------------------------------------------------
     # Static Analysis with Linear Superposition & Enveloping
@@ -433,7 +439,7 @@ def analyse_validated_model(
     elif analysis_type == "modal":
         try:
             import numpy as np
-            from struct_core import AnalysisResult, ModalResult, ModeShape, NodeDisplacement
+            from struct_core import AnalysisResult, ModalAnalysis, ModalResult, ModeShape, NodeDisplacement
             from structdyn import MDF
         except ImportError as exc:
             return ToolResult.failure(
@@ -441,11 +447,58 @@ def analyse_validated_model(
                 AgentError(error_type="dependency_error", message=f"struct_core/structdyn import error: {exc}"),
             )
 
-        from .dynamics import ensure_seismic_mass_source
+        from .analysis_cases import cap_modal_modes, resolve_modal_mass_source
+
+        stored_case = next(
+            (ac for ac in (getattr(project.model, "analysis_cases", None) or [])
+             if str(ac.id) == str(analysis_case_id)),
+            None,
+        )
+        if stored_case is not None and not isinstance(stored_case, ModalAnalysis):
+            return ToolResult.failure(
+                "run_analysis",
+                AgentError(
+                    error_type="invalid_input",
+                    message=(
+                        f"Analysis case {analysis_case_id!r} is a {type(stored_case).__name__} "
+                        f"(type={stored_case.type!r}), not a ModalAnalysis case."
+                    ),
+                ),
+            )
+        if num_modes is not None and (
+            isinstance(num_modes, bool) or not isinstance(num_modes, int) or num_modes <= 0
+        ):
+            return ToolResult.failure(
+                "run_analysis",
+                AgentError(error_type="invalid_input", message=f"num_modes must be a positive integer, got {num_modes!r}."),
+            )
+        if stored_case is not None:
+            if num_modes is not None and int(num_modes) != int(stored_case.num_modes):
+                return ToolResult.failure(
+                    "run_analysis",
+                    AgentError(
+                        error_type="invalid_input",
+                        message=(
+                            f"Conflicting mode counts: modal case {analysis_case_id!r} has "
+                            f"num_modes={stored_case.num_modes} vs num_modes={num_modes}."
+                        ),
+                    ),
+                )
+            requested_modes = int(stored_case.num_modes)
+        elif num_modes is not None:
+            requested_modes = int(num_modes)
+        else:
+            requested_modes = int(defaults.MODAL_NUM_MODES.value)
+            modal_defaults.append(defaults.MODAL_NUM_MODES.record(analysis_case_id))
 
         try:
-            # The patterns left out of the automatic §12.7.2 mass source join the result notes
-            cracked_notes.extend(ensure_seismic_mass_source(project, mass_source))
+            resolved_ms, modal_mass_source_desc, ms_notes = resolve_modal_mass_source(
+                project,
+                case_id=str(analysis_case_id),
+                stored_case=stored_case,
+                explicit_mass_source=mass_source,
+            )
+            cracked_notes.extend(ms_notes)
         except ValueError as exc:
             return ToolResult.failure("run_analysis", AgentError(error_type="invalid_input", message=str(exc)))
         try:
@@ -455,7 +508,7 @@ def analyse_validated_model(
                     project,
                     validate=False,  # validated above (P11)
                     include_shear_deformation=include_shear_deformation,
-                    mass_source=mass_source,
+                    mass_source=resolved_ms,
                     flexural_stiffness_modifiers=modifiers,
                 )
             else:
@@ -463,7 +516,7 @@ def analyse_validated_model(
                 structure = fem3d_model_from_core(
                     project,
                     include_shear_deformation=include_shear_deformation,
-                    mass_source=mass_source,
+                    mass_source=resolved_ms,
                     flexural_stiffness_modifiers=modifiers,
                 )
 
@@ -484,7 +537,9 @@ def analyse_validated_model(
                     ),
                 )
 
-            n_calc = min(num_modes, mdf.ndof)
+            n_calc, cap_note = cap_modal_modes(mdf, requested_modes)
+            if cap_note:
+                cracked_notes.append(cap_note)
             omega, phi = mdf.modal.modal_analysis(n_modes=n_calc)
         except Exception as exc:
             return ToolResult.failure(
@@ -591,6 +646,7 @@ def analyse_validated_model(
 
         analysis_result = AnalysisResult(
             analysis_case_id=analysis_case_id,
+            result_type="modal",
             modal_result=ModalResult(modes=mode_shapes),
             stiffness_basis=stiffness_basis,
         )
@@ -627,8 +683,11 @@ def analyse_validated_model(
         out_data["warnings"] = warnings
     if second_order_report is not None:
         out_data["second_order"] = second_order_report.as_dict()["stories"]
-    if drift_defaults:
-        out_data["defaults_applied"] = [d.model_dump() for d in drift_defaults]
+    if modal_mass_source_desc is not None:
+        out_data["mass_source"] = modal_mass_source_desc
+    all_defaults = [*drift_defaults, *modal_defaults]
+    if all_defaults:
+        out_data["defaults_applied"] = [d.model_dump() for d in all_defaults]
     if analysis_result.code_checks:
         dcr_checks = [c for c in analysis_result.code_checks if c.dcr is not None]
         worst = max(dcr_checks, key=lambda c: float(c.dcr)) if dcr_checks else None
@@ -657,11 +716,13 @@ def analyse_validated_model(
 
 
 def modal_participation(project: Any, modes: list) -> dict[str, Any]:
-    """Modal mass participation ratios per mode and cumulative, in X (and in Y for a 3D model, where Y is the
-    other horizontal direction; in 2D, Y is vertical and is left out)."""
-    is_3d = any(abs(getattr(n, "z", 0.0) or 0.0) > 1e-9 for n in getattr(project.model, "nodes", []))
+    """Modal mass participation ratios per mode and cumulative, in X (and in Y for a Z-vertical 3D model;
+    in a Y-vertical 2D model, Y is vertical and is left out)."""
+    from struct_core import vertical_axis
+
+    axes = ("x", "y") if vertical_axis(project.model) == "z" else ("x",)
     out: dict[str, Any] = {}
-    for axis in ("x", "y") if is_3d else ("x",):
+    for axis in axes:
         ratios = [float(getattr(m, f"mass_participation_{axis}", 0.0) or 0.0) for m in modes]
         out[f"mass_participation_{axis}"] = [round(r, 4) for r in ratios]
         out[f"cumulative_mass_participation_{axis}"] = [round(sum(ratios[: i + 1]), 4) for i in range(len(ratios))]

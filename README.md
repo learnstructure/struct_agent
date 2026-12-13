@@ -90,6 +90,7 @@ struct_agent/
 |   |   +-- selection.py      # select_objects (changes only the program's selection)
 |   |   +-- sizing.py         # preliminary_sizing
 |   |   +-- analysis.py       # run_analysis, inspect_analysis_results
+|   |   +-- analysis_cases.py # define_modal_analysis, delete_analysis_case, cap_modal_modes, resolve_modal_mass_source
 |   |   +-- dynamics.py       # run_time_history, inspect_dynamic_results
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
@@ -233,6 +234,9 @@ from struct_agent import (
     inspect_project,          # Summary of project contents
     modify_project,           # Apply a mutator to the model
     define_rigid_diaphragms,  # Rigid Z-diaphragms on named stories, ASCE 7-22 §12.3.1.2 report per story
+    define_mass_source,       # Create/select dynamic mass source (active model.mass_source)
+    define_modal_analysis,    # Create/replace a ModalAnalysis case (default 12 modes, MODAL_NUM_MODES)
+    delete_analysis_case,     # Delete an analysis case if unreferenced by RSA cases or ELF periods
     preliminary_sizing,       # Heuristic RC member sizing from spans
     apply_gravity_loads,      # ASCE 7 occupancy live load & self-weight
     set_seismic_criteria,     # Project.seismic_criteria (site, Risk Category/Ie, directional systems)
@@ -675,14 +679,19 @@ Validates model integrity per `struct_core` schema rules before solver execution
 Solves linear static equilibrium ($\mathbf{K}\mathbf{u} = \mathbf{f}$) or natural eigenvalue modal dynamics ($\mathbf{K}\boldsymbol{\phi} = \omega^2\mathbf{M}\boldsymbol{\phi}$). Automatically detects whether the structure is 2D or 3D and dispatches to `fem2d` or `fem3d`. Results are packaged into `AnalysisResult` and attached to `project.analysis_results`.
 - **Signature:**
   ```python
-  run_analysis(project, *, analysis_case_id, analysis_type="static", solver="auto", load_case_id=None, num_modes=6, include_self_weight=True, include_shear_deformation=None, mass_source=None, cracked_sections=False, second_order=False) -> ToolResult
+  run_analysis(project, *, analysis_case_id, analysis_type="static", solver="auto", load_case_id=None, num_modes=None, include_self_weight=True, include_shear_deformation=None, mass_source=None, cracked_sections=False, second_order=False) -> ToolResult
   ```
 - **Parameters:**
-  - `analysis_case_id`: Name identifier for this analysis run (e.g. `"Dead_Static"`, `"Modal"`).
+  - `analysis_case_id`: Name identifier for this analysis run (e.g. `"Dead_Static"`, `"Modal"`). For `analysis_type="modal"`, if this ID matches a stored `ModalAnalysis` case in `project.model.analysis_cases`, its `num_modes` and `mass_source_id` (`None` = automatic ASCE 7-22 §12.7.2 source) are used unless overridden; results are stored under `analysis_case_id` with `result_type="modal"`, and `project.model.mass_source` is never mutated.
   - `analysis_type`: `"static"` or `"modal"`. Any other type is refused (`unsupported_analysis_type`); a response spectrum or response history analysis has its own tool (`run_response_spectrum`, `run_time_history`).
   - `solver`: `"auto"` (recommended), `"fem2d"`, or `"fem3d"`.
   - `load_case_id`: Target load case or combination to solve (for static). A static run first recomputes the generated loads it solves (member self-weight, ELF story forces) from the current model and reports them in `data["generated_loads"]`; a pattern that cannot be recomputed refuses the run with the reason.
-  - `num_modes`: Number of natural vibration modes to extract (for modal).
+  - `num_modes`: Number of natural vibration modes to extract (for modal). When omitted (`None`) on an ad hoc run or without a stored case, defaults to `defaults.MODAL_NUM_MODES` (`12`, reported in `defaults_applied`), and any count above the model's dynamic DOFs is capped and reported.
+
+#### `define_modal_analysis` & `delete_analysis_case`
+- `define_modal_analysis(project, case_id, num_modes=None, mass_source_id=None, name=None) -> ToolResult`: creates or replaces a `ModalAnalysis` case on `project.model.analysis_cases`. Applies and reports `defaults.MODAL_NUM_MODES` (`12`) when `num_modes` is omitted; uses the active `model.mass_source` ID when `mass_source_id` is omitted and reports it (else stores `None` for the automatic ASCE 7-22 §12.7.2 source); refuses an unknown named `mass_source_id`.
+- `delete_analysis_case(project, case_id) -> ToolResult`: removes an analysis case from `project.model.analysis_cases`; refused while referenced by a `ResponseSpectrumAnalysis.modal_case_id` or an ELF pattern's `ElfInputs.period_modal_case_id`, naming every reference.
+- Both tools and `define_mass_source` are exposed in `llm/schemas.py` and the MCP `design` toolset.
   - `include_self_weight`: When `True` (default), automatically computes and includes member self-weight line loads via `struct_load` for any load cases with `include_self_weight=True` without mutating the project schema.
   - `cracked_sections`: Analyse with the ACI 318-25 Table 6.6.3.1.1 stiffness (0.70 I_g columns, 0.35 I_g beams) for static and modal runs. With an ELF seismic basis, story drift (ASCE 7-22 §12.12.1, Table 12.12-1) and the stability coefficient θ (§12.8.7) are checked.
   - `second_order`: Requires `cracked_sections`. Applies ACI 318-25 §6.6.4: sway cases are magnified per story by δ_s (stability index Q from the story drift and shear), and columns by δ with C_m and M_2,min. The §6.6.4.6.2 and §6.2.5.3 limits become checks.

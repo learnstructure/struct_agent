@@ -20,7 +20,7 @@ class EngineeringDefault:
     """A default value in its reference unit system (``reference_units``, for ``quantity``), with its source."""
 
     name: str
-    value: Union[float, str]
+    value: Union[int, float, str]
     unit: Optional[str]                 # label of the reference unit, e.g. 'ksi', 'kPa'
     source: str
     quantity: Optional[str] = None      # struct_core dimension key: 'stress', 'pressure', 'length', 'weight_density'
@@ -160,6 +160,12 @@ MODAL_DAMPING_RATIO = EngineeringDefault(
     0.05,
     None,
     "ASCE 7-22 Commentary C12.9.1.3 (CQC modal damping equal to the 5% damping of the design spectrum of §11.4.5)",
+)
+MODAL_NUM_MODES = EngineeringDefault(
+    "num_modes",
+    12,
+    None,
+    "as ETABS; ASCE 7-22 §12.9.1.1 requires 90% participation, checked separately",
 )
 
 # Model checker (MODEL_CHECK_PLAN.md §8 Q1, approved 27 November 2026)

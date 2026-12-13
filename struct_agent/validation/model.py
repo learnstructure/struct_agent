@@ -124,7 +124,7 @@ ANALYSIS_READS: Dict[Tuple[str, Optional[str]], Tuple[str, ...]] = {
     ("missing_reference", "area"): _ALL,
     ("missing_reference", "diaphragm"): _ALL,
     ("missing_reference", "group"): (),
-    ("missing_reference", "analysis_case"): ("response_spectrum",),  # an RSA case of the model (its modal case)
+    ("missing_reference", "analysis_case"): ("modal", "response_spectrum"),  # Modal mass_source_id, RSA modal_case_id
     ("invalid_section", "section"): (),  # cover and reinforcement material type: design inputs
     ("invalid_section", "frame"): _ALL,  # a general section without I2 or J in 3D
     ("invalid_load", "load_pattern"): _ALL,  # applied, or turned into mass
@@ -163,6 +163,8 @@ def analysis_issues(validation: ToolResult, analysis_type: str, model: Any = Non
         read = key not in ANALYSIS_READS or analysis_type in ANALYSIS_READS[key]
         if key == ("missing_reference", "section") and len(objects) == 2 and str(objects[0][1]) in material_of:
             read = str(objects[1][1]) == material_of[str(objects[0][1])]
+        elif key == ("missing_reference", "analysis_case") and analysis_type == "modal":
+            read = len(objects) >= 2 and objects[1][0] == "mass_source"
         (errors if read else warnings).append(issue)
     return errors, warnings
 

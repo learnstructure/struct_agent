@@ -91,8 +91,14 @@ def test_modal_default_mass_source_selects_by_load_type_and_reports_in_the_notes
     project = _project()
     res = run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=2)
     assert res.ok, res.error
-    assert {f.load_case_id: f.factor for f in project.model.mass_source.factors} == EXPECTED
+    assert project.model.mass_source is None
+    assert "automatic ASCE 7-22 §12.7.2" in res.data["mass_source"]
     assert any("['Apartment'] (general floor live load" in n for n in res.data["notes"])
+    # Matches an explicit mass source with the exact §12.7.2 factors
+    ref = _project()
+    assert define_mass_source(ref, factors=EXPECTED).ok
+    ref_res = run_analysis(ref, analysis_case_id="M", analysis_type="modal", num_modes=2)
+    assert res.data["fundamental_period"] == pytest.approx(ref_res.data["fundamental_period"], rel=1e-9)
 
 
 def test_modal_default_mass_source_refuses_an_untyped_pattern():

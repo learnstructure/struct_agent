@@ -317,11 +317,11 @@ def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
     ).ok
     before = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=3).ok
-    assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"
+    assert project.model.mass_source is None  # C7a: modal run does not mutate model.mass_source
     after = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert set(after) == {"X"}
     assert after["X"] == pytest.approx(before["X"])
-    assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"  # kept for later dynamic analyses
+    assert project.model.mass_source is None
 
 
 def test_h2_agent_apply_gravity_loads_open_panel():

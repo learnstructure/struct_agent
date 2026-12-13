@@ -51,8 +51,8 @@ from test_mcp_server import _NoModel, make_host, run_client, runner_json  # noqa
 E2K = Path(__file__).resolve().parents[2] / "struct_link/examples/output/etabs_sap_files/reference_etabs_model.e2k"
 # SHA-256 of DEFAULT_SYSTEM_PROMPT (UTF-8): the benchmark's system prompt changes only with a decision (MCP_PLAN.md
 # §3.3). Computed on 10 December 2026; renewed on 12 December 2026 for C2/C3; renewed on 13 December 2026 for
-# set_load_pattern_types (ROADMAP.md §2 P1; research_paper/experiment_run.md)
-SYSTEM_PROMPT_SHA256 = "ebfefdec5ac57dcd8aae3fded178194dc0f5576d9c6694630535cb4417ae70a8"
+# set_load_pattern_types (ROADMAP.md §2 P1) and C7a define_modal_analysis / delete_analysis_case (research_paper/experiment_run.md)
+SYSTEM_PROMPT_SHA256 = "356c6d434def0c7cb24b612c295beb71331155309bb7d5a5433c888fba5930e2"
 
 SAP = {"SAP2000.exe": {11, 12}}  # two SAP2000 instances, no ETABS
 INSTANCES = [

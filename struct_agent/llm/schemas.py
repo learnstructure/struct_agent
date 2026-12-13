@@ -655,6 +655,75 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "define_mass_source",
+            "description": (
+                "Define a dynamic/seismic MassSource (m = sum c_i * W_i / g) on the model, store it in "
+                "model.mass_sources, and set it as the active model.mass_source. Either supply explicit load pattern "
+                "factors or set asce7_auto=True to build the ASCE 7-22 §12.7.2 source by pattern load_type (unknown "
+                "or untyped patterns are refused). Returns directional seismic_weight, total_mass, center_of_mass, "
+                "and story_masses."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Identifier for this mass source definition", "default": "Default"},
+                    "factors": {
+                        "type": "object",
+                        "additionalProperties": {"type": "number"},
+                        "description": "Load pattern multipliers mapping pattern ID to mass factor (e.g. {'DEAD': 1.0, 'STORAGE_LIVE': 0.25}). Unknown pattern IDs are refused. With asce7_auto=True, these override the automatic §12.7.2 factors for those patterns.",
+                    },
+                    "include_element_mass": {"type": "boolean", "description": "Include structural element self-mass (rho * A * L)", "default": True},
+                    "include_added_mass": {"type": "boolean", "description": "Include nodal added mass (Node.added_mass)", "default": True},
+                    "lateral_only": {"type": "boolean", "description": "Include dynamic mass only in lateral translational and torsional DOFs (UX, UY, RZ in 3D; UX in 2D)", "default": False},
+                    "asce7_auto": {"type": "boolean", "description": "Build the ASCE 7-22 §12.7.2 mass source from pattern load types (dead/super_dead 100%, storage_live 25%, partition 100%, fluid 100%, general live 0%).", "default": False},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "define_modal_analysis",
+            "description": (
+                "Define or replace a ModalAnalysis case on model.analysis_cases. When num_modes is omitted, uses "
+                f"default {value_text(D.MODAL_NUM_MODES)} ({D.MODAL_NUM_MODES.source}). When mass_source_id is omitted "
+                "and the model has an active mass source, uses that source's ID and reports it; with no active "
+                "source, stores None (automatic ASCE 7-22 §12.7.2 source) and reports it. A named mass_source_id "
+                "must exist in model.mass_sources."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string", "description": "Unique identifier for the modal analysis case (e.g. 'MODAL'). Replaces an existing modal case with the same ID."},
+                    "num_modes": {"type": "integer", "description": f"Number of natural modes to compute (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs at run time)", "default": D.MODAL_NUM_MODES.value},
+                    "mass_source_id": {"type": "string", "description": "ID of a MassSource in model.mass_sources; when omitted, uses the active mass source if defined, else the automatic ASCE 7-22 §12.7.2 source."},
+                    "name": {"type": "string", "description": "Optional human-readable modal case name"},
+                },
+                "required": ["case_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_analysis_case",
+            "description": (
+                "Remove an analysis case from model.analysis_cases. Refused while the case is referenced by a "
+                "ResponseSpectrumAnalysis.modal_case_id or an ELF load pattern's period_modal_case_id, naming each "
+                "reference."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string", "description": "Identifier of the analysis case to delete"},
+                },
+                "required": ["case_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "set_load_pattern_types",
             "description": (
                 "Set the load_type and direction of existing load patterns (for example patterns imported from "
@@ -737,7 +806,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "analysis_case_id": {"type": "string", "description": "Unique ID for storing results (e.g. 'Static_1' or 'Modal_1')"},
+                    "analysis_case_id": {"type": "string", "description": "Unique ID for storing results (e.g. 'Static_1' or 'Modal_1'). For analysis_type='modal', passing a stored ModalAnalysis case ID runs it with its stored num_modes and mass source."},
                     "analysis_type": {
                         "type": "string",
                         "enum": ["static", "modal"],
@@ -751,7 +820,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "default": "auto",
                     },
                     "load_case_id": {"type": "string", "description": "Specific load case or 'envelope' over all combinations"},
-                    "num_modes": {"type": "integer", "description": "Number of modes for modal analysis (default: 6)", "default": 6},
+                    "num_modes": {"type": "integer", "description": f"Number of modes for modal analysis (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs; omit when running a stored ModalAnalysis case to use its stored count)", "default": D.MODAL_NUM_MODES.value},
                     "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (0.70 Ig columns, 0.35 Ig beams), required for factored-load analysis of concrete frames and for seismic drift. With seismic loads from apply_seismic_loads, story drift (ASCE 7-22 §12.12.1) and stability (§12.8.7) are checked.", "default": False},
                     "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires cracked_sections=true.", "default": False},
                     "include_self_weight": {
