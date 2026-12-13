@@ -53,9 +53,10 @@ from .tools.design import (
 )
 from .tools.loads import (
     apply_gravity_loads,
-    apply_lateral_loads,
     apply_roof_loads,
+    apply_seismic_loads,
     apply_self_weight,
+    apply_wind_loads,
     define_mass_source,
     distribute_area_loads,
     generate_load_combinations,
@@ -141,7 +142,9 @@ __all__ = [
     "load_project",
     "preliminary_sizing",
     "apply_gravity_loads",
-    "apply_lateral_loads",
+    "apply_seismic_loads",
+    "apply_wind_loads",
+    "recompute_generated_loads",
     "apply_roof_loads",
     "distribute_area_loads",
     "apply_self_weight",

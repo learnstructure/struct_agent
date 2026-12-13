@@ -15,7 +15,7 @@ from struct_agent.llm.schemas import ENGINEERING_TOOL_SCHEMAS
 from struct_agent.tools.design import _service_results
 from struct_agent.tools.dynamics import _rsa_design_envelope, run_response_spectrum, run_time_history
 from struct_agent.tools.frame_stability import aci_cracked_stiffness_modifiers
-from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
+from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -64,7 +64,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     assert set_seismic_criteria(
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
-    res_def = apply_lateral_loads(proj, direction="both")
+    res_def = apply_seismic_loads(proj, direction="both")
     assert res_def.ok, res_def.error
     assert res_def.data["eccentricity_ratio"] == pytest.approx(0.05)
     applied_names = {d["name"] for d in res_def.data["defaults_applied"]}
@@ -83,7 +83,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
         assert m_tot == pytest.approx(expected_mta, rel=1e-9), cid
 
     # User value 0.07: overrides default and is NOT reported in defaults_applied
-    res_user = apply_lateral_loads(proj, direction="both", eccentricity_ratio=0.07)
+    res_user = apply_seismic_loads(proj, direction="both", eccentricity_ratio=0.07)
     assert res_user.ok, res_user.error
     assert res_user.data["eccentricity_ratio"] == pytest.approx(0.07)
     applied_user = {d["name"] for d in res_user.data.get("defaults_applied", [])}
@@ -95,7 +95,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     assert m_pos_y == pytest.approx(1.0 * 0.07 * 4.0 * fx2, rel=1e-9)
 
     # User value 0.0: centered only
-    res_zero = apply_lateral_loads(proj, direction="both", eccentricity_ratio=0.0)
+    res_zero = apply_seismic_loads(proj, direction="both", eccentricity_ratio=0.0)
     assert res_zero.ok, res_zero.error
     assert res_zero.data["eccentricity_ratio"] == 0.0
     assert defaults.ECCENTRICITY_RATIO.name not in {d["name"] for d in res_zero.data.get("defaults_applied", [])}
@@ -336,7 +336,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     assert set_seismic_criteria(
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
-    assert apply_lateral_loads(proj, direction="x").ok
+    assert apply_seismic_loads(proj, direction="x").ok
     assert generate_load_combinations(proj).ok
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
     with pytest.raises(ValueError, match="redundancy_factor"):
@@ -365,7 +365,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
 def test_tool_schemas_document_eccentricity_and_cqc_damping():
     by_name = {s["function"]["name"]: s["function"]["parameters"]["properties"] for s in ENGINEERING_TOOL_SCHEMAS}
 
-    for tool_name in ("apply_lateral_loads", "run_response_spectrum"):
+    for tool_name in ("apply_seismic_loads", "run_response_spectrum"):
         prop = by_name[tool_name]["eccentricity_ratio"]
         assert prop["default"] == 0.05
         assert "12.8.4.2" in prop["description"]
@@ -441,7 +441,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         assert set_seismic_criteria(
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
-        elf_none = apply_lateral_loads(proj, direction=direc)
+        elf_none = apply_seismic_loads(proj, direction=direc)
         assert elf_none.ok, elf_none.error
         assert elf_none.data["eccentricity_ratio"] == 0.0
         assert defaults.ECCENTRICITY_RATIO.name not in {
@@ -461,7 +461,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
 
         # Explicit eccentricity_ratio > 0 fails naming input and clause without adding cases
         cases_before = [lc.id for lc in proj.model.load_cases]
-        elf_bad = apply_lateral_loads(proj, direction=direc, eccentricity_ratio=0.05)
+        elf_bad = apply_seismic_loads(proj, direction=direc, eccentricity_ratio=0.05)
         assert not elf_bad.ok
         assert "eccentricity_ratio" in elf_bad.error.message and "12.8.4.2" in elf_bad.error.message
         assert [lc.id for lc in proj.model.load_cases] == cases_before

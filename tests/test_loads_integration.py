@@ -23,7 +23,7 @@ from struct_agent import (
     create_project,
     preliminary_sizing,
     apply_gravity_loads,
-    apply_lateral_loads,
+    apply_seismic_loads,
     apply_roof_loads,
     apply_self_weight,
     distribute_area_loads,
@@ -121,10 +121,7 @@ def test_preliminary_sizing_and_loading_flow():
     assert set_seismic_criteria(
         project, sds=0.75, sd1=0.40, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    lat_res = apply_lateral_loads(
-        project,
-        code="ASCE7-22",
-    )
+    lat_res = apply_seismic_loads(project)
     assert lat_res.ok is True
     assert set(lat_res.data["seismic_base_shear"]) == {"X"}
     assert set(lat_res.data["seismic_story_forces"]) == {"X"}
@@ -212,7 +209,7 @@ def test_define_mass_source_tool():
     assert project.model.mass_source is not None
 
 
-def test_apply_lateral_loads_with_params_and_mass_source():
+def test_apply_seismic_loads_with_params_and_mass_source():
     project = _build_3d_frame()
     preliminary_sizing(project)
     apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5)
@@ -231,7 +228,7 @@ def test_apply_lateral_loads_with_params_and_mass_source():
         redundancy_factor=1.0,
     ).ok
 
-    lat_res = apply_lateral_loads(
+    lat_res = apply_seismic_loads(
         project,
         direction="X",
         distribution="face",
@@ -274,9 +271,13 @@ def test_preliminary_sizing_classifies_3d_members_and_keeps_section_ids():
     assert {e.id for e in project.model.elements if e.section_id == "COL"} == columns_before
     assert sized["COL"]["governing_length"] == pytest.approx(4.0) and sized["COL"]["b"] == pytest.approx(0.40)
     assert sized["BEAM"]["governing_length"] == pytest.approx(6.0) and sized["BEAM"]["h"] == pytest.approx(0.45)
-    # applied through modify_project: the member self-weight follows the new sections
-    assert "Dead" in res.data["self_weight_updated_cases"]
-    assert res.data["total_dead_load"]["Dead"] != pytest.approx(dead_before)
+    # applied through modify_project: the member self-weight follows the new sections at the next analysis (D9)
+    from struct_agent.tools.generated_loads import recompute_generated_loads
+    from struct_agent.tools.loads import _case_total
+
+    assert _case_total(project, "Dead") == pytest.approx(dead_before)
+    assert recompute_generated_loads(project)["self_weight"]["changed"] == ["Dead"]
+    assert _case_total(project, "Dead") != pytest.approx(dead_before)
 
 
 def test_preliminary_sizing_uses_two_inch_steps_in_us_units():
@@ -314,10 +315,10 @@ def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
     assert set_seismic_criteria(
         project, sds=1.2, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    before = apply_lateral_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
+    before = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=3).ok
     assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"
-    after = apply_lateral_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
+    after = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert set(after) == {"X"}
     assert after["X"] == pytest.approx(before["X"])
     assert getattr(project.model.mass_source, "id", None) == "MS_ASCE7"  # kept for later dynamic analyses
@@ -365,7 +366,7 @@ def test_h2_agent_apply_gravity_loads_open_panel():
 
 
 def test_mass_source_and_elf_always_report_fixed_directional_shape():
-    """M5 fixed output shape: define_mass_source and apply_lateral_loads always return directional dicts
+    """M5 fixed output shape: define_mass_source and apply_seismic_loads always return directional dicts
     ({'X': ...} in 2D, {'X': ..., 'Y': ...} in 3D 'both') whether or not W_X == W_Y."""
     from struct_core import NodalMass
     from struct_agent import define_mass_source
@@ -387,7 +388,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert set_seismic_criteria(
         proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    lat_eq = apply_lateral_loads(proj_eq, direction="both", distribution="uniform")
+    lat_eq = apply_seismic_loads(proj_eq, direction="both", distribution="uniform")
     assert lat_eq.ok, lat_eq.error
     assert set(lat_eq.data["seismic_base_shear"]) == {"X", "Y"}
     assert set(lat_eq.data["seismic_story_forces"]) == {"X", "Y"}
@@ -412,9 +413,9 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert set_seismic_criteria(
         proj_uneq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    lat_uneq = apply_lateral_loads(
+    lat_uneq = apply_seismic_loads(
         proj_uneq,
-        mass_source=proj_uneq.model.mass_source,
+        mass_source_id=proj_uneq.model.mass_source.id,
         direction="both",
         distribution="uniform",
     )
@@ -438,7 +439,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert set_seismic_criteria(
         proj_2d, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    lat_2d = apply_lateral_loads(proj_2d, direction="both", distribution="uniform")
+    lat_2d = apply_seismic_loads(proj_2d, direction="both", distribution="uniform")
     assert lat_2d.ok, lat_2d.error
     assert list(lat_2d.data["seismic_base_shear"].keys()) == ["X"]
     assert list(lat_2d.data["seismic_story_forces"].keys()) == ["X"]

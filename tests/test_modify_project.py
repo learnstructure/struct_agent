@@ -223,8 +223,9 @@ def test_modify_project_convert_rectangular_to_circular():
 
 
 
-def test_resizing_updates_stored_self_weight():
-    """Self-weight loads stored by apply_gravity_loads follow the new sections after modify_project."""
+def test_resizing_updates_stored_self_weight_at_the_next_analysis():
+    """Self-weight loads stored by apply_gravity_loads follow the new sections: modify_project leaves them, and the next
+    analysis recomputes them from the current sections (D9)."""
     from struct_agent.tools import apply_gravity_loads
 
     project = create_frame_model(fc=27580.0, dimension="2d", bay_widths_x=[5.0, 6.0, 4.0], story_heights=[4.0, 3.5, 3.5],
@@ -240,11 +241,17 @@ def test_resizing_updates_stored_self_weight():
 
     col_id = next(s.id for s in project.model.sections if s.id.startswith("COL"))
     res = modify_project(project, sections=[{"id": col_id, "b": 0.6, "h": 0.6}])
-    assert res.ok and res.data["self_weight_updated_cases"] == [loads["dead_case_id"]]
+    assert res.ok and "self_weight_updated_cases" not in res.data
     dead = next(lc for lc in project.model.load_cases if lc.id == loads["dead_case_id"])
+    from struct_agent.tools.analysis import run_analysis
+    from struct_agent.tools.loads import _case_total
+    assert _case_total(project, dead.id) == pytest.approx(loads["total_dead_load"], rel=1e-4)
+    run = run_analysis(project, analysis_case_id="D", load_case_id=dead.id)
+    assert run.ok, run.error
+    assert run.data["generated_loads"]["self_weight"] == {"case_ids": [dead.id], "changed": [dead.id]}
     sw = [dl for dl in dead.element_loads if dl.is_self_weight]
     assert len(sw) == len(project.model.elements)
-    from struct_agent.tools.loads import _case_total
+    # 4 columns per line x 11.0 m of column height, (0.60^2 - 0.45^2) m^2 more area each
     grown = gamma * 4 * 11.0 * (0.6 ** 2 - 0.45 ** 2)
     assert _case_total(project, dead.id) == pytest.approx(loads["total_dead_load"] + grown, rel=1e-4)
 

@@ -78,7 +78,8 @@ struct_agent/
 |   |   +-- base.py           # ToolResult, AgentError
 |   |   +-- model.py          # create_project, create_frame_model, create_model_from_plan_draft, inspect_project, modify_project, set_project_units, save_project, load_project
 |   |   +-- diaphragms.py     # define_rigid_diaphragms (named stories, §12.3.1.2 report) & builder diaphragms
-|   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_lateral_loads, generate_load_combinations
+|   |   +-- loads.py          # apply_gravity_loads, apply_self_weight, apply_seismic_loads, apply_wind_loads, generate_load_combinations
+|   |   +-- generated_loads.py # recompute_generated_loads: self-weight and ELF loads follow the model at each analysis
 |   |   +-- seismic_criteria.py # set_seismic_criteria, SeismicCriteria & SeismicAnalysisRecord helpers
 |   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
 |   |   +-- model_check.py    # import_open_model, import_open_results, check_model, describe_model, check_results,
@@ -186,7 +187,7 @@ UNKNOWN
 MODEL_CREATED
    |
    v
-LOADS_APPLIED       <- apply_gravity_loads(), set_seismic_criteria(), apply_lateral_loads(), generate_load_combinations()
+LOADS_APPLIED       <- apply_gravity_loads(), set_seismic_criteria(), apply_seismic_loads(), apply_wind_loads(), generate_load_combinations()
    |
    v
 MODEL_VALIDATED     <- validate_model()
@@ -234,7 +235,8 @@ from struct_agent import (
     preliminary_sizing,       # Heuristic RC member sizing from spans
     apply_gravity_loads,      # ASCE 7 occupancy live load & self-weight
     set_seismic_criteria,     # Project.seismic_criteria (site, Risk Category/Ie, directional systems)
-    apply_lateral_loads,      # ASCE 7 seismic ELF (from criteria) & wind lateral loads
+    apply_seismic_loads,      # ASCE 7 seismic ELF (from criteria); recomputed at every analysis
+    apply_wind_loads,         # ASCE 7 MWFRS wind lateral loads
     apply_self_weight,        # Compute and materialize element self-weight into member line loads
     generate_load_combinations,# ACI 318 / ASCE 7 factored load combinations
     import_from_sap2000,      # Ingest SAP2000 .s2k file into Project
@@ -386,8 +388,7 @@ Applies declarative model modifications (updating rectangular, circular, or gene
 - **Materials** (model units): `{"id", "type": "concrete", "fc", "E", "nu", "unit_weight"}`, `{"id", "type": "rebar", "fy", "fu", "E", "unit_weight"}`, or `{"id", "E", ...}`. An existing material keeps what is not given; a stated modulus (e.g. an imported material that is now given f'c) is kept, while the default E of a concrete follows a new f'c. Concrete sections without bars or cover then take Grade 60 bars and the 1.5 in cover (reported in `defaults_applied`).
 - **Sections** own their material: a new section needs `material_id`; an existing one keeps every property that is not given, and a change of shape keeps its materials and cover. Members take a material only through their section (`member_assignments` with a `material_id` is refused).
 - A refused modification leaves the model unchanged.
-- Stored member self-weight loads (`is_self_weight`) are recomputed from the new sections and materials, so the next analysis carries the updated weight (`data["self_weight_updated_cases"]`, new totals in `data["total_dead_load"]`).
-- ELF story forces from `apply_lateral_loads` are regenerated from the new seismic weight against the current `Project.seismic_criteria` (`data["seismic_loads"]`), so the next design does not use lateral loads of the old sections. ELF loads built with a custom mass source or separate calls per direction that differ in other inputs (such as `seismic_case_id`) cannot be replayed; the result then asks for `apply_lateral_loads` to be called again.
+- The generated loads are not changed here. The next analysis (static `run_analysis`, `run_response_spectrum`, `verify_with_csi`, or an export) recomputes the stored member self-weight loads and the ELF story forces from the changed model (`recompute_generated_loads`) and reports them in its `data["generated_loads"]`; `data["generated_loads"]` of `modify_project` says so.
 - Resize a section by its existing ID; each entry of `data["sections_updated"]` reports the `n_elements` that carry it. A new section or material ID must be assigned to members through `member_assignments` in the same call, and unknown element IDs are rejected. Otherwise the call fails with the IDs in use, because it would change nothing.
 - **Examples:**
   - Rectangular section: `modify_project(project, sections=[{"id": "COL", "b": 0.45, "h": 0.45}])`
@@ -544,7 +545,7 @@ Gives the frame's rectangular column and beam sections rule-of-thumb starting si
   ```python
   preliminary_sizing(project, *, min_beam_width=None, min_col_dim=None) -> ToolResult
   ```
-- **Returns (`data`):** the `modify_project` data (`project`, `sections_updated`, regenerated loads) plus `sections_sized` (`id`, `role`, `governing_length`, `b`, `h`).
+- **Returns (`data`):** the `modify_project` data (`project`, `sections_updated`, `generated_loads`) plus `sections_sized` (`id`, `role`, `governing_length`, `b`, `h`). The member self-weight and the ELF story forces follow the new sizes at the next analysis.
 
 #### `apply_gravity_loads`
 Applies ASCE 7 / IBC occupancy-based live loads (e.g. `"office"`, `"residential"`, `"classroom"`, `"storage"`) and superimposed dead loads distributed across member tributary widths.
@@ -585,21 +586,36 @@ Sets or updates `Project.seismic_criteria` (ASCE 7-22 Chapter 11 and §12.2) bef
   - `risk_category`: defaults to `'II'` (`defaults.RISK_CATEGORY`, reported); `importance_factor` comes from Table 1.5-2 unless explicitly given.
   - `system_type` (or `system_type_x` / `system_type_y` in 3D): required when site values are given (no default); may be omitted alongside all site values (reporting `missing_systems`). `r_factor`, `omega_0`, and `cd` come from Table 12.2-1 for each direction unless overridden (warnings emitted on override).
   - `redundancy_factor`: `1.0` in SDC B/C (§12.3.4.1 item 1) and SDC A, required (`1.0` or `1.3`, §12.3.4.2) in SDC D–F or when `s1`/`site` is omitted.
-  - Computes SDC and checks Table 12.2-1 `system_limitations` (height limits and not-permitted warnings) without refusing (D6); subsequent calls update only supplied values and report `changed`, `stale_results`, and `stale_elf_cases`.
+  - Computes SDC and checks Table 12.2-1 `system_limitations` (height limits and not-permitted warnings) without refusing (D6); subsequent calls update only supplied values and report `changed` and `stale_results` (the ELF patterns are recomputed against the current criteria at the next analysis).
 
-#### `apply_lateral_loads`
-Computes and applies ASCE 7-22 seismic Equivalent Lateral Force (ELF) vertical distribution from `Project.seismic_criteria` and Main Wind Force Resisting System (MWFRS) wind pressures as nodal story forces.
+#### `apply_seismic_loads`
+Computes the ASCE 7-22 seismic Equivalent Lateral Force (ELF) story forces (§12.8) from `Project.seismic_criteria` and applies them as nodal story forces in seismic load patterns.
 - **Signature:**
   ```python
-  apply_lateral_loads(project, *, code="ASCE7-22", mass_source=None, distribution="face", wind_speed=None, exposure_category=None, tributary_width=None, direction="both", eccentricity_ratio=None, storage_live_cases=None, partition_cases=None, snow_cases=None, flat_roof_snow_pressure=0.0, seismic_case_id=None, wind_case_id=None) -> ToolResult
+  apply_seismic_loads(project, *, direction="both", distribution="face", eccentricity_ratio=None, mass_source_id=None, storage_live_cases=None, partition_cases=None, snow_cases=None, flat_roof_snow_pressure=0.0, custom_period=None, period_modal_case_id=None, seismic_case_id=None) -> ToolResult
   ```
 - **Parameters:**
-  - Seismic inputs (`sds`, `sd1`, `s1`, `tl`, `site_class`, `risk_category`, `I_e`, `system_type`, `R`, `Omega_0`, `C_d`, `rho`) come from `Project.seismic_criteria` per direction; if criteria are unset, the tool refuses and asks to call `set_seismic_criteria` first. Each centered ELF pattern records a typed `LoadCase.elf_record` (`ElfRecord` with `criteria_hash`) and updates `Project.seismic_analysis` (`SeismicAnalysisRecord`).
-  - `eccentricity_ratio`: Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (defaults to `0.05`, reported in `defaults_applied`, on 3D models with rigid `axis='Z'` diaphragms). When a model has no horizontal rigid diaphragm and `eccentricity_ratio` is omitted, accidental torsion is not applied and the result reports why; passing `eccentricity_ratio > 0` without a horizontal rigid diaphragm raises an error.
-  - `wind_speed`: Basic wind speed in m/s (or mph), with `tributary_width` (the frame's loaded width, model length unit), which wind loads require.
-  - Seismic weight without `mass_source`: the ASCE 7-22 §12.7.2 mass source from the `load_type` of each pattern (never its ID or name). `storage_live_cases`, `partition_cases`, and `snow_cases` name the patterns of those categories instead (an ID that names no pattern is refused); `flat_roof_snow_pressure` (model pressure unit) above 45 psf includes snow at 15 % (item 4). `data["messages"]` lists each pattern left out of W with the reason.
-  - `seismic_case_id`, `wind_case_id`: target load patterns (`EQ_X`/`EQ_Y` and `Wind_X`/`Wind_Y` when omitted). With `direction="both"` the ID gets the suffixes `_X` and `_Y`; eccentric seismic patterns add `_ECC_POSY` and so on. An existing pattern with a target ID must be a pattern of the same load type and direction, and it is replaced only when it holds no loads or only loads of an earlier run. Seismic and wind targets of one call that coincide are refused before any load is applied. A member resize regenerates the ELF loads into the same patterns against the current criteria.
-- **Returns (`data`):** `{"project": Project, "seismic_base_shear": {"X": ...} | {"X": ..., "Y": ...}, "seismic_story_forces": {...}, "eccentricity_ratio": float, "seismic_analysis": {...}, "elf_records": {...}, "seismic_criteria_used": {...}, "wind_base_shear": float, ...}` (using directional above-base `seismic_weight` per ASCE 7-22 §12.7.2, distinct from `total_dead_load`).
+  - Seismic inputs (`sds`, `sd1`, `s1`, `tl`, `site_class`, `risk_category`, `I_e`, `system_type`, `R`, `Omega_0`, `C_d`, `rho`) come from `Project.seismic_criteria` per direction; if criteria are unset, the tool refuses and asks to call `set_seismic_criteria` first. Each centered ELF pattern records a typed `LoadCase.elf_record` (`ElfRecord` with `criteria_hash` and its generation inputs, `inputs`) and updates `Project.seismic_analysis` (`SeismicAnalysisRecord`).
+  - `eccentricity_ratio`: Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (defaults to `0.05`, reported once in `defaults_applied`, on 3D models with rigid `axis='Z'` diaphragms). When a model has no horizontal rigid diaphragm and `eccentricity_ratio` is omitted, accidental torsion is not applied and the result reports why; passing `eccentricity_ratio > 0` without a horizontal rigid diaphragm is refused.
+  - `mass_source_id`: the ID of a defined mass source (`define_mass_source`) that gives the seismic weight W. Without it, W comes from the automatic ASCE 7-22 §12.7.2 source built from the `load_type` of each pattern (never its ID or name); the model's active mass source is not used, and the result says so when one exists. `storage_live_cases`, `partition_cases`, and `snow_cases` name the patterns of those categories of the automatic source (an ID that names no pattern is refused; not with `mass_source_id`); `flat_roof_snow_pressure` (model pressure unit) above 45 psf includes snow at 15 % (item 4). A mass source that gives zero W is refused. `data["messages"]` lists each pattern left out of W with the reason.
+  - `custom_period` (s) or `period_modal_case_id` (a `ModalAnalysis` case of the model): the fundamental period T, limited to C_u T_a (ASCE 7-22 §12.8.2, Table 12.8-1). The modal case is run first on the current model, and T_mode is the period of the mode with the largest mass participation in the direction (as ETABS "Program Calculated"). Without either, T = T_a (§12.8.2.1). `data["period"]` reports per direction the source, the input, T_a, C_u, C_u T_a, the T used, and whether the limit applied.
+  - `seismic_case_id`: target load pattern (`EQ_X`/`EQ_Y` when omitted). With `direction="both"` the ID gets the suffixes `_X` and `_Y`; eccentric patterns add `_ECC_POSY` and so on. An existing pattern with a target ID must be a seismic pattern of the same direction, and it is replaced only when it holds no loads or only loads of an earlier run.
+- **At every analysis** the static `run_analysis`, `run_response_spectrum`, `verify_with_csi`, and the exports recompute the story forces from the stored inputs, the current model, and the current criteria (`recompute_generated_loads`, decision D9), so a member resize or a criteria change needs no new call. The values used (W, V, Cs, T per pattern) are in their `data["generated_loads"]`.
+- **Returns (`data`):** `{"seismic_base_shear": {"X": ...} | {"X": ..., "Y": ...}, "seismic_weight": {...}, "seismic_story_forces": {...}, "period": {...}, "mass_source": str, "eccentricity_ratio": float, "seismic_analysis": {...}, "elf_records": {...}, "seismic_criteria_used": {...}, ...}` (using directional above-base `seismic_weight` per ASCE 7-22 §12.7.2, distinct from `total_dead_load`).
+
+#### `apply_wind_loads`
+Computes ASCE 7 Main Wind Force Resisting System (MWFRS) story forces and applies them in wind load patterns. Seismic patterns are not touched.
+- **Signature:**
+  ```python
+  apply_wind_loads(project, *, wind_speed, tributary_width, exposure_category=None, direction="both", wind_case_id=None) -> ToolResult
+  ```
+- `wind_speed`: basic wind speed; `tributary_width`: the frame's loaded width (model length unit); `exposure_category` takes the reported default when omitted. `wind_case_id`: target pattern (`Wind_X`/`Wind_Y` when omitted; suffixes `_X` and `_Y` with `direction="both"`).
+- **Returns (`data`):** `{"wind_case_ids" | "wind_case_id", "wind_base_shear", "wind_story_forces", "defaults_applied"?}`
+
+#### `recompute_generated_loads`
+Not an LLM tool: the analysis and export tools call it once before they solve or write. Recomputes the stored member self-weight loads (frame and shell) of every pattern and the ELF story forces of each centered `apply_seismic_loads` pattern, with its eccentric patterns rebuilt in place. It never creates or removes a pattern. Imported ELF patterns (source SAP2000 or ETABS) are listed under `not_recomputed`. It writes nothing unless every pattern the run solves can be recomputed; otherwise the run is refused (`generated_loads_refused`) with the reason (no stored inputs in an older file, a mass source or modal case no longer defined, eccentric patterns without a rigid diaphragm, rigid diaphragms added after a run without torsion, a refusal of the generator). An unchanged model gets identical loads, so stored results stay current.
+- **Signature:** `recompute_generated_loads(project, *, solved_case_ids=None) -> dict`
+- **Returns:** `{"self_weight": {"case_ids", "changed"}, "elf": {pattern: {"direction", "seismic_weight", "base_shear", "cs", "period", "mass_source", "previous_base_shear", "eccentric_patterns", "changed"}}, "not_recomputed": {pattern: reason}, "messages": [...]}`
 
 #### `generate_load_combinations`
 Generates standard factored strength design (LRFD) and serviceability (ASD) load combinations per ACI 318 / ASCE 7 (e.g. $1.4D$, $1.2D + 1.6L$, $1.4D + \rho E + 1.0L$), reading $S_{DS}$, per-direction $\rho$ and $\Omega_0$, SDC, and `vertical_seismic_effect` from `Project.seismic_criteria`.
@@ -635,7 +651,7 @@ Solves linear static equilibrium ($\mathbf{K}\mathbf{u} = \mathbf{f}$) or natura
   - `analysis_case_id`: Name identifier for this analysis run (e.g. `"Dead_Static"`, `"Modal"`).
   - `analysis_type`: `"static"` or `"modal"`. Any other type is refused (`unsupported_analysis_type`); a response spectrum or response history analysis has its own tool (`run_response_spectrum`, `run_time_history`).
   - `solver`: `"auto"` (recommended), `"fem2d"`, or `"fem3d"`.
-  - `load_case_id`: Target load case or combination to solve (for static).
+  - `load_case_id`: Target load case or combination to solve (for static). A static run first recomputes the generated loads it solves (member self-weight, ELF story forces) from the current model and reports them in `data["generated_loads"]`; a pattern that cannot be recomputed refuses the run with the reason.
   - `num_modes`: Number of natural vibration modes to extract (for modal).
   - `include_self_weight`: When `True` (default), automatically computes and includes member self-weight line loads via `struct_load` for any load cases with `include_self_weight=True` without mutating the project schema.
   - `cracked_sections`: Analyse with the ACI 318-25 Table 6.6.3.1.1 stiffness (0.70 I_g columns, 0.35 I_g beams) for static and modal runs. With an ELF seismic basis, story drift (ASCE 7-22 §12.12.1, Table 12.12-1) and the stability coefficient θ (§12.8.7) are checked.
@@ -911,7 +927,7 @@ python -m struct_agent.mcp_server --toolset assistant --work-dir C:\Users\<name>
   studio, and the server). Every top-level argument must be a property of the schema the runner offers. Any other
   name, `project` included, is refused with `invalid_arguments`; the message lists the schema's parameters and
   suggests the closest one ("did you mean"). Parameters of a tool function that its schema does not offer (for
-  example `program_path` of `verify_with_csi`, or `mass_source` of `apply_lateral_loads`) are for direct Python
+  example `program_path` of `verify_with_csi`, or `storage_live_cases` of `apply_seismic_loads`) are for direct Python
   calls only.
 - The server keeps one project in memory between calls, until the client stops it. `save_project(path)` writes it as
   a JSON file, and `open_project(path)` reads such a file and replaces the server's project. They are tools of the

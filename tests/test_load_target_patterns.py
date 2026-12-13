@@ -1,6 +1,6 @@
 """
 Optional target pattern IDs of the load tools (ROADMAP §2): apply_gravity_loads (dead_case_id,
-live_case_id, partition_case_id), apply_lateral_loads (seismic_case_id, wind_case_id), and
+live_case_id, partition_case_id), apply_seismic_loads (seismic_case_id), apply_wind_loads (wind_case_id), and
 apply_roof_loads (snow_case_id, roof_live_case_id). Loads go into the named patterns, the generator's
 own IDs apply when omitted, colliding targets are refused, and later stages use the named patterns.
 
@@ -12,13 +12,15 @@ from struct_core import LoadCase, PointLoad
 
 from struct_agent import (
     apply_gravity_loads,
-    apply_lateral_loads,
+    apply_seismic_loads,
     apply_roof_loads,
+    apply_wind_loads,
     generate_load_combinations,
     set_seismic_criteria,
 )
 from struct_agent.llm.schemas import get_tool_schemas
-from struct_agent.tools.model import _refresh_seismic_loads
+from struct_agent.tools.generated_loads import recompute_generated_loads
+from struct_agent.tools.model import modify_project
 
 from test_loads_integration import _build_3d_frame, _build_bare_frame
 
@@ -91,17 +93,18 @@ def test_gravity_tool_refuses_duplicate_targets():
     assert project.model.load_cases == []
 
 
-# ── apply_lateral_loads ────────────────────────────────────────────────────────
+# ── apply_seismic_loads ────────────────────────────────────────────────────────
 
 def test_lateral_tool_loads_custom_patterns_and_combinations_use_them():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_lateral_loads(project, seismic_case_id="E", wind_speed=40.0, tributary_width=5.0,
-                              wind_case_id="W")
+    res = apply_seismic_loads(project, seismic_case_id="E")
     assert res.ok, res.error
     assert res.data["seismic_case_ids"] == ["E_X", "E_Y"]
-    assert res.data["wind_case_ids"] == ["W_X", "W_Y"]
+    wind = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0, wind_case_id="W")
+    assert wind.ok, wind.error
+    assert wind.data["wind_case_ids"] == ["W_X", "W_Y"]
     assert project.seismic_analysis.lateral_case_ids == ["E_X", "E_Y"]
 
     assert generate_load_combinations(project).ok
@@ -117,44 +120,46 @@ def test_lateral_tool_default_ids_when_omitted():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_lateral_loads(project, wind_speed=40.0, tributary_width=5.0)
+    res = apply_seismic_loads(project)
     assert res.ok, res.error
     assert res.data["seismic_case_ids"] == ["EQ_X", "EQ_Y"]
-    assert res.data["wind_case_ids"] == ["Wind_X", "Wind_Y"]
+    wind = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0)
+    assert wind.ok, wind.error
+    assert wind.data["wind_case_ids"] == ["Wind_X", "Wind_Y"]
 
 
 def test_lateral_tool_refuses_a_target_of_another_load_type():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_lateral_loads(project, direction="x", seismic_case_id="Live")
+    res = apply_seismic_loads(project, direction="x", seismic_case_id="Live")
     assert not res.ok
     assert "load type 'live'" in res.error.message
     assert project.seismic_analysis is None
 
 
-def test_lateral_tool_refuses_seismic_and_wind_in_one_pattern_before_applying_either():
+def test_wind_tool_refuses_the_seismic_patterns_as_its_target():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_lateral_loads(project, seismic_case_id="LAT", wind_speed=40.0, tributary_width=5.0,
-                              wind_case_id="LAT")
+    assert apply_seismic_loads(project, seismic_case_id="LAT").ok
+    seismic = {lc.id: lc.model_dump() for lc in project.model.load_cases if lc.id.startswith("LAT")}
+    res = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0, wind_case_id="LAT")
     assert not res.ok
-    assert "name the same load pattern" in res.error.message
-    assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight"]
-    assert project.seismic_analysis is None
+    assert "load type 'seismic'" in res.error.message
+    assert {lc.id: lc.model_dump() for lc in project.model.load_cases if lc.id.startswith("LAT")} == seismic
 
 
-def test_member_resize_regenerates_elf_into_the_custom_patterns():
-    """The stored ELF inputs replay into the engineer's patterns, not into EQ_X and EQ_Y."""
+def test_member_resize_recomputes_elf_into_the_custom_patterns():
+    """The stored ELF inputs are recomputed into the engineer's patterns, not into EQ_X and EQ_Y."""
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    assert apply_lateral_loads(project, seismic_case_id="E").ok
-    assert project.seismic_analysis.elf_inputs["seismic_case_id"] == "E"
-    refreshed = _refresh_seismic_loads(project)
-    assert refreshed["updated"] is True
-    assert refreshed["case_ids"] == ["E_X", "E_Y"]
+    assert apply_seismic_loads(project, seismic_case_id="E").ok
+    assert modify_project(project, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
+    report = recompute_generated_loads(project)
+    assert sorted(report["elf"]) == ["E_X", "E_Y"]
+    assert all(entry["changed"] for entry in report["elf"].values())
     assert not {"EQ_X", "EQ_Y"} & set(_types(project))
 
 
@@ -194,8 +199,9 @@ def test_roof_tool_refuses_type_mismatch_and_duplicates():
 def test_tool_schemas_expose_the_target_ids():
     props = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in get_tool_schemas()}
     assert {"dead_case_id", "live_case_id", "partition_case_id"} <= set(props["apply_gravity_loads"])
-    assert {"seismic_case_id", "wind_case_id"} <= set(props["apply_lateral_loads"])
-    for name in ("apply_gravity_loads", "apply_lateral_loads"):
+    assert "seismic_case_id" in props["apply_seismic_loads"] and "wind_case_id" not in props["apply_seismic_loads"]
+    assert "wind_case_id" in props["apply_wind_loads"] and "seismic_case_id" not in props["apply_wind_loads"]
+    for name in ("apply_gravity_loads", "apply_seismic_loads", "apply_wind_loads"):
         for key in ("dead_case_id", "live_case_id", "partition_case_id", "seismic_case_id", "wind_case_id"):
             assert "default" not in props[name].get(key, {})
 
@@ -244,7 +250,8 @@ def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
     for _ in range(2):
-        assert apply_lateral_loads(project, wind_speed=40.0, tributary_width=5.0).ok
+        assert apply_seismic_loads(project).ok
+        assert apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0).ok
         assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y").ok
     assert sorted(_types(project)) == ["Dead", "EQ_X", "EQ_Y", "Live", "PartitionWeight", "RoofLive", "Snow",
                                        "Wind_X", "Wind_Y"]

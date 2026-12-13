@@ -155,7 +155,7 @@ def _build_analyzed_frame_project(
 ):
     from struct_agent import (
         apply_gravity_loads,
-        apply_lateral_loads,
+        apply_seismic_loads,
         create_frame_model,
         generate_load_combinations,
         run_analysis,
@@ -184,7 +184,7 @@ def _build_analyzed_frame_project(
             risk_category="II",
             redundancy_factor=1.0,
         ).ok
-        assert apply_lateral_loads(
+        assert apply_seismic_loads(
             proj,
             direction="x",
             distribution="uniform",

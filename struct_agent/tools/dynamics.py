@@ -1220,10 +1220,11 @@ def _resolve_rsa_eccentricity(
 ) -> Tuple[float, List[Any]]:
     """Resolve accidental eccentricity ratio and diaphragm list (validated)."""
     from .. import defaults
-    from .loads import _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE, _rigid_z_diaphragms
+    from .generated_loads import rigid_z_diaphragms
+    from .loads import _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE
 
     is_horizontal = all(d in ("x", "y") for d in dirs_to_run)
-    z_diaphs = _rigid_z_diaphragms(project.model)
+    z_diaphs = rigid_z_diaphragms(project.model)
     if eccentricity_ratio is None:
         if resolved_solver != "fem2d" and is_horizontal and z_diaphs:
             applied_defaults.append(defaults.ECCENTRICITY_RATIO.record())
@@ -1372,6 +1373,16 @@ def run_response_spectrum(
         )
         return ToolResult.failure("run_response_spectrum", AgentError(error_type=err_kind, message=msg))
 
+    # D9: the design envelope solves the dead and live patterns of the current model (their self-weight); the
+    # spectral cases read no load pattern, and the §12.9.1.4 base shear is computed here from the current mass
+    from .analysis import _dead_and_live_ids
+    from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result
+
+    try:
+        dead_ids, live_ids = _dead_and_live_ids(project.model)
+        generated = recompute_generated_loads(project, solved_case_ids=[*dead_ids, *live_ids])
+    except GeneratedLoadsRefused as exc:
+        return refused_result("run_response_spectrum", exc)
     # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
     warnings = check_model_for_analysis(project, "response_spectrum", "run_response_spectrum")
     if isinstance(warnings, ToolResult):
@@ -1923,6 +1934,7 @@ def run_response_spectrum(
         "max_moment_envelope": max_structure_moment,
         "n_element_results": len(element_results),
         "defaults_applied": [d.model_dump() for d in applied_defaults],
+        "generated_loads": generated,
     }
     if is_design_spectrum:
         out_data["spectrum_note"] = TWO_PERIOD_DESIGN_SPECTRUM_NOTE

@@ -41,7 +41,7 @@ SHORTEST_STARTUP_TIMEOUT_S = 10.0  # MCP_PLAN.md §1.1 [O5]: Codex startup_timeo
 CALLS: List[Tuple[str, Dict[str, Any]]] = [
     ("create_frame_model", FRAME),                    # T3
     ("inspect_project", {}),                          # T3
-    ("apply_lateral_loads", {}),                      # T4: no seismic criteria
+    ("apply_seismic_loads", {}),                      # T4: no seismic criteria
     ("create_frame_model", {**FRAME, "num_bay": 2}),  # T4: an unknown argument
 ]
 

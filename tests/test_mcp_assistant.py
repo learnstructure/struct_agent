@@ -49,9 +49,10 @@ from struct_agent.tools.base import AgentError, ToolResult  # noqa: E402
 from test_mcp_server import _NoModel, make_host, run_client, runner_json  # noqa: E402,F401
 
 E2K = Path(__file__).resolve().parents[2] / "struct_link/examples/output/etabs_sap_files/reference_etabs_model.e2k"
-# SHA-256 of DEFAULT_SYSTEM_PROMPT (UTF-8), computed on 10 December 2026 before the first edit of M3: the benchmark's
-# system prompt must not change (MCP_PLAN.md §3.3)
-SYSTEM_PROMPT_SHA256 = "20e6a4ed71e0be0b674b8fa0d97890930aeb51a8329a367192ba8acf18c822b7"
+# SHA-256 of DEFAULT_SYSTEM_PROMPT (UTF-8): the benchmark's system prompt changes only with a decision (MCP_PLAN.md
+# §3.3). Computed on 10 December 2026 before the first edit of M3; renewed on 12 December 2026 for C2/C3 (apply_seismic_loads
+# and apply_wind_loads replace apply_lateral_loads; generated loads recomputed at analysis; research_paper/experiment_run.md)
+SYSTEM_PROMPT_SHA256 = "51615a876aa359f9b15d74b70690b437b34032d0f4152ebaca1bf2e136770cdd"
 
 SAP = {"SAP2000.exe": {11, 12}}  # two SAP2000 instances, no ETABS
 INSTANCES = [

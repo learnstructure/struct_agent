@@ -19,7 +19,7 @@ from struct_core import NodalMass
 
 from struct_agent.tools import (
     apply_gravity_loads,
-    apply_lateral_loads,
+    apply_seismic_loads,
     create_frame_model,
     create_model_from_plan_draft,
     create_project,
@@ -366,7 +366,7 @@ def _build_3d_diaphragm_project(*, asymmetric_mass: bool = True):
                 n.added_mass = NodalMass(ux=2500.0, uy=2500.0, uz=2500.0)
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_lateral_loads(proj, direction="both").ok
+    assert apply_seismic_loads(proj, direction="both").ok
     assert generate_load_combinations(proj).ok
     return proj
 
@@ -556,7 +556,7 @@ def test_verify_with_csi_live_sap2000_with_rigid_diaphragms():
     assert len(proj.model.diaphragms) == 1
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_lateral_loads(proj, direction="x").ok
+    assert apply_seismic_loads(proj, direction="x").ok
     assert generate_load_combinations(proj).ok
     assert run_analysis(proj, analysis_case_id="STATIC", analysis_type="static", cracked_sections=True).ok
     assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=3, cracked_sections=True).ok

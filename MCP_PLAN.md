@@ -239,7 +239,7 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
 
 ### 2.3 Tools from the existing registry
 
-- **Tool list.** `get_tool_schemas()` gives 42 schemas. For each tool of the chosen toolset, the server lists
+- **Tool list.** `get_tool_schemas()` gives 43 schemas (42 until 12 December 2026, when `apply_lateral_loads` was split into `apply_seismic_loads` and `apply_wind_loads`, ROADMAP §2 C2). For each tool of the chosen toolset, the server lists
   `name = function.name`, `description = function.description`, and `inputSchema = function.parameters`, unchanged.
   It adds MCP annotations from the classification of §3.2.
 - **Calls.** The server holds one `AgentRunner`, built with a provider that never generates (the pattern of
@@ -453,7 +453,7 @@ Sources (read 10 December 2026, for M4): the MCP specification, version 2026-07-
   Protocol 2026-07-28 changed how a server elicits: the SDK keeps `ctx.elicit()` only for older connections and
   replaces it with a `Resolve(...)` dependency (SDK "What's new" page). v2 needs its own plan.
 
-### 3.2 Classification of the 42 tools
+### 3.2 Classification of the 43 tools
 
 Classes (in `mcp_server/toolsets.py` since M0, as `TOOL_CLASSES`):
 
@@ -469,9 +469,10 @@ Classes (in `mcp_server/toolsets.py` since M0, as `TOOL_CLASSES`):
 | `inspect_project`, `validate_model`, `inspect_analysis_results`, `inspect_dynamic_results`, `inspect_design_results`, `inspect_detailing_results`, `describe_model`, `describe_results`, `describe_edits` | R | yes |
 | `import_open_model`, `import_open_results` | P (they read the engineer's program without a change, and replace the server's project) | yes |
 | `check_model`, `check_results` | P (they store their report on the project) | yes |
-| `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_lateral_loads`, `generate_load_combinations`, `run_analysis`, `run_time_history`, `run_response_spectrum`, `run_design` | P | yes |
+| `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `generate_load_combinations`, `run_analysis`, `run_time_history`, `run_response_spectrum`, `run_design` | P | yes |
 | `import_from_sap2000`, `import_from_etabs` | P (they read a file) | yes |
-| `export_to_sap2000`, `export_to_etabs`, `generate_drawings`, `export_model_check_report` | F | yes |
+| `export_to_sap2000`, `export_to_etabs` | F, and P (since C3, 12 December 2026, they recompute the generated loads of the server's project before they write; `TOOL_CLASSES` keeps F, which ties them to the work-folder path rule) | yes |
+| `generate_drawings`, `export_model_check_report` | F | yes |
 | `select_objects` | S | yes |
 | `verify_with_csi` | C, and P (it may run and store an analysis) | yes |
 | `propose_fix`, `propose_frame_edit`, `propose_load_edit`, `propose_combination_edit`, `propose_undo` | M | no |
@@ -510,7 +511,7 @@ engineer's files, the program instances) depends on guidance or on an optional M
 | P7 | From a floor plan alone, never invent story heights | Guidance. `stories` is required by the schema but cannot be checked for truth. |
 | P8 | Do not call `preliminary_sizing` when sizes were given | Guidance. |
 | P9 | `apply_gravity_loads` needs occupancy, superimposed dead load, and a 2D tributary width | Tool. |
-| P10 | `set_seismic_criteria` before ELF, design RSA, and seismic combinations | Tool: measured 9 December 2026, `apply_lateral_loads` and `run_response_spectrum` refuse without criteria. |
+| P10 | `set_seismic_criteria` before ELF, design RSA, and seismic combinations | Tool: measured 9 December 2026, `apply_lateral_loads` (`apply_seismic_loads` since 12 December 2026) and `run_response_spectrum` refuse without criteria. |
 | P11 | Validate the model before analysis | Tool, since M2a (Q13): every analysis path runs one check, `validation.model.check_model_for_analysis`, once before it solves (M2a review follow-ups, 9 and 10 December 2026). `run_analysis` takes static and modal analyses; `run_response_spectrum` and `run_time_history` check themselves; `verify_with_csi` checks before it reruns the ecosystem analysis and before SAP2000 or ETABS starts. It refuses on the errors the requested analysis reads and reports the others as warnings (decisions of 9 December 2026: a closed mapping by issue kind and object kind, `validation.model.ANALYSIS_READS`, with the types `static`, `modal`, `response_spectrum`, and `time_history`; added mass on a degree of freedom without stiffness is a warning for every analysis). The gravity cases of the response spectrum design envelope run under that tool's check. |
 | P12 | Cracked sections and second-order effects for concrete design | Tool, since M2a (Q13): `run_design` states the stiffness basis and whether moment magnification was applied for the results it designs from, and warns for gross sections, citing ACI 318-25 §6.6.3.1.1. It does not refuse. |
 | P13 | Never design stale or unsuitable results | Tool: `design_case_refusal` in `run_design`. |
@@ -587,10 +588,10 @@ one conversation (P2). Each toolset is a tuple of tool names in `toolsets.py`.
 | Toolset | Registry tools | Server tools |
 |---|---|---|
 | `assistant`: the open-model assistant (9 tools) | `import_open_model`, `import_open_results`, `check_model`, `describe_model`, `check_results`, `describe_results`, `export_model_check_report`, `describe_edits`, `select_objects` | `list_programs` |
-| `design`: modeling, analysis, design, and exchange (28 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_lateral_loads`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
+| `design`: modeling, analysis, design, and exchange (29 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
 | Not offered in v1 (5 tools) | `propose_fix`, `propose_frame_edit`, `propose_load_edit`, `propose_combination_edit`, `propose_undo` | |
 
-9 + 28 + 5 = 42, all registry tools. In v2 the five `propose_*` tools join `assistant`.
+9 + 29 + 5 = 43, all registry tools. In v2 the five `propose_*` tools join `assistant`.
 
 ## 5. Tests
 
@@ -605,7 +606,7 @@ measurements in §2.6). The tests are skipped with a stated reason when `mcp` is
 | T1 tool list | Each toolset lists exactly the tools of §4. Each `inputSchema` equals the registry's `parameters`. The annotations follow §3.2. |
 | T2 registry coverage (done in M0, `tests/test_mcp_toolsets.py`) | Every name of `get_tool_schemas()` is in exactly one toolset or on the not-offered list, and has a safety class. A new registry tool fails this test until it is placed. |
 | T3 a call | `design`: `create_frame_model` and then `inspect_project` return the same JSON as `AgentRunner.apply_tool_call` with `serialize_tool_result`, including `defaults_applied`. |
-| T4 a refusal | `apply_lateral_loads` without seismic criteria returns `isError: true` with the tool's `error_type` and message. An unknown argument gets the "did you mean" refusal. |
+| T4 a refusal | `apply_seismic_loads` without seismic criteria returns `isError: true` with the tool's `error_type` and message. An unknown argument gets the "did you mean" refusal. |
 | T5 toolset enforcement | Calling `run_analysis` by name on an `assistant` server returns `tool_not_available`. |
 | T6 size limit | `inspect_detailing_results` on the 4 × 4 × 8 frame of §2.6 returns `output_too_large`, the scalars, the kept lists, the omitted keys with counts, and a file in the work folder whose JSON equals the full result. A result under the limit is returned whole. |
 | T7 stdout guard | A tool that calls `print` (monkeypatched) does not break the stream; the text appears on stderr. |

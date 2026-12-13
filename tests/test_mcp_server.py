@@ -139,13 +139,13 @@ def test_t4_a_tool_refusal_and_an_unknown_argument_are_errors_with_the_runners_m
 
     async def body(client):
         await client.call_tool("create_frame_model", FRAME)
-        return (await client.call_tool("apply_lateral_loads", {}),
+        return (await client.call_tool("apply_seismic_loads", {}),
                 await client.call_tool("create_frame_model", {**FRAME, "num_bay": 2}))
 
     lateral, misspelt = run_client(host, body)
     direct = AgentRunner(provider=_NoModel())
     direct.apply_tool_call("create_frame_model", dict(FRAME))
-    expected = json.loads(runner_json(direct, "apply_lateral_loads", {}))
+    expected = json.loads(runner_json(direct, "apply_seismic_loads", {}))
     assert lateral.is_error is True
     assert lateral.structured_content == expected
     assert expected["status"] == "failed" and "seismic" in expected["error"]["message"].lower()

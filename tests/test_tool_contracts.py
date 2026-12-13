@@ -56,8 +56,9 @@ _HIDDEN_ON_PURPOSE = {
     "create_frame_model": {"author"},
     "create_project": {"nodes", "elements", "materials", "sections", "supports", "diaphragms", "structural_model"},
     "preliminary_sizing": {"rho_kg_m3"},
-    "apply_lateral_loads": {"exposure_category", "tributary_width", "storage_live_cases", "partition_cases",
-                            "snow_cases", "flat_roof_snow_pressure"},  # wind and snow are outside the agent scope
+    "apply_seismic_loads": {"storage_live_cases", "partition_cases", "snow_cases",
+                            "flat_roof_snow_pressure"},  # snow is outside the agent scope
+    "apply_wind_loads": {"exposure_category"},
     "generate_load_combinations": {"reduce_live_in_seismic"},
     "run_analysis": {"include_shear_deformation"},
     "run_time_history": {"include_shear_deformation", "scale_factor"},
@@ -72,6 +73,7 @@ _NOT_OFFERED = {
     "define_mass_source": "Low-level mass source configuration; handled automatically via seismic tools",
     "distribute_area_loads": "Low-level area load distributor; handled via apply_gravity_loads",
     "generate_framing_drawings": "Specialized drafting function; agent uses generate_drawings",
+    "recompute_generated_loads": "Called by the analysis and export tools before they solve or write (D9)",
 }
 
 
@@ -209,7 +211,7 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     from seismic_weight with exact ASCE 7-22 §12.7.2 mass-source-scoped wording."""
     import re
     from struct_agent.llm.prompts import DEFAULT_SYSTEM_PROMPT
-    from struct_agent.llm.schemas import _SEISMIC_WEIGHT_DESC, get_tool_schemas
+    from struct_agent.llm.schemas import _ELF_SEISMIC_WEIGHT_DESC, _SEISMIC_WEIGHT_DESC, get_tool_schemas
     from struct_agent.tools.loads import define_mass_source
 
     expected_sw = (
@@ -228,7 +230,7 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     assert "not the seismic weight" in grav_desc
     assert "seismic_weight" in grav_desc
 
-    lat_desc = by_name["apply_lateral_loads"]["description"]
+    lat_desc = by_name["apply_seismic_loads"]["description"]
     rsa_fn = by_name["run_response_spectrum"]
     rsa_desc = rsa_fn["description"]
     rsa_props = rsa_fn["parameters"]["properties"]
@@ -239,9 +241,18 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     )
     doc_norm = re.sub(r"\s+", " ", define_mass_source.__doc__ or "")
 
-    assert expected_sw in lat_desc
+    # ELF (apply_seismic_loads, C2): W from the named mass source or the automatic §12.7.2 source, not the active one
+    expected_elf_sw = (
+        "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction above the base, "
+        "from the mass source named by mass_source_id, or else from the automatic §12.7.2 source, which selects the "
+        "patterns by load type (the dead load, storage live at 25%, partitions, snow at 15% where p_f > 45 psf, and "
+        "the other §12.7.2 items); an active mass source is used only when named. It is not total_dead_load."
+    )
+    assert _ELF_SEISMIC_WEIGHT_DESC == expected_elf_sw
+    assert expected_elf_sw in lat_desc and expected_sw not in lat_desc
+    assert expected_elf_sw in DEFAULT_SYSTEM_PROMPT
     assert expected_sw in rsa_desc
-    assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 2
+    assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 1
     assert expected_sw in doc_norm
 
     for text in (lat_desc, rsa_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):

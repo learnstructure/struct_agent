@@ -10,7 +10,7 @@ import pytest
 from struct_agent.tools.design import _service_results, run_design
 from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.link import import_from_etabs, import_from_sap2000
-from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
+from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
@@ -160,7 +160,7 @@ def test_lateral_loads_need_site_accelerations():
     project = _frame()
     res = set_seismic_criteria(project, sds=1.0, system_type="rc_smf")
     assert not res.ok and "sd1" in res.error.message
-    no_crit = apply_lateral_loads(project, direction="x")
+    no_crit = apply_seismic_loads(project, direction="x")
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
 
 

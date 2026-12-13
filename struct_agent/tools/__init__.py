@@ -26,13 +26,15 @@ from .seismic_criteria import set_seismic_criteria
 from .sizing import preliminary_sizing
 from .loads import (
     apply_gravity_loads,
-    apply_lateral_loads,
     apply_roof_loads,
+    apply_seismic_loads,
     apply_self_weight,
+    apply_wind_loads,
     define_mass_source,
     distribute_area_loads,
     generate_load_combinations,
 )
+from .generated_loads import recompute_generated_loads
 from .analysis import run_analysis, inspect_analysis_results
 from .dynamics import run_time_history, run_response_spectrum, inspect_dynamic_results
 from .design import run_design, inspect_design_results, inspect_detailing_results
@@ -77,7 +79,9 @@ __all__ = [
     "validate_model",
     "preliminary_sizing",
     "apply_gravity_loads",
-    "apply_lateral_loads",
+    "apply_seismic_loads",
+    "apply_wind_loads",
+    "recompute_generated_loads",
     "apply_roof_loads",
     "distribute_area_loads",
     "apply_self_weight",

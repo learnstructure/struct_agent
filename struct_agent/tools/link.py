@@ -115,6 +115,8 @@ def export_to_sap2000(
 ) -> ToolResult:
     """
     Export the structural model in a struct_core.Project into a SAP2000 .s2k text file.
+    The generated loads (member self-weight, ELF story forces) are first recomputed from the current model
+    (``recompute_generated_loads``), so the file holds the loads an analysis would solve.
 
     Parameters
     ----------
@@ -148,6 +150,14 @@ def export_to_sap2000(
             ),
         )
 
+    # D9: the program analyses the loads written, so the generated loads follow the current model first
+    from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result
+
+    try:
+        generated = recompute_generated_loads(project)
+    except GeneratedLoadsRefused as exc:
+        return refused_result("export_to_sap2000", exc)
+
     try:
         writer = Sap2000FileWriter()
         saved_path = writer.write_model(project, output_path, allow_partial_export=allow_partial_export)
@@ -165,6 +175,7 @@ def export_to_sap2000(
         "export_to_sap2000",
         data={
             "output_path": str(saved_path),
+            "generated_loads": generated,
             "n_nodes": len(project.model.nodes),
             "n_elements": len(project.model.elements),
             **({"dropped_items": writer.dropped_items} if getattr(writer, "dropped_items", None) else {}),
@@ -261,6 +272,8 @@ def export_to_etabs(
 ) -> ToolResult:
     """
     Export the structural model in a struct_core.Project into an ETABS .e2k text file.
+    The generated loads (member self-weight, ELF story forces) are first recomputed from the current model
+    (``recompute_generated_loads``), so the file holds the loads an analysis would solve.
 
     Parameters
     ----------
@@ -306,6 +319,14 @@ def export_to_etabs(
             ),
         )
 
+    # D9: the program analyses the loads written, so the generated loads follow the current model first
+    from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result
+
+    try:
+        generated = recompute_generated_loads(project)
+    except GeneratedLoadsRefused as exc:
+        return refused_result("export_to_etabs", exc)
+
     try:
         writer = EtabsFileWriter()
         saved_path = writer.write_model(project, output_path, allow_partial_export=allow_partial_export)
@@ -323,6 +344,7 @@ def export_to_etabs(
         "export_to_etabs",
         data={
             "output_path": str(saved_path),
+            "generated_loads": generated,
             "n_nodes": len(project.model.nodes),
             "n_elements": len(project.model.elements),
             **({"dropped_items": writer.dropped_items} if getattr(writer, "dropped_items", None) else {}),
@@ -499,6 +521,8 @@ def verify_with_csi(
 ) -> ToolResult:
     """
     Build the current structural model in SAP2000 or ETABS, run it, and compare its results with the ecosystem.
+    The generated loads (member self-weight, ELF story forces) are first recomputed from the current model
+    (``recompute_generated_loads``).
 
     Forwards all six components of each node's ``added_mass`` (``ux, uy, uz, rx, ry, rz``) and the
     model's mass source (including ``lateral_only`` for ETABS; SAP2000 refuses ``lateral_only=True``).
@@ -620,6 +644,15 @@ def verify_with_csi(
                 ],
             ),
         )
+
+    # D9: SAP2000 or ETABS analyses the loads pushed to it, so the generated loads follow the current model first;
+    # stored results whose loads change are then no longer current and the ecosystem analysis is rerun
+    from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result
+
+    try:
+        generated = recompute_generated_loads(project)
+    except GeneratedLoadsRefused as exc:
+        return refused_result("verify_with_csi", exc)
 
     stored_results, not_compared_cases, stiffness_basis, result_source, result_source_reason, extra_notes = (
         _select_verification_inputs(project, include_modal=include_modal)
@@ -825,6 +858,7 @@ def verify_with_csi(
     if check_warnings:
         data["warnings"] = check_warnings
 
+    data["generated_loads"] = generated
     return ToolResult.success("verify_with_csi", data=data)
 
 

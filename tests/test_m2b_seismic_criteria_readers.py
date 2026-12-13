@@ -21,7 +21,7 @@ import pytest
 from struct_load import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.design import inspect_design_results, run_design
-from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
+from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -68,7 +68,7 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert crit.data["seismic_design_category"] == "D"
     assert crit.data["system_limitations"]["y"]["status"] == "not_permitted"
 
-    elf = apply_lateral_loads(proj, direction="both", distribution="uniform")
+    elf = apply_seismic_loads(proj, direction="both", distribution="uniform")
     assert elf.ok, elf.error
 
     combs = generate_load_combinations(proj, orthogonal_seismic=True)
@@ -115,7 +115,7 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
     assert crit.ok, crit.error
     assert crit.data["seismic_design_category"] == "B"
     assert crit.data["ev_note"] == EV_SDC_B_MESSAGE
-    assert apply_lateral_loads(proj, direction="both", distribution="uniform").ok
+    assert apply_seismic_loads(proj, direction="both", distribution="uniform").ok
 
     combs = generate_load_combinations(proj, orthogonal_seismic=True)
     assert combs.ok, combs.error
@@ -172,7 +172,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
     assert {"Dead": 1.2, "Live": 1.0, "EQx": 1.0} in _combo_factor_sets(proj)
 
     # ELF fails naming missing system / site
-    assert not apply_lateral_loads(proj, direction="x").ok
+    assert not apply_seismic_loads(proj, direction="x").ok
 
     # Non-second-order static analysis + ACI 318 design skips Chapter 18 and records note
     assert run_analysis(proj, analysis_case_id="ENV").ok

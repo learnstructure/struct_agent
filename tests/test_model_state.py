@@ -82,12 +82,12 @@ def test_reaction_summaries_are_totals_only_for_one_combination():
 def test_a_spectrum_analysis_leaves_a_static_analysis_current():
     """nemotron (A05): static ELF analysis, then an RSA of the same frame system, then a design of the static
     result. The RSA replaced the recorded basis (procedure, case ids) but changed nothing the static result uses."""
-    from struct_agent.tools.loads import apply_lateral_loads
+    from struct_agent.tools.loads import apply_seismic_loads
 
     project = _portal()
     kw = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II")
     assert set_seismic_criteria(project, redundancy_factor=1.0, **kw).ok
-    assert apply_lateral_loads(project, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(project, direction="x", distribution="uniform").ok
     assert generate_load_combinations(project).ok
     assert run_analysis(project, analysis_case_id="S1").ok
     assert run_response_spectrum(project, analysis_case_id="R", spectrum="design", direction="x").ok

@@ -59,7 +59,8 @@ def preliminary_sizing(
     Each section is sized for the longest member assigned to it and keeps its ID, material, reinforcement and
     cover; only b and h change. Dimensions are rounded up to 0.05 m (2 in for US customary models). Members are classified as beams and columns by
     their orientation (``struct_core.classify_frame_members``, any vertical axis). The sizes are applied
-    through ``modify_project``, so member self-weight and ELF story forces are regenerated.
+    through ``modify_project``; the member self-weight and the ELF story forces follow them at the next analysis
+    (``recompute_generated_loads``).
 
     Parameters
     ----------

@@ -6,6 +6,57 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **Generated loads follow the model at analysis time (ROADMAP §2, studio Phase 2 steps C2 and C3, decision D9, 12
+  December 2026).**
+  - **`apply_lateral_loads` is split** into `apply_seismic_loads` (ELF only) and `apply_wind_loads` (wind only), at every
+    call site, in the registry, the runner, the MCP design toolset, the schemas, and the system prompt. A wind call no
+    longer regenerates the ELF patterns. The unused `code` argument goes. Each schema lists only its own inputs. The
+    registry has 43 tools (42 before).
+  - `apply_seismic_loads` stores its inputs on each centered pattern (`struct_core` `ElfInputs` on `ElfRecord.inputs`)
+    and takes:
+    - `mass_source_id`: a defined mass source that gives W. None uses the automatic ASCE 7-22 §12.7.2 source, and the
+      result says when an active mass source was not used. The `mass_source` object argument goes. An ID that names
+      no mass source is refused.
+    - `custom_period` (s) or `period_modal_case_id` (a `ModalAnalysis` case): the period T, limited to C_u T_a
+      (§12.8.2). The modal case runs first, and T_mode is the period of the mode with the largest mass participation
+      in the direction, as ETABS does for "Program Calculated". The result reports T_a, C_u, C_u T_a, the T used, and
+      whether the limit applied. Without either, T = T_a.
+    - The result adds `seismic_weight`, `period`, and `mass_source` per direction.
+    - It generates each direction on a copy and writes all patterns at once, so a refusal changes nothing.
+    - The 5% eccentricity default is recorded once in `defaults_applied` (it was appended at every call).
+  - **New `recompute_generated_loads`** (`tools/generated_loads.py`, exported, not an LLM tool). The static
+    `run_analysis`, `run_response_spectrum`, `verify_with_csi`, `export_to_sap2000`, and `export_to_etabs` call it once,
+    before their model check, and report it in `data["generated_loads"]`. It recomputes:
+    - the stored member self-weight loads of every pattern, frame and shell (`modify_project` renewed only frame
+      loads);
+    - the ELF story forces of each centered pattern from its inputs and the current criteria, with W, V, Cs, T, the
+      mass source, the previous V, and whether the loads changed.
+
+    Eccentric patterns are rebuilt in place under their own IDs, and `ax_by_diaphragm` follows the current
+    diaphragms. Patterns are never created or removed. Imported ELF patterns (source SAP2000 or ETABS) are listed
+    under `not_recomputed`. The work happens on a copy, so a refusal leaves the project unchanged. An unchanged model
+    gets identical loads, so stored results stay current. A pattern the run solves that cannot be recomputed refuses
+    the run (`generated_loads_refused`), and the message says what to do. The refusals are: no stored inputs (an
+    older file); a mass source or modal case no longer defined; eccentric patterns without a rigid diaphragm; rigid
+    diaphragms added after a run without torsion (§12.8.4.2); and a refusal of the generator.
+  - The RSA §12.9.1.4 scaling keeps its own V, computed at run time from the current mass. `run_response_spectrum`
+    recomputes the self-weight of the dead and live patterns its design envelope solves.
+  - In the MCP toolsets the exports stay class F (they write a file), and MCP_PLAN.md records them as "F, and P", as
+    `verify_with_csi` is "C, and P".
+  Tests: `tests/test_generated_loads.py` (12 tests, hand values in the module docstring) and rewritten tests in
+  `test_frame_stability.py`, `test_seismic_criteria_elf.py`, `test_load_target_patterns.py`, `test_modify_project.py`,
+  `test_loads_integration.py`, `test_tool_contracts.py`, `test_mcp_toolsets.py`, and `test_mcp_assistant.py` (prompt
+  hash).
+
+### Removed
+- **The edit-time refresh of generated loads (C3).** `modify_project` (and `preliminary_sizing` through it) no longer
+  regenerates the self-weight and ELF loads (private `_refresh_self_weight`, `_refresh_seismic_loads`). Its result
+  drops `self_weight_updated_cases`, `total_dead_load`, and `seismic_loads` and says in `generated_loads` that the next
+  analysis recomputes them.
+- `set_seismic_criteria` no longer reports `stale_elf_cases`, because the next analysis recomputes the ELF patterns
+  against the current criteria. `record_seismic_analysis` no longer carries `elf_inputs`.
+
 ### Fixed
 - **The automatic §12.7.2 mass sources picked patterns by name (ROADMAP §2 P1, step C6 before studio Phase 2 M4, 12 December 2026).** `struct_load.create_asce7_mass_source`
   now selects patterns by `load_type` (see `struct_load` CHANGELOG). Effects on the tools:

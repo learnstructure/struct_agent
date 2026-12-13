@@ -25,8 +25,9 @@ from struct_link.backends.csi.com import COMError
 from ..state.project_state import ProjectState, StageTransitionError, WorkflowStage
 from ..tools import (
     apply_gravity_loads,
-    apply_lateral_loads,
+    apply_seismic_loads,
     apply_self_weight,
+    apply_wind_loads,
     check_model,
     check_results,
     create_frame_model,
@@ -255,7 +256,8 @@ class AgentRunner:
             "set_seismic_criteria": set_seismic_criteria,
             "preliminary_sizing": preliminary_sizing,
             "apply_gravity_loads": apply_gravity_loads,
-            "apply_lateral_loads": apply_lateral_loads,
+            "apply_seismic_loads": apply_seismic_loads,
+            "apply_wind_loads": apply_wind_loads,
             "apply_self_weight": apply_self_weight,
             "generate_load_combinations": generate_load_combinations,
             "validate_model": validate_model,

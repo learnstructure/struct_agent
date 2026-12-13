@@ -116,12 +116,15 @@ def run_analysis(
     cracked_sections
         Use the ACI 318-25 Table 6.6.3.1.1 member stiffness (0.70 Ig columns, 0.35 Ig beams), as
         required for factored-load analysis of concrete frames and for seismic drift (ASCE 7-22
-        §12.7.3). With a seismic design basis recorded by ``apply_lateral_loads`` (ELF), the story
+        §12.7.3). With a seismic design basis recorded by ``apply_seismic_loads`` (ELF), the story
         drift (§12.12.1) and stability coefficient (§12.8.7) checks are added to the envelope.
     second_order
         Include slenderness effects by moment magnification (ACI 318-25 §6.6.4): sway moments of the
         lateral cases are magnified by the story delta_s and column moments by the member delta.
         Requires ``cracked_sections=True``. The limit checks are stored on the envelope.
+
+    A static analysis first recomputes the generated loads from the current model (member self-weight and ELF story
+    forces, ``recompute_generated_loads``) and reports the values used in ``data["generated_loads"]``.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -158,16 +161,30 @@ def run_analysis(
                 possible_causes=["Unsupported analysis type"],
             ),
         )
+    # D9: a static analysis solves the generated loads (self-weight, ELF story forces) of the current model; a modal
+    # analysis reads no load pattern
+    generated = None
+    if analysis_type == "static":
+        from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result, solved_patterns
+
+        try:
+            generated = recompute_generated_loads(
+                project, solved_case_ids=solved_patterns(project.model, load_case_id))
+        except GeneratedLoadsRefused as exc:
+            return refused_result("run_analysis", exc)
     # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
     check = check_model_for_analysis(project, analysis_type, "run_analysis")
     if isinstance(check, ToolResult):
         return check
-    return analyse_validated_model(
+    result = analyse_validated_model(
         project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
         load_case_id=load_case_id, num_modes=num_modes, include_self_weight=include_self_weight,
         include_shear_deformation=include_shear_deformation, mass_source=mass_source,
         cracked_sections=cracked_sections, second_order=second_order, warnings=check,
     )
+    if generated is not None:
+        result.data["generated_loads"] = generated
+    return result
 
 
 def analyse_validated_model(
@@ -260,7 +277,7 @@ def analyse_validated_model(
                 AgentError(
                     error_type="missing_input",
                     message="The model has no load cases, so a static analysis has nothing to solve. Apply loads "
-                            "(apply_gravity_loads, apply_lateral_loads) and generate load combinations first; "
+                            "(apply_gravity_loads, apply_seismic_loads) and generate load combinations first; "
                             "creating a model again starts it without loads.",
                 ),
             )

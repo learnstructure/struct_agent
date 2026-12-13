@@ -1,6 +1,6 @@
 """C6: the agent's automatic ASCE 7-22 §12.7.2 mass sources select patterns by load type, never by ID or name.
 
-Paths: the ELF seismic weight of apply_lateral_loads without a mass source, define_mass_source(asce7_auto=True), and
+Paths: the ELF seismic weight of apply_seismic_loads without a mass source, define_mass_source(asce7_auto=True), and
 the default mass source of a modal analysis (ensure_seismic_mass_source). ASCE 7-22 §12.7.2, p. 123.
 """
 
@@ -19,7 +19,7 @@ from struct_core import (
     Support,
     parse_units,
 )
-from struct_agent import apply_lateral_loads, define_mass_source, run_analysis, set_seismic_criteria
+from struct_agent import apply_seismic_loads, define_mass_source, run_analysis, set_seismic_criteria
 
 # Factors of struct_load/tests/test_asce7_mass_source_by_type.py: dead and super_dead 1.0, storage_live 0.25 (item 1),
 # partition 1.0 (item 2), fluid 1.0 (item 6); the live pattern Apartment is not part of W.
@@ -64,7 +64,7 @@ def test_elf_weight_without_a_mass_source_counts_the_dead_pattern_named_dl():
     project = _project()
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
-    res = apply_lateral_loads(project, direction="x")
+    res = apply_seismic_loads(project, direction="x")
     assert res.ok, res.error
     (record,) = res.data["elf_records"].values()
     assert record["seismic_weight"] == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN

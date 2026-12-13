@@ -28,6 +28,13 @@ _SEISMIC_WEIGHT_DESC = (
     "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
     "included. It is not total_dead_load."
 )
+# The seismic weight of apply_seismic_loads (C2): from a named mass source, or the automatic §12.7.2 source
+_ELF_SEISMIC_WEIGHT_DESC = (
+    "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction above the base, "
+    "from the mass source named by mass_source_id, or else from the automatic §12.7.2 source, which selects the "
+    "patterns by load type (the dead load, storage live at 25%, partitions, snow at 15% where p_f > 45 psf, and "
+    "the other §12.7.2 items); an active mass source is used only when named. It is not total_dead_load."
+)
 # P11 (MCP_PLAN.md §3.3): what the dynamic analysis tools say about their model check, as run_analysis does
 _VALIDATION_DESC = (
     "It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an "
@@ -371,7 +378,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "modify_project",
-            "description": "Modify the active structural model: update or enlarge cross-sections (rectangular, circular, or general shapes) for iterative reflection and member optimization loops, reassign members to different sections, or update materials. A section owns its material: to change a member's concrete, change its section's material (or the material itself). Values are strictly in the project units.",
+            "description": "Modify the active structural model: update or enlarge cross-sections (rectangular, circular, or general shapes) for iterative reflection and member optimization loops, reassign members to different sections, or update materials. A section owns its material: to change a member's concrete, change its section's material (or the material itself). Values are strictly in the project units. The member self-weight and the ELF story forces follow the change at the next analysis, which recomputes them.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -475,7 +482,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "preliminary_sizing",
-            "description": "Give the frame's column and beam sections rule-of-thumb starting sizes, keeping their IDs and materials: beams h = longest span / 14 and b = 0.55 h; square columns = tallest story / 10; rounded up to 0.05 m (2 in for US units). Self-weight and ELF loads are regenerated. Not for redesign after a design check.",
+            "description": "Give the frame's column and beam sections rule-of-thumb starting sizes, keeping their IDs and materials: beams h = longest span / 14 and b = 0.55 h; square columns = tallest story / 10; rounded up to 0.05 m (2 in for US units). The member self-weight and the ELF story forces follow the new sizes at the next analysis. Not for redesign after a design check.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -578,26 +585,47 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "apply_lateral_loads",
+            "name": "apply_seismic_loads",
             "description": (
-                f"Calculate and apply seismic Equivalent Lateral Force (ELF) and/or wind lateral story forces per ASCE 7. "
-                f"Seismic loads read site accelerations, I_e, and per-direction system values from Project.seismic_criteria "
-                f"(call set_seismic_criteria first) and use {_SEISMIC_WEIGHT_DESC} Returns seismic_base_shear and "
-                f"seismic_story_forces as directional dicts ({{'X': ...}} in 2D or single-direction, {{'X': ..., 'Y': ...}} "
-                f"in 3D). Wind loads need wind_speed and tributary_width."
+                "Generate the seismic Equivalent Lateral Force (ELF) story forces of ASCE 7-22 §12.8 in seismic load "
+                "patterns. Reads site accelerations, I_e, and per-direction system values from Project.seismic_criteria "
+                f"(call set_seismic_criteria first). {_ELF_SEISMIC_WEIGHT_DESC} The period T is the approximate T_a "
+                "unless custom_period or "
+                "period_modal_case_id is given, either limited to C_u T_a (§12.8.2). The inputs are stored with the "
+                "patterns: every later analysis (run_analysis, run_response_spectrum) recomputes the story forces from "
+                "the current model and criteria and reports W, V, Cs, and T, so resizing members or changing the "
+                "criteria needs no new call. Returns seismic_base_shear, seismic_weight, and seismic_story_forces as "
+                "directional dicts ({'X': ...} in 2D or single-direction, {'X': ..., 'Y': ...} in 3D), and the period "
+                "used per direction."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "code": {"type": "string", "description": "Building standard", "default": "ASCE7-22"},
-                    "distribution": {"type": "string", "enum": ["face", "uniform"], "description": "Seismic force distribution across story nodes: 'face' for exterior perimeter nodes or 'uniform' across all floor nodes", "default": "face"},
                     "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
+                    "distribution": {"type": "string", "enum": ["face", "uniform"], "description": "Seismic force distribution across story nodes: 'face' for exterior perimeter nodes or 'uniform' across all floor nodes", "default": "face"},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": D.ECCENTRICITY_RATIO.value},
-                    "wind_speed": {"type": "number", "description": "Basic wind speed in m/s (optional)"},
-                    "tributary_width": {"type": "number", "description": "Loaded width of the frame for wind, model length unit (required with wind_speed)"},
+                    "mass_source_id": {"type": "string", "description": "ID of a mass source defined with define_mass_source that gives W. Omit it for the automatic ASCE 7-22 §12.7.2 source (by load type); the result says when an active mass source was not used."},
+                    "custom_period": {"type": "number", "description": "Fundamental period T in seconds from a substantiated analysis; limited to C_u T_a (ASCE 7-22 §12.8.2), and the result says when the limit applied. Omit it to use T_a."},
+                    "period_modal_case_id": {"type": "string", "description": "ID of a modal analysis case of the model: before each ELF computation it is run on the current model and T is the period of the mode with the largest mass participation in the direction, limited to C_u T_a (§12.8.2). Not with custom_period."},
                     "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction and hold no loads other than those of an earlier ELF run."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_wind_loads",
+            "description": "Generate ASCE 7 MWFRS wind story forces in wind load patterns from the basic wind speed and the frame's tributary width. Seismic patterns are not touched. Returns wind_base_shear and wind_story_forces.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "wind_speed": {"type": "number", "description": "Basic wind speed in m/s"},
+                    "tributary_width": {"type": "number", "description": "Loaded width of the frame for wind, model length unit"},
+                    "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
                     "wind_case_id": {"type": "string", "description": "Load pattern for the wind loads; 'Wind_X' or 'Wind_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a wind pattern of the same direction and hold no loads other than those of an earlier wind run."},
                 },
+                "required": ["wind_speed", "tributary_width"],
             },
         },
     },
@@ -636,7 +664,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_analysis",
-            "description": "Execute finite element analysis (static forces or eigenvalue modal analysis) via fem2d or fem3d. It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an error the analysis does not read (e.g. a group, a story name, a design-only section input) is reported in warnings and the analysis runs.",
+            "description": "Execute finite element analysis (static forces or eigenvalue modal analysis) via fem2d or fem3d. It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an error the analysis does not read (e.g. a group, a story name, a design-only section input) is reported in warnings and the analysis runs. A static analysis first recomputes the generated loads (member self-weight, ELF story forces) from the current model and reports them in generated_loads (W, V, Cs, T per ELF pattern).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -655,7 +683,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                     "load_case_id": {"type": "string", "description": "Specific load case or 'envelope' over all combinations"},
                     "num_modes": {"type": "integer", "description": "Number of modes for modal analysis (default: 6)", "default": 6},
-                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (0.70 Ig columns, 0.35 Ig beams), required for factored-load analysis of concrete frames and for seismic drift. With seismic loads from apply_lateral_loads, story drift (ASCE 7-22 §12.12.1) and stability (§12.8.7) are checked.", "default": False},
+                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (0.70 Ig columns, 0.35 Ig beams), required for factored-load analysis of concrete frames and for seismic drift. With seismic loads from apply_seismic_loads, story drift (ASCE 7-22 §12.12.1) and stability (§12.8.7) are checked.", "default": False},
                     "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires cracked_sections=true.", "default": False},
                     "include_self_weight": {
                         "type": "boolean",
@@ -762,7 +790,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_design",
-            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Beams are reinforced for the analysis envelope; column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_lateral_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), and detailing reinforcement schedules. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
+            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Beams are reinforced for the analysis envelope; column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_seismic_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), and detailing reinforcement schedules. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
             "parameters": {
                 "type": "object",
                 "properties": {

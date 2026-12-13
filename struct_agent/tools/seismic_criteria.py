@@ -15,7 +15,6 @@ from struct_core import (
     SeismicSystem,
     SeismicValueSource,
     TWO_PERIOD_DESIGN_SPECTRUM_NOTE,
-    criteria_hash,
     node_elevation,
     parse_units,
 )
@@ -391,18 +390,13 @@ def _read_path(criteria: SeismicCriteria, path: str) -> Any:
     return getattr(criteria, parts[0])
 
 
-def _stale_outputs(project: Any, criteria: SeismicCriteria, was_current: Dict[str, bool]) -> Tuple[List[str], List[str]]:
-    stale_results = [
+def _stale_results(project: Any, was_current: Dict[str, bool]) -> List[str]:
+    """The stored results that were current before the criteria changed and are not now. ELF patterns are not
+    listed: every analysis recomputes their story forces against the current criteria."""
+    return [
         cid for cid, ok in was_current.items()
         if ok and cid in project.analysis_results and not is_current(project, project.analysis_results[cid])
     ]
-    stale_elf: List[str] = []
-    for lc in getattr(project.model, "load_cases", []) or []:
-        rec = getattr(lc, "elf_record", None)
-        if rec is not None and rec.criteria_hash is not None and rec.direction in criteria.systems:
-            if rec.criteria_hash != criteria_hash(criteria, rec.direction):
-                stale_elf.append(str(lc.id))
-    return stale_results, stale_elf
 
 
 def format_criteria_summary(project: Any, directions: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -590,7 +584,7 @@ def set_seismic_criteria(
     if applied_defaults and hasattr(project, "defaults_applied"):
         project.defaults_applied.extend(applied_defaults)
 
-    stale_results, stale_elf = _stale_outputs(project, new_criteria, was_current)
+    stale_results = _stale_results(project, was_current)
     summary = format_criteria_summary(project)
     warnings.extend(summary.pop("warnings", []))
     data: Dict[str, Any] = {
@@ -598,7 +592,6 @@ def set_seismic_criteria(
         "updated": existing is not None,
         **({"changed": changed} if changed else {}),
         **({"stale_results": stale_results} if stale_results else {}),
-        **({"stale_elf_cases": stale_elf} if stale_elf else {}),
         **({"warnings": warnings} if warnings else {}),
         **({"defaults_applied": [d.model_dump() for d in applied_defaults]} if applied_defaults else {}),
     }
@@ -628,7 +621,6 @@ def record_seismic_analysis(
             procedure=rec.procedure,
             lateral_case_ids=[c for c, _ in kept] + rec.lateral_case_ids,
             directions=[d for _, d in kept] + rec.directions,
-            elf_inputs=dict(previous.elf_inputs) if rec.procedure == "elf" else {},
             note=note,
         )
     project.seismic_analysis = rec

@@ -159,7 +159,7 @@ def _json_default_problems() -> list:
     from tests.test_tool_contracts import _runner_tool_map
 
     applied_none = {("create_frame_model", "units"): D.UNITS.value, ("create_project", "units"): D.UNITS.value,
-                    ("apply_lateral_loads", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
+                    ("apply_seismic_loads", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("create_model_from_plan_draft", "units"): FloorPlanDraft.model_fields["units"].default}

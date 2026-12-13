@@ -1110,7 +1110,8 @@ def modify_project(
     Modify an active structural engineering project.
 
     Supports either declarative JSON modifications (for LLM tool calling and API clients)
-    or an arbitrary programmatic Python mutator function.
+    or an arbitrary programmatic Python mutator function. The generated loads (member self-weight, ELF story forces)
+    are not changed here: the next analysis recomputes them from the changed model (``recompute_generated_loads``).
 
     Parameters
     ----------
@@ -1156,8 +1157,6 @@ def modify_project(
             new_model = mutator(project.model)
             if new_model is not None:
                 project.model = new_model
-            _refresh_self_weight(project)
-            _refresh_seismic_loads(project)
         except Exception as exc:
             return ToolResult.failure(
                 "modify_project",
@@ -1169,7 +1168,8 @@ def modify_project(
             )
         return ToolResult.success(
             "modify_project",
-            data={"project": project, "n_elements": len(project.model.elements)},
+            data={"project": project, "n_elements": len(project.model.elements),
+                  "generated_loads": _GENERATED_LOADS_NOTE},
             next_suggested_stage="MODEL_CREATED",
         )
 
@@ -1272,8 +1272,6 @@ def modify_project(
             ),
         )
 
-    refreshed = _refresh_self_weight(project)
-    lateral = _refresh_seismic_loads(project)
     overridden = set()
     for m_data in materials or []:
         mid = str(m_data.get("id", ""))
@@ -1293,8 +1291,6 @@ def modify_project(
     section_usage = _usage(project.model, "section_id")
     for sec_summary in updated_sections:
         sec_summary["n_elements"] = section_usage.get(sec_summary["id"], 0)
-    from .loads import _case_total
-
     return ToolResult.success(
         "modify_project",
         data={
@@ -1303,10 +1299,7 @@ def modify_project(
             "elements_reassigned": reassigned_elements,
             "materials_updated": updated_materials,
             "defaults_applied": [d.model_dump() for d in applied],
-            "self_weight_updated_cases": refreshed,
-            # Updated resultants (model force unit): the dead load W and the regenerated ELF base shear
-            "total_dead_load": {cid: _case_total(project, cid) for cid in refreshed},
-            **({"seismic_loads": lateral} if lateral is not None else {}),
+            "generated_loads": _GENERATED_LOADS_NOTE,
             "summary": f"Modified project: {len(updated_sections)} section(s), {len(reassigned_elements)} member reassignment(s), {len(updated_materials)} material(s).",
             **({"note": "Sections " + ", ".join(s["id"] for s in updated_sections if not s["changed"])
                         + " already had these dimensions; the model did not change. Do not repeat this call: "
@@ -1318,6 +1311,12 @@ def modify_project(
         },
         next_suggested_stage="MODEL_CREATED",
     )
+
+
+_GENERATED_LOADS_NOTE = (
+    "The generated loads (member self-weight and ELF story forces) are recomputed from the changed model at the next "
+    "analysis (run_analysis, run_response_spectrum), which reports the values used."
+)
 
 
 def merge_defaults_applied(project: Any, applied: List[Any], overridden: Set[Tuple[str, Optional[str]]]) -> None:
@@ -1391,51 +1390,6 @@ def _check_modification_ids(
         return (f"Material {new_unused} is new and no section uses it, so the model would not change. Give a section "
                 f"its material_id (or rebar_material_id) in the same call.")
     return None
-
-
-def _refresh_seismic_loads(project: Project) -> Optional[Dict[str, Any]]:
-    """
-    Regenerate ELF story forces after a member change: they are proportional to the seismic weight,
-    which includes the member self-weight. Returns a summary, or None when no ELF loads exist.
-    """
-    analysis = getattr(project, "seismic_analysis", None)
-    if analysis is None or analysis.procedure != "elf":
-        return None
-    if not analysis.elf_inputs:
-        return {"updated": False,
-                "reason": "The ELF loads were generated with a custom mass source or separate calls per direction "
-                          "that differ in other inputs (such as seismic_case_id); call apply_lateral_loads again "
-                          "so the story forces follow the new seismic weight."}
-    from .loads import apply_lateral_loads
-
-    res = apply_lateral_loads(project, **analysis.elf_inputs)
-    if not res.ok:
-        return {"updated": False, "reason": res.error.message if res.error else "apply_lateral_loads failed"}
-    return {"updated": True, "seismic_base_shear": res.data.get("seismic_base_shear"),
-            "case_ids": res.data.get("seismic_case_ids") or [res.data.get("seismic_case_id")]}
-
-
-def _refresh_self_weight(project: Project) -> List[str]:
-    """
-    Recompute the stored member self-weight loads (``is_self_weight``) from the current sections and
-    materials, so analyses after a resize carry the new weight. Returns the updated load case IDs.
-    """
-    from struct_load.engine.self_weight import calculate_self_weight
-
-    units = getattr(project.metadata, "units", None)
-    refreshed: List[str] = []
-    for lc in project.model.load_cases:
-        if not any(getattr(dl, "is_self_weight", False) for dl in lc.element_loads):
-            continue
-        fresh = calculate_self_weight(model=project.model, load_case_id=lc.id, units=units)
-        # The recomputed loads keep the generator mark of the ones they replace, so a rerun of that generator
-        # still recognises the pattern as its own
-        generated_by = next(dl.generated_by for dl in lc.element_loads if dl.is_self_weight)
-        lc.element_loads = [dl for dl in lc.element_loads if not getattr(dl, "is_self_weight", False)] + [
-            dl.model_copy(update={"generated_by": generated_by}) for dl in fresh.element_loads
-        ]
-        refreshed.append(lc.id)
-    return refreshed
 
 
 def set_project_units(

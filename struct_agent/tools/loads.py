@@ -29,15 +29,6 @@ def _has_eccentric_seismic_cases(model: Any) -> bool:
     return False
 
 
-def _rigid_z_diaphragms(model: Any) -> list[Any]:
-    """Return horizontal (``axis == 'Z'``) rigid diaphragms on 3D models, else ``[]``."""
-    from struct_load import detect_model_dimensionality
-
-    if detect_model_dimensionality(model) != "3d":
-        return []
-    return [d for d in model.diaphragms if d.axis == "Z"]
-
-
 def _given(**target_ids: Optional[str]) -> dict[str, str]:
     """The target pattern IDs the caller gave; omitted ones are left to the generator's own IDs."""
     return {name: cid for name, cid in target_ids.items() if cid is not None}
@@ -222,269 +213,272 @@ def _case_total(project: Any, case_id: str) -> float:
     return round(res.total_mass["X"] * res.gravity_accel, 3)
 
 
-def apply_lateral_loads(
+def apply_seismic_loads(
     project: Any,
     *,
-    code: str = "ASCE7-22",
-    mass_source: Optional[Any] = None,
-    distribution: str = "face",
-    wind_speed: Optional[float] = None,
-    exposure_category: Optional[str] = None,
-    tributary_width: Optional[float] = None,
     direction: str = "both",
+    distribution: str = "face",
     eccentricity_ratio: Optional[float] = None,
+    mass_source_id: Optional[str] = None,
     storage_live_cases: Optional[list[str]] = None,
     partition_cases: Optional[list[str]] = None,
     snow_cases: Optional[list[str]] = None,
     flat_roof_snow_pressure: float = 0.0,
+    custom_period: Optional[float] = None,
+    period_modal_case_id: Optional[str] = None,
     seismic_case_id: Optional[str] = None,
-    wind_case_id: Optional[str] = None,
 ) -> ToolResult:
     """
-    Calculate and apply ASCE 7 seismic (ELF) and/or wind (MWFRS) lateral forces to the structural model.
-    Seismic ELF reads site accelerations, I_e, and directional systems from ``Project.seismic_criteria`` (set via
-    ``set_seismic_criteria``) and computes exact directional story seismic weights per ASCE 7-22 §12.7.2.
+    Generate the ASCE 7-22 Equivalent Lateral Force (ELF) story forces (§12.8) in seismic load patterns.
 
-    Wind loads need ``wind_speed`` and the frame's ``tributary_width`` (model length unit).
-    ``seismic_base_shear`` and ``seismic_story_forces`` are always returned as directional dictionaries
-    (``{"X": ...}`` in 2D or single-direction X, ``{"Y": ...}`` for single-direction Y, ``{"X": ..., "Y": ...}``
-    in 3D ``direction="both"``).
-    ``seismic_case_id`` and ``wind_case_id`` name the target patterns, as in ``struct_load.LoadGenerator``
-    (``EQ_X``/``EQ_Y`` and ``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the
-    suffixes ``_X`` and ``_Y``).
+    Reads site accelerations, I_e, and the directional systems from ``Project.seismic_criteria`` (set via
+    ``set_seismic_criteria``) and computes the directional story seismic weights of §12.7.2. The inputs are stored on
+    each centered pattern (``ElfRecord.inputs``): every later analysis run recomputes the story forces from them,
+    the current model, and the current criteria (``recompute_generated_loads``), as SAP2000 and ETABS do.
+
+    ``mass_source_id`` names the mass source that gives W; None uses the automatic §12.7.2 source built from the load
+    types and ``storage_live_cases``, ``partition_cases``, ``snow_cases`` (with ``flat_roof_snow_pressure``), and the
+    result says when an active mass source was not used. The period T is T_a (§12.8.2.1) unless ``custom_period``
+    (s) or ``period_modal_case_id`` (a ModalAnalysis case, run first: the period of the mode with the largest mass
+    participation in the direction) is given; either is limited to C_u T_a (§12.8.2), and the result says so.
+    ``seismic_base_shear`` and ``seismic_story_forces`` are directional dictionaries (``{"X": ...}`` in 2D or one
+    direction, ``{"X": ..., "Y": ...}`` in 3D ``direction="both"``). ``seismic_case_id`` names the target pattern
+    (``EQ_X``/``EQ_Y`` when omitted; with ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``).
     """
-    if project is None or getattr(project, "model", None) is None:
-        return ToolResult.failure(
-            "apply_lateral_loads",
-            AgentError(
-                error_type="missing_input",
-                message="No valid Project provided to apply_lateral_loads.",
-            ),
-        )
+    from struct_core import ElfInputs
 
-    try:
-        from struct_load import LoadGenerator
-    except ImportError as exc:
-        return ToolResult.failure(
-            "apply_lateral_loads",
-            AgentError(
-                error_type="dependency_error",
-                message=f"struct_load is unavailable: {exc}",
-            ),
-        )
+    from .generated_loads import (
+        GeneratedLoadsRefused,
+        active_source_message,
+        check_mass_source_id,
+        generate_elf_direction,
+        modal_periods,
+        period_message,
+        rigid_z_diaphragms,
+        work_copy,
+    )
+
+    def refuse(message: str, error_type: str = "invalid_input") -> ToolResult:
+        return ToolResult.failure("apply_seismic_loads", AgentError(error_type=error_type, message=message))
+
+    if project is None or getattr(project, "model", None) is None:
+        return refuse("No valid Project provided to apply_seismic_loads.", "missing_input")
+    criteria = getattr(project, "seismic_criteria", None)
+    if criteria is None:
+        return refuse("Project seismic criteria are not set; call set_seismic_criteria first (ASCE 7-22 §11.4, "
+                      "§12.2.1).", "missing_input")
+    if criteria.site is None:
+        return refuse("Project.seismic_criteria has no site values (site values not given: S_DS and S_D1 are required "
+                      "for ELF per ASCE 7-22 §11.4.4 and §12.8.1.1); call set_seismic_criteria with sds and sd1.",
+                      "missing_input")
+
+    from struct_load import detect_model_dimensionality
+
+    is_3d = detect_model_dimensionality(project.model) == "3d"
+    dir_choice = str(direction or "").strip().lower()
+    if dir_choice not in ("both", "x", "y"):
+        return refuse(f"direction must be 'x', 'y', or 'both', got {direction!r}.")
+    if dir_choice == "y" and not is_3d:
+        return refuse("Y-direction lateral seismic load is not applicable to 2D models where Y is the vertical "
+                      "gravity axis.")
+    active_dirs = ["x", "y"] if (dir_choice == "both" and is_3d) else (["x"] if dir_choice == "both" else [dir_choice])
 
     applied = []
-    do_wind = wind_speed is not None and wind_speed > 0
-    criteria = getattr(project, "seismic_criteria", None)
-    wants_seismic = (criteria is not None) or (not do_wind) or (seismic_case_id is not None)
-
-    if wants_seismic and criteria is None:
-        return ToolResult.failure(
-            "apply_lateral_loads",
-            AgentError(
-                error_type="missing_input",
-                message=(
-                    "Project seismic criteria are not set; call set_seismic_criteria first "
-                    "(ASCE 7-22 §11.4, §12.2.1)."
-                ),
-            ),
-        )
-    if wants_seismic and criteria.site is None:
-        return ToolResult.failure(
-            "apply_lateral_loads",
-            AgentError(
-                error_type="missing_input",
-                message=(
-                    "Project.seismic_criteria has no site values (site values not given: S_DS and S_D1 are "
-                    "required for ELF per ASCE 7-22 §11.4.4 and §12.8.1.1); call set_seismic_criteria with sds and sd1."
-                ),
-            ),
-        )
-
-    results_data: dict[str, Any] = {}
-    if do_wind:
-        if tributary_width is None:
-            return ToolResult.failure("apply_lateral_loads", AgentError(
-                error_type="invalid_input", message="Wind loads need tributary_width (the loaded width of the frame)."))
-        if exposure_category is None:
-            exposure_category = defaults.EXPOSURE_CATEGORY.value
-            applied.append(defaults.EXPOSURE_CATEGORY.record())
-
-    from struct_core import parse_units
-
-    model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
-    generator = LoadGenerator(units=model_units)
+    tool_messages: list[str] = []
+    z_diaphs = rigid_z_diaphragms(project.model)
+    if eccentricity_ratio is None:
+        if z_diaphs:
+            eff_ecc = float(defaults.ECCENTRICITY_RATIO.value)
+            applied.append(defaults.ECCENTRICITY_RATIO.record())
+        else:
+            eff_ecc = 0.0
+            tool_messages.append(_NO_RIGID_DIAPHRAGM_TORSION_MESSAGE)
+    else:
+        try:
+            eff_ecc = float(eccentricity_ratio)
+        except (TypeError, ValueError):
+            return refuse(f"eccentricity_ratio must be a finite number in [0.0, 0.15] (ASCE 7-22 §12.8.4.2), got "
+                          f"{eccentricity_ratio!r}.")
+        if not math.isfinite(eff_ecc) or eff_ecc < 0.0 or eff_ecc > 0.15:
+            return refuse(f"eccentricity_ratio must be finite and in [0.0, 0.15] (ASCE 7-22 §12.8.4.2 / §12.8.4.3), "
+                          f"got {eccentricity_ratio!r}.")
+        if eff_ecc > 0.0 and not z_diaphs:
+            return refuse(f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no horizontal rigid "
+                          "diaphragm (ASCE 7-22 §12.8.4.2 requires a 3D model with rigid axis='Z' diaphragms; "
+                          "define_rigid_diaphragms defines them on named stories).")
+    include_torsion = eff_ecc > 0.0
 
     try:
-        tool_messages: list[str] = []
-        if wants_seismic:
-            z_diaphs = _rigid_z_diaphragms(project.model)
-            if eccentricity_ratio is None:
-                if z_diaphs:
-                    eff_ecc = float(defaults.ECCENTRICITY_RATIO.value)
-                    include_torsion = True
-                    applied.append(defaults.ECCENTRICITY_RATIO.record())
-                else:
-                    eff_ecc = 0.0
-                    include_torsion = False
-                    tool_messages.append(_NO_RIGID_DIAPHRAGM_TORSION_MESSAGE)
-            else:
-                try:
-                    eff_ecc = float(eccentricity_ratio)
-                except (TypeError, ValueError):
-                    return ToolResult.failure(
-                        "apply_lateral_loads",
-                        AgentError(
-                            error_type="invalid_input",
-                            message=f"eccentricity_ratio must be a finite number in [0.0, 0.15] (ASCE 7-22 §12.8.4.2), got {eccentricity_ratio!r}.",
-                        ),
-                    )
-                if not math.isfinite(eff_ecc) or eff_ecc < 0.0 or eff_ecc > 0.15:
-                    return ToolResult.failure(
-                        "apply_lateral_loads",
-                        AgentError(
-                            error_type="invalid_input",
-                            message=f"eccentricity_ratio must be finite and in [0.0, 0.15] (ASCE 7-22 §12.8.4.2 / §12.8.4.3), got {eccentricity_ratio!r}.",
-                        ),
-                    )
-                if eff_ecc > 0.0 and not z_diaphs:
-                    return ToolResult.failure(
-                        "apply_lateral_loads",
-                        AgentError(
-                            error_type="invalid_input",
-                            message=(
-                                f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no "
-                                "horizontal rigid diaphragm (ASCE 7-22 §12.8.4.2 requires a 3D model with rigid "
-                                "axis='Z' diaphragms; define_rigid_diaphragms defines them on named stories)."
-                            ),
-                        ),
-                    )
-                include_torsion = eff_ecc > 0.0
-
-            seismic_kwargs: dict[str, Any] = dict(
-                direction=direction,
-                mass_source=mass_source,
-                distribution=str(distribution or "face").lower().strip(),
-                storage_live_cases=storage_live_cases,
-                partition_cases=partition_cases,
-                snow_cases=snow_cases,
-                flat_roof_snow_pressure=flat_roof_snow_pressure,
-                include_accidental_torsion=include_torsion,
-                **_given(seismic_case_id=seismic_case_id),
-            )
-            if include_torsion:
-                seismic_kwargs["eccentricity_ratio"] = eff_ecc
-            if do_wind:
-                generator.check_lateral_targets(
-                    project, direction=direction, seismic_case_id=seismic_case_id, wind_case_id=wind_case_id,
-                    include_accidental_torsion=include_torsion,
-                )
-            eq_result, elf_res = generator.apply_lateral_seismic(project, **seismic_kwargs)
-            eq_cases = eq_result if isinstance(eq_result, list) else [eq_result]
-            if isinstance(eq_result, list):
-                results_data["seismic_case_ids"] = [c.id for c in eq_result]
-            else:
-                results_data["seismic_case_id"] = eq_result.id
-            if isinstance(elf_res, dict):
-                elf_by_dir = {str(d).upper(): r for d, r in elf_res.items()}
-            else:
-                dir_key = eq_cases[0].elf_record.direction.upper() if eq_cases[0].elf_record is not None else direction.strip().upper()
-                if dir_key not in ("X", "Y"):
-                    dir_key = "X"
-                elf_by_dir = {dir_key: elf_res}
-            results_data["seismic_base_shear"] = {d: r.base_shear for d, r in elf_by_dir.items()}
-            results_data["seismic_story_forces"] = {d: dict(r.story_forces) for d, r in elf_by_dir.items()}
-            results_data["eccentricity_ratio"] = eff_ecc
-            s1_ok = all(r.s1_bound_evaluated for r in elf_by_dir.values())
-            if not s1_ok:
-                results_data["note"] = (
-                    "S1 was not given, so the Cs lower bound 0.5 S1/(R/Ie) of ASCE 7-22 Eq. 12.8-7 "
-                    "(required where S1 >= 0.6) was not evaluated."
-                )
-
-            from .seismic_criteria import format_criteria_summary, record_seismic_analysis
-
-            centered_cases = [c for c in eq_cases if not c.eccentricity_ratio]
-            analysis_rec = record_seismic_analysis(
-                project,
-                procedure="elf",
-                lateral_case_ids=[str(c.id) for c in centered_cases],
-                directions=[c.elf_record.direction for c in centered_cases],
-            )
-            results_data["seismic_analysis"] = analysis_rec.model_dump()
-            results_data["elf_records"] = {
-                str(c.id): c.elf_record.model_dump(exclude_none=True)
-                for c in centered_cases if c.elf_record is not None
-            }
-            used_dirs = [c.elf_record.direction for c in centered_cases]
-            crit_summary = format_criteria_summary(project, directions=used_dirs)
-            lim_warnings = crit_summary.pop("warnings", [])
-            tool_messages.extend(lim_warnings)
-            results_data["seismic_criteria_used"] = crit_summary
-
-            # Keep non-criteria ELF inputs so a member resize regenerates story forces against current criteria
-            if mass_source is None:
-                inputs = {
-                    "code": code, "distribution": distribution, "direction": direction,
-                    "eccentricity_ratio": eccentricity_ratio,
-                    "storage_live_cases": storage_live_cases, "partition_cases": partition_cases,
-                    "snow_cases": snow_cases, "flat_roof_snow_pressure": flat_roof_snow_pressure,
-                    "seismic_case_id": seismic_case_id,
-                }
-                own = {c.elf_record.direction for c in centered_cases}
-                earlier = set(analysis_rec.directions) - own
-                if not earlier:
-                    analysis_rec.elf_inputs = inputs
-                elif {k: v for k, v in analysis_rec.elf_inputs.items() if k != "direction"} == {
-                    k: v for k, v in inputs.items() if k != "direction"
-                }:
-                    analysis_rec.elf_inputs = {
-                        **inputs,
-                        "direction": "both" if set(analysis_rec.directions) == {"x", "y"} else direction,
-                    }
-                else:
-                    analysis_rec.elf_inputs = {}
-            else:
-                analysis_rec.elf_inputs = {}
-
-        # Apply wind if wind_speed provided
-        if do_wind:
-            w_result, wind_res = generator.apply_lateral_wind(
-                project,
-                basic_wind_speed=wind_speed,
-                exposure_category=exposure_category,
-                tributary_width=tributary_width,
-                direction=direction,
-                **_given(wind_case_id=wind_case_id),
-            )
-            if isinstance(w_result, list):
-                results_data["wind_case_ids"] = [c.id for c in w_result]
-            else:
-                results_data["wind_case_id"] = w_result.id
-            results_data["wind_base_shear"] = wind_res.total_base_shear
-            results_data["wind_story_forces"] = wind_res.story_forces
-
-    except Exception as exc:
-        return ToolResult.failure(
-            "apply_lateral_loads",
-            AgentError(
-                error_type="load_generation_failure",
-                message=f"Failed to apply lateral loads: {exc}",
-            ),
+        inputs = ElfInputs(
+            distribution=str(distribution or "").lower().strip(),
+            mass_source_id=mass_source_id,
+            storage_live_cases=storage_live_cases,
+            partition_cases=partition_cases,
+            snow_cases=snow_cases,
+            flat_roof_snow_pressure=flat_roof_snow_pressure,
+            eccentricity_ratio=None if eccentricity_ratio is None else eff_ecc,
+            custom_period=custom_period,
+            period_modal_case_id=period_modal_case_id,
         )
+        check_mass_source_id(project.model, mass_source_id)
+    except ValueError as exc:
+        return refuse(str(exc))
 
-    all_messages = [*generator.messages, *tool_messages]
+    from struct_load.engine.target_patterns import check_target_patterns, directional_case_ids, seismic_targets
+
+    upper = [d.upper() for d in active_dirs]
+    target_by_dir = {d.lower(): cid for d, cid in directional_case_ids(seismic_case_id, "EQ", upper).items()}
+    work = work_copy(project)
+    gen_messages: list[str] = []
+    elf_by_dir: dict[str, Any] = {}
+    periods: dict[str, Any] = {}
+    try:
+        check_target_patterns(work.model, seismic_targets({d.upper(): c for d, c in target_by_dir.items()},
+                                                          include_torsion), ignore_case=False)
+        modal = modal_periods(work, period_modal_case_id) if period_modal_case_id is not None else None
+        for d in active_dirs:
+            elf_by_dir[d.upper()], periods[d.upper()] = generate_elf_direction(
+                work, inputs, d, target_by_dir[d], include_torsion=include_torsion,
+                eccentricity_ratio=eff_ecc if include_torsion else None, modal=modal, messages=gen_messages,
+            )
+    except GeneratedLoadsRefused as exc:
+        return refuse(str(exc))
+    except Exception as exc:
+        return refuse(f"Failed to apply seismic loads: {exc}", "load_generation_failure")
+
+    # Write the generated patterns to the project: centered ones first, then the eccentric ones, as one change
+    centered_ids = [target_by_dir[d] for d in active_dirs]
+    work_by_id = {str(lc.id): lc for lc in work.model.load_cases}
+    eccentric_ids = [str(lc.id) for cid in centered_ids for lc in work.model.load_cases
+                     if lc.elf_record is not None and lc.elf_record.base_case_id == cid]
+    for cid in centered_ids + eccentric_ids:
+        new = work_by_id[cid]
+        index = next((i for i, lc in enumerate(project.model.load_cases) if str(lc.id) == cid), None)
+        if index is None:
+            project.model.load_cases.append(new)
+        else:
+            project.model.load_cases[index] = new
+    centered_cases = [work_by_id[c] for c in centered_ids]
+
+    results_data: dict[str, Any] = {}
+    created = centered_ids + eccentric_ids
+    if len(created) > 1:
+        results_data["seismic_case_ids"] = created
+    else:
+        results_data["seismic_case_id"] = created[0]
+    results_data["seismic_base_shear"] = {d: r.base_shear for d, r in elf_by_dir.items()}
+    results_data["seismic_story_forces"] = {d: dict(r.story_forces) for d, r in elf_by_dir.items()}
+    results_data["seismic_weight"] = {d: r.total_weight for d, r in elf_by_dir.items()}
+    results_data["period"] = periods
+    results_data["mass_source"] = mass_source_id or "automatic ASCE 7-22 §12.7.2 source (by load type)"
+    results_data["eccentricity_ratio"] = eff_ecc
+    if not all(r.s1_bound_evaluated for r in elf_by_dir.values()):
+        results_data["note"] = (
+            "S1 was not given, so the Cs lower bound 0.5 S1/(R/Ie) of ASCE 7-22 Eq. 12.8-7 "
+            "(required where S1 >= 0.6) was not evaluated."
+        )
+    for d, cid in zip(upper, centered_ids):
+        note = period_message(cid, periods[d])
+        if note:
+            tool_messages.append(note)
+    note = active_source_message(project.model, mass_source_id)
+    if note:
+        tool_messages.append(note)
+
+    from .seismic_criteria import format_criteria_summary, record_seismic_analysis
+
+    analysis_rec = record_seismic_analysis(
+        project,
+        procedure="elf",
+        lateral_case_ids=centered_ids,
+        directions=[c.elf_record.direction for c in centered_cases],
+    )
+    results_data["seismic_analysis"] = analysis_rec.model_dump()
+    results_data["elf_records"] = {
+        str(c.id): c.elf_record.model_dump(exclude_none=True) for c in centered_cases
+    }
+    crit_summary = format_criteria_summary(project, directions=active_dirs)
+    tool_messages.extend(crit_summary.pop("warnings", []))
+    results_data["seismic_criteria_used"] = crit_summary
+
+    all_messages = [*gen_messages, *tool_messages]
     if all_messages:
         results_data["messages"] = all_messages
     if applied:
+        from .model import merge_defaults_applied
+
         results_data["defaults_applied"] = [d.model_dump() for d in applied]
-        if hasattr(project, "defaults_applied"):
-            project.defaults_applied.extend(applied)
-    return ToolResult.success(
-        "apply_lateral_loads",
-        data=results_data,
-        next_suggested_stage="LOADS_APPLIED",
-    )
+        merge_defaults_applied(project, applied, set())
+    return ToolResult.success("apply_seismic_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
+
+
+def apply_wind_loads(
+    project: Any,
+    *,
+    wind_speed: float,
+    tributary_width: float,
+    exposure_category: Optional[str] = None,
+    direction: str = "both",
+    wind_case_id: Optional[str] = None,
+) -> ToolResult:
+    """
+    Generate ASCE 7 MWFRS wind story forces in wind load patterns.
+
+    Needs the basic wind speed ``wind_speed`` and the frame's ``tributary_width`` (model length unit);
+    ``exposure_category`` takes the reported default when omitted. ``wind_case_id`` names the target pattern
+    (``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``).
+    Seismic patterns are not touched.
+    """
+    def refuse(message: str, error_type: str = "invalid_input") -> ToolResult:
+        return ToolResult.failure("apply_wind_loads", AgentError(error_type=error_type, message=message))
+
+    if project is None or getattr(project, "model", None) is None:
+        return refuse("No valid Project provided to apply_wind_loads.", "missing_input")
+    if wind_speed is None or not float(wind_speed) > 0.0:
+        return refuse(f"Wind loads need a positive basic wind speed wind_speed, got {wind_speed!r}.")
+    if tributary_width is None:
+        return refuse("Wind loads need tributary_width (the loaded width of the frame).")
+    try:
+        from struct_load import LoadGenerator
+    except ImportError as exc:
+        return refuse(f"struct_load is unavailable: {exc}", "dependency_error")
+
+    applied = []
+    if exposure_category is None:
+        exposure_category = defaults.EXPOSURE_CATEGORY.value
+        applied.append(defaults.EXPOSURE_CATEGORY.record())
+
+    from struct_core import parse_units
+
+    model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None)
+                              or defaults.UNITS.value)
+    generator = LoadGenerator(units=model_units)
+    results_data: dict[str, Any] = {}
+    try:
+        w_result, wind_res = generator.apply_lateral_wind(
+            project,
+            basic_wind_speed=wind_speed,
+            exposure_category=exposure_category,
+            tributary_width=tributary_width,
+            direction=direction,
+            **_given(wind_case_id=wind_case_id),
+        )
+    except Exception as exc:
+        return refuse(f"Failed to apply wind loads: {exc}", "load_generation_failure")
+    if isinstance(w_result, list):
+        results_data["wind_case_ids"] = [c.id for c in w_result]
+    else:
+        results_data["wind_case_id"] = w_result.id
+    results_data["wind_base_shear"] = wind_res.total_base_shear
+    results_data["wind_story_forces"] = wind_res.story_forces
+    if generator.messages:
+        results_data["messages"] = list(generator.messages)
+    if applied:
+        from .model import merge_defaults_applied
+
+        results_data["defaults_applied"] = [d.model_dump() for d in applied]
+        merge_defaults_applied(project, applied, set())
+    return ToolResult.success("apply_wind_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
 
 
 def apply_roof_loads(

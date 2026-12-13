@@ -33,7 +33,7 @@ from struct_core import (
 )
 from struct_agent import defaults
 from struct_agent.tools.analysis import run_analysis
-from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
+from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -91,7 +91,7 @@ def test_3d_smf_x_imf_y_hand_calc_and_non_refusal_limitation():
     assert d["system_limitations"]["y"]["status"] == "not_permitted"
     assert any("rc_imf" in w and "NOT PERMITTED" in w for w in d["warnings"])
 
-    elf_res = apply_lateral_loads(proj, direction="both", distribution="uniform")
+    elf_res = apply_seismic_loads(proj, direction="both", distribution="uniform")
     assert elf_res.ok, elf_res.error
     assert elf_res.data["seismic_base_shear"]["X"] == pytest.approx(125.0, rel=1e-4)
     assert elf_res.data["seismic_base_shear"]["Y"] == pytest.approx(200.0, rel=1e-4)
@@ -113,7 +113,7 @@ def test_seismic_without_criteria_and_criteria_without_system_are_refused():
     assert not hasattr(defaults, "SYSTEM_TYPE")
     proj = _3d_1000kip_frame()
 
-    no_crit = apply_lateral_loads(proj, direction="both")
+    no_crit = apply_seismic_loads(proj, direction="both")
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
 
     no_sys = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, redundancy_factor=1.3)
@@ -141,16 +141,19 @@ def test_redundancy_factor_q4_and_update_staleness():
     # Passing rho = 1.3 succeeds, and ELF + static analysis run
     to_d = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, redundancy_factor=1.3)
     assert to_d.ok, to_d.error
-    assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
     assert generate_load_combinations(proj).ok
     assert run_analysis(proj, analysis_case_id="S1").ok
 
-    # Updating criteria reports changed fields, stale_results, and stale_elf_cases
+    # Updating criteria reports changed fields and stale_results; the ELF patterns are not listed (the next
+    # analysis recomputes them against the current criteria)
     upd = set_seismic_criteria(proj, sds=0.8)
     assert upd.ok, upd.error
     assert any(c.startswith("site.sds:") for c in upd.data["changed"])
     assert "S1" in upd.data["stale_results"]
-    assert "EQ_X" in upd.data["stale_elf_cases"]
+    assert "stale_elf_cases" not in upd.data
+    rerun = run_analysis(proj, analysis_case_id="S2")
+    assert rerun.ok and rerun.data["generated_loads"]["elf"]["EQ_X"]["changed"] is True
 
 
 def test_old_project_files_fail_with_d8_messages():
@@ -160,19 +163,21 @@ def test_old_project_files_fail_with_d8_messages():
         LoadCase.model_validate_json('{"id": "EQ_X", "seismic_params": null}')
 
 
-def test_resize_regenerates_elf_using_stored_elf_inputs_and_current_criteria():
+def test_resize_and_criteria_change_recompute_elf_at_the_next_analysis():
     proj = create_frame_model(
         fc=27580.0, num_bays=1, bay_width=5.0, num_stories=2, story_height=3.5, dimension="2d",
         col_b=0.40, col_h=0.40, beam_b=0.30, beam_h=0.50,
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
 
     v_before = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record.base_shear
     assert set_seismic_criteria(proj, system_type="rc_imf").ok
     resized = modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}])
-    assert resized.ok and resized.data["seismic_loads"]["updated"] is True
+    assert resized.ok
+    assert next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record.base_shear == v_before
+    assert run_analysis(proj, analysis_case_id="S").ok
     eq_after = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record
     assert eq_after.r_factor == 5.0
     assert eq_after.base_shear > v_before
@@ -195,7 +200,7 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
     assert no_site.data["site_status"] == "site values not given"
     assert no_site.data["unavailable_without_site"] == ["ELF", "design spectrum", "Seismic Design Category", "E_v"]
 
-    elf_refused = apply_lateral_loads(proj, direction="x")
+    elf_refused = apply_seismic_loads(proj, direction="x")
     assert not elf_refused.ok and "site values not given" in elf_refused.error.message
     design_spec_rsa = run_response_spectrum(
         proj, analysis_case_id="RSA_DS", spectrum="design", direction="x",
@@ -250,7 +255,7 @@ def test_rsa_never_writes_criteria_checks_all_mismatches_and_preserves_analysis_
         proj, sds=1.0, sd1=0.6, s1=0.5, risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     criteria_before = proj.seismic_criteria.model_copy(deep=True)
-    assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
     prior_analysis = proj.seismic_analysis.model_copy(deep=True)
 
     # Removed seismic value arguments are rejected; wrong scale factor (g*Ie/(2R)) is refused without mutating criteria

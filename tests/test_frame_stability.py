@@ -15,7 +15,7 @@ from struct_agent.tools.frame_stability import (
     story_drifts,
     story_shear,
 )
-from struct_agent.tools.loads import apply_gravity_loads, apply_lateral_loads, generate_load_combinations
+from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -27,7 +27,7 @@ def _elf_frame(system="rc_smf", r=8.0):
     crit = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, r_factor=r, system_type=system, risk_category="II",
                                 redundancy_factor=1.0)
     assert crit.ok, crit.error
-    res = apply_lateral_loads(proj, direction="x", distribution="uniform")
+    res = apply_seismic_loads(proj, direction="x", distribution="uniform")
     assert res.ok, res.error
     generate_load_combinations(proj)
     return proj
@@ -152,7 +152,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
-    apply_lateral_loads(proj, direction="x", distribution="uniform")
+    apply_seismic_loads(proj, direction="x", distribution="uniform")
     generate_load_combinations(proj)
     run_analysis(proj, analysis_case_id="env", cracked_sections=True, second_order=True)
     assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
@@ -180,31 +180,35 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
     assert res.data["stiffness_basis"] == "cracked"
 
 
-def test_resizing_regenerates_elf_story_forces():
-    """ELF forces follow the seismic weight, so a member resize regenerates them (no stale lateral loads)."""
+def test_resizing_changes_elf_story_forces_at_the_next_analysis():
+    """ELF forces follow the seismic weight: a member resize leaves the stored forces as they are, and the next
+    analysis recomputes them (D9), with the same values as a model built with the new sections from the start."""
     proj = _elf_frame()
     v_before = sum(abs(pl.fx) for lc in proj.model.load_cases if lc.id == "EQ_X" for pl in lc.point_loads)
     col_id = next(s.id for s in proj.model.sections if s.id.startswith("COL"))
     res = modify_project(proj, sections=[{"id": col_id, "b": 0.60, "h": 0.60}])
-    assert res.ok and res.data["seismic_loads"]["updated"] is True
-    v_after = sum(abs(pl.fx) for lc in proj.model.load_cases if lc.id == "EQ_X" for pl in lc.point_loads)
+    assert res.ok and "seismic_loads" not in res.data and "next analysis" in res.data["generated_loads"]
+    eq_x = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X")
+    assert sum(abs(pl.fx) for pl in eq_x.point_loads) == pytest.approx(v_before)
+    run = run_analysis(proj, analysis_case_id="after", load_case_id="EQ_X")
+    assert run.ok, run.error
+    v_after = sum(abs(pl.fx) for pl in eq_x.point_loads)
     assert v_after > v_before
     # Story forces are rounded to 0.001 (struct_load) before they are split over the floor nodes
-    assert res.data["seismic_loads"]["seismic_base_shear"] == {"X": pytest.approx(v_after, abs=1e-3)}
-    # Same result as applying the ELF loads to a model built with the new sections from the start
+    assert run.data["generated_loads"]["elf"]["EQ_X"]["base_shear"] == pytest.approx(v_after, abs=1e-3)
     fresh = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                                dimension="2d", col_b=0.60, col_h=0.60, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(fresh, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(fresh, sds=1.0, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
-    ref = apply_lateral_loads(fresh, direction="x", distribution="uniform")
+    ref = apply_seismic_loads(fresh, direction="x", distribution="uniform")
     assert ref.data["seismic_base_shear"] == {"X": pytest.approx(v_after, abs=1e-3)}
     assert [lc.id for lc in proj.model.load_cases].count("EQ_X") == 1
 
 
-def test_resizing_regenerates_elf_forces_applied_one_direction_per_call():
-    """nemotron applied EQ_X and EQ_Y in two calls; the basis kept only EQ_Y, so a resize regenerated EQ_Y
-    (682 kN) and left EQ_X at the old seismic weight (511 kN), and the drift checks covered y only."""
+def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
+    """nemotron applied EQ_X and EQ_Y in two calls; the old project-level replay kept only EQ_Y. The inputs now
+    live on each pattern, so both directions follow a resize, even with different inputs per call."""
     def frame(col):
         proj = create_frame_model(fc=27580.0, num_bays=2, num_stories=2, bay_width=5.0, story_height=3.5, dimension="3d",
                                   bays_y=1, col_b=col, col_h=col, beam_b=0.30, beam_h=0.50).data["project"]
@@ -212,26 +216,25 @@ def test_resizing_regenerates_elf_forces_applied_one_direction_per_call():
         return proj
 
     crit = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0)
-    proj = frame(0.40)
-    assert set_seismic_criteria(proj, **crit).ok
-    assert apply_lateral_loads(proj, direction="x", distribution="uniform").ok
-    assert apply_lateral_loads(proj, direction="y", distribution="uniform").ok
-    assert proj.seismic_analysis.lateral_case_ids == ["EQ_X", "EQ_Y"] and proj.seismic_analysis.directions == ["x", "y"]
-    assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).data["seismic_loads"]["updated"]
+    for dist_y in ("uniform", "face"):
+        proj = frame(0.40)
+        assert set_seismic_criteria(proj, **crit).ok
+        assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
+        assert apply_seismic_loads(proj, direction="y", distribution=dist_y).ok
+        assert proj.seismic_analysis.lateral_case_ids == ["EQ_X", "EQ_Y"]
+        assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
+        run = run_analysis(proj, analysis_case_id="env")
+        assert run.ok, run.error
+        assert sorted(run.data["generated_loads"]["elf"]) == ["EQ_X", "EQ_Y"]
 
-    ref = frame(0.60)
-    assert set_seismic_criteria(ref, **crit).ok
-    v_ref = apply_lateral_loads(ref, direction="both", distribution="uniform").data["seismic_base_shear"]
-    cases = {lc.id: lc for lc in proj.model.load_cases}
-    assert sum(abs(pl.fx) for pl in cases["EQ_X"].point_loads) == pytest.approx(v_ref["X"], rel=1e-4)
-    assert sum(abs(pl.fy) for pl in cases["EQ_Y"].point_loads) == pytest.approx(v_ref["Y"], rel=1e-4)
-    # Directions with different inputs cannot be regenerated by one call: the resize says so
-    other = frame(0.40)
-    assert set_seismic_criteria(other, **crit).ok
-    apply_lateral_loads(other, direction="x", distribution="uniform")
-    apply_lateral_loads(other, direction="y", distribution="face")
-    assert other.seismic_analysis.directions == ["x", "y"]
-    assert modify_project(other, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).data["seismic_loads"]["updated"] is False
+        ref = frame(0.60)
+        assert set_seismic_criteria(ref, **crit).ok
+        v_x = apply_seismic_loads(ref, direction="x", distribution="uniform").data["seismic_base_shear"]["X"]
+        v_y = apply_seismic_loads(ref, direction="y", distribution=dist_y).data["seismic_base_shear"]["Y"]
+        cases = {lc.id: lc for lc in proj.model.load_cases}
+        assert sum(abs(pl.fx) for pl in cases["EQ_X"].point_loads) == pytest.approx(v_x, rel=1e-4)
+        assert sum(abs(pl.fy) for pl in cases["EQ_Y"].point_loads) == pytest.approx(v_y, rel=1e-4)
+        assert cases["EQ_Y"].elf_record.inputs.distribution == dist_y
 
 
 def test_design_needs_factored_load_combinations():
@@ -270,7 +273,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
         assert set_seismic_criteria(
             proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0,
         ).ok
-        res = apply_lateral_loads(proj, direction="both", distribution="uniform")
+        res = apply_seismic_loads(proj, direction="both", distribution="uniform")
         assert res.ok, res.error
         generate_load_combinations(proj, orthogonal_seismic=True)
         ana = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
