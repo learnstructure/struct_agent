@@ -79,6 +79,7 @@ struct_agent/
 |   |   +-- model.py          # create_project, create_frame_model, create_model_from_plan_draft, inspect_project, modify_project, set_project_units, save_project, load_project
 |   |   +-- diaphragms.py     # define_rigid_diaphragms (named stories, §12.3.1.2 report) & builder diaphragms
 |   |   +-- loads.py          # apply_gravity_loads, apply_roof_loads, apply_self_weight, apply_seismic_loads, apply_wind_loads, generate_load_combinations
+|   |   +-- load_patterns.py  # set_load_pattern_types (set load_type and direction on existing patterns)
 |   |   +-- generated_loads.py # recompute_generated_loads: self-weight and ELF loads follow the model at each analysis
 |   |   +-- seismic_criteria.py # set_seismic_criteria, SeismicCriteria & SeismicAnalysisRecord helpers
 |   |   +-- link.py           # import_from_sap2000, export_to_sap2000, import_from_etabs, export_to_etabs, verify_with_csi
@@ -238,6 +239,7 @@ from struct_agent import (
     apply_seismic_loads,      # ASCE 7 seismic ELF (from criteria); recomputed at every analysis
     apply_wind_loads,         # ASCE 7 MWFRS wind lateral loads
     apply_self_weight,        # Compute and materialize element self-weight into member line loads
+    set_load_pattern_types,   # Set load_type and direction on existing (e.g. imported) load patterns
     generate_load_combinations,# ACI 318 / ASCE 7 factored load combinations
     import_from_sap2000,      # Ingest SAP2000 .s2k file into Project
     export_to_sap2000,        # Export Project model to SAP2000 .s2k
@@ -634,13 +636,24 @@ Not an LLM tool: the analysis and export tools call it once before they solve or
 - **Signature:** `recompute_generated_loads(project, *, solved_case_ids=None) -> dict`
 - **Returns:** `{"self_weight": {"case_ids", "changed"}, "elf": {pattern: {"direction", "seismic_weight", "base_shear", "cs", "period", "mass_source", "previous_base_shear", "eccentric_patterns", "changed"}}, "not_recomputed": {pattern: reason}, "messages": [...]}`
 
+#### `set_load_pattern_types`
+Sets `load_type` and `direction` on existing load patterns (for example, patterns imported from SAP2000 or ETABS without a `load_type`, or wind/seismic patterns without `'x'` or `'y'`), or changes the type of a typed manual pattern.
+- **Signature:**
+  ```python
+  set_load_pattern_types(project, patterns) -> ToolResult
+  ```
+- **Parameters:**
+  - `patterns` (required): non-empty list of `{"pattern_id": str, "load_type": str, "direction": Optional[str]}` entries (`load_type` in `VALID_LOAD_TYPES`, `direction` `'x'` or `'y'` for wind and seismic patterns and omitted for all other types).
+- **Rules:** `pattern_id` is matched without letter case and refused when ambiguous across letter cases (naming both patterns) or unknown. Every entry is validated with `struct_core.check_pattern_type` before any change (atomic). Generated patterns (holding `generated_by` loads, `elf_record`, or `snow_record`) and non-dead patterns carrying self-weight (`include_self_weight` or `is_self_weight`) are refused.
+- **Returns (`data`):** `changed` (`[{pattern_id, old_load_type, new_load_type, old_direction, new_direction}]`), optional `unchanged`, `untyped_patterns`, `undirected_lateral_patterns`, `affected_generated_combinations`, `affected_mass_sources`, and `messages` noting when `generate_load_combinations` or `define_mass_source` should be run again (it does not regenerate combinations or mass sources itself).
+
 #### `generate_load_combinations`
 Generates standard factored strength design (LRFD) and serviceability (ASD) load combinations per ACI 318 / ASCE 7 (e.g. $1.4D$, $1.2D + 1.6L$, $1.4D + \rho E + 1.0L$), reading $S_{DS}$, per-direction $\rho$ and $\Omega_0$, SDC, and `vertical_seismic_effect` from `Project.seismic_criteria`.
 - **Signature:**
   ```python
   generate_load_combinations(project, *, standard="ACI318_LRFD", orthogonal_seismic=True, include_overstrength=False) -> ToolResult
   ```
-- Each load pattern needs its `load_type`, and each wind or seismic pattern its `direction`; neither is guessed from the ID. A rerun replaces only the combinations the tool created (`generated_by="combinations"`) and keeps the others (defined by the engineer or imported). A new combination ID equal to a kept one is refused and nothing changes. The agent has no tool that removes or renames a combination, or that sets the type or direction of an existing pattern; the studio does both (*Model → Load Combinations…*, *Model → Load Patterns…*).
+- Each load pattern needs its `load_type`, and each wind or seismic pattern its `direction`; neither is guessed from the ID. A rerun replaces only the combinations the tool created (`generated_by="combinations"`) and keeps the others (defined by the engineer or imported). A new combination ID equal to a kept one is refused and nothing changes. Untyped or undirected patterns can be set with `set_load_pattern_types` (in the studio: *Loads → Load Patterns…*); the agent has no tool that removes or renames a combination (in the studio: *Loads → Combinations → Define…*).
 - **Returns (`data`):** `{"standard": str, "method": str, "n_combinations": int, "created_combination_ids": list, "replaced_combination_ids": list, "kept_combination_ids": list, "messages"?: list}`
 
 ---

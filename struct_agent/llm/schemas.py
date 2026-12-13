@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from struct_core import PATTERN_DIRECTIONS, VALID_LOAD_TYPES
 from struct_link.backends.csi.edits import NEW_LOAD_DIRECTIONS, PATTERN_TYPE_LABELS
 from struct_link.backends.csi.results_read import COMBO_TYPES
 from struct_load import OCCUPANCY_LIVE_LOADS
@@ -648,6 +649,52 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "wind_case_id": {"type": "string", "description": "Load pattern for the wind loads; 'Wind_X' or 'Wind_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a wind pattern of the same direction and hold no loads other than those of an earlier wind run."},
                 },
                 "required": ["wind_speed", "tributary_width"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_load_pattern_types",
+            "description": (
+                "Set the load_type and direction of existing load patterns (for example patterns imported from "
+                "SAP2000 or ETABS without a load_type, or wind/seismic patterns without a horizontal direction). "
+                "Checks all entries before changing anything: refuses unknown or ambiguous case-insensitive pattern "
+                "IDs, generated patterns (holding generated loads or an elf_record), invalid type/direction "
+                "combinations, and self-weight on non-dead patterns. Returns changed patterns, remaining untyped or "
+                "undirected patterns, and generated combinations or mass sources that reference a changed pattern (it "
+                "does not regenerate them itself)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patterns": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "Load pattern type and direction assignments to apply atomically",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "pattern_id": {
+                                    "type": "string",
+                                    "description": "ID of an existing load pattern (matched without letter case)",
+                                },
+                                "load_type": {
+                                    "type": "string",
+                                    "enum": list(VALID_LOAD_TYPES),
+                                    "description": "Canonical physical load type",
+                                },
+                                "direction": {
+                                    "type": "string",
+                                    "enum": list(PATTERN_DIRECTIONS),
+                                    "description": "Horizontal direction ('x' or 'y'); required for wind and seismic patterns, omitted for all other types",
+                                },
+                            },
+                            "required": ["pattern_id", "load_type"],
+                        },
+                    },
+                },
+                "required": ["patterns"],
             },
         },
     },

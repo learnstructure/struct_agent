@@ -51,6 +51,7 @@ from .tools.design import (
     inspect_design_results,
     inspect_detailing_results,
 )
+from .tools.load_patterns import set_load_pattern_types
 from .tools.loads import (
     apply_gravity_loads,
     apply_roof_loads,
@@ -149,6 +150,7 @@ __all__ = [
     "distribute_area_loads",
     "apply_self_weight",
     "define_mass_source",
+    "set_load_pattern_types",
     "generate_load_combinations",
     "validate_model",
     "run_analysis",

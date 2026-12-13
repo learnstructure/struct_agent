@@ -7,6 +7,18 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Agent tool `set_load_pattern_types` (ROADMAP §2 P1, 13 December 2026).**
+  - `tools/load_patterns.py` (`set_load_pattern_types`, exported from `struct_agent.tools` and `struct_agent`, registered in `AgentRunner._tool_map`): sets `load_type` and `direction` on existing load patterns atomically using `struct_core.check_pattern_type` and `struct_load.engine.self_weight.carries_self_weight`. Matches `pattern_id` case-insensitively and refuses unknown IDs, case-only ID clashes (naming both), duplicate entries, generated patterns (holding `generated_by` loads, `elf_record`, or `snow_record`), invalid type/direction pairs, and self-weight on non-dead patterns. Reports changed patterns (old → new type and direction), remaining `untyped_patterns` and `undirected_lateral_patterns`, and generated combinations or mass sources that reference a changed pattern (noting to rerun `generate_load_combinations` / `define_mass_source`) without regenerating them.
+  - `llm/schemas.py`: added `set_load_pattern_types` schema (44 tools total) with `VALID_LOAD_TYPES` and `PATTERN_DIRECTIONS` enums.
+  - `mcp_server/toolsets.py` & `MCP_PLAN.md`: added `set_load_pattern_types` as `CHANGES_PROJECT` (`P`) in `TOOLSETS["design"]` (30 design tools, 44 registry tools total).
+  - `llm/prompts.py`: added one bullet under Stage 2 for setting untyped or undirected patterns with `set_load_pattern_types`; renewed `SYSTEM_PROMPT_SHA256` (`ebfefdec5ac57dcd8aae3fded178194dc0f5576d9c6694630535cb4417ae70a8`) in `tests/test_mcp_assistant.py`.
+  Tests: `tests/test_set_load_pattern_types.py`, `tests/test_mcp_toolsets.py`, `tests/test_mcp_assistant.py`.
+
+### Changed
+- **Footing check refusal message updated (ROADMAP §2 P1, 13 December 2026).**
+  `tools/design.py` (`_footings_not_checked`): updated wording to `"Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…)"` instead of `"Set them in the studio (Model > Load Patterns…)"`. Test: `tests/test_generate_combinations_tool.py`.
+
+### Added (earlier)
 - **M6 review: resolved gravity/roof outputs, single occupancy source, and dead-arg cleanup (12 December 2026).**
   - `tools/loads.py` (`apply_gravity_loads`): `data` now includes `live_load` (`{value, unit, source}`), `partition_weight` (`{value or None, unit, reason}` taken directly from `_seismic_partition_pressure`), and `self_weight_case_id` (`dead_case.id` or `None`).
   - `tools/loads.py` (`apply_roof_loads`): `data` now includes `roof_live_load` (`{case_id, value, unit, source, tributary_area?}`) and `data["snow"]["p_m"]` (`{value, unit, pf_basic, governs, table}` from `struct_load.calculate_minimum_roof_snow_load`).

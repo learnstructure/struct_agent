@@ -419,8 +419,8 @@ def _footings_not_checked(project: Any) -> Optional[str]:
         return None
     return (f"Footings not checked: {'; '.join(causes)}. The ASCE 7-22 §2.4 service combinations of the footing "
             "bearing check (ACI 318-25 R13.2.6.1) read each pattern's type and each wind or seismic pattern's "
-            "direction, never guessed from its ID. Set them in the studio (Model > Load Patterns…) and run run_design "
-            "again; the members were designed.")
+            "direction, never guessed from its ID. Set them with set_load_pattern_types (in the studio: "
+            "Loads → Load Patterns…) and run run_design again; the members were designed.")
 
 
 def design_analysis_basis(case_id: str, result: Any) -> tuple:

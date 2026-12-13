@@ -24,6 +24,7 @@ from ..validation.model import validate_model
 from .diaphragms import define_rigid_diaphragms
 from .seismic_criteria import set_seismic_criteria
 from .sizing import preliminary_sizing
+from .load_patterns import set_load_pattern_types
 from .loads import (
     apply_gravity_loads,
     apply_roof_loads,
@@ -86,6 +87,7 @@ __all__ = [
     "distribute_area_loads",
     "apply_self_weight",
     "define_mass_source",
+    "set_load_pattern_types",
     "generate_load_combinations",
     "run_analysis",
     "inspect_analysis_results",

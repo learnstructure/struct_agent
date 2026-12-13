@@ -43,6 +43,8 @@ def test_tool_refuses_a_manual_id_clash_and_leaves_the_project_unchanged():
     res = generate_load_combinations(project)
     assert not res.ok
     assert "COMB_1.4D" in res.error.message and "no tool that removes" in res.error.message
+    assert "Loads → Combinations → Define…" in res.error.message
+    assert "Model > Load Combinations" not in res.error.message
     assert project.model_dump() == before
 
 
@@ -70,6 +72,8 @@ def test_run_design_without_pattern_data_designs_the_members_and_reports_footing
     foundations = res.data["foundations"]
     assert foundations["designed"] is False and foundations["not_checked"] is True
     assert foundations["reason"].startswith(f"Footings not checked: {cause}.")
+    assert "set_load_pattern_types" in foundations["reason"] and "Loads → Load Patterns…" in foundations["reason"]
+    assert "Model > Load Patterns" not in foundations["reason"]
     assert foundations["reason"] in res.data["notes"]
     assert res.data["governing_member_type"] in ("beam", "column")
 
