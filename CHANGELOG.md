@@ -7,6 +7,12 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **M6 review: resolved gravity/roof outputs, single occupancy source, and dead-arg cleanup (12 December 2026).**
+  - `tools/loads.py` (`apply_gravity_loads`): `data` now includes `live_load` (`{value, unit, source}`), `partition_weight` (`{value or None, unit, reason}` taken directly from `_seismic_partition_pressure`), and `self_weight_case_id` (`dead_case.id` or `None`).
+  - `tools/loads.py` (`apply_roof_loads`): `data` now includes `roof_live_load` (`{case_id, value, unit, source, tributary_area?}`) and `data["snow"]["p_m"]` (`{value, unit, pf_basic, governs, table}` from `struct_load.calculate_minimum_roof_snow_load`).
+  - `llm/schemas.py`: `apply_gravity_loads` `occupancy.enum` now reads `struct_load.OCCUPANCY_LIVE_LOADS` directly instead of duplicating the 13 keys.
+  - `tools/loads.py` (`distribute_area_loads`): removed the dead `use_equivalent_uniform` parameter and documented that one-way panels emit uniform tributary strip loads (`q * L / 2`) while two-way panels emit equivalent uniform 45° yield-line loads matching `design_action` (`"moment"` or `"shear"`).
+  Tests: `tests/test_roof_snow_area_loads.py`.
 - **`building_width` for wind loads on planar frames (ROADMAP §2 P2 item 1, 12 December 2026).** `tools/loads.py` (`apply_wind_loads`) and `llm/schemas.py` add optional `building_width` (model length unit, no default): required for planar models (2D frames and planar frames in 3D coordinates, where `L` is the frame's extent along the wind and `B` is `building_width`), refused for 3D models with plan extent in both horizontal directions. Reports `L`, `B`, `L/B`, and leeward `C_p` in `wind_plan` as for 3D models. Tests: `tests/test_wind_loads.py`.
 - **Roof snow conventional default (ROADMAP §2, studio Phase 2 step C4, user decision D10 of 11 December 2026 revised 12 December 2026).** `defaults.py`: new `EXPOSURE_FACTOR_CE` (`1.0`, ASCE 7-22 Table 7.3-1 p. 61: partially exposed roof in Roughness B or C). `THERMAL_FACTOR_CT` was removed per revised D10 (12 December 2026) because `C_t` is computed from ASCE 7-22 Tables 7.3-2 and 7.3-3 rather than defaulted to `1.0`.
 

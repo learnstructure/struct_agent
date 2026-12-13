@@ -164,6 +164,17 @@ def apply_gravity_loads(
         )
 
     partition_case_id = generator.partition_case.id if generator.partition_case is not None else None
+    gravity_ll = generator.gravity_live_load
+    gravity_pw = generator.gravity_partition_weight
+    if gravity_ll is None or gravity_pw is None:
+        return ToolResult.failure(
+            "apply_gravity_loads",
+            AgentError(
+                error_type="load_generation_failure",
+                message="LoadGenerator.apply_gravity_loads did not record resolved live load and partition weight.",
+            ),
+        )
+    pressure_unit = unit_label(model_units, "pressure")
     totals = {
         "total_dead_load": _case_total(project, dead_case.id),
         "total_live_load": _case_total(project, live_case.id),
@@ -183,8 +194,19 @@ def apply_gravity_loads(
             "tributary_width": tributary_width,
             "dead_case_id": dead_case.id,
             "live_case_id": live_case.id,
+            "self_weight_case_id": dead_case.id if include_self_weight else None,
             "n_dead_loads": len(dead_case.element_loads),
             "n_live_loads": len(live_case.element_loads),
+            "live_load": {
+                "value": gravity_ll.value,
+                "unit": pressure_unit,
+                "source": gravity_ll.source,
+            },
+            "partition_weight": {
+                "value": gravity_pw.value,
+                "unit": pressure_unit,
+                "reason": gravity_pw.reason,
+            },
             "partition_weight_case_id": partition_case_id,
             "loaded_floor_area": getattr(generator, "loaded_floor_area", {}),
             "unloaded_beams": getattr(generator, "unloaded_beams", []),
@@ -787,9 +809,32 @@ def apply_roof_loads(
             "thermal_factor_ct": ct_info,
             "risk_category": {"value": snow_rec.risk_category, "source": factor_sources["risk_category"]},
         }
+        if generator.snow_minimum_result is not None:
+            pm_res = generator.snow_minimum_result
+            snow_data["p_m"] = {
+                "value": pm_res.value,
+                "unit": unit_label(model_units, "pressure"),
+                "pf_basic": pm_res.pf_basic,
+                "governs": pm_res.governs,
+                "table": pm_res.table,
+            }
         if snow_rec.roof_r_value is not None:
             snow_data["roof_r_value"] = {"value": snow_rec.roof_r_value, "unit": roof_r_value_unit(model_units)}
         data["snow"] = snow_data
+    if "roof_live" in created and generator.roof_live_result is not None:
+        lr_res = generator.roof_live_result
+        lr_data: dict[str, Any] = {
+            "case_id": created["roof_live"].id,
+            "value": lr_res.value,
+            "unit": unit_label(model_units, "pressure"),
+            "source": lr_res.source,
+        }
+        if lr_res.tributary_area is not None:
+            lr_data["tributary_area"] = {
+                "value": lr_res.tributary_area,
+                "unit": f"{parse_units(model_units).length}²",
+            }
+        data["roof_live_load"] = lr_data
     if applied:
         data["defaults_applied"] = [d.model_dump() for d in applied]
     if has_snow:
@@ -807,11 +852,14 @@ def distribute_area_loads(
     *,
     target_case_id: Optional[str] = None,
     load_type_filter: Optional[str] = None,
-    use_equivalent_uniform: bool = True,
     design_action: str = "moment",
 ) -> ToolResult:
-    """
-    Map surface pressures from AreaLoad schemas onto perimeter beam elements using tributary strips.
+    """Distribute AreaLoad surface pressures onto perimeter beam elements.
+
+    One-way panels emit uniform tributary strip line loads (``q * L / 2``) on beams
+    perpendicular to ``span_direction_axis``. Two-way panels emit equivalent uniform line
+    loads from 45-degree yield-line trapezoidal/triangular tributary regions (matching
+    ``design_action`` ``'moment'`` or ``'shear'``).
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -839,7 +887,6 @@ def distribute_area_loads(
             project,
             target_case_id=target_case_id,
             load_type_filter=load_type_filter,
-            use_equivalent_uniform=use_equivalent_uniform,
             design_action=design_action,
         )
     except Exception as exc:

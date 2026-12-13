@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from struct_link.backends.csi.edits import NEW_LOAD_DIRECTIONS, PATTERN_TYPE_LABELS
 from struct_link.backends.csi.results_read import COMBO_TYPES
+from struct_load import OCCUPANCY_LIVE_LOADS
 
 from .. import defaults as D
 from ..defaults import DESIGN_CODE
@@ -508,11 +509,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "occupancy": {
                         "type": "string",
                         "description": "ASCE 7-22 Table 4.3-1 occupancy (sets the live load; 'office' adds the 15 psf partition allowance)",
-                        "enum": [
-                            "office", "residential", "classroom", "corridor_first_floor", "corridor_upper",
-                            "retail_first_floor", "retail_upper", "storage_light", "storage_heavy",
-                            "assembly_fixed", "assembly_movable", "parking", "roof_ordinary",
-                        ],
+                        "enum": list(OCCUPANCY_LIVE_LOADS),
                     },
                     "tributary_width": {"type": "number", "description": "Tributary width (model length units) for converting floor pressure to line loads; required for 2D frames, omit for 3D two-way floor panels"},
                     "one_way_span": {"type": "string", "enum": ["x", "y"], "description": "One-way slab span direction ('x' or 'y') for 3D frames; perpendicular beams receive load based on bay spacing."},

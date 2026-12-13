@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 from struct_core import AreaLoad, DistributedLoad, LoadCase, SnowRecord
 
 from struct_agent import defaults
+from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools.analysis import run_analysis
-from struct_agent.tools.loads import apply_roof_loads, apply_seismic_loads, distribute_area_loads
+from struct_agent.tools.loads import apply_gravity_loads, apply_roof_loads, apply_seismic_loads, distribute_area_loads
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -274,3 +277,91 @@ def test_distribute_area_loads_tool_returns_pattern_ids_replaces_on_rerun_and_re
     refused = distribute_area_loads(proj, target_case_id="Live")
     assert not refused.ok and "area generator did not create" in refused.error.message
     assert proj.model == before
+
+
+def test_apply_gravity_loads_reports_live_load_and_partition_weight_decisions() -> None:
+    # 1. Office with no partition weight -> §12.7.2 item 2 minimum (10 psf)
+    proj_min = _portal("lbf, ft")
+    res_min = apply_gravity_loads(
+        proj_min, occupancy="office", superimposed_dead=15.0, tributary_width=10.0, include_self_weight=True
+    )
+    assert res_min.ok, res_min.error
+    assert res_min.data["live_load"] == {
+        "value": 65.0,
+        "unit": "psf",
+        "source": "Table 4.3-1 'office' (with partition allowance)",
+    }
+    assert res_min.data["partition_weight"] == {
+        "value": 10.0,
+        "unit": "psf",
+        "reason": "ASCE 7-22 §12.7.2 item 2 minimum",
+    }
+    assert res_min.data["self_weight_case_id"] == "Dead"
+
+    # 2. Office with custom live load = 100 psf -> §4.3.2 Exception (no partition load)
+    proj_exc = _portal("lbf, ft")
+    res_exc = apply_gravity_loads(
+        proj_exc, occupancy="office", custom_live_load=100.0, superimposed_dead=15.0, tributary_width=10.0
+    )
+    assert res_exc.ok, res_exc.error
+    assert res_exc.data["live_load"] == {"value": 100.0, "unit": "psf", "source": "custom"}
+    assert res_exc.data["partition_weight"] == {
+        "value": None,
+        "unit": "psf",
+        "reason": "ASCE 7-22 §4.3.2 Exception (no partition load)",
+    }
+
+    # 3. Given partition weight above minimum, no self-weight
+    proj_given = _portal("lbf, ft")
+    res_given = apply_gravity_loads(
+        proj_given,
+        occupancy="office",
+        superimposed_dead=15.0,
+        partition_weight=20.0,
+        tributary_width=10.0,
+        include_self_weight=False,
+    )
+    assert res_given.ok, res_given.error
+    assert res_given.data["partition_weight"] == {"value": 20.0, "unit": "psf", "reason": "given"}
+    assert res_given.data["self_weight_case_id"] is None
+
+
+def test_apply_roof_loads_reports_lr_and_pm_governs_and_non_governs() -> None:
+    proj_gov = _portal("lbf, ft")
+    r_gov = apply_roof_loads(
+        proj_gov, tributary_width=10.0, ground_snow_load=25.0, thermal_condition="unheated", risk_category="II"
+    )
+    assert r_gov.ok, r_gov.error
+    assert r_gov.data["roof_live_load"]["value"] == pytest.approx(20.0)
+    assert r_gov.data["roof_live_load"]["unit"] == "psf"
+    assert "minimum" in r_gov.data["roof_live_load"]["source"]
+    pm_gov = r_gov.data["snow"]["p_m"]
+    assert pm_gov["value"] == pytest.approx(25.0)
+    assert pm_gov["pf_basic"] == pytest.approx(21.0)
+    assert pm_gov["governs"] is True
+    assert pm_gov["unit"] == "psf"
+
+    proj_non = _portal("lbf, ft")
+    r_non = apply_roof_loads(
+        proj_non,
+        tributary_width=10.0,
+        tributary_area=400.0,
+        ground_snow_load=50.0,
+        thermal_condition="unheated",
+        risk_category="II",
+    )
+    assert r_non.ok, r_non.error
+    assert r_non.data["roof_live_load"]["value"] == pytest.approx(16.0)
+    assert "Eq. 4.8-1 with A_t = 400" in r_non.data["roof_live_load"]["source"]
+    pm_non = r_non.data["snow"]["p_m"]
+    assert pm_non["value"] == pytest.approx(30.0)
+    assert pm_non["pf_basic"] == pytest.approx(42.0)
+    assert pm_non["governs"] is False
+
+
+def test_distribute_area_loads_signature_and_gravity_schema_occupancy_export() -> None:
+    from struct_load import OCCUPANCY_LIVE_LOADS
+
+    assert "use_equivalent_uniform" not in inspect.signature(distribute_area_loads).parameters
+    schema = next(s for s in get_tool_schemas() if s["function"]["name"] == "apply_gravity_loads")
+    assert schema["function"]["parameters"]["properties"]["occupancy"]["enum"] == list(OCCUPANCY_LIVE_LOADS)
