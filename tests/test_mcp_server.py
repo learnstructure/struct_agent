@@ -39,7 +39,7 @@ PATH_TOOLS = {"save_project", "open_project"}  # MCP_PLAN.md §4: server tools o
 # MCP_PLAN.md §3.2 and Q8, written out so that the test does not restate toolsets.py
 READ_ONLY = {
     "design": {"inspect_project", "validate_model", "inspect_analysis_results", "inspect_dynamic_results",
-               "inspect_design_results", "inspect_detailing_results"},
+               "analysis_case_statuses", "inspect_design_results", "inspect_detailing_results"},
     "assistant": {"describe_model", "describe_results", "describe_edits", "list_programs"},
 }
 DESTRUCTIVE = {

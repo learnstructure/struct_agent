@@ -53,7 +53,8 @@ E2K = Path(__file__).resolve().parents[2] / "struct_link/examples/output/etabs_s
 # §3.3). Computed on 10 December 2026; renewed on 12 December 2026 for C2/C3; renewed on 13 December 2026 for
 # set_load_pattern_types (ROADMAP.md §2 P1) and C7a define_modal_analysis / delete_analysis_case (research_paper/experiment_run.md),
 # and again on 13 December 2026 for the RSA seismic_weight source (C7a follow-up, research_paper/experiment_run.md)
-SYSTEM_PROMPT_SHA256 = "d017e3aa7cd2d79fccb81225a54b10119c119367feef0919f7ceb4f39db3b5af"
+# and for the analysis_case_statuses line (C8 per-case staleness, approved by the user)
+SYSTEM_PROMPT_SHA256 = "85c9fb0498f9511bb0abcc21c9ae8d2dc415322065d535adee16b8df15b6564a"
 
 SAP = {"SAP2000.exe": {11, 12}}  # two SAP2000 instances, no ETABS
 INSTANCES = [

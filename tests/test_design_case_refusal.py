@@ -79,7 +79,7 @@ def test_is_current_with_precomputed_fingerprints_agrees_and_computes_none(monke
     project = _analysed()
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal").ok
     project.design_results["D"] = DesignResult(analysis_case_id="S1",
-                                               model_fingerprint=model_state.model_fingerprint(project))
+                                               model_fingerprint=model_state.design_fingerprint(project))
     stale = _resized(project)
     results = [r for r in [*project.analysis_results.values(), *project.design_results.values()]
                if r.model_fingerprint is not None]  # the stamped results (an unstamped one always passes)
@@ -87,8 +87,10 @@ def test_is_current_with_precomputed_fingerprints_agrees_and_computes_none(monke
     assert all(expected["current"]) and not any(expected["stale"])
     for name, p in (("current", project), ("stale", stale)):
         fingerprints = model_fingerprints(p)
-        assert fingerprints == (model_state.model_fingerprint(p, True), model_state.model_fingerprint(p, False))
-        monkeypatch.setattr(model_state, "model_fingerprint", _no_fingerprint)
+        assert (fingerprints.model, fingerprints.design) == (model_state.model_fingerprint(p),
+                                                             model_state.design_fingerprint(p))
+        for full_serialization in ("model_fingerprint", "design_fingerprint", "_static_parts"):
+            monkeypatch.setattr(model_state, full_serialization, _no_fingerprint)
         assert [is_current(p, r, fingerprints) for r in results] == expected[name]
         monkeypatch.undo()
 

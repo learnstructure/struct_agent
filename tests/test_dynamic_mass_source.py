@@ -19,7 +19,7 @@ from struct_agent import define_mass_source, define_modal_analysis, run_analysis
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
 from struct_agent.tools.generated_loads import AUTOMATIC_MASS_SOURCE
-from struct_agent.tools.model_state import model_fingerprint
+from struct_agent.tools.model_state import is_current
 from tests.test_modal_case import _build_2d_frame_project, _build_3d_agent_project
 
 DT = 0.02
@@ -53,12 +53,11 @@ def test_rsa_then_define_modal_analysis_without_a_mass_source():
 def test_time_history_leaves_model_mass_source_unchanged_and_results_current():
     proj = _build_2d_frame_project(stories=2)
     assert run_analysis(proj, analysis_case_id="M", analysis_type="modal").ok
-    fp_modal = proj.analysis_results["M"].model_fingerprint
     th = run_time_history(proj, analysis_case_id="TH", ground_motion=ACC, dt=DT, direction="x")
     assert th.ok, th.error
     assert proj.model.mass_source is None
     assert th.data["mass_source"] == AUTOMATIC_MASS_SOURCE
-    assert model_fingerprint(proj, with_combinations=False) == fp_modal  # the modal result is still current
+    assert is_current(proj, proj.analysis_results["M"])  # the modal result is still current
 
     assert define_mass_source(proj, name="MS1", factors={"DEAD": 1.0}).ok
     active = proj.model.mass_source

@@ -359,3 +359,96 @@ def _unregistered_active_note(active_id: str) -> str:
         "spectrum or time history run before 13 December 2026 attached the automatic ASCE 7-22 §12.7.2 source this "
         f"way as 'MS_ASCE7'). Register it with define_mass_source (name={active_id!r}) to name it in a modal case."
     )
+
+
+_DYNAMIC_CASE_TYPES = {"modal": "modal", "response_spectrum": "response_spectrum", "time_history": "time_history"}
+_RESULT_ROW_TYPES = {"modal": "modal", "rsa": "response_spectrum", "time_history": "time_history"}
+
+
+def _status_of(project: Any, result: Any, fingerprints: Any) -> Dict[str, Any]:
+    """The status of one stored result: ``unknown`` without a stamp, else ``current`` or ``stale`` with the reasons
+    (``model_state.stale_reasons``)."""
+    from .model_state import STALE_REASONS, stale_reasons
+
+    if result.model_fingerprint is None:
+        return {"status": "unknown", "note": "the result carries no stamp (imported, or computed before stamping), "
+                                             "so whether it describes the current model is not known"}
+    reasons = stale_reasons(project, result, fingerprints)
+    if not reasons:
+        return {"status": "current"}
+    return {"status": "stale", "reason_codes": reasons, "reason": "; ".join(STALE_REASONS[r] for r in reasons)}
+
+
+def analysis_case_statuses(project: Any) -> ToolResult:
+    """Read-only: whether each analysis case of ``project`` has a stored result, and whether it is current.
+
+    Rows (``data["rows"]``), each with ``case_id``, ``type``, ``source``, ``status`` (``not_run``, ``current``,
+    ``stale``, or ``unknown``), ``result_keys`` (the keys of ``project.analysis_results`` holding the row's result),
+    and for a stale row ``reason`` and ``reason_codes`` (``model_state.STALE_REASONS``: the model changed, the
+    combinations changed, the case definition changed, the mass source changed, the stored case was deleted, or
+    computed before per-case staleness):
+
+    - one per load pattern (``source="load_pattern"``, ``type="static"``: the static group). Combination and
+      envelope results come from the same runs and carry the same stamps, so they have no rows of their own;
+    - one per stored modal, response spectrum, and time history case (``source="analysis_case"``). A result stored
+      under the case's ID that was not computed from the stored case (an ad hoc run under the same ID; a response
+      spectrum or time history case cannot be run by ID yet) is ``unknown``;
+    - one per other stored result that no stored case defines (``source="ad_hoc"``): a run without a stored case,
+      or one whose stored case was deleted. Keys that hold the same result object (``envelope``, ``dynamic_envelope``)
+      share one row.
+
+    A result without a stamp is ``unknown``. Nothing is computed or changed.
+    """
+    from .model_state import model_fingerprints
+
+    if project is None or getattr(project, "model", None) is None:
+        return ToolResult.failure(
+            "analysis_case_statuses",
+            AgentError(error_type="missing_input", message="No Project supplied to analysis_case_statuses.",
+                       possible_causes=["Project was never created/loaded"]),
+        )
+    model = project.model
+    results = dict(getattr(project, "analysis_results", None) or {})
+    fingerprints = model_fingerprints(project)
+    keys_of: Dict[int, List[str]] = {}
+    for key, res in results.items():
+        keys_of.setdefault(id(res), []).append(str(key))
+    claimed: set = set()
+    rows: List[Dict[str, Any]] = []
+
+    def row(case_id: str, row_type: str, source: str, result: Any, **status: Any) -> None:
+        keys = [] if result is None else keys_of[id(result)]
+        if result is not None:
+            claimed.add(id(result))
+        if result is None:
+            status = {"status": "not_run"}
+        elif not status:
+            status = _status_of(project, result, fingerprints)
+        rows.append({"case_id": case_id, "type": row_type, "source": source, **status, "result_keys": keys})
+
+    for lc in getattr(model, "load_cases", None) or []:
+        row(str(lc.id), "static", "load_pattern", results.get(str(lc.id)))
+    combination_ids = {str(c.id) for c in getattr(model, "load_combinations", None) or []}
+    for ac in getattr(model, "analysis_cases", None) or []:
+        row_type = _DYNAMIC_CASE_TYPES.get(getattr(ac, "type", ""))
+        if row_type is None:
+            continue
+        cid = str(ac.id)
+        res = results.get(cid)
+        if res is not None and res.model_fingerprint is not None and res.case_fingerprint is not None \
+                and res.stored_case_id != cid:
+            row(cid, row_type, "analysis_case", res, status="unknown",
+                note=f"the result stored under {cid!r} was not computed from this stored case (an ad hoc run under "
+                     "the same ID); run the stored case to replace it")
+        else:
+            row(cid, row_type, "analysis_case", res)
+    for key, res in results.items():
+        if id(res) in claimed or any(k in combination_ids for k in keys_of[id(res)]):
+            continue  # a combination result (under any of its keys) belongs to the static group
+        row_type = _RESULT_ROW_TYPES.get(res.result_type, "modal" if res.modal_result is not None else "static")
+        row(str(key), row_type, "ad_hoc", res)
+
+    counts: Dict[str, int] = {}
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    return ToolResult.success("analysis_case_statuses", data={"rows": rows, "counts": counts})

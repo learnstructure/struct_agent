@@ -1,86 +1,362 @@
 """
-Which state of the model an analysis result describes.
+Which state of the model an analysis result describes (per-case staleness, studio plan C8, decision D2).
 
 Stored analysis results are not invalidated when the model changes, so a design check could combine the
 current section capacities with the demands of an earlier model (resized sections, new loads). Analysis tools
-stamp every result they produce with a fingerprint of the model inputs; ``run_design`` refuses a result whose
-fingerprint no longer matches the model.
+stamp every result they produce in two parts; ``run_design`` refuses a result whose stamp no longer matches the
+model.
+
+- ``AnalysisResult.model_fingerprint`` (``model_fingerprint``): what every analysis shares. The model without its
+  metadata, analysis cases, mass sources (active and defined), and load combinations; ``Project.seismic_criteria``;
+  the units.
+- ``AnalysisResult.case_fingerprint``: what this run depends on beyond that, as named parts (``part=hash;...``), so
+  that a stale result can say why. A static run (``run_kind="static"``): ``combinations`` (the load combinations),
+  ``mass_source`` (the mass sources the ELF patterns name, and the mass sources of the modal cases they name), and
+  ``case`` (the modal cases the ELF patterns name for their period, ``ElfInputs.period_modal_case_id``); the ELF
+  story forces that every static run recomputes depend on these. A dynamic run (``run_kind="dynamic"``: modal,
+  response spectrum, time history): ``case`` (the stored case it ran, ``stored_case_id``, and the modal case a
+  response spectrum used, ``modal_case_id``) and ``mass_source`` (the content of the source the run resolved with
+  ``resolve_dynamic_mass_source``).
+
+Design and detailing results keep one stamp, ``design_fingerprint`` (the model with its mass sources and load
+combinations, without the active mass source and the analysis cases), as before per-case staleness.
 """
 
 from __future__ import annotations
 
 import functools
 import hashlib
-from typing import Any, Callable, NamedTuple, Optional
+import inspect
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+DYNAMIC_RESULT_TYPES = ("modal", "rsa", "time_history")
+STATIC, DYNAMIC = "static", "dynamic"
+
+# The reasons a result is stale (stale_reasons), with the text reported for each
+MODEL_CHANGED = "model_changed"
+COMBINATIONS_CHANGED = "combinations_changed"
+CASE_CHANGED = "case_definition_changed"
+MASS_SOURCE_CHANGED = "mass_source_changed"
+CASE_DELETED = "stored_case_deleted"
+BEFORE_PER_CASE = "computed_before_per_case_staleness"
+STALE_REASONS: Dict[str, str] = {
+    MODEL_CHANGED: "the model changed",
+    COMBINATIONS_CHANGED: "the load combinations changed",
+    CASE_CHANGED: "the case definition changed",
+    MASS_SOURCE_CHANGED: "the mass source changed",
+    CASE_DELETED: "the stored case was deleted",
+    BEFORE_PER_CASE: "computed before per-case staleness; re-run",
+}
+_REASON_OF_PART = {"combinations": COMBINATIONS_CHANGED, "case": CASE_CHANGED, "mass_source": MASS_SOURCE_CHANGED}
+
+_SHARED_EXCLUDE = {"metadata", "analysis_cases", "mass_source", "mass_sources", "load_combinations"}
+_DESIGN_EXCLUDE = {"metadata", "analysis_cases", "mass_source"}
+_MISSING = "<missing>"
 
 
-def model_fingerprint(project: Any, with_combinations: bool = True) -> str:
-    """Hash of the inputs an analysis of ``project`` depends on: the structural model, ``Project.seismic_criteria``
-    (plan D4), and the units. A static analysis (``with_combinations``) depends on the load combinations but not on
-    the mass source (which an RSA defines); a dynamic analysis the other way round."""
-    exclude = {"metadata", "analysis_cases"} | ({"mass_source"} if with_combinations else {"load_combinations"})
-    criteria = getattr(project, "seismic_criteria", None)
-    parts = (project.model.model_dump_json(exclude=exclude),
-             "" if criteria is None else criteria.model_dump_json(),
-             str(getattr(project.metadata, "units", "")))
+def _hash(parts: Any) -> str:
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
-class ModelFingerprints(NamedTuple):
-    """Both fingerprints of one state of a project (``model_fingerprint``): of a static analysis (with the load
-    combinations) and of a dynamic one (with the mass source)."""
+def _fingerprint(project: Any, exclude: set) -> str:
+    criteria = getattr(project, "seismic_criteria", None)
+    return _hash((project.model.model_dump_json(exclude=exclude),
+                  "" if criteria is None else criteria.model_dump_json(),
+                  str(getattr(project.metadata, "units", ""))))
 
-    static: str
-    dynamic: str
+
+def model_fingerprint(project: Any) -> str:
+    """The part of every analysis result's stamp that all analyses share (``AnalysisResult.model_fingerprint``): the
+    structural model without its metadata, analysis cases, mass sources (active and defined), and load combinations;
+    ``Project.seismic_criteria`` (plan D4); and the units."""
+    return _fingerprint(project, _SHARED_EXCLUDE)
+
+
+def design_fingerprint(project: Any) -> str:
+    """The stamp of design and detailing results (``DesignResult.model_fingerprint``): the model with its defined
+    mass sources and load combinations, without the active mass source and the analysis cases; the seismic
+    criteria; and the units (the static stamp before per-case staleness, so designs keep their stale behaviour)."""
+    return _fingerprint(project, _DESIGN_EXCLUDE)
+
+
+def _json(obj: Any) -> str:
+    return _MISSING if obj is None else obj.model_dump_json()
+
+
+def _stored_case(model: Any, case_id: Optional[str]) -> Any:
+    if case_id is None:
+        return None
+    return next((ac for ac in getattr(model, "analysis_cases", None) or [] if str(ac.id) == str(case_id)), None)
+
+
+def _named_mass_source(model: Any, ms_id: str) -> str:
+    """The content of the mass source ``ms_id`` as the analyses find it (``model.mass_sources``, else the active
+    source), or a marker when the model no longer defines it."""
+    from .analysis_cases import _find_mass_source
+
+    try:
+        return _find_mass_source(model, ms_id).model_dump_json()
+    except ValueError:
+        return _MISSING
+
+
+def _join(parts: Dict[str, str]) -> str:
+    return ";".join(f"{name}={_hash([text])}" for name, text in parts.items())
+
+
+def _split(stamp: str) -> Dict[str, str]:
+    parts: Dict[str, str] = {}
+    for entry in stamp.split(";"):
+        name, sep, value = entry.partition("=")
+        if sep:
+            parts[name] = value
+    return parts
+
+
+def _static_parts(project: Any) -> Dict[str, str]:
+    """What a static run depends on beyond the shared stamp. The ELF story forces it recomputes
+    (``recompute_generated_loads``) read the mass source each centered struct_load ELF pattern names
+    (``ElfInputs.mass_source_id``; None is the automatic source, built from the load patterns of the shared stamp),
+    and the modal case that gives its period (``ElfInputs.period_modal_case_id``) with that case's mass source."""
+    from struct_core import ModalAnalysis
+
+    from .generated_loads import _elf_groups
+
+    model = project.model
+    combinations = [c.model_dump_json() for c in getattr(model, "load_combinations", None) or []]
+    sources: List[str] = []
+    cases: List[str] = []
+    roots, _, _, _ = _elf_groups(model)
+    for lc in roots:
+        inputs = lc.elf_record.inputs
+        if inputs is None:
+            continue
+        if inputs.mass_source_id is not None:
+            sources.append(f"{lc.id}:{inputs.mass_source_id}:{_named_mass_source(model, inputs.mass_source_id)}")
+        if inputs.period_modal_case_id is not None:
+            case = _stored_case(model, inputs.period_modal_case_id)
+            cases.append(f"{lc.id}:{inputs.period_modal_case_id}:{_json(case)}")
+            if isinstance(case, ModalAnalysis) and case.mass_source_id is not None:
+                sources.append(f"{case.id}:{case.mass_source_id}:{_named_mass_source(model, case.mass_source_id)}")
+    return {"combinations": "\x1e".join(combinations), "mass_source": "\x1e".join(sources),
+            "case": "\x1e".join(cases)}
+
+
+def _dynamic_parts(project: Any, stored_case_id: Optional[str], modal_case_id: Optional[str],
+                   requested_mass_source_id: Optional[str], mass_source: Any = None) -> Dict[str, str]:
+    """What a dynamic run depends on beyond the shared stamp: the stored case it ran and the modal case a response
+    spectrum used (their definitions), and the mass source the run resolves (``resolve_dynamic_mass_source``: the
+    source of the modal case that drives the run, else the requested source, else the active one, else the
+    automatic one). ``mass_source``: the source object the run was given, when the model need not hold it (stamping
+    only; a check finds ``requested_mass_source_id`` in the model)."""
+    from struct_core import ModalAnalysis
+
+    from .analysis_cases import resolve_dynamic_mass_source
+
+    model = project.model
+    stored = _stored_case(model, stored_case_id)
+    modal = _stored_case(model, modal_case_id)
+    cases = []
+    if stored_case_id is not None:
+        cases.append(f"stored:{stored_case_id}:{_json(stored)}")
+    if modal_case_id is not None:
+        cases.append(f"modal:{modal_case_id}:{_json(modal)}")
+    driving = modal if modal_case_id is not None else stored
+    if (stored_case_id is not None or modal_case_id is not None) and not isinstance(driving, ModalAnalysis):
+        source = _MISSING  # the case that decides the mass source is gone (or no longer modal)
+    else:
+        explicit = None
+        if driving is None:
+            explicit = mass_source if mass_source is not None else requested_mass_source_id
+        try:
+            obj, desc, _ = resolve_dynamic_mass_source(project, subject="stamp", stored_case=driving,
+                                                       explicit_mass_source=explicit)
+            source = f"{desc}:{obj.model_dump_json()}"
+        except Exception:  # the source cannot be resolved now: it differs from the one the run used
+            source = _MISSING
+    return {"case": "\x1e".join(cases), "mass_source": source}
+
+
+class ModelFingerprints:
+    """The fingerprints of one state of a project, each computed once, for many ``is_current`` checks of its results
+    (a view that marks each stored result as current or stale). ``model_fingerprints(project)`` computes the shared
+    and design stamps and the static case parts at once; the dynamic case parts are computed per run reference
+    (stored case, modal case, requested mass source) at their first check."""
+
+    def __init__(self, project: Any) -> None:
+        self.project = project
+        self._model: Optional[str] = None
+        self._design: Optional[str] = None
+        self._static: Optional[Dict[str, str]] = None
+        self._dynamic: Dict[Tuple[Optional[str], Optional[str], Optional[str]], Dict[str, str]] = {}
+
+    @property
+    def model(self) -> str:
+        """``model_fingerprint`` of the project."""
+        if self._model is None:
+            self._model = model_fingerprint(self.project)
+        return self._model
+
+    @property
+    def design(self) -> str:
+        """``design_fingerprint`` of the project."""
+        if self._design is None:
+            self._design = design_fingerprint(self.project)
+        return self._design
+
+    @property
+    def static_parts(self) -> Dict[str, str]:
+        """The texts of the static case parts (hashed by ``case_fingerprint``)."""
+        if self._static is None:
+            self._static = _static_parts(self.project)
+        return self._static
+
+    def dynamic_parts(self, stored_case_id: Optional[str], modal_case_id: Optional[str],
+                      requested_mass_source_id: Optional[str]) -> Dict[str, str]:
+        """The texts of the dynamic case parts of a run with these references."""
+        key = (stored_case_id, modal_case_id, requested_mass_source_id)
+        if key not in self._dynamic:
+            self._dynamic[key] = _dynamic_parts(self.project, *key)
+        return self._dynamic[key]
+
+    def case_fingerprint(self, result: Any) -> str:
+        """The ``case_fingerprint`` that ``result`` would carry if its run were repeated on the project now."""
+        if _run_kind(result) == DYNAMIC:
+            parts = self.dynamic_parts(result.stored_case_id, result.modal_case_id, result.requested_mass_source_id)
+        else:
+            parts = self.static_parts
+        return _join(parts)
 
 
 def model_fingerprints(project: Any) -> ModelFingerprints:
-    """The fingerprints of ``project`` as it stands, computed once, for many ``is_current`` checks of its results
-    (a view that marks each stored result as current or stale)."""
-    return ModelFingerprints(static=model_fingerprint(project, with_combinations=True),
-                             dynamic=model_fingerprint(project, with_combinations=False))
+    """The fingerprints of ``project`` as it stands, for many ``is_current`` checks of its results; the shared and
+    design stamps and the static case parts are computed here, once."""
+    fingerprints = ModelFingerprints(project)
+    fingerprints.model, fingerprints.design, fingerprints.static_parts  # noqa: B018 (computed now)
+    return fingerprints
+
+
+def _run_kind(result: Any) -> str:
+    kind = getattr(result, "run_kind", None)
+    if kind is not None:
+        return kind
+    if getattr(result, "result_type", "") in DYNAMIC_RESULT_TYPES or getattr(result, "modal_result", None) is not None:
+        return DYNAMIC
+    return STATIC
+
+
+def _is_analysis_result(result: Any) -> bool:
+    from struct_core import AnalysisResult
+
+    return isinstance(result, AnalysisResult)
+
+
+def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> List[str]:
+    """Why ``result`` no longer describes ``project`` (codes of ``STALE_REASONS``); empty when it is current, and for
+    a result with no stamp (which passes, as before per-case staleness).
+
+    A design or detailing result is stale when ``design_fingerprint`` changed. An analysis result is current when both
+    parts of its stamp match. A result with a ``model_fingerprint`` but no ``case_fingerprint`` was stamped before
+    per-case staleness: it is stale (``BEFORE_PER_CASE``), so that ``run_design`` refuses it."""
+    stamp = getattr(result, "model_fingerprint", None)
+    if stamp is None:
+        return []
+    fps = fingerprints if fingerprints is not None else ModelFingerprints(project)
+    if not _is_analysis_result(result):
+        return [] if stamp == fps.design else [MODEL_CHANGED]
+    case_stamp = result.case_fingerprint
+    if case_stamp is None:
+        return [BEFORE_PER_CASE]
+    reasons = [] if stamp == fps.model else [MODEL_CHANGED]
+    expected = fps.case_fingerprint(result)
+    if case_stamp == expected:
+        return reasons
+    if _run_kind(result) == DYNAMIC:
+        model = project.model
+        if any(cid is not None and _stored_case(model, cid) is None
+               for cid in (result.stored_case_id, result.modal_case_id)):
+            return reasons + [CASE_DELETED]
+    now, then = _split(expected), _split(case_stamp)
+    changed = [_REASON_OF_PART[name] for name in _REASON_OF_PART
+               if name in now or name in then if now.get(name) != then.get(name)]
+    return reasons + (changed or [CASE_CHANGED])
 
 
 def is_current(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> bool:
-    """False when ``result`` was computed from an earlier state of the model (unstamped results pass).
-    ``fingerprints``: ``model_fingerprints(project)``, computed once by a caller that checks many results; None:
-    computed here."""
-    stamp = getattr(result, "model_fingerprint", None)
-    if stamp is None:
-        return True
-    res_type = getattr(result, "result_type", "")
-    if res_type in ("modal", "rsa", "time_history") or getattr(result, "modal_result", None) is not None:
-        dynamic = model_fingerprint(project, with_combinations=False) if fingerprints is None else fingerprints.dynamic
-        return stamp == dynamic
-    if fingerprints is None:
-        return stamp in (model_fingerprint(project, True), model_fingerprint(project, False))
-    return stamp in (fingerprints.static, fingerprints.dynamic)
+    """False when ``result`` was computed from an earlier state of the model (``stale_reasons``; unstamped results
+    pass). ``fingerprints``: ``model_fingerprints(project)``, computed once by a caller that checks many results;
+    None: computed here."""
+    return not stale_reasons(project, result, fingerprints)
+
+
+def stamp_results(project: Any, results: List[Any], run_kind: str, *, stored_case_id: Optional[str] = None,
+                  modal_case_id: Optional[str] = None, mass_source: Any = None) -> None:
+    """Stamp ``results``, all produced by one run on ``project`` as it now stands, with both parts.
+
+    ``run_kind``: ``"static"`` or ``"dynamic"``. For a dynamic run: ``stored_case_id``, the stored case it ran;
+    ``modal_case_id``, the modal case a response spectrum used; ``mass_source``, the source it was given (an ID or a
+    ``MassSource``; recorded only when no stored or modal case decides the source)."""
+    if run_kind not in (STATIC, DYNAMIC):
+        raise ValueError(f"run_kind must be 'static' or 'dynamic', got {run_kind!r}.")
+    shared = model_fingerprint(project)
+    requested: Optional[str] = None
+    if run_kind == STATIC:
+        stored_case_id = modal_case_id = None
+        case = _join(_static_parts(project))
+    else:
+        if stored_case_id is None and modal_case_id is None and mass_source is not None:
+            requested = mass_source if isinstance(mass_source, str) else str(mass_source.id)
+        obj = None if isinstance(mass_source, str) or requested is None else mass_source
+        case = _join(_dynamic_parts(project, stored_case_id, modal_case_id, requested, obj))
+    for res in results:
+        res.model_fingerprint = shared
+        res.case_fingerprint = case
+        res.run_kind = run_kind
+        res.stored_case_id = stored_case_id
+        res.modal_case_id = modal_case_id
+        res.requested_mass_source_id = requested
+
+
+def _dynamic_run_references(project: Any, arguments: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], Any]:
+    """The stored case, modal case, and explicit mass source of a dynamic tool call, from its arguments:
+    ``run_analysis(analysis_type="modal")`` runs the stored ``ModalAnalysis`` named by ``analysis_case_id`` when there
+    is one; ``run_response_spectrum`` names its ``modal_case_id``; each takes ``mass_source``."""
+    from struct_core import ModalAnalysis
+
+    stored_case_id = None
+    if str(arguments.get("analysis_type", "")).lower() == "modal":
+        case = _stored_case(project.model, arguments.get("analysis_case_id"))
+        if isinstance(case, ModalAnalysis):
+            stored_case_id = str(case.id)
+    modal_case_id = arguments.get("modal_case_id")
+    return stored_case_id, None if modal_case_id is None else str(modal_case_id), arguments.get("mass_source")
 
 
 def stamps_results(with_combinations: bool) -> Callable:
-    """Decorator for analysis tools: stamp each result the tool adds or replaces on ``project.analysis_results``.
+    """Decorator for analysis tools: stamp each result the tool adds or replaces on ``project.analysis_results``
+    (``stamp_results``), all the same way.
 
-    Static analyses depend on the model's load combinations; response-spectrum and time-history analyses
-    build their own combinations, so their stamp leaves them out.
+    ``with_combinations``: the tool runs static analyses (``run_analysis``, whose ``analysis_type="modal"`` runs are
+    dynamic); otherwise it runs dynamic ones (response spectrum, time history), which build their own combinations.
     """
     def decorate(tool: Callable) -> Callable:
+        signature = inspect.signature(tool)
+
         @functools.wraps(tool)
         def wrapper(project: Any, *args: Any, **kwargs: Any) -> Any:
             results = getattr(project, "analysis_results", None)
             before = dict(results) if results is not None else {}
             out = tool(project, *args, **kwargs)
             if getattr(out, "ok", False) and getattr(project, "model", None) is not None:
-                an_type = str(kwargs.get("analysis_type", "")).lower()
-                is_dynamic = an_type in ("modal", "rsa", "time_history") or not with_combinations
-                fp_static = model_fingerprint(project, with_combinations=True)
-                fp_dynamic = model_fingerprint(project, with_combinations=False)
-                for key, res in project.analysis_results.items():
-                    if before.get(key) is not res:
-                        res_type = getattr(res, "result_type", "")
-                        if is_dynamic or res_type in ("modal", "rsa", "time_history") or getattr(res, "modal_result", None) is not None:
-                            res.model_fingerprint = fp_dynamic
-                        else:
-                            res.model_fingerprint = fp_static
+                arguments = signature.bind_partial(project, *args, **kwargs).arguments
+                new = list({id(res): res for key, res in project.analysis_results.items()
+                            if before.get(key) is not res}.values())
+                if with_combinations and str(arguments.get("analysis_type", "static")).lower() != "modal":
+                    stamp_results(project, new, STATIC)
+                else:
+                    stored, modal, source = _dynamic_run_references(project, arguments)
+                    stamp_results(project, new, DYNAMIC, stored_case_id=stored, modal_case_id=modal,
+                                  mass_source=source)
             return out
         return wrapper
     return decorate

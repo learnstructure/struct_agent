@@ -56,10 +56,12 @@ def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_t
 def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
     placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
     assert sorted(n for n in REGISTRY + SERVER_TOOLS if placed[n] != 1) == []
-    assert len(REGISTRY) == 47 and sum(placed.values()) == 47 + len(SERVER_TOOLS)
+    assert len(REGISTRY) == 48 and sum(placed.values()) == 48 + len(SERVER_TOOLS)
     assert {"define_mass_source", "define_modal_analysis", "delete_analysis_case", "set_load_pattern_types"} <= set(TOOLSETS["design"])
     for name in ("define_mass_source", "define_modal_analysis", "delete_analysis_case", "set_load_pattern_types"):
         assert TOOL_CLASSES[name] == CHANGES_PROJECT
+    # C8: the read-only case statuses sit with the other reads of the server's project
+    assert "analysis_case_statuses" in TOOLSETS["design"] and TOOL_CLASSES["analysis_case_statuses"] == READS
 
 
 def test_every_tool_of_a_toolset_has_a_class() -> None:

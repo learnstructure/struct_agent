@@ -6,6 +6,41 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **Per-case staleness and `analysis_case_statuses` (studio Phase 3 step C8, decision D2, 13 December 2026).**
+  Before, the stamp of a dynamic result hashed the whole model except the load combinations: the active mass source,
+  every entry of `model.mass_sources`, and none of the analysis case definitions. Editing a mass source that no case
+  used made every modal and static result stale, and editing a modal case's `num_modes`, or the modal case an ELF
+  pattern takes its period from, made nothing stale.
+  - `tools/model_state.py`: each result is stamped in two parts (`stamp_results`, applied by `stamps_results`).
+    `model_fingerprint(project)` (now one argument) hashes what every analysis shares: the model without metadata,
+    analysis cases, mass sources, and load combinations; the seismic criteria; the units. `case_fingerprint` holds
+    named parts: for a static run the load combinations, the mass sources named by the centered ELF patterns
+    (`ElfInputs.mass_source_id`) and by the modal cases they name, and those modal cases
+    (`ElfInputs.period_modal_case_id`); for a dynamic run the stored case it ran, the modal case a response spectrum
+    used, and the content of the mass source `resolve_dynamic_mass_source` resolves (so a change of the active source
+    stales an ad hoc run that used it). The run's references (`stored_case_id`, `modal_case_id`,
+    `requested_mass_source_id`, `run_kind`) are stored on the result. `stale_reasons(project, result, fingerprints)`
+    gives the reasons (`STALE_REASONS`); `is_current` keeps its signature and is true when both parts match. A
+    result with a `model_fingerprint` and no `case_fingerprint` (stamped before C8) is stale with the reason
+    "computed before per-case staleness; re-run", so `run_design` refuses it; an unstamped result passes as before.
+    `ModelFingerprints` is now a small cache class (shared and design stamps, static parts, dynamic parts per run
+    reference); `model_fingerprints(project)` is used as before. Design and detailing results are stamped with the new
+    `design_fingerprint(project)`, the static recipe of before C8, so their stale behaviour and the stamps of saved
+    designs are unchanged (`tools/design.py`).
+  - `tools/analysis_cases.py`: `analysis_case_statuses(project)`, read-only. One row per load pattern (the static
+    group), per stored modal, response spectrum, and time history case, and per other stored result (an ad hoc run),
+    each with `case_id`, `type`, `source`, `status` (`not_run`, `current`, `stale`, `unknown`), `result_keys`, and
+    for a stale row `reason` and `reason_codes`. Exported from `struct_agent.tools` and `struct_agent`, registered in
+    `AgentRunner._tool_map`, in `llm/schemas.py`, in the MCP `design` toolset as `READS` (the toolsets are disjoint,
+    and the reads of the server's project are in `design`), and in `MCP_PLAN.md` (48 registry tools: 9 assistant + 34
+    design + 5 not offered; 51 `TOOL_CLASSES`).
+  - `llm/prompts.py`: one Stage 4 line on `analysis_case_statuses` (approved by the user); `SYSTEM_PROMPT_SHA256`
+    renewed in `tests/test_mcp_assistant.py`.
+  - Tests: `tests/test_case_staleness.py` (new); `tests/test_design_case_refusal.py` and
+    `tests/test_dynamic_mass_source.py` use the new API; tool counts in `tests/test_mcp_toolsets.py` and
+    `tests/test_modal_case.py`.
+
 ### Changed
 - **A stored modal case decides the mass source, with no exceptions (CSI Analysis Reference Manual §17.21.3;
   13 December 2026).** `resolve_dynamic_mass_source` (`tools/analysis_cases.py`) now also refuses an explicit

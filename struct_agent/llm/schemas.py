@@ -725,6 +725,24 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "analysis_case_statuses",
+            "description": (
+                "Read-only: one row per load pattern (the static group), per stored modal, response spectrum, and "
+                "time history case, and per other stored result (an ad hoc run), each with status not_run, "
+                "current, stale, or unknown (no stamp), its stored result keys, and for a stale row the reason: "
+                "the model changed, the load combinations changed, the case definition changed, the mass source "
+                "changed, the stored case was deleted, or computed before per-case staleness. run_design refuses a "
+                "stale result."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "set_load_pattern_types",
             "description": (
                 "Set the load_type and direction of existing load patterns (for example patterns imported from "

@@ -338,8 +338,8 @@ def run_design(
             ),
         )
 
-    from .model_state import model_fingerprint
-    fp = model_fingerprint(project)
+    from .model_state import design_fingerprint
+    fp = design_fingerprint(project)
     design_res.analysis_case_id = case_id
     design_res.model_fingerprint = fp
     detail_res.analysis_case_id = case_id
