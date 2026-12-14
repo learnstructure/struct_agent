@@ -214,7 +214,9 @@ def delete_analysis_case(project: Any, case_id: str) -> ToolResult:
     """Remove an analysis case from ``project.model.analysis_cases`` when nothing references it.
 
     Refused while referenced by a ``ResponseSpectrumAnalysis.modal_case_id`` or an ELF load pattern's
-    ``ElfInputs.period_modal_case_id``, naming every reference.
+    ``ElfInputs.period_modal_case_id``, naming every reference. Deleting one case of a stored 100%-30% pair
+    (``ResponseSpectrumAnalysis.paired_case_id``) leaves the other case unpaired, reported in
+    ``data["unpaired_case_id"]``.
     """
     from .model import merge_defaults_applied
 
@@ -249,6 +251,12 @@ def delete_analysis_case(project: Any, case_id: str) -> ToolResult:
         )
 
     removed = cases.pop(idx)
+    from struct_core import ResponseSpectrumAnalysis
+
+    partner_id = removed.paired_case_id if isinstance(removed, ResponseSpectrumAnalysis) else None
+    if partner_id is not None:
+        p_idx = next(i for i, ac in enumerate(cases) if str(ac.id) == str(partner_id))
+        cases[p_idx] = cases[p_idx].model_copy(update={"paired_case_id": None})
     model.analysis_cases = cases
     merge_defaults_applied(
         project,
@@ -266,6 +274,7 @@ def delete_analysis_case(project: Any, case_id: str) -> ToolResult:
             "case_id": cid,
             "deleted_type": getattr(removed, "type", None),
             "remaining_case_ids": [str(ac.id) for ac in cases],
+            "unpaired_case_id": None if partner_id is None else str(partner_id),
         },
     )
 

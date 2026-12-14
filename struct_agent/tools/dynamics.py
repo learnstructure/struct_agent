@@ -35,6 +35,7 @@ from ..validation.model import check_model_for_analysis
 from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
 from .base import AgentError, ToolResult
 from .model_state import stamps_results
+from .rsa_results import build_rsa_run_summary, rsa_drift_check_status
 
 
 # Suffixes of the ground motion record files the tools read (PEER .AT2, two-column .csv); any other string is the
@@ -486,9 +487,12 @@ def _elf_base_shear_scaling(
         drift_factor = cs_w / vt if (cs_w is not None and 0.0 < vt < cs_w) else 1.0
         factors[d_dir] = factor
         drift_factors[d_dir] = drift_factor
+        # §12.8.2: the ELF code uses min(T, C_u T_a) (struct_load.calculate_elf_story_forces)
+        period_basis = "cu_ta" if t_modal > float(story_forces.cu) * float(story_forces.ta) else "modal"
         per_direction[d_dir] = {
             "system_type": sys_d.system_type, "r_factor": float(sys_d.r_factor), "ta": float(story_forces.ta),
-            "modal_period": t_modal, "period_used": float(story_forces.t_used), "cs": float(story_forces.cs),
+            "cu": float(story_forces.cu), "modal_period": t_modal, "period_used": float(story_forces.t_used),
+            "period_basis": period_basis, "cs": float(story_forces.cs),
             "seismic_weight": w_dir, "elf_base_shear": v_elf, "modal_base_shear": vt, "scale_factor": factor,
             "cs_eq_12_8_7": cs_min, "cs_w_eq_12_8_7": cs_w, "drift_scale_factor": drift_factor,
         }
@@ -1042,7 +1046,7 @@ def _scale_rsa_result_forces(result: AnalysisResult, factor: float) -> AnalysisR
             )
             for st in er.forces
         ]
-        scaled_cf = None
+        scaled_cf: Dict[str, List[BeamSectionForce]] = {}  # model_copy skips validation: never None (M3 bug fix)
         if er.combination_forces:
             scaled_cf = {
                 k: [
@@ -2119,6 +2123,7 @@ def run_response_spectrum(
 
     # 10. ASCE 7-22 story drift and stability (cracked stiffness, recorded seismic criteria)
     drift_rows: Dict[Tuple[int, str], Dict[str, Any]] = {}
+    drift_checked = False
     if (
         eff_cracked
         and criteria is not None
@@ -2146,6 +2151,7 @@ def run_response_spectrum(
                 AgentError(error_type="drift_check_failure", message=f"Story drift / stability evaluation failed: {exc}"),
             )
         analysis_result.code_checks = drift_checks
+        drift_checked = True
         if design_case_id is not None:
             project.analysis_results[design_case_id].code_checks.extend(drift_checks)
 
@@ -2167,6 +2173,19 @@ def run_response_spectrum(
     mmpr = rsa_res["mass_participation_ratio"]
     story_results = _rsa_story_results(project, story_response, elf_scaling, drift_rows, modes)
     shear_use = shear_deformation_use(project.model, include_shear_deformation)
+    _store_rsa_summary(
+        project, analysis_case_id, None if stored_run is None or stored_run["paired"] is None
+        else str(stored_run["paired"].id),
+        spectrum=spec_mode, design_level=is_design_level, spectrum_scale=eff_spectrum_scale,
+        importance_factor=importance_factor if is_design_level else None, combination=eff_combination,
+        mass_source_desc=mass_source_desc, elf_scaling=elf_scaling, story_results=story_results,
+        base_shear_by_direction=base_shear_by_direction,
+        acceleration_factors={d: float(sf_by_dir[d]) for d in dirs_to_run},
+        r_by_direction=dict(r_by_dir) if is_design_level else {}, modes=modes,
+        drift_check=rsa_drift_check_status(checked=drift_checked, design_level=is_design_level,
+                                           cracked=eff_cracked, criteria=criteria, story_response=story_response),
+        displacement_basis=RSA_DISPLACEMENT_BASIS,
+    )
 
     out_data = {
         "analysis_case_id": analysis_case_id,
@@ -2236,6 +2255,15 @@ def run_response_spectrum(
         data=out_data,
         next_suggested_stage="ANALYSIS_COMPLETE",
     )
+
+
+def _store_rsa_summary(project: Any, analysis_case_id: str, paired_case_id: Optional[str], **values: Any) -> None:
+    """Store the run's ``RsaRunSummary`` (``build_rsa_run_summary`` of ``values``) on its result and, for a paired
+    run, on the result of the paired case: the record a reopened project shows without a run (studio Phase 3 M3)."""
+    summary = build_rsa_run_summary(project, **values)
+    for key in (analysis_case_id, paired_case_id):
+        if key is not None:
+            project.analysis_results[key].rsa_summary = summary
 
 
 def _rsa_story_response(

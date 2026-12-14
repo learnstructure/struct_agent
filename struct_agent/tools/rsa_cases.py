@@ -10,6 +10,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from .. import defaults
 from .analysis_cases import _require_project_and_case_id
 from .base import AgentError, ToolResult
+from .rsa_pairs import (
+    _diaphragm_ax_equal, _pairs_close, check_pair_directions, link_partner, resolve_pair_request, validate_rsa_pair,
+)
 
 
 def normalize_spectrum_points(points: Any) -> List[Tuple[float, float]]:
@@ -348,6 +351,7 @@ def _build_validated_rsa_case(
     cracked_sections: bool,
     function_name: Optional[str],
     name: Optional[str],
+    paired_case_id: Optional[str],
 ) -> Tuple[Any, Dict[str, Any]]:
     from struct_core import (
         ResponseSpectrumAnalysis,
@@ -374,7 +378,10 @@ def _build_validated_rsa_case(
         cracked_sections=cracked_sections, spectrum=opts["spectrum"], design_level=eff_dl,
         spectrum_scale=eff_scale, function_name=fn_clean, spectrum_points=eff_pts,
         eccentricity_ratio=opts["eccentricity_ratio"], diaphragm_ax=opts["diaphragm_ax"],
+        paired_case_id=paired_case_id,
     )
+    if paired_case_id is not None:
+        check_pair_directions(rsa_case, next(ac for ac in model.analysis_cases if str(ac.id) == paired_case_id))
     errs = (
         rsa_modal_case_errors(model, rsa_case)
         + rsa_accidental_torsion_errors(model, rsa_case)
@@ -402,12 +409,16 @@ def define_response_spectrum_analysis(
     cracked_sections: bool = False,
     function_name: Optional[str] = None,
     name: Optional[str] = None,
+    paired_case_id: Optional[str] = None,
 ) -> ToolResult:
     """Create or replace a single-direction ``ResponseSpectrumAnalysis`` case on ``project.model.analysis_cases``.
 
     Applies documented conventional defaults from ``defaults.py`` for omitted ``combination`` (``'CQC'``),
     ``damping_ratio`` (``0.05``), and ``eccentricity_ratio`` (``0.05`` on 3D horizontal rigid-diaphragm models),
     reporting them in ``defaults_applied``.
+
+    ``paired_case_id`` pairs the case with the stored orthogonal case it names for the 100%-30% combination of ASCE
+    7-22 §12.5.1.2(a) (``rsa_pairs``: both name each other); None keeps the pair of a redefined case.
     """
     from struct_core import ResponseSpectrumAnalysis
 
@@ -428,11 +439,14 @@ def define_response_spectrum_analysis(
         return ToolResult.failure("define_response_spectrum_analysis", AgentError(error_type="invalid_input", message=msg))
 
     try:
+        eff_pair = resolve_pair_request(model, cid, None if existing_idx is None else cases[existing_idx],
+                                        paired_case_id)
         rsa_case, opts = _build_validated_rsa_case(
             project, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
             combination=combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
             diaphragm_ax=diaphragm_ax, spectrum_points=spectrum_points, design_level=design_level,
             spectrum_scale=spectrum_scale, cracked_sections=cracked_sections, function_name=function_name, name=name,
+            paired_case_id=eff_pair,
         )
     except ValueError as exc:
         msg = str(exc)
@@ -446,6 +460,7 @@ def define_response_spectrum_analysis(
     else:
         action = "created"
         cases.append(rsa_case)
+    link_partner(cases, rsa_case, opts["messages"])
     model.analysis_cases = cases
     merge_defaults_applied(project, opts["applied_defaults"], opts["overridden"])
 
@@ -455,74 +470,14 @@ def define_response_spectrum_analysis(
         "combination": rsa_case.combination, "damping_ratio": rsa_case.damping_ratio,
         "eccentricity_ratio": rsa_case.eccentricity_ratio, "diaphragm_ax": dict(rsa_case.diaphragm_ax),
         "spectrum_scale": rsa_case.spectrum_scale, "cracked_sections": rsa_case.cracked_sections,
-        "function_name": rsa_case.function_name, "name": rsa_case.name, "messages": opts["messages"],
+        "function_name": rsa_case.function_name, "name": rsa_case.name, "paired_case_id": rsa_case.paired_case_id,
+        "messages": opts["messages"],
     }
     if rsa_case.spectrum_points is not None:
         data["n_spectrum_points"] = len(rsa_case.spectrum_points)
     if opts["applied_defaults"]:
         data["defaults_applied"] = [d.model_dump() for d in opts["applied_defaults"]]
     return ToolResult.success("define_response_spectrum_analysis", data=data)
-
-
-def _pairs_close(a: Any, b: Any, *, rel_tol: float = 1e-9, abs_tol: float = 1e-12) -> bool:
-    if a is None or b is None or len(a) != len(b):
-        return False
-    return all(
-        math.isclose(float(t1), float(t2), rel_tol=rel_tol, abs_tol=abs_tol)
-        and math.isclose(float(s1), float(s2), rel_tol=rel_tol, abs_tol=abs_tol)
-        for (t1, s1), (t2, s2) in zip(a, b)
-    )
-
-
-def _diaphragm_ax_equal(ax_a: Dict[str, float], ax_b: Dict[str, float]) -> bool:
-    if set(ax_a) != set(ax_b):
-        return False
-    return all(math.isclose(float(ax_a[k]), float(ax_b[k]), rel_tol=1e-9, abs_tol=1e-12) for k in ax_a)
-
-
-def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) -> Tuple[Any, Any]:
-    """Verify two stored ``ResponseSpectrumAnalysis`` cases form a valid orthogonal X+Y pair; return ``(case_x, case_y)``."""
-    dirs = {case_a.direction, case_b.direction}
-    if dirs != {"X", "Y"}:
-        raise ValueError(
-            f"paired_case_id requires one 'X' and one 'Y' ResponseSpectrumAnalysis case; got "
-            f"{case_a.id!r} (direction={case_a.direction!r}) and {case_b.id!r} (direction={case_b.direction!r})."
-        )
-    case_x, case_y = (case_a, case_b) if case_a.direction == "X" else (case_b, case_a)
-    for field in ("spectrum", "design_level", "modal_case_id", "cracked_sections"):
-        if getattr(case_x, field) != getattr(case_y, field):
-            raise ValueError(
-                f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in {field}: "
-                f"{getattr(case_x, field)!r} vs {getattr(case_y, field)!r}."
-            )
-    if case_x.combination.strip().upper() != case_y.combination.strip().upper():
-        raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in combination: "
-            f"{case_x.combination!r} vs {case_y.combination!r}."
-        )
-    if not math.isclose(float(case_x.damping_ratio), float(case_y.damping_ratio), rel_tol=1e-9, abs_tol=1e-12):
-        raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in damping_ratio: "
-            f"{case_x.damping_ratio:g} vs {case_y.damping_ratio:g}."
-        )
-    if not math.isclose(float(case_x.eccentricity_ratio), float(case_y.eccentricity_ratio), rel_tol=1e-9, abs_tol=1e-12):
-        raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in eccentricity_ratio: "
-            f"{case_x.eccentricity_ratio:g} vs {case_y.eccentricity_ratio:g}."
-        )
-    if not _diaphragm_ax_equal(dict(case_x.diaphragm_ax), dict(case_y.diaphragm_ax)):
-        raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in diaphragm_ax: "
-            f"{dict(case_x.diaphragm_ax)} vs {dict(case_y.diaphragm_ax)}."
-        )
-    if case_x.spectrum == "user" and not _pairs_close(case_x.spectrum_points, case_y.spectrum_points):
-        raise ValueError(f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in spectrum_points.")
-    if not math.isclose(float(case_x.spectrum_scale), float(case_y.spectrum_scale), rel_tol=1e-9, abs_tol=1e-12):
-        raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in spectrum_scale: "
-            f"{case_x.spectrum_scale:g} vs {case_y.spectrum_scale:g}."
-        )
-    return case_x, case_y
 
 
 def _check_stored_spectrum_conflicts(
@@ -690,6 +645,12 @@ def _lookup_stored_rsa_cases(model: Any, analysis_case_id: str, paired_case_id: 
             )
         if detect_model_dimensionality(model) == "2d":
             raise ValueError("Paired X and Y RSA cases require a 3D model (2D models lie in the X-Y plane).")
+        for case, other in ((primary, paired), (paired, primary)):
+            if case.paired_case_id is not None and str(case.paired_case_id) != str(other.id):
+                raise ValueError(
+                    f"RSA case {case.id!r} is paired with {case.paired_case_id!r} (ResponseSpectrumAnalysis."
+                    f"paired_case_id), not with {other.id!r}."
+                )
         return primary, paired
     if primary is None:
         return None, None
@@ -698,7 +659,14 @@ def _lookup_stored_rsa_cases(model: Any, analysis_case_id: str, paired_case_id: 
             f"Analysis case {analysis_case_id!r} is a {type(primary).__name__} (type={primary.type!r}), "
             "not a ResponseSpectrumAnalysis case."
         )
+    if primary.paired_case_id is not None:
+        raise ValueError(
+            f"RSA case {primary.id!r} is paired with {primary.paired_case_id!r} for the 100%-30% combination "
+            f"(ASCE 7-22 §12.5.1.2(a)); run them together with paired_case_id={str(primary.paired_case_id)!r}."
+        )
     return primary, None
+
+
 def _resolve_modal_for_stored_rsa(model: Any, primary: Any) -> Tuple[Optional[Any], Optional[str]]:
     """Resolve the ``ModalAnalysis`` case for a stored RSA case (explicit ID, else single modal case, else None)."""
     from struct_core import ModalAnalysis, rsa_modal_case_errors

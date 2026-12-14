@@ -6,6 +6,31 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **What a response spectrum run stores for the studio, and stored 100%-30% pairs (studio Phase 3 M3, 14 December
+  2026).** Changes a tool schema (`research_paper/experiment_run.md`, 14 December 2026).
+  - `tools/rsa_results.py` (new): `build_rsa_run_summary` and `rsa_drift_check_status`. `run_response_spectrum`
+    stores `AnalysisResult.rsa_summary` (struct_core `RsaRunSummary`) on the result of `analysis_case_id` and, for a
+    paired run, of `paired_case_id`: the values of its data (`elf_scaling`, `story_results`,
+    `acceleration_scale_factor`, `r_factor_by_direction`, `importance_factor`, `mass_source`, `displacement_basis`)
+    and why the drift checks did or did not run. A reopened project shows them without a run. The data keys are
+    unchanged; `elf_scaling["directions"][d]` gains `cu` and `period_basis` (`modal`, or `cu_ta` where T > C_u T_a,
+    §12.8.2).
+  - `define_response_spectrum_analysis(paired_case_id=...)` (and the LLM schema): pairs the case with the stored
+    orthogonal case it names (one X and one Y case, 3D models, ASCE 7-22 §12.5.1.2(a)); both cases then name each
+    other. None keeps the pair of a redefined case. A paired case with other settings than its partner is stored with
+    a message: the paired run refuses until they match. Pairing with a third case, the same direction, or a 2D model is
+    refused. `tools/rsa_pairs.py` (new) holds the pair checks, with `validate_rsa_pair` moved from `rsa_cases.py`.
+  - `run_response_spectrum`: a stored paired case runs only with `paired_case_id` naming its partner; the LLM schema
+    says so.
+  - `delete_analysis_case`: deleting one case of a pair leaves the other unpaired (`data["unpaired_case_id"]`).
+  - Tests: `tests/test_rsa_summary_m3.py`.
+
+### Fixed
+- `tools/dynamics.py` (`_scale_rsa_result_forces`): an element result without combination forces kept
+  `combination_forces=None` after the §12.9.1.4.1 scaling (`model_copy` does not validate), so a project with a scaled
+  3D response spectrum result was saved with `null` and could not be opened again. It is now `{}`.
+
 ### Changed
 - **ASCE 7-22 §12.9.1.4 scaling of response spectrum results, shear deformation of the dynamic tools, and story results (studio Phase 3 step C9; ROADMAP §2 P2 items "The RSA scaling V and the ELF V can use different W and h_n" and "Shear deformation in dynamic tools"; 14 December 2026).** Changes benchmark results (`research_paper/experiment_run.md`, 14 December 2026).
   - `tools/dynamics.py` (`_elf_base_shear_scaling`): V of §12.9.1.4.1 is computed by the ELF code, `struct_load.calculate_elf_story_forces`, with W from the response spectrum's mass source (the sum of the story weights above the base, as the ELF rounds them) and h_n measured from the base (`resolve_base_elevation`), not as the highest node minus the lowest. The S_DS cap of §12.8.1.3 now sees the number of stories, as in the ELF. Reports `base_elevation`, `hn`, `mass_source`, and per direction `seismic_weight`. New `elf_patterns`: the mass source and W of each centered ELF pattern of an analysed direction (recomputed from its `ElfInputs`; stated by the program for imported patterns), with a message naming both sources and both W values where they differ. The ELF patterns are not changed.

@@ -736,6 +736,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "cracked_sections": {"type": "boolean", "description": "Apply ACI 318-25 Table 6.6.3.1.1(a) cracked-section stiffness modifiers at solve time (default: false; refused if frame members already carry I2/I3 modifiers)", "default": False},
                     "function_name": {"type": "string", "description": "Optional response spectrum function name for CSI exchange"},
                     "name": {"type": "string", "description": "Optional human-readable analysis case name"},
+                    "paired_case_id": {"type": "string", "description": "Optional ID of the stored orthogonal ResponseSpectrumAnalysis case (a 'Y' case for an 'X' case, or the reverse; 3D models) that runs with this one for the 100%-30% combination (ASCE 7-22 §12.5.1.2(a)). Both cases then name each other, and run_response_spectrum runs them together with paired_case_id. Omitted: a new case is unpaired, a redefined case keeps its pair."},
                 },
                 "required": ["case_id", "direction", "spectrum"],
             },
@@ -748,7 +749,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "description": (
                 "Remove an analysis case from model.analysis_cases. Refused while the case is referenced by a "
                 "ResponseSpectrumAnalysis.modal_case_id or an ELF load pattern's period_modal_case_id, naming each "
-                "reference."
+                "reference. Deleting one case of a stored 100%-30% pair leaves the other case unpaired (reported)."
             ),
             "parameters": {
                 "type": "object",
@@ -946,7 +947,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "analysis_case_id": {"type": "string", "description": "ID of a stored ResponseSpectrumAnalysis case to run with its stored settings, or a new ID for an ad hoc run (e.g. 'RSA_ASCE_X')"},
-                    "paired_case_id": {"type": "string", "description": "Optional ID of a second stored ResponseSpectrumAnalysis case (orthogonal X+Y pair with identical settings) to run together through direction='both' for 100%-30% combinations (ASCE 7-22 §12.5.1.2(a))"},
+                    "paired_case_id": {"type": "string", "description": "Optional ID of a second stored ResponseSpectrumAnalysis case (orthogonal X+Y pair with identical settings) to run together through direction='both' for 100%-30% combinations (ASCE 7-22 §12.5.1.2(a)). Required for a stored case paired by define_response_spectrum_analysis (paired_case_id), and must name its stored partner."},
                     "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (for ad hoc runs: defaults to 'design' when no user spectrum input is given, or 'user' when one is; omit when running a stored case)"},
                     "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative) for ad hoc runs; omit when running a stored case."},
                     "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses (omit when running a stored case to use its modal case)"},
