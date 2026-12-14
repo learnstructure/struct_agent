@@ -95,8 +95,9 @@ def test_rsa_with_modal_case_uses_the_mass_source_of_that_case():
     assert ref.ok, ref.error
     assert res.data["fundamental_period"] == pytest.approx(ref.data["fundamental_period"], rel=1e-9)
     assert res.data["combined_base_shear"] == pytest.approx(ref.data["combined_base_shear"], rel=1e-9)
-    # W of the §12.9.1.4.1 scaling comes from the same source as the modal mass
-    assert res.data["elf_scaling"]["seismic_weight"]["X"] == pytest.approx(w_ms2, rel=1e-9)
+    # W of the §12.9.1.4.1 scaling comes from the same source as the modal mass, through the ELF code, which
+    # rounds each of the two story weights to 0.01
+    assert abs(res.data["elf_scaling"]["seismic_weight"]["X"] - w_ms2) <= 0.01 + 1e-9
     assert res.data["mass_source"] == "MS2"
     assert any("modal case MODAL" in m and "§17.21.3" in m for m in res.data["messages"])
 

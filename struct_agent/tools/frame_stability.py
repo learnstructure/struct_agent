@@ -534,6 +534,7 @@ def drift_and_stability_checks(
     shears: Dict[Tuple[int, str], float],
     px: Dict[int, float],
     defaults_applied: List[Any],
+    rows: Optional[Dict[Tuple[int, str], Dict[str, Any]]] = None,
 ) -> List[CodeCheckResult]:
     """
     Story drift (ASCE 7-22 §12.12.1, Table 12.12-1, §12.12.1.1) and stability coefficient
@@ -543,7 +544,10 @@ def drift_and_stability_checks(
     drift) under the seismic design forces; ``shears[(story, dir)]`` = seismic design story shear Vx.
     Where 0.10 < theta <= theta_max, the drift is multiplied by 1/(1 - theta). The row of Table 12.12-1
     is ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE`` (the model states no structure type); its record is
-    appended to ``defaults_applied``, which the calling tool reports.
+    appended to ``defaults_applied``, which the calling tool reports. ``rows``, when given, receives the values of
+    each story and direction as data (``design_drift``, ``drift_ratio``, ``allowable_drift``,
+    ``allowable_drift_ratio``, ``drift_passed``, ``stability_coefficient``, ``stability_coefficient_max``,
+    ``stability_passed``, ``p_delta_amplification``), for result tables.
     """
     from struct_load import (
         allowable_story_drift,
@@ -609,6 +613,18 @@ def drift_and_stability_checks(
             seismic_design_category=sdc,
             redundancy_factor=sys_d.redundancy_factor,
         )
+        if rows is not None:
+            rows[(s_idx, direction)] = {
+                "design_drift": design_drift,
+                "drift_ratio": design_drift / story.height,
+                "allowable_drift": allowable,
+                "allowable_drift_ratio": allowable / story.height,
+                "drift_passed": bool(design_drift <= allowable),
+                "stability_coefficient": theta,
+                "stability_coefficient_max": theta_max,
+                "stability_passed": bool(theta <= theta_max),
+                "p_delta_amplification": amplification,
+            }
         reduced_note = (
             f", §12.12.1.1 Delta_a/rho applied (rho={sys_d.redundancy_factor:g})"
             if sys_d.system_type in MOMENT_FRAME_SYSTEMS and sdc in ("D", "E", "F")

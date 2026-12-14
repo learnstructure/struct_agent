@@ -621,10 +621,11 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     cs = calculate_seismic_response_coefficient(
         SeismicParameters(sds=1.0, sd1=0.6, site_class="D", risk_category="II", r_factor=8.0, system_type="rc_smf"), t_used
     )
-    assert info["elf_base_shear"] == pytest.approx(cs * w, rel=1e-9)
+    # The ELF code rounds each story weight to 0.01 and V to 0.001 (struct_load.calculate_seismic_elf)
+    assert info["elf_base_shear"] == pytest.approx(cs * w, rel=1e-5)
     # The design base shear is never below the ELF base shear
     assert res.data["base_shear_by_direction"]["x"] == pytest.approx(
-        max(info["modal_base_shear"], cs * w), rel=1e-9
+        max(info["modal_base_shear"], info["elf_base_shear"]), rel=1e-9
     )
 
 
@@ -665,9 +666,11 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
 
     ms = calculate_mass_source(proj, mass_source=_automatic_source(proj))
     assert ms.story_weights["X"][0.0] == pytest.approx(w_base_hand, rel=1e-6)
-    assert scaling["seismic_weight"] == {"X": pytest.approx(ms.total_seismic_weight["X"], rel=1e-12)}
-    assert scaling["seismic_weight"]["X"] == pytest.approx(
-        ms.total_mass["X"] * ms.gravity_accel - w_base_hand, rel=1e-6
+    n_stories = len(proj.model.stories)
+    # The ELF code rounds each story weight to 0.01 (struct_load.calculate_elf_story_forces)
+    assert abs(scaling["seismic_weight"]["X"] - ms.total_seismic_weight["X"]) <= 0.005 * n_stories + 1e-6
+    assert abs(scaling["seismic_weight"]["X"] - (ms.total_mass["X"] * ms.gravity_accel - w_base_hand)) <= (
+        0.005 * n_stories + 1e-6
     )
 
     # Compare against LoadGenerator ELF W (sum of above-base rounded story weights)
@@ -679,8 +682,7 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
         system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     _, elf_res = LoadGenerator(units="kN, m").apply_lateral_seismic(proj_elf, direction="x")
-    n_stories = len(proj.model.stories)
-    assert abs(scaling["seismic_weight"]["X"] - elf_res.total_weight) <= 0.005 * n_stories + 1e-6
+    assert scaling["seismic_weight"]["X"] == elf_res.total_weight  # one code: the ELF's own W
     assert scaling["directions"]["x"]["elf_base_shear"] == pytest.approx(
         scaling["directions"]["x"]["cs"] * scaling["seismic_weight"]["X"], rel=1e-12
     )
@@ -737,8 +739,8 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
             proj,
             rsa_dummy,
             {"x": 10.0},
-            vertical_axis="y",
             mass_source=None,  # no load patterns: element and added mass only
+            mass_source_desc="element and added mass",
         )
 
     res = run_response_spectrum(
@@ -825,8 +827,9 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     sw_eq = res_eq.data["elf_scaling"]["seismic_weight"]
     ms_eq = calculate_mass_source(proj_eq, mass_source=_automatic_source(proj_eq))
     assert set(sw_eq) == {"X", "Y"}
-    assert sw_eq["X"] == pytest.approx(ms_eq.total_seismic_weight["X"], rel=1e-12)
-    assert sw_eq["Y"] == pytest.approx(ms_eq.total_seismic_weight["Y"], rel=1e-12)
+    n_eq = len(res_eq.data["story_results"]["x"]["stories"])  # the ELF rounds each story weight to 0.01
+    assert abs(sw_eq["X"] - ms_eq.total_seismic_weight["X"]) <= 0.005 * n_eq + 1e-6
+    assert abs(sw_eq["Y"] - ms_eq.total_seismic_weight["Y"]) <= 0.005 * n_eq + 1e-6
     assert sw_eq["X"] == pytest.approx(sw_eq["Y"], rel=1e-12)
 
     proj_uneq = proj_eq.model_copy(deep=True)
@@ -840,6 +843,6 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     sw_uneq = res_uneq.data["elf_scaling"]["seismic_weight"]
     ms_uneq = calculate_mass_source(proj_uneq, mass_source=_automatic_source(proj_uneq))
     assert set(sw_uneq) == {"X", "Y"}
-    assert sw_uneq["X"] == pytest.approx(ms_uneq.total_seismic_weight["X"], rel=1e-12)
-    assert sw_uneq["Y"] == pytest.approx(ms_uneq.total_seismic_weight["Y"], rel=1e-12)
+    assert abs(sw_uneq["X"] - ms_uneq.total_seismic_weight["X"]) <= 0.005 * n_eq + 1e-6
+    assert abs(sw_uneq["Y"] - ms_uneq.total_seismic_weight["Y"]) <= 0.005 * n_eq + 1e-6
     assert sw_uneq["X"] > sw_uneq["Y"]

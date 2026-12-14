@@ -176,7 +176,7 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         )
     ]
     ac = ResponseSpectrumAnalysis(
-        id="RSX", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], scale_factor=9.80665
+        id="RSX", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
     )
 
     model = StructuralModel(

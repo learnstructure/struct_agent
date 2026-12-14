@@ -262,7 +262,7 @@ def test_define_and_delete_modal_analysis_case():
     proj.model.analysis_cases.append(
         ResponseSpectrumAnalysis(
             id="RSA_X", direction="X", combination="CQC", damping_ratio=0.05,
-            modal_case_id="MODAL", spectrum="design",
+            modal_case_id="MODAL", spectrum="design", spectrum_scale=1.0,
         )
     )
     res_del_ref = delete_analysis_case(proj, "MODAL")

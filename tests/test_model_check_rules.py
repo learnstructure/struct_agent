@@ -242,7 +242,7 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     proj, rr = _clean_3d_project()
     proj.model.analysis_cases.append(
         ResponseSpectrumAnalysis(
-            id="RSx", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], scale_factor=9.81
+            id="RSx", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
         )
     )
     proj.model.load_combinations.append(

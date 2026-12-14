@@ -226,7 +226,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         damping_ratio=0.05,
         spectrum="user",
         spectrum_points=pts,
-        scale_factor=g_acc,
+        spectrum_scale=1.0,
         eccentricity_ratio=0.05,
         diaphragm_ax=diaph_ax,
     )
@@ -287,7 +287,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
             cracked_sections=True,
             spectrum="user",
             spectrum_points=pts,
-            scale_factor=g_acc,
+            spectrum_scale=1.0,
             eccentricity_ratio=0.05,
             diaphragm_ax=diaph_ax,
         ),

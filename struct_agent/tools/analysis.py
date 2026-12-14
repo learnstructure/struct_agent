@@ -765,6 +765,32 @@ def modal_participation(project: Any, modes: list) -> dict[str, Any]:
     return out
 
 
+def shear_deformation_use(model: Any, include_shear_deformation: Optional[bool]) -> dict[str, Any]:
+    """Which frame elements a run gives shear deformation (Timoshenko beam theory).
+
+    ``include_shear_deformation=None`` uses each element's own ``include_shear_deformation`` flag (the solvers'
+    adapters read it); True or False overrides every element. Returns ``elements`` (``"all"``, ``"none"``, or
+    ``"mixed"``), the counts ``with_shear`` and ``frame_elements``, and ``source`` (``"element flags"`` or
+    ``"run override"``). ``AnalysisResult.stiffness_basis`` records only an override, so this states the rest.
+    """
+    from struct_core import BeamElement
+
+    frames = [e for e in model.elements if isinstance(e, BeamElement)]
+    if include_shear_deformation is None:
+        with_shear = sum(1 for e in frames if e.include_shear_deformation)
+        source = "element flags"
+    else:
+        with_shear = len(frames) if include_shear_deformation else 0
+        source = "run override"
+    if with_shear == 0:
+        elements = "none"
+    elif with_shear == len(frames):
+        elements = "all"
+    else:
+        elements = "mixed"
+    return {"elements": elements, "with_shear": with_shear, "frame_elements": len(frames), "source": source}
+
+
 def _dead_and_live_ids(model: Any) -> tuple:
     """Dead-type case IDs and live case IDs using canonical load classification."""
     from struct_core import classify_load_case

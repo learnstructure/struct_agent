@@ -108,24 +108,26 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     g = float(parse_units(proj.metadata.units).gravity_acceleration)
     stored = next(ac for ac in proj.model.analysis_cases if ac.id == "RSA_X")
     assert isinstance(stored, ResponseSpectrumAnalysis)
-    assert stored.scale_factor == pytest.approx(g * 1.0 / 8.0, rel=1e-12)
+    assert stored.spectrum_scale == pytest.approx(1.0, rel=1e-12)
+    assert res_d.data["spectrum_scale"] == pytest.approx(1.0, rel=1e-12)
 
-    # User spectrum: elastic default (design_level=False) and design_level=True
+    # User spectrum: elastic default (design_level=False) and design_level=True store spectrum_scale cleanly
     pts = [[0.0, 0.4], [0.2, 1.0], [1.0, 0.5], [4.0, 0.1]]
     res_u = define_response_spectrum_analysis(
         proj, "RSA_U_EL", "Y", "user", spectrum_points=pts, combination="SRSS", eccentricity_ratio=0.0,
+        spectrum_scale=1.35,
     )
     assert res_u.ok, res_u.error
     assert res_u.data["design_level"] is False
-    assert res_u.data["scale_factor"] == pytest.approx(g, rel=1e-12)
+    assert res_u.data["spectrum_scale"] == pytest.approx(1.35, rel=1e-12)
     assert res_u.data["n_spectrum_points"] == 4
 
     res_u_dl = define_response_spectrum_analysis(
-        proj, "RSA_U_DL", "Y", "user", spectrum_points=pts, design_level=True, spectrum_scale=1.0,
+        proj, "RSA_U_DL", "Y", "user", spectrum_points=pts, design_level=True, spectrum_scale=1.25,
     )
     assert res_u_dl.ok, res_u_dl.error
     assert res_u_dl.data["design_level"] is True
-    assert res_u_dl.data["scale_factor"] == pytest.approx(g * 1.0 / 8.0, rel=1e-12)
+    assert res_u_dl.data["spectrum_scale"] == pytest.approx(1.25, rel=1e-12)
 
     # Delete RSA case and verify referenced ModalAnalysis cannot be deleted while referenced
     assert not delete_analysis_case(proj, "MOD_1").ok
@@ -139,7 +141,7 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     assert not define_response_spectrum_analysis(proj, "BAD_DIR2", "W", "design").ok
     assert not define_response_spectrum_analysis(proj, "BAD_MC", "X", "design", modal_case_id="MISSING").ok
     proj.model.analysis_cases.append(
-        ResponseSpectrumAnalysis(id="OTHER_RSA", direction="X", spectrum="user", spectrum_points=[(0.0, 0.5)], scale_factor=g)
+        ResponseSpectrumAnalysis(id="OTHER_RSA", direction="X", spectrum="user", spectrum_points=[(0.0, 0.5)], spectrum_scale=1.0)
     )
     assert not define_response_spectrum_analysis(proj, "BAD_MC2", "X", "design", modal_case_id="OTHER_RSA").ok
     assert not define_response_spectrum_analysis(proj, "BAD_U_NOPTS", "X", "user").ok
@@ -354,14 +356,64 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
         assert not fail.ok
         assert expected_field in fail.error.message
 
-    # scale_factor mismatch on user spectra
+    # spectrum_scale mismatch on both design and user pairs
+    p_dl_sf = copy.deepcopy(proj_ref)
+    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DX", "X", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DY", "Y", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.2).ok
+    fail_dl_sf = run_response_spectrum(p_dl_sf, analysis_case_id="RSA_DX", paired_case_id="RSA_DY")
+    assert not fail_dl_sf.ok
+    assert "spectrum_scale" in fail_dl_sf.error.message
+
     pts = [[0.0, 0.4], [1.0, 0.5]]
     p_sf = copy.deepcopy(proj_ref)
     assert define_response_spectrum_analysis(p_sf, "RSA_UX", "X", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
     assert define_response_spectrum_analysis(p_sf, "RSA_UY", "Y", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.5).ok
     fail_sf = run_response_spectrum(p_sf, analysis_case_id="RSA_UX", paired_case_id="RSA_UY")
     assert not fail_sf.ok
-    assert "scale_factor" in fail_sf.error.message
+    assert "spectrum_scale" in fail_sf.error.message
+
+
+def test_d14_design_rsa_follows_criteria_r_and_ie_change_at_run_time():
+    """D14 reproduction: R=8 -> R=5 in seismic_criteria marks case stale and scales unscaled base shear by 8/5."""
+    proj = _frame_3d()
+    g = float(parse_units(proj.metadata.units).gravity_acceleration)
+    assert define_modal_analysis(proj, "MOD_1", num_modes=6).ok
+    res_def = define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD_1")
+    assert res_def.ok, res_def.error
+    assert res_def.data["spectrum_scale"] == pytest.approx(1.0)
+
+    r1 = run_response_spectrum(proj, analysis_case_id="RSA_X")
+    assert r1.ok, r1.error
+    assert r1.data["spectrum_scale"] == pytest.approx(1.0)
+    assert r1.data["acceleration_scale_factor"]["x"] == pytest.approx(g * 1.0 / 8.0, rel=1e-12)
+    assert r1.data["r_factor_by_direction"] == {"x": pytest.approx(8.0)}
+    assert r1.data["importance_factor"] == pytest.approx(1.0)
+    vt1 = float(r1.data["elf_scaling"]["directions"]["x"]["modal_base_shear"])
+
+    # Change seismic system to rc_imf (R = 5) -> stored RSA_X becomes stale
+    assert set_seismic_criteria(
+        proj,
+        sds=0.8,
+        sd1=0.45,
+        tl=8.0,
+        site_class="D",
+        risk_category="II",
+        system_type="rc_imf",
+        redundancy_factor=1.0,
+    ).ok
+    st = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
+    assert st["RSA_X"]["status"] == "stale"
+    assert "model_changed" in st["RSA_X"]["reason_codes"]
+
+    # Re-run succeeds with updated R=5 and unscaled modal base shear = (8/5) * vt1
+    r2 = run_response_spectrum(proj, analysis_case_id="RSA_X")
+    assert r2.ok, r2.error
+    assert r2.data["acceleration_scale_factor"]["x"] == pytest.approx(g * 1.0 / 5.0, rel=1e-12)
+    assert r2.data["r_factor_by_direction"] == {"x": pytest.approx(5.0)}
+    vt2 = float(r2.data["elf_scaling"]["directions"]["x"]["modal_base_shear"])
+    assert vt2 == pytest.approx((8.0 / 5.0) * vt1, rel=1e-9)
+    st_after = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
+    assert st_after["RSA_X"]["status"] == "current"
 
 
 def test_rsa_analysis_case_statuses_lifecycle():

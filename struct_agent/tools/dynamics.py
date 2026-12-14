@@ -32,7 +32,7 @@ from struct_core import (
 )
 from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
-from .analysis import _detect_solver, modal_participation, shell_model_refusal
+from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
 from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
@@ -204,7 +204,7 @@ def _rsa_design_envelope(
     directional: Dict[str, AnalysisResult],
     *,
     solver: str,
-    include_shear_deformation: bool,
+    include_shear_deformation: Optional[bool],
     cracked_sections: bool = False,
     second_order: bool = False,
     centered_by_dir: Optional[Dict[str, AnalysisResult]] = None,
@@ -367,8 +367,7 @@ def _rsa_design_envelope(
     design = envelope_results(comb_results, output_case_id=f"{analysis_case_id}_design")
     from struct_core.analysis_result import format_stiffness_basis
     design.stiffness_basis = format_stiffness_basis(
-        cracked=cracked_sections,
-        include_shear_deformation=True if include_shear_deformation else None,
+        cracked=cracked_sections, include_shear_deformation=include_shear_deformation,
     )
     design.code_checks = list(report.checks) if report else []
     for res in gravity.values():
@@ -378,7 +377,8 @@ def _rsa_design_envelope(
 
 
 def _solve_static_case(
-    project: Any, load_case: Any, solver: str, modifiers: Optional[Dict[Any, float]], include_shear_deformation: bool
+    project: Any, load_case: Any, solver: str, modifiers: Optional[Dict[Any, float]],
+    include_shear_deformation: Optional[bool],
 ) -> AnalysisResult:
     """Linear static analysis of an auxiliary load case on a copy of the project model."""
     trial = project.model_copy(deep=False)
@@ -409,19 +409,29 @@ def _solve_static_case(
     return res
 
 
+RSA_DISPLACEMENT_BASIS = (
+    "Response spectrum displacements are elastic displacements delta_e under the spectrum divided by R/I_e "
+    "(ASCE 7-22 §12.9.1.2), multiplied by C_s W/V_t where §12.9.1.4.2 applies. They do not include C_d/I_e "
+    "(§12.8.6.3): the story drift check (§12.12.1) applies it."
+)
+
+
 def _elf_base_shear_scaling(
     project: Any,
     rsa_by_direction: Dict[str, Dict[str, Any]],
     base_shear_by_direction: Dict[str, float],
     *,
-    vertical_axis: str,
     mass_source: Any,
+    mass_source_desc: str,
 ) -> Dict[str, Any]:
-    """Force scale factors per ASCE 7-22 §12.9.1.4.1 for each analysed direction using that direction's R and T_a.
+    """ASCE 7-22 §12.9.1.4 scale factors of each analysed horizontal direction.
 
-    V = Cs W (Section 12.8) with the period T of the mode that dominates the direction, capped at
-    Cu Ta; where the modal base shear Vt < V, the factor is V / Vt (otherwise 1.0). W comes from ``mass_source``,
-    the source of the modal mass (resolved by the caller).
+    §12.9.1.4.1: V is the §12.8 base shear, computed by ``struct_load.calculate_elf_story_forces`` (the ELF code)
+    with the period T of the mode that dominates the direction, limited to C_u T_a, h_n above the base
+    (``resolve_base_elevation``), and W from ``mass_source``, the source of the modal mass (resolved by the caller).
+    Where the modal base shear V_t < V, forces are multiplied by V/V_t. §12.9.1.4.2: where S_1 >= 0.6 (Eq. 12.8-7
+    applies) and V_t < C_s W, displacements are multiplied by C_s W/V_t, with C_s of Eq. 12.8-7 and the same W.
+    Where an ELF pattern of the model took W from another mass source (or W differs), a message names both.
     """
     criteria = getattr(project, "seismic_criteria", None)
     if criteria is None:
@@ -437,64 +447,159 @@ def _elf_base_shear_scaling(
     if raw_units is None:
         raise ValueError("Units are required for ASCE 7-22 §12.9.1.4 base shear scaling.")
     from struct_core import parse_units
-    from struct_load import (
-        approximate_fundamental_period,
-        calculate_mass_source,
-        calculate_seismic_response_coefficient,
-        criteria_system,
-        get_cu_coefficient,
-        seismic_parameters,
-    )
+    from struct_load import calculate_elf_story_forces, criteria_system, minimum_cs_eq_12_8_7, seismic_parameters
 
     units = parse_units(raw_units)
-    ms_res = calculate_mass_source(project, mass_source=mass_source)
-    elevations = [float(getattr(n, vertical_axis)) for n in project.model.nodes]
-    hn = (max(elevations) - min(elevations)) if elevations else 0.0
-    if not ms_res.above_base_seismic_weight or hn <= 1e-9:
-        raise ValueError(
-            "ASCE 7-22 §12.9.1.4.1 ELF base shear scaling is not defined when no elevation lies above "
-            "the base (effective seismic weight W per §12.7.2 requires mass above the base and hn > 0)."
-        )
-    cu = get_cu_coefficient(float(criteria.site.sd1))
-
     per_direction: Dict[str, Any] = {}
     factors: Dict[str, float] = {}
+    drift_factors: Dict[str, float] = {}
     weights_used: Dict[str, float] = {}
     tas_used: Dict[str, float] = {}
+    messages: List[str] = []
+    geometry: Dict[str, float] = {}
     for d_dir, res in rsa_by_direction.items():
         dir_key = d_dir.upper()
-        w_dir = ms_res.total_seismic_weight[dir_key]
-        weights_used[dir_key] = w_dir
         sys_d = criteria_system(criteria, d_dir)
         if sys_d.system_type is None:
             raise ValueError(
                 f"Direction '{d_dir}' on Project.seismic_criteria has no system_type; ASCE 7-22 §12.9.1.4.1 "
                 "requires system_type to determine T_a (Table 12.8-2)."
             )
-        ta_d = approximate_fundamental_period(hn, system_type=sys_d.system_type, units=units)
-        tas_used[d_dir] = ta_d
         params_d = seismic_parameters(criteria, d_dir)
         mmpr = np.asarray(res["mass_participation_ratio"], dtype=float)
         t_modal = float(np.asarray(res["periods"], dtype=float)[int(np.argmax(mmpr))])
-        t_used = min(t_modal, cu * ta_d)
-        cs = calculate_seismic_response_coefficient(params_d, t_used)
-        v_elf = cs * w_dir
+        elf = calculate_elf_story_forces(
+            project.model, {dir_key: params_d}, units=units, mass_source=mass_source, custom_period=t_modal,
+            messages=messages,
+        )
+        story_forces = elf.by_direction[dir_key]
+        w_dir = float(story_forces.total_weight)
+        v_elf = float(story_forces.base_shear)
+        hn = float(elf.stories[-1].elevation) - float(elf.base_elevation)
+        geometry = {"base_elevation": float(elf.base_elevation), "hn": hn}
+        weights_used[dir_key] = w_dir
+        tas_used[d_dir] = float(story_forces.ta)
         vt = base_shear_by_direction[d_dir]
         factor = v_elf / vt if 0.0 < vt < v_elf else 1.0
+        cs_min = minimum_cs_eq_12_8_7(params_d)
+        cs_w = None if cs_min is None else cs_min * w_dir
+        drift_factor = cs_w / vt if (cs_w is not None and 0.0 < vt < cs_w) else 1.0
         factors[d_dir] = factor
+        drift_factors[d_dir] = drift_factor
         per_direction[d_dir] = {
-            "system_type": sys_d.system_type, "r_factor": float(sys_d.r_factor), "ta": ta_d,
-            "modal_period": t_modal, "period_used": t_used, "cs": cs,
-            "elf_base_shear": v_elf, "modal_base_shear": vt, "scale_factor": factor,
+            "system_type": sys_d.system_type, "r_factor": float(sys_d.r_factor), "ta": float(story_forces.ta),
+            "modal_period": t_modal, "period_used": float(story_forces.t_used), "cs": float(story_forces.cs),
+            "seismic_weight": w_dir, "elf_base_shear": v_elf, "modal_base_shear": vt, "scale_factor": factor,
+            "cs_eq_12_8_7": cs_min, "cs_w_eq_12_8_7": cs_w, "drift_scale_factor": drift_factor,
         }
+        if drift_factor > 1.0:
+            messages.append(
+                f"ASCE 7-22 §12.9.1.4.2: V_t = {vt:.6g} < C_s W = {cs_min:.6g} × {w_dir:.6g} = {cs_w:.6g} in "
+                f"{dir_key} (C_s of Eq. 12.8-7, S_1 >= 0.6), so the {dir_key} displacements and drifts are "
+                f"multiplied by {drift_factor:.4f}."
+            )
     distinct_ta = {round(v, 12) for v in tas_used.values()}
     ta_out: Any = next(iter(tas_used.values())) if len(distinct_ta) == 1 else tas_used
+    elf_patterns = _elf_pattern_weights(project, per_direction, mass_source_desc, units)
+    for rec in elf_patterns:
+        if rec.get("message"):
+            messages.append(rec["message"])
     return {
         "applied": True,
-        "reason": "ASCE 7-22 Section 12.9.1.4.1: forces scaled by V/Vt where Vt < V.",
-        "seismic_weight": weights_used, "ta": ta_out, "cu": cu,
-        "directions": per_direction, "factors": factors,
+        "reason": (
+            "ASCE 7-22 §12.9.1.4.1: forces scaled by V/V_t where V_t < V. §12.9.1.4.2: displacements scaled by "
+            "C_s W/V_t where V_t < C_s W, with C_s of Eq. 12.8-7 (S_1 >= 0.6)."
+        ),
+        "mass_source": mass_source_desc,
+        "seismic_weight": weights_used, "ta": ta_out, "cu": float(story_forces.cu),
+        "base_elevation": geometry["base_elevation"], "hn": geometry["hn"],
+        "directions": per_direction, "factors": factors, "drift_factors": drift_factors,
+        "displacement_basis": RSA_DISPLACEMENT_BASIS,
+        "elf_patterns": [{k: v for k, v in rec.items() if k != "message"} for rec in elf_patterns],
+        "messages": messages,
     }
+
+
+def _elf_pattern_weights(
+    project: Any, per_direction: Dict[str, Any], mass_source_desc: str, units: Any
+) -> List[Dict[str, Any]]:
+    """The W of each centered ELF pattern of the analysed directions, beside the W of the §12.9.1.4 V.
+
+    A pattern generated by ``apply_seismic_loads`` gets its W again from its ``ElfInputs`` and the current model
+    (as an analysis run recomputes it); an imported pattern reports the W its program stated. A record carries a
+    ``message`` where the mass source or W differs from those of the response spectrum.
+    """
+    from struct_core import get_unit_labels
+    from struct_load import calculate_elf_story_forces, seismic_parameters
+
+    from .generated_loads import AUTOMATIC_MASS_SOURCE, GENERATOR_SOURCE
+
+    force = get_unit_labels(units).force
+    criteria = project.seismic_criteria
+    out: List[Dict[str, Any]] = []
+    for lc in project.model.load_cases:
+        rec = lc.elf_record
+        if rec is None or rec.base_case_id is not None or rec.direction not in per_direction:
+            continue
+        w_rsa = float(per_direction[rec.direction]["seismic_weight"])
+        entry: Dict[str, Any] = {"case_id": str(lc.id), "direction": rec.direction, "source": rec.source}
+        if rec.inputs is not None and rec.source == GENERATOR_SOURCE:
+            inputs = rec.inputs
+            entry["mass_source"] = inputs.mass_source_id or AUTOMATIC_MASS_SOURCE
+            try:
+                elf = calculate_elf_story_forces(
+                    project.model, {rec.direction.upper(): seismic_parameters(criteria, rec.direction)},
+                    units=units, mass_source=inputs.mass_source_id, storage_live_cases=inputs.storage_live_cases,
+                    partition_cases=inputs.partition_cases, snow_cases=inputs.snow_cases,
+                    flat_roof_snow_pressure=inputs.flat_roof_snow_pressure,
+                )
+            except ValueError as exc:
+                entry["seismic_weight"] = None
+                entry["message"] = (
+                    f"ELF pattern {str(lc.id)!r}: its W (mass source {entry['mass_source']!r}) could not be computed "
+                    f"for comparison with the ASCE 7-22 §12.9.1.4 W of this response spectrum: {exc}"
+                )
+                out.append(entry)
+                continue
+            entry["seismic_weight"] = float(elf.by_direction[rec.direction.upper()].total_weight)
+        else:
+            entry["mass_source"] = f"stated by {rec.source}"
+            entry["seismic_weight"] = None if rec.seismic_weight is None else float(rec.seismic_weight)
+        w_elf = entry["seismic_weight"]
+        same_source = entry["mass_source"] == mass_source_desc
+        same_weight = w_elf is not None and abs(w_elf - w_rsa) <= 1e-9 * max(abs(w_rsa), 1.0)
+        entry["same_seismic_weight"] = same_weight
+        if not (same_source and same_weight):
+            w_text = "an unstated W" if w_elf is None else f"W = {w_elf:.6g} {force}"
+            entry["message"] = (
+                f"ELF pattern {str(lc.id)!r} ({rec.direction.upper()}) used {w_text} from mass source "
+                f"{entry['mass_source']!r}; the ASCE 7-22 §12.9.1.4 base shear V of this response spectrum uses "
+                f"W = {w_rsa:.6g} {force} from its own mass source {mass_source_desc!r}, the source of the modal mass."
+            )
+        out.append(entry)
+    return out
+
+
+def _scale_rsa_result_displacements(result: AnalysisResult, factor: float) -> AnalysisResult:
+    """Multiply the node displacements of ``result`` by ``factor`` (ASCE 7-22 §12.9.1.4.2); forces stay."""
+    scaled_nodes = {}
+    for nid, nr in result.node_results.items():
+        d = nr.displacement
+        if d is not None:
+            d = d.model_copy(update={k: getattr(d, k) * factor for k in ("ux", "uy", "uz", "rx", "ry", "rz")})
+        scaled_nodes[nid] = nr.model_copy(update={"displacement": d})
+    return result.model_copy(update={"node_results": scaled_nodes})
+
+
+def _scale_rsa_result(result: Optional[AnalysisResult], force_factor: float, drift_factor: float) -> Optional[AnalysisResult]:
+    """Forces by the §12.9.1.4.1 factor, displacements by the §12.9.1.4.2 factor (each skipped when 1.0)."""
+    if result is None:
+        return None
+    if abs(force_factor - 1.0) > 1e-12:
+        result = _scale_rsa_result_forces(result, force_factor)
+    if abs(drift_factor - 1.0) > 1e-12:
+        result = _scale_rsa_result_displacements(result, drift_factor)
+    return result
 
 
 def _ground_motion_failure(tool_name: str, ground_motion: Any, exc: Exception) -> ToolResult:
@@ -529,7 +634,7 @@ def run_time_history(
     method: str = "newmark_beta",
     solver: str = "auto",
     mass_source: Optional[Any] = None,
-    include_shear_deformation: bool = False,
+    include_shear_deformation: Optional[bool] = None,
     envelope_to_design: bool = True,
 ) -> ToolResult:
     """
@@ -575,6 +680,10 @@ def run_time_history(
         A ``MassSource`` or the ID of one in the model. When omitted, the active ``model.mass_source`` if any, else
         the automatic ASCE 7-22 §12.7.2 source (``resolve_dynamic_mass_source``). The source used is reported in
         ``data["mass_source"]``; ``model.mass_source`` is not changed.
+    include_shear_deformation
+        None (default) uses each frame element's own ``include_shear_deformation`` flag, as ``run_analysis``;
+        True or False overrides every element. ``data["shear_deformation"]`` states which elements had it (all,
+        none, or mixed); the result's ``stiffness_basis`` records an override, and no qualifier for the element flags.
     envelope_to_design
         If True, calculates peak dynamic force envelopes (axial P, shear V, moment M)
         across all time steps for each member, populating ``ElementResult`` so downstream
@@ -855,6 +964,8 @@ def run_time_history(
     th_result = TimeHistoryResult(dt=float(gm.dt), time_steps=th_steps)
 
     # 8. Assemble AnalysisResult
+    from struct_core.analysis_result import format_stiffness_basis
+
     analysis_result = AnalysisResult(
         analysis_case_id=analysis_case_id,
         element_results=element_results,
@@ -863,6 +974,7 @@ def run_time_history(
         time_history_result=th_result,
         result_type="time_history",
         carries_factored_actions=False,
+        stiffness_basis=format_stiffness_basis(cracked=False, include_shear_deformation=include_shear_deformation),
     )
 
     project.analysis_results[analysis_case_id] = analysis_result
@@ -888,6 +1000,8 @@ def run_time_history(
         "direction": direction,
         "damping_ratio": eff_damping,
         "mass_source": mass_source_desc,
+        "stiffness_basis": analysis_result.stiffness_basis,
+        "shear_deformation": shear_deformation_use(project.model, include_shear_deformation),
         "duration": float(time_series[-1]),
         "n_steps": n_t,
         "pga": float(np.max(np.abs(gm.acceleration))),
@@ -1032,7 +1146,7 @@ def _build_3d_spectrum_points(
     gm_scale_factor: float,
     n_modes: Optional[int],
     mass_source: Any,
-    include_shear_deformation: bool,
+    include_shear_deformation: Optional[bool],
     modifiers: Optional[Dict[Any, float]],
 ) -> List[Tuple[float, float]]:
     """Build strictly increasing ``(T, Sa_in_g)`` points for ``ResponseSpectrumAnalysis.spectrum_points``."""
@@ -1305,7 +1419,7 @@ def run_response_spectrum(
     scale_factor: Optional[float] = None,
     solver: str = "auto",
     mass_source: Optional[Any] = None,
-    include_shear_deformation: bool = False,
+    include_shear_deformation: Optional[bool] = None,
     envelope_to_design: bool = True,
     cracked_sections: Optional[bool] = None,
     second_order: bool = False,
@@ -1330,6 +1444,19 @@ def run_response_spectrum(
       otherwise ``mass_source`` if given, else the active ``model.mass_source``, else the automatic ASCE 7-22
       §12.7.2 source. The same source gives the modal mass and W of §12.9.1.4 and §12.12; ``model.mass_source`` is
       not changed.
+    - ASCE 7-22 §12.9.1.4 (design-level runs with site criteria, ``data["elf_scaling"]``): V of §12.8 from the ELF
+      code (``struct_load.calculate_elf_story_forces``) with that W, h_n above the base, and the modal period limited
+      to C_u T_a. Forces are multiplied by V/V_t where V_t < V (§12.9.1.4.1). Where S_1 >= 0.6 and V_t < C_s W
+      (C_s of Eq. 12.8-7), every displacement (the directional results, the summary result, the ``<id>_design``
+      envelope, and the story drifts) is multiplied by C_s W/V_t once (§12.9.1.4.2). Displacements are elastic
+      (no C_d/I_e); the story drift check applies C_d/I_e. A message names an ELF pattern whose W differs.
+    - ``data["story_results"]`` (horizontal directions of design-level or cracked-section runs on a frame with
+      columns): per story the elevation, story force and shear (after §12.9.1.4.1), drift, and, where the drift checks
+      run (``cracked_sections=True``), C_d δ/I_e, the drift ratio, the §12.12.1 limit, pass/fail, and θ (§12.8.7);
+      with the cumulative modal mass participation of the direction.
+    - ``include_shear_deformation``: None (default) uses each frame element's own flag, as ``run_analysis``; True or
+      False overrides every element. ``data["shear_deformation"]`` states which elements had it (all, none, or
+      mixed); ``stiffness_basis`` records an override, and no qualifier where the element flags applied.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -1394,7 +1521,10 @@ def run_response_spectrum(
             spec_mode = stored_run["spec_mode"]
             is_design_level = stored_run["is_design_level"]
             criteria = stored_run["criteria"]
+            eff_spectrum_scale = stored_run["spectrum_scale"]
             sf_by_dir = stored_run["sf_by_dir"]
+            r_by_dir = stored_run["r_by_dir"]
+            importance_factor = stored_run["importance_factor"]
             eff_spectrum_curve = stored_run["spectrum_points"]
             eff_function_name = stored_run["function_name"]
         else:
@@ -1425,6 +1555,13 @@ def run_response_spectrum(
                 project, spectrum=spectrum, design_level=eff_design_level, spectrum_curve=eff_spectrum_curve,
                 ground_motion=ground_motion, Sa=Sa, Sd=Sd, dirs_to_run=dirs_to_run, spectrum_scale=eff_spectrum_scale,
             )
+            r_by_dir: Dict[str, float] = {}
+            importance_factor: Optional[float] = None
+            if is_design_level and criteria is not None:
+                from struct_load import criteria_system
+
+                importance_factor = float(criteria.importance_factor)
+                r_by_dir = {d: float(criteria_system(criteria, d).r_factor) for d in dirs_to_run}
     except ValueError as exc:
         msg = str(exc)
         if msg.startswith("Unknown "):
@@ -1517,10 +1654,7 @@ def run_response_spectrum(
     except ValueError as exc:
         return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
     rsa_messages.extend(cracked_notes)
-    rsa_stiffness_basis = format_stiffness_basis(
-        cracked=eff_cracked,
-        include_shear_deformation=True if include_shear_deformation else None,
-    )
+    rsa_stiffness_basis = format_stiffness_basis(cracked=eff_cracked, include_shear_deformation=include_shear_deformation)
 
     rsa_res = None
     rsa_res_by_dir: Dict[str, Dict[str, Any]] = {}
@@ -1530,7 +1664,7 @@ def run_response_spectrum(
     directional: Dict[str, AnalysisResult] = {}
     structure = None
     dir_forces_2d: Dict[str, Dict[Any, List[float]]] = {}
-    node_disps_2d: Dict[Any, List[float]] = {}
+    dir_disps_2d: Dict[str, Dict[Any, List[float]]] = {}
 
     if resolved_solver == "fem2d":
         try:
@@ -1594,20 +1728,17 @@ def run_response_spectrum(
                 rsa_res = sub_res
                 rsa_res_by_dir[d_dir] = sub_res
                 base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
-                if eff_cracked and d_dir in ("x", "y"):
+                if (eff_cracked or is_design_level) and d_dir in ("x", "y"):
                     story_response[d_dir] = _rsa_story_response(project, structure, sub_res, eff_combination, d_dir)
                 dir_forces_2d[d_dir] = {
                     eid: [float(abs(val)) for val in f_el]
                     for eid, f_el in sub_res["combined_element_forces"].items()
                 }
-                for nid, node in structure.nodes.items():
-                    dofs = getattr(node, "dofs", [])
-                    if len(dofs) in (3, 6):
-                        d_vec = structure.disp[dofs]
-                        if nid not in node_disps_2d:
-                            node_disps_2d[nid] = [float(d_vec[k]) for k in range(len(dofs))]
-                        else:
-                            node_disps_2d[nid] = [float(np.hypot(node_disps_2d[nid][k], d_vec[k])) for k in range(len(dofs))]
+                dir_disps_2d[d_dir] = {
+                    nid: [float(v) for v in structure.disp[getattr(node, "dofs", [])]]
+                    for nid, node in structure.nodes.items()
+                    if len(getattr(node, "dofs", [])) in (3, 6)
+                }
         except Exception as exc:
             return ToolResult.failure(
                 "run_response_spectrum",
@@ -1702,7 +1833,7 @@ def run_response_spectrum(
                         design_level=is_design_level,
                         function_name=eff_function_name,
                         spectrum_points=None if is_design_spectrum else spectrum_points,
-                        scale_factor=sf_by_dir[d_dir],
+                        spectrum_scale=eff_spectrum_scale,
                         eccentricity_ratio=eff_ecc,
                         diaphragm_ax=diaph_ax,
                     )
@@ -1733,7 +1864,7 @@ def run_response_spectrum(
                 rsa_res_by_dir[d_dir] = sub_res
                 core_runs[d_dir] = core_run
                 base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
-                if eff_cracked and d_dir in ("x", "y"):
+                if (eff_cracked or is_design_level) and d_dir in ("x", "y"):
                     story_response[d_dir] = _rsa_story_response(project, structure, sub_res, eff_combination, d_dir)
         except Exception as exc:
             err_msg = str(exc)
@@ -1757,32 +1888,31 @@ def run_response_spectrum(
                 project,
                 rsa_res_by_dir,
                 base_shear_by_direction,
-                vertical_axis="y" if resolved_solver == "fem2d" else "z",
                 mass_source=resolved_ms,
+                mass_source_desc=mass_source_desc,
             )
         except Exception as exc:
             return ToolResult.failure(
                 "run_response_spectrum",
                 AgentError(error_type="elf_scaling_failed", message=f"Section 12.9.1.4 scaling failed: {exc}"),
             )
+        for m in elf_scaling["messages"]:
+            if m not in rsa_messages:
+                rsa_messages.append(m)
+        # Each factor is applied once: forces (§12.9.1.4.1) and displacements (§12.9.1.4.2) of the directional
+        # results, from which the summary result and the design envelope are built
         for d_dir, factor in elf_scaling["factors"].items():
+            drift_factor = elf_scaling["drift_factors"][d_dir]
             base_shear_by_direction[d_dir] *= factor
             if resolved_solver == "fem2d":
                 dir_forces_2d[d_dir] = {eid: [v * factor for v in f_el] for eid, f_el in dir_forces_2d[d_dir].items()}
-            elif abs(factor - 1.0) > 1e-12:
+                dir_disps_2d[d_dir] = {nid: [v * drift_factor for v in u] for nid, u in dir_disps_2d[d_dir].items()}
+            elif abs(factor - 1.0) > 1e-12 or abs(drift_factor - 1.0) > 1e-12:
                 cr = core_runs[d_dir]
                 core_runs[d_dir] = type(cr)(
-                    combined_result=_scale_rsa_result_forces(cr.combined_result, factor),
-                    centered_result=(
-                        _scale_rsa_result_forces(cr.centered_result, factor)
-                        if cr.centered_result is not None
-                        else None
-                    ),
-                    static_torsion=(
-                        _scale_rsa_result_forces(cr.static_torsion, factor)
-                        if cr.static_torsion is not None
-                        else None
-                    ),
+                    combined_result=_scale_rsa_result(cr.combined_result, factor, drift_factor),
+                    centered_result=_scale_rsa_result(cr.centered_result, factor, drift_factor),
+                    static_torsion=_scale_rsa_result(cr.static_torsion, factor, drift_factor),
                     rsa_output=cr.rsa_output,
                     structure=cr.structure,
                     spectrum_note=cr.spectrum_note,
@@ -1816,12 +1946,17 @@ def run_response_spectrum(
     omega = rsa_res["omega"]
     periods = rsa_res["periods"]
     freqs = omega / (2.0 * np.pi)
+    # Mass participation of each mode in the directions run (the same modes in every direction)
+    participation_by_dir = {
+        d: np.asarray(res["mass_participation_ratio"], dtype=float) for d, res in rsa_res_by_dir.items()
+    }
     modes = [
         ModeShape(
             mode_number=i + 1,
             period=max(float(periods[i]), 1e-6),
             frequency=max(float(freqs[i]), 1e-6),
             circular_frequency=max(float(omega[i]), 1e-6),
+            **{f"mass_participation_{d}": min(1.0, max(0.0, float(r[i]))) for d, r in participation_by_dir.items()},
         )
         for i in range(len(omega))
     ]
@@ -1832,6 +1967,11 @@ def run_response_spectrum(
     spec_notes = [TWO_PERIOD_DESIGN_SPECTRUM_NOTE] if is_design_spectrum else []
 
     if resolved_solver == "fem2d":
+        node_disps_2d: Dict[Any, List[float]] = {}  # SRSS of the (scaled) directions
+        for disps in dir_disps_2d.values():
+            for nid, u in disps.items():
+                prev = node_disps_2d.get(nid)
+                node_disps_2d[nid] = list(u) if prev is None else [float(np.hypot(a, b)) for a, b in zip(prev, u)]
         node_results: Dict[Any, NodeResult] = {}
         for nid, node in structure.nodes.items():
             dofs = getattr(node, "dofs", [])
@@ -1978,6 +2118,7 @@ def run_response_spectrum(
         project.analysis_results["dynamic_envelope"] = project.analysis_results[design_case_id or analysis_case_id]
 
     # 10. ASCE 7-22 story drift and stability (cracked stiffness, recorded seismic criteria)
+    drift_rows: Dict[Tuple[int, str], Dict[str, Any]] = {}
     if (
         eff_cracked
         and criteria is not None
@@ -1996,8 +2137,8 @@ def run_response_spectrum(
             )
         try:
             drift_checks = _rsa_drift_checks(
-                project, story_response, gravity_results, rsa_res_by_dir,
-                defaults_applied=applied_defaults, mass_source=resolved_ms,
+                project, story_response, gravity_results, elf_scaling.get("drift_factors", {}),
+                defaults_applied=applied_defaults, rows=drift_rows,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -2024,6 +2165,8 @@ def run_response_spectrum(
 
     combined_base_shear = max(base_shear_by_direction.values())
     mmpr = rsa_res["mass_participation_ratio"]
+    story_results = _rsa_story_results(project, story_response, elf_scaling, drift_rows, modes)
+    shear_use = shear_deformation_use(project.model, include_shear_deformation)
 
     out_data = {
         "analysis_case_id": analysis_case_id,
@@ -2031,6 +2174,8 @@ def run_response_spectrum(
         "solver_used": resolved_solver,
         "spectrum": spec_mode,
         "design_level": is_design_level,
+        "spectrum_scale": eff_spectrum_scale,
+        "acceleration_scale_factor": {d: float(sf_by_dir[d]) for d in dirs_to_run},
         "direction": eff_direction,
         "combination_method": eff_combination,
         "damping_ratio": effective_damping,
@@ -2042,6 +2187,9 @@ def run_response_spectrum(
         "elf_scaling": elf_scaling,
         "seismic_analysis": seismic_analysis_summary,
         "stiffness_basis": rsa_stiffness_basis,
+        "shear_deformation": shear_use,
+        "displacement_basis": RSA_DISPLACEMENT_BASIS,
+        "story_results": story_results,
         "fundamental_period": float(periods[0]) if len(periods) > 0 else 0.0,
         "cumulative_mass_participation": float(np.sum(mmpr)),
         "peak_lateral_displacement": max_lateral_disp,
@@ -2052,6 +2200,11 @@ def run_response_spectrum(
         "defaults_applied": [d.model_dump() for d in applied_defaults],
         "generated_loads": generated,
     }
+    if is_design_level:
+        if r_by_dir:
+            out_data["r_factor_by_direction"] = dict(r_by_dir)
+        if importance_factor is not None:
+            out_data["importance_factor"] = float(importance_factor)
     if stored_run is not None:
         out_data["stored_case_id"] = str(stored_run["primary"].id)
         if stored_run["paired"] is not None:
@@ -2180,42 +2333,101 @@ def _rsa_drift_checks(
     project: Any,
     story_response: Dict[str, Dict[int, Tuple[float, float, float]]],
     gravity_results: Dict[str, AnalysisResult],
-    rsa_by_direction: Dict[str, Dict[str, Any]],
+    drift_factors: Dict[str, float],
     *,
     defaults_applied: List[Any],
-    mass_source: Any,
+    rows: Optional[Dict[Tuple[int, str], Dict[str, Any]]] = None,
 ) -> List[Any]:
     """
     ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response, reading R, I_e,
-    and S_1 from Project.seismic_criteria per direction. Drifts are scaled by Cs W / Vt per §12.9.1.4.2 where
-    S1 >= 0.6 and Vt < Cs W (Cs of Eq. 12.8-7), with W from ``mass_source``, the source of the modal mass.
-    """
-    from struct_load import calculate_mass_source, criteria_system
+    and C_d from Project.seismic_criteria per direction (``drift_and_stability_checks``).
 
+    ``drift_factors`` are the §12.9.1.4.2 factors C_s W/V_t of ``_elf_base_shear_scaling`` (1.0 where it does not
+    apply or did not run). The largest and the mean story drift are multiplied by them. The story shear of θ is
+    multiplied by the same factor: θ uses the story stiffness V_x/Δ_xe of one response (Eq. 12.8-18), which the
+    scaling does not change. ``rows`` receives the structured values of each check.
+    """
     from .analysis import _dead_and_live_ids
     from .frame_stability import drift_and_stability_checks, gravity_story_load
 
-    criteria = project.seismic_criteria
-    importance_factor = float(criteria.importance_factor)
-    s1_val = float(criteria.site.s1) if (criteria.site is not None and criteria.site.s1 is not None) else None
-
     drifts, shears = {}, {}
-    ms_res = calculate_mass_source(project, mass_source=mass_source)
     for direction, stories in story_response.items():
-        r_dir = float(criteria_system(criteria, direction).r_factor)
-        weight = ms_res.total_seismic_weight[direction.upper()]
-        factor = 1.0
-        if s1_val is not None and s1_val >= 0.6:
-            vt = float(rsa_by_direction[direction]["combined_base_shear"][0])
-            cs_min = 0.5 * s1_val / (r_dir / importance_factor)
-            if 0.0 < vt < cs_min * weight:
-                factor = cs_min * weight / vt
+        factor = float(drift_factors.get(direction, 1.0))
         for s_idx, (drift_max, drift_mean, shear) in stories.items():
-            drifts[(s_idx, direction)] = (drift_max * factor, drift_mean)
-            shears[(s_idx, direction)] = shear
+            drifts[(s_idx, direction)] = (drift_max * factor, drift_mean * factor)
+            shears[(s_idx, direction)] = shear * factor
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     px = gravity_story_load(project, gravity_results, dead_ids, [c for c in live_ids if c in gravity_results])
-    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied)
+    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, rows=rows)
+
+
+def _rsa_story_results(
+    project: Any,
+    story_response: Dict[str, Dict[int, Tuple[float, float, float]]],
+    elf_scaling: Dict[str, Any],
+    drift_rows: Dict[Tuple[int, str], Dict[str, Any]],
+    modes: List[Any],
+) -> Dict[str, Any]:
+    """Story results of each horizontal direction for a story table (studio Phase 3 M3).
+
+    Per story (``frame_stories``, bottom to top): the story shear V_x, the combined modal shear across the story
+    times the §12.9.1.4.1 factor; the story force F_x = V_x - V_(x+1), so the forces sum to the base shear; the
+    largest elastic column-line drift times the §12.9.1.4.2 factor; and, where the drift checks ran, their values
+    (``drift_and_stability_checks``): the design drift C_d δ/I_e (with 1/(1 - θ) where 0.10 < θ), the drift ratio,
+    the §12.12.1 allowable drift, pass/fail, and θ (§12.8.7). Also the cumulative modal mass participation of the
+    direction (``modal_participation``) and its ASCE 7-22 §12.9.1.1 check.
+    """
+    from struct_core import frame_stories
+
+    if not story_response:
+        return {}
+    stories = {st.index: st for st in frame_stories(project.model)}
+    participation = modal_participation(project, modes)
+    force_factors = elf_scaling.get("factors", {})
+    drift_factors = elf_scaling.get("drift_factors", {})
+    out: Dict[str, Any] = {}
+    for direction, response in story_response.items():
+        f_force = float(force_factors.get(direction, 1.0))
+        f_drift = float(drift_factors.get(direction, 1.0))
+        order = sorted(response)
+        shear = {i: response[i][2] * f_force for i in order}
+        rows: List[Dict[str, Any]] = []
+        for pos, i in enumerate(order):
+            above = shear[order[pos + 1]] if pos + 1 < len(order) else 0.0
+            st = stories[i]
+            check = drift_rows.get((i, direction), {})
+            rows.append({
+                "story": i + 1,
+                "bottom_elevation": float(st.bottom),
+                "elevation": float(st.top),
+                "height": float(st.height),
+                "story_force": shear[i] - above,
+                "story_shear": shear[i],
+                "elastic_drift": response[i][0] * f_drift,
+                "design_drift": check.get("design_drift"),
+                "drift_ratio": check.get("drift_ratio"),
+                "allowable_drift": check.get("allowable_drift"),
+                "allowable_drift_ratio": check.get("allowable_drift_ratio"),
+                "drift_passed": check.get("drift_passed"),
+                "stability_coefficient": check.get("stability_coefficient"),
+                "stability_coefficient_max": check.get("stability_coefficient_max"),
+                "stability_passed": check.get("stability_passed"),
+            })
+        entry: Dict[str, Any] = {
+            "force_scale_factor": f_force,
+            "drift_scale_factor": f_drift,
+            "drift_checks": bool(drift_rows) and all((i, direction) in drift_rows for i in order),
+            "stories": rows,
+        }
+        key = f"mass_participation_{direction}"
+        if key in participation:
+            entry["modal_participation"] = {
+                "mass_participation": participation[key],
+                "cumulative_mass_participation": participation[f"cumulative_{key}"],
+                "asce7_12_9_1_1": participation["asce7_12_9_1_1"]["directions"].get(direction.upper()),
+            }
+        out[direction] = entry
+    return out
 
 
 def inspect_dynamic_results(project: Any, analysis_case_id: str) -> ToolResult:

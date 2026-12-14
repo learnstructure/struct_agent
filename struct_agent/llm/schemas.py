@@ -732,7 +732,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID. When omitted with eccentricity_ratio > 0, sets Ax = 1.0 (unamplified) and reports it."},
                     "spectrum_points": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs. Required when spectrum='user'; refused when spectrum='design'."},
                     "design_level": {"type": "boolean", "description": "Divide user spectrum forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always design-level; false is refused for spectrum='design'). Default false (elastic) for spectrum='user'."},
-                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g and Ie/R factors are applied to store scale_factor in model acceleration units)", "default": 1.0},
+                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier stored on the case (default: 1.0; multiplied at run time by g for elastic cases or g*Ie/R from current Project.seismic_criteria for design-level cases)", "default": 1.0},
                     "cracked_sections": {"type": "boolean", "description": "Apply ACI 318-25 Table 6.6.3.1.1(a) cracked-section stiffness modifiers at solve time (default: false; refused if frame members already carry I2/I3 modifiers)", "default": False},
                     "function_name": {"type": "string", "description": "Optional response spectrum function name for CSI exchange"},
                     "name": {"type": "string", "description": "Optional human-readable analysis case name"},
@@ -1085,7 +1085,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_sap2000",
-            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A response spectrum case without sds/sd1 or spectrum_points, or without scale_factor, is refused.",
+            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1119,7 +1119,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_etabs",
-            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A response spectrum case without sds/sd1 or spectrum_points, or without scale_factor, is refused.",
+            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {

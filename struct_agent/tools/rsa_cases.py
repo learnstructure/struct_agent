@@ -276,9 +276,8 @@ def _resolve_rsa_definition_spectrum(
     spectrum_points: Any,
     spectrum_scale: float,
 ) -> Tuple[bool, Optional[List[Tuple[float, float]]], float]:
-    """Validate spectrum points, design_level, Project.seismic_criteria, and compute scale_factor."""
-    from struct_core import parse_units
-    from struct_load import check_rsa_design_scale_factor, criteria_system
+    """Validate spectrum points, design_level, Project.seismic_criteria, and return dimensionless spectrum_scale."""
+    from struct_load import criteria_system
 
     if design_level is not None and not isinstance(design_level, bool):
         raise ValueError(f"design_level must be a boolean or None, got {design_level!r}.")
@@ -305,8 +304,6 @@ def _resolve_rsa_definition_spectrum(
     if not math.isfinite(sf_mult) or sf_mult <= 0.0:
         raise ValueError(f"spectrum_scale must be positive and finite, got {spectrum_scale!r}.")
 
-    parsed_u = parse_units(project.metadata.units)
-    g = float(parsed_u.gravity_acceleration)
     criteria = getattr(project, "seismic_criteria", None)
     if eff_design_level:
         if criteria is None:
@@ -331,11 +328,7 @@ def _resolve_rsa_definition_spectrum(
                 f"Direction '{dir_low}' on Project.seismic_criteria has no seismic force-resisting system; "
                 "design-level RSA requires R (ASCE 7-22 §12.2.1, Table 12.2-1)."
             )
-        scale_factor = g * sf_mult * float(criteria.importance_factor) / float(sys_d.r_factor)
-        check_rsa_design_scale_factor(criteria, dir_low, scale_factor, parsed_u, case_id=cid)
-    else:
-        scale_factor = g * sf_mult
-    return eff_design_level, eff_points, scale_factor
+    return eff_design_level, eff_points, sf_mult
 
 
 def _build_validated_rsa_case(
@@ -369,7 +362,7 @@ def _build_validated_rsa_case(
         combination=combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
         diaphragm_ax=diaphragm_ax, cracked_sections=cracked_sections,
     )
-    eff_dl, eff_pts, scale_factor = _resolve_rsa_definition_spectrum(
+    eff_dl, eff_pts, eff_scale = _resolve_rsa_definition_spectrum(
         project, cid, dir_norm=opts["direction"], spec_norm=opts["spectrum"],
         design_level=design_level, spectrum_points=spectrum_points, spectrum_scale=spectrum_scale,
     )
@@ -379,7 +372,7 @@ def _build_validated_rsa_case(
         id=cid, name=name_clean, direction=opts["direction"], combination=opts["combination"],
         damping_ratio=opts["damping_ratio"], modal_case_id=opts["modal_case_id"],
         cracked_sections=cracked_sections, spectrum=opts["spectrum"], design_level=eff_dl,
-        scale_factor=scale_factor, function_name=fn_clean, spectrum_points=eff_pts,
+        spectrum_scale=eff_scale, function_name=fn_clean, spectrum_points=eff_pts,
         eccentricity_ratio=opts["eccentricity_ratio"], diaphragm_ax=opts["diaphragm_ax"],
     )
     errs = (
@@ -461,7 +454,7 @@ def define_response_spectrum_analysis(
         "design_level": rsa_case.design_level, "modal_case_id": rsa_case.modal_case_id,
         "combination": rsa_case.combination, "damping_ratio": rsa_case.damping_ratio,
         "eccentricity_ratio": rsa_case.eccentricity_ratio, "diaphragm_ax": dict(rsa_case.diaphragm_ax),
-        "scale_factor": rsa_case.scale_factor, "cracked_sections": rsa_case.cracked_sections,
+        "spectrum_scale": rsa_case.spectrum_scale, "cracked_sections": rsa_case.cracked_sections,
         "function_name": rsa_case.function_name, "name": rsa_case.name, "messages": opts["messages"],
     }
     if rsa_case.spectrum_points is not None:
@@ -489,8 +482,6 @@ def _diaphragm_ax_equal(ax_a: Dict[str, float], ax_b: Dict[str, float]) -> bool:
 
 def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) -> Tuple[Any, Any]:
     """Verify two stored ``ResponseSpectrumAnalysis`` cases form a valid orthogonal X+Y pair; return ``(case_x, case_y)``."""
-    from struct_load import check_rsa_design_scale_factor
-
     dirs = {case_a.direction, case_b.direction}
     if dirs != {"X", "Y"}:
         raise ValueError(
@@ -526,15 +517,10 @@ def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) ->
         )
     if case_x.spectrum == "user" and not _pairs_close(case_x.spectrum_points, case_y.spectrum_points):
         raise ValueError(f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in spectrum_points.")
-    if case_x.scale_factor is None or case_y.scale_factor is None:
-        raise ValueError(f"Paired RSA cases {case_x.id!r} and {case_y.id!r} must both define scale_factor.")
-    if case_x.design_level:
-        check_rsa_design_scale_factor(criteria, "x", float(case_x.scale_factor), units, case_id=str(case_x.id))
-        check_rsa_design_scale_factor(criteria, "y", float(case_y.scale_factor), units, case_id=str(case_y.id))
-    elif not math.isclose(float(case_x.scale_factor), float(case_y.scale_factor), rel_tol=1e-6, abs_tol=1e-12):
+    if not math.isclose(float(case_x.spectrum_scale), float(case_y.spectrum_scale), rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in scale_factor: "
-            f"{case_x.scale_factor:g} vs {case_y.scale_factor:g}."
+            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in spectrum_scale: "
+            f"{case_x.spectrum_scale:g} vs {case_y.spectrum_scale:g}."
         )
     return case_x, case_y
 
@@ -547,9 +533,6 @@ def _check_stored_spectrum_conflicts(
     units: Any,
     explicit: Dict[str, Any],
 ) -> None:
-    from struct_core import parse_units
-    from struct_load import criteria_system
-
     if explicit.get("spectrum") is not None and str(explicit["spectrum"]).strip().lower() != primary.spectrum:
         raise ValueError(
             f"Conflicting spectrum: stored case {primary.id!r} has spectrum={primary.spectrum!r}, "
@@ -571,19 +554,13 @@ def _check_stored_spectrum_conflicts(
                 f"Conflicting spectrum_curve: points do not match stored case {primary.id!r} spectrum_points."
             )
     if explicit.get("spectrum_scale") is not None:
-        g = float(parse_units(units).gravity_acceleration)
         sf_mult = float(explicit["spectrum_scale"])
         cases_to_check = [primary] + ([paired] if paired is not None else [])
         for c in cases_to_check:
-            if c.design_level:
-                sys_d = criteria_system(criteria, c.direction.lower())
-                expected_sf = g * sf_mult * float(criteria.importance_factor) / float(sys_d.r_factor)
-            else:
-                expected_sf = g * sf_mult
-            if not math.isclose(expected_sf, float(c.scale_factor), rel_tol=1e-6, abs_tol=1e-12):
+            if not math.isclose(sf_mult, float(c.spectrum_scale), rel_tol=1e-9, abs_tol=1e-12):
                 raise ValueError(
-                    f"Conflicting spectrum_scale: stored case {c.id!r} has scale_factor={float(c.scale_factor):g}, "
-                    f"vs spectrum_scale={sf_mult:g} (scale_factor={expected_sf:g})."
+                    f"Conflicting spectrum_scale: stored case {c.id!r} has spectrum_scale={float(c.spectrum_scale):g}, "
+                    f"vs spectrum_scale={sf_mult:g}."
                 )
 
 
@@ -753,8 +730,7 @@ def resolve_stored_rsa_run(
     rsa_messages: List[str],
 ) -> Optional[Dict[str, Any]]:
     """Resolve settings when ``analysis_case_id`` (and optional ``paired_case_id``) names stored RSA case(s), else None."""
-    from struct_core import parse_units, rsa_accidental_torsion_errors, rsa_spectrum_errors
-    from struct_load import check_rsa_design_scale_factor
+    from struct_core import parse_units, rsa_accidental_torsion_errors, rsa_acceleration_scale_factor, rsa_spectrum_errors
 
     from .generated_loads import rigid_z_diaphragms
 
@@ -771,22 +747,32 @@ def resolve_stored_rsa_run(
         errs = rsa_spectrum_errors(c, criteria=criteria) + rsa_accidental_torsion_errors(model, c)
         if errs:
             raise ValueError("; ".join(errs))
-        if c.design_level:
-            check_rsa_design_scale_factor(criteria, c.direction.lower(), float(c.scale_factor), units, case_id=str(c.id))
 
     if paired is not None:
         case_x, case_y = validate_rsa_pair(primary, paired, criteria=criteria, units=units)
         dirs_to_run = ["x", "y"]
         eff_direction = "both"
-        sf_by_dir = {"x": float(case_x.scale_factor), "y": float(case_y.scale_factor)}
+        selected_cases = [case_x, case_y]
     else:
         dirs_to_run = [primary.direction.lower()]
         eff_direction = primary.direction.lower()
-        sf_by_dir = {primary.direction.lower(): float(primary.scale_factor)}
+        selected_cases = [primary]
 
     check_stored_rsa_conflicts(
         primary, paired=paired, modal_case=modal_case, criteria=criteria, units=units, explicit=explicit
     )
+    sf_by_dir: Dict[str, float] = {}
+    r_by_dir: Dict[str, float] = {}
+    importance_factor: Optional[float] = None
+    for c in selected_cases:
+        d_key = c.direction.lower()
+        sf_d, r_d, ie_d = rsa_acceleration_scale_factor(c, units, criteria=criteria)
+        sf_by_dir[d_key] = float(sf_d)
+        if r_d is not None:
+            r_by_dir[d_key] = float(r_d)
+        if ie_d is not None:
+            importance_factor = float(ie_d)
+
     z_diaphs = rigid_z_diaphragms(model)
     if float(primary.eccentricity_ratio) == 0.0 and not z_diaphs:
         from .loads import _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE
@@ -809,7 +795,10 @@ def resolve_stored_rsa_run(
         "is_design_level": bool(primary.design_level),
         "eff_cracked": bool(primary.cracked_sections),
         "criteria": criteria,
+        "spectrum_scale": float(primary.spectrum_scale),
         "sf_by_dir": sf_by_dir,
+        "r_by_dir": r_by_dir,
+        "importance_factor": importance_factor,
         "spectrum_points": list(primary.spectrum_points) if primary.spectrum_points is not None else None,
         "function_name": primary.function_name,
     }
