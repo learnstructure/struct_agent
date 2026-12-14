@@ -7,6 +7,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **`analysis_case_statuses(project, fingerprints=None)` (studio Phase 3 M1, 13 December 2026).** A caller that
+  already has `model_fingerprints(project)` passes them, as it can to `is_current`; None computes them as before.
+  The studio's model tree and Run Analysis dialog read the statuses on every change of the document, and without the
+  argument the model was fingerprinted twice per change (`struct_gui` test
+  `test_the_fingerprint_is_computed_once_per_document_change`). Python only: the LLM and MCP schemas do not offer it,
+  and the runner refuses it (`tests/test_schema_arguments.py`; listed as hidden on purpose in
+  `tests/test_tool_contracts.py`). Results and stamps are unchanged.
+  Test: `tests/test_case_staleness.py::test_statuses_use_the_fingerprints_a_caller_computed`.
 - **Per-case staleness and `analysis_case_statuses` (studio Phase 3 step C8, decision D2, 13 December 2026).**
   Before, the stamp of a dynamic result hashed the whole model except the load combinations: the active mass source,
   every entry of `model.mass_sources`, and none of the analysis case definitions. Editing a mass source that no case

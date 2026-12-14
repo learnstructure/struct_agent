@@ -63,6 +63,7 @@ _HIDDEN_ON_PURPOSE = {
     "generate_drawings": {"detailing_case_id", "scale", "unit"},
     "import_from_sap2000": {"materialize_self_weight"},
     "verify_with_csi": {"program_path"},
+    "analysis_case_statuses": {"fingerprints"},  # a caller's precomputed fingerprints (the studio)
 }
 
 _NOT_OFFERED = {

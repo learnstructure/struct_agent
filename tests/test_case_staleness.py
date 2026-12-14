@@ -199,3 +199,17 @@ def test_a_result_under_a_stored_case_id_from_an_ad_hoc_run_is_unknown_for_that_
     rows = {r["case_id"]: r for r in analysis_case_statuses(project).data["rows"]}
     assert rows["MODAL"]["source"] == "analysis_case" and rows["MODAL"]["status"] == "unknown"
     assert list(rows).count("MODAL") == 1
+
+
+def test_statuses_use_the_fingerprints_a_caller_computed(monkeypatch):
+    """A caller that already has ``model_fingerprints(project)`` (the studio, once per document change) passes them:
+    the rows are the same, and the fingerprints are not computed again."""
+    import struct_agent.tools.model_state as model_state
+
+    project = _analysed()
+    fingerprints = model_state.model_fingerprints(project)
+    expected = analysis_case_statuses(project).data["rows"]
+    calls = []
+    monkeypatch.setattr(model_state, "model_fingerprints", lambda p: calls.append(p) or fingerprints)
+    assert analysis_case_statuses(project, fingerprints=fingerprints).data["rows"] == expected
+    assert calls == []

@@ -379,8 +379,12 @@ def _status_of(project: Any, result: Any, fingerprints: Any) -> Dict[str, Any]:
     return {"status": "stale", "reason_codes": reasons, "reason": "; ".join(STALE_REASONS[r] for r in reasons)}
 
 
-def analysis_case_statuses(project: Any) -> ToolResult:
+def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> ToolResult:
     """Read-only: whether each analysis case of ``project`` has a stored result, and whether it is current.
+
+    ``fingerprints``: ``model_state.model_fingerprints(project)``, computed once by a caller that also checks results
+    with ``is_current`` (the studio, once per change of its document); None: computed here. Not offered to the LLM or
+    MCP clients.
 
     Rows (``data["rows"]``), each with ``case_id``, ``type``, ``source``, ``status`` (``not_run``, ``current``,
     ``stale``, or ``unknown``), ``result_keys`` (the keys of ``project.analysis_results`` holding the row's result),
@@ -409,7 +413,8 @@ def analysis_case_statuses(project: Any) -> ToolResult:
         )
     model = project.model
     results = dict(getattr(project, "analysis_results", None) or {})
-    fingerprints = model_fingerprints(project)
+    if fingerprints is None:
+        fingerprints = model_fingerprints(project)
     keys_of: Dict[int, List[str]] = {}
     for key, res in results.items():
         keys_of.setdefault(id(res), []).append(str(key))
