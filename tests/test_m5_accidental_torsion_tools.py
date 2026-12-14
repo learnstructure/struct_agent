@@ -371,14 +371,23 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
 def test_tool_schemas_document_eccentricity_and_cqc_damping():
     by_name = {s["function"]["name"]: s["function"]["parameters"]["properties"] for s in ENGINEERING_TOOL_SCHEMAS}
 
-    for tool_name in ("apply_seismic_loads", "run_response_spectrum"):
+    for tool_name in ("apply_seismic_loads", "define_response_spectrum_analysis"):
         prop = by_name[tool_name]["eccentricity_ratio"]
         assert prop["default"] == 0.05
         assert "12.8.4.2" in prop["description"]
         assert "0.05" in prop["description"]
 
+    rsa_ecc = by_name["run_response_spectrum"]["eccentricity_ratio"]
+    assert "default" not in rsa_ecc  # omitted so callers do not conflict with stored RSA cases
+    assert "12.8.4.2" in rsa_ecc["description"]
+    assert "0.05" in rsa_ecc["description"]
+
+    def_damp = by_name["define_response_spectrum_analysis"]["damping_ratio"]
+    assert def_damp["default"] == 0.05
+    assert "CQC" in def_damp["description"]
+
     damp = by_name["run_response_spectrum"]["damping_ratio"]
-    assert damp["default"] == 0.05
+    assert "default" not in damp  # omitted so callers do not conflict with stored RSA cases
     assert "CQC" in damp["description"]
     assert "11.4.5" in damp["description"]
     assert "5%-damped" in damp["description"]

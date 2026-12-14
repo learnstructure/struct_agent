@@ -142,28 +142,54 @@ def _static_parts(project: Any) -> Dict[str, str]:
             "case": "\x1e".join(cases)}
 
 
-def _dynamic_parts(project: Any, stored_case_id: Optional[str], modal_case_id: Optional[str],
-                   requested_mass_source_id: Optional[str], mass_source: Any = None) -> Dict[str, str]:
-    """What a dynamic run depends on beyond the shared stamp: the stored case it ran and the modal case a response
+def _dynamic_parts(
+    project: Any,
+    stored_case_id: Optional[str],
+    modal_case_id: Optional[str],
+    requested_mass_source_id: Optional[str],
+    mass_source: Any = None,
+    paired_case_id: Optional[str] = None,
+) -> Dict[str, str]:
+    """What a dynamic run depends on beyond the shared stamp: the stored case(s) it ran and the modal case a response
     spectrum used (their definitions), and the mass source the run resolves (``resolve_dynamic_mass_source``: the
     source of the modal case that drives the run, else the requested source, else the active one, else the
     automatic one). ``mass_source``: the source object the run was given, when the model need not hold it (stamping
     only; a check finds ``requested_mass_source_id`` in the model)."""
-    from struct_core import ModalAnalysis
+    from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
 
     from .analysis_cases import resolve_dynamic_mass_source
 
     model = project.model
     stored = _stored_case(model, stored_case_id)
+    paired = _stored_case(model, paired_case_id)
     modal = _stored_case(model, modal_case_id)
     cases = []
     if stored_case_id is not None:
         cases.append(f"stored:{stored_case_id}:{_json(stored)}")
+    if paired_case_id is not None:
+        cases.append(f"paired:{paired_case_id}:{_json(paired)}")
     if modal_case_id is not None:
         cases.append(f"modal:{modal_case_id}:{_json(modal)}")
-    driving = modal if modal_case_id is not None else stored
-    if (stored_case_id is not None or modal_case_id is not None) and not isinstance(driving, ModalAnalysis):
-        source = _MISSING  # the case that decides the mass source is gone (or no longer modal)
+
+    if modal_case_id is not None:
+        driving = modal
+        missing_driver = not isinstance(driving, ModalAnalysis)
+    elif stored_case_id is not None:
+        if isinstance(stored, ModalAnalysis):
+            driving = stored
+            missing_driver = False
+        elif isinstance(stored, ResponseSpectrumAnalysis):
+            driving = None
+            missing_driver = False
+        else:
+            driving = None
+            missing_driver = True
+    else:
+        driving = None
+        missing_driver = False
+
+    if missing_driver or (paired_case_id is not None and not isinstance(paired, ResponseSpectrumAnalysis)):
+        source = _MISSING  # the case that decides the mass source is gone (or no longer of the expected type)
     else:
         explicit = None
         if driving is None:
@@ -188,7 +214,7 @@ class ModelFingerprints:
         self._model: Optional[str] = None
         self._design: Optional[str] = None
         self._static: Optional[Dict[str, str]] = None
-        self._dynamic: Dict[Tuple[Optional[str], Optional[str], Optional[str]], Dict[str, str]] = {}
+        self._dynamic: Dict[Tuple[Optional[str], Optional[str], Optional[str], Optional[str]], Dict[str, str]] = {}
 
     @property
     def model(self) -> str:
@@ -211,18 +237,30 @@ class ModelFingerprints:
             self._static = _static_parts(self.project)
         return self._static
 
-    def dynamic_parts(self, stored_case_id: Optional[str], modal_case_id: Optional[str],
-                      requested_mass_source_id: Optional[str]) -> Dict[str, str]:
+    def dynamic_parts(
+        self,
+        stored_case_id: Optional[str],
+        modal_case_id: Optional[str],
+        requested_mass_source_id: Optional[str],
+        paired_case_id: Optional[str] = None,
+    ) -> Dict[str, str]:
         """The texts of the dynamic case parts of a run with these references."""
-        key = (stored_case_id, modal_case_id, requested_mass_source_id)
+        key = (stored_case_id, paired_case_id, modal_case_id, requested_mass_source_id)
         if key not in self._dynamic:
-            self._dynamic[key] = _dynamic_parts(self.project, *key)
+            self._dynamic[key] = _dynamic_parts(
+                self.project, stored_case_id, modal_case_id, requested_mass_source_id, paired_case_id=paired_case_id
+            )
         return self._dynamic[key]
 
     def case_fingerprint(self, result: Any) -> str:
         """The ``case_fingerprint`` that ``result`` would carry if its run were repeated on the project now."""
         if _run_kind(result) == DYNAMIC:
-            parts = self.dynamic_parts(result.stored_case_id, result.modal_case_id, result.requested_mass_source_id)
+            parts = self.dynamic_parts(
+                result.stored_case_id,
+                result.modal_case_id,
+                result.requested_mass_source_id,
+                paired_case_id=getattr(result, "paired_case_id", None),
+            )
         else:
             parts = self.static_parts
         return _join(parts)
@@ -273,8 +311,10 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
         return reasons
     if _run_kind(result) == DYNAMIC:
         model = project.model
-        if any(cid is not None and _stored_case(model, cid) is None
-               for cid in (result.stored_case_id, result.modal_case_id)):
+        if any(
+            cid is not None and _stored_case(model, cid) is None
+            for cid in (result.stored_case_id, getattr(result, "paired_case_id", None), result.modal_case_id)
+        ):
             return reasons + [CASE_DELETED]
     now, then = _split(expected), _split(case_stamp)
     changed = [_REASON_OF_PART[name] for name in _REASON_OF_PART
@@ -289,30 +329,43 @@ def is_current(project: Any, result: Any, fingerprints: Optional[ModelFingerprin
     return not stale_reasons(project, result, fingerprints)
 
 
-def stamp_results(project: Any, results: List[Any], run_kind: str, *, stored_case_id: Optional[str] = None,
-                  modal_case_id: Optional[str] = None, mass_source: Any = None) -> None:
+def stamp_results(
+    project: Any,
+    results: List[Any],
+    run_kind: str,
+    *,
+    stored_case_id: Optional[str] = None,
+    paired_case_id: Optional[str] = None,
+    modal_case_id: Optional[str] = None,
+    mass_source: Any = None,
+) -> None:
     """Stamp ``results``, all produced by one run on ``project`` as it now stands, with both parts.
 
     ``run_kind``: ``"static"`` or ``"dynamic"``. For a dynamic run: ``stored_case_id``, the stored case it ran;
-    ``modal_case_id``, the modal case a response spectrum used; ``mass_source``, the source it was given (an ID or a
-    ``MassSource``; recorded only when no stored or modal case decides the source)."""
+    ``paired_case_id``, the orthogonal stored RSA case of a paired run; ``modal_case_id``, the modal case a
+    response spectrum used; ``mass_source``, the source it was given (an ID or a ``MassSource``; recorded only when
+    no modal case or stored modal case decides the source)."""
+    from struct_core import ModalAnalysis
+
     if run_kind not in (STATIC, DYNAMIC):
         raise ValueError(f"run_kind must be 'static' or 'dynamic', got {run_kind!r}.")
     shared = model_fingerprint(project)
     requested: Optional[str] = None
     if run_kind == STATIC:
-        stored_case_id = modal_case_id = None
+        stored_case_id = paired_case_id = modal_case_id = None
         case = _join(_static_parts(project))
     else:
-        if stored_case_id is None and modal_case_id is None and mass_source is not None:
+        stored_obj = _stored_case(project.model, stored_case_id)
+        if modal_case_id is None and not isinstance(stored_obj, ModalAnalysis) and mass_source is not None:
             requested = mass_source if isinstance(mass_source, str) else str(mass_source.id)
         obj = None if isinstance(mass_source, str) or requested is None else mass_source
-        case = _join(_dynamic_parts(project, stored_case_id, modal_case_id, requested, obj))
+        case = _join(_dynamic_parts(project, stored_case_id, modal_case_id, requested, obj, paired_case_id=paired_case_id))
     for res in results:
         res.model_fingerprint = shared
         res.case_fingerprint = case
         res.run_kind = run_kind
         res.stored_case_id = stored_case_id
+        res.paired_case_id = paired_case_id
         res.modal_case_id = modal_case_id
         res.requested_mass_source_id = requested
 
@@ -350,7 +403,9 @@ def stamps_results(with_combinations: bool) -> Callable:
             if getattr(out, "ok", False) and getattr(project, "model", None) is not None:
                 arguments = signature.bind_partial(project, *args, **kwargs).arguments
                 new = list({id(res): res for key, res in project.analysis_results.items()
-                            if before.get(key) is not res}.values())
+                            if before.get(key) is not res and res.case_fingerprint is None}.values())
+                if not new:
+                    return out
                 if with_combinations and str(arguments.get("analysis_type", "static")).lower() != "modal":
                     stamp_results(project, new, STATIC)
                 else:
@@ -360,3 +415,53 @@ def stamps_results(with_combinations: bool) -> Callable:
             return out
         return wrapper
     return decorate
+
+
+def stamp_stored_rsa_results(
+    project: Any,
+    *,
+    before_ids: Dict[str, int],
+    stored_run: Dict[str, Any],
+    mass_source: Any,
+) -> None:
+    """Stamp results created or replaced by a stored or paired RSA run with per-case provenance."""
+    results = project.analysis_results
+    primary_id = str(stored_run["primary"].id)
+    paired_obj = stored_run["paired"]
+    modal_id = stored_run["eff_modal_id"]
+
+    new_items = {k: v for k, v in results.items() if before_ids.get(k) != id(v)}
+    if paired_obj is None:
+        unique = list({id(v): v for v in new_items.values()}.values())
+        stamp_results(
+            project, unique, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source
+        )
+        return
+
+    paired_id = str(paired_obj.id)
+    p_dir = stored_run["primary"].direction.upper()
+    q_dir = paired_obj.direction.upper()
+    primary_keys = {f"{primary_id}_E{p_dir}", f"{primary_id}_E{p_dir}_CENTERED", f"{primary_id}_E{p_dir}_TORS"}
+    paired_keys = {paired_id, f"{primary_id}_E{q_dir}", f"{primary_id}_E{q_dir}_CENTERED", f"{primary_id}_E{q_dir}_TORS"}
+
+    primary_objs = list({id(v): v for k, v in new_items.items() if k in primary_keys}.values())
+    paired_objs = list({id(v): v for k, v in new_items.items() if k in paired_keys}.values())
+    combined_objs = list({id(v): v for k, v in new_items.items() if k not in primary_keys and k not in paired_keys}.values())
+    if primary_objs:
+        stamp_results(
+            project, primary_objs, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source
+        )
+    if paired_objs:
+        stamp_results(
+            project, paired_objs, DYNAMIC, stored_case_id=paired_id, modal_case_id=modal_id, mass_source=mass_source
+        )
+    if combined_objs:
+        stamp_results(
+            project,
+            combined_objs,
+            DYNAMIC,
+            stored_case_id=primary_id,
+            paired_case_id=paired_id,
+            modal_case_id=modal_id,
+            mass_source=mass_source,
+        )

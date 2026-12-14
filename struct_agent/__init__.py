@@ -63,6 +63,7 @@ from .tools.loads import (
     generate_load_combinations,
 )
 from .tools.analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
+from .tools.rsa_cases import define_response_spectrum_analysis
 from .tools.diaphragms import define_rigid_diaphragms
 from .tools.seismic_criteria import set_seismic_criteria
 from .tools.sizing import preliminary_sizing
@@ -152,6 +153,7 @@ __all__ = [
     "apply_self_weight",
     "define_mass_source",
     "define_modal_analysis",
+    "define_response_spectrum_analysis",
     "delete_analysis_case",
     "analysis_case_statuses",
     "set_load_pattern_types",

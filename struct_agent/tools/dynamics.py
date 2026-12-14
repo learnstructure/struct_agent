@@ -1286,26 +1286,28 @@ def run_response_spectrum(
     project: Any,
     *,
     analysis_case_id: str,
+    paired_case_id: Optional[str] = None,
     spectrum: Optional[str] = None,
-    design_level: bool = False,
+    design_level: Optional[bool] = None,
     modal_case_id: Optional[str] = None,
     spectrum_curve: Optional[Any] = None,
     ground_motion: Any = None,
     component: Optional[str] = None,
     Sa: Optional[Union[List[float], np.ndarray]] = None,
     Sd: Optional[Union[List[float], np.ndarray]] = None,
-    direction: str = "x",
-    combination: str = "CQC",
+    direction: Optional[str] = None,
+    combination: Optional[str] = None,
     n_modes: Optional[int] = None,
     damping_ratio: Optional[float] = None,
     eccentricity_ratio: Optional[float] = None,
-    spectrum_scale: float = 1.0,
+    diaphragm_ax: Optional[Dict[str, float]] = None,
+    spectrum_scale: Optional[float] = None,
     scale_factor: Optional[float] = None,
     solver: str = "auto",
     mass_source: Optional[Any] = None,
     include_shear_deformation: bool = False,
     envelope_to_design: bool = True,
-    cracked_sections: bool = False,
+    cracked_sections: Optional[bool] = None,
     second_order: bool = False,
 ) -> ToolResult:
     """
@@ -1313,15 +1315,18 @@ def run_response_spectrum(
     (3D) or ``structdyn`` bridged with ``fem2d`` (2D), reading design spectrum values, ``R``, ``I_e``,
     and system types from ``Project.seismic_criteria``.
 
+    - Stored case(s): when ``analysis_case_id`` matches a stored ``ResponseSpectrumAnalysis`` case, runs it with
+      its stored settings (refusing conflicting explicit arguments). Pass ``paired_case_id`` for an orthogonal X+Y
+      pair of stored cases to run through ``direction='both'`` (100%-30% combinations).
     - ``spectrum='design'``: ASCE 7-22 §11.4.5.2 two-period design spectrum from ``criteria.site``
       (always design-level, divided by ``R/I_e`` per §12.9.1.2, scaled per §12.9.1.4; every output states
       ``two-period design spectrum, ASCE 7-22 §11.4.5 Exception 2``).
     - ``spectrum='user'``: user curve / ``ground_motion`` / ``Sa`` / ``Sd``; ``design_level=False`` (default,
       approved Q8) runs elastic (no criteria required), while ``design_level=True`` divides by ``R/I_e``
       from ``Project.seismic_criteria``.
-    - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``,
-      that modal case's source (CSI Analysis Reference Manual §17.21.3; a ``mass_source`` other than the case's
-      named source is refused, always when the case uses the automatic source);
+    - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``
+      (or a stored case's modal case), that modal case's source (CSI Analysis Reference Manual §17.21.3; a
+      ``mass_source`` other than the case's named source is refused, always when the case uses the automatic source);
       otherwise ``mass_source`` if given, else the active ``model.mass_source``, else the automatic ASCE 7-22
       §12.7.2 source. The same source gives the modal mass and W of §12.9.1.4 and §12.12; ``model.mass_source`` is
       not changed.
@@ -1338,14 +1343,6 @@ def run_response_spectrum(
     refusal = shell_model_refusal("run_response_spectrum", project)
     if refusal is not None:
         return refusal
-    if second_order and not cracked_sections:
-        return ToolResult.failure(
-            "run_response_spectrum",
-            AgentError(
-                error_type="invalid_input",
-                message="second_order=True requires cracked_sections=True (ACI 318-25 §6.6.4.4.3 and Table 6.6.3.1.1).",
-            ),
-        )
     if scale_factor is not None:
         return ToolResult.failure(
             "run_response_spectrum",
@@ -1356,27 +1353,96 @@ def run_response_spectrum(
             ),
         )
 
-    dir_clean = str(direction).lower().strip()
-    dirs_to_run = ["x", "y"] if dir_clean in ("both", "xy", "bidirectional") else [dir_clean]
+    from .. import defaults
+    from .model_state import stamp_stored_rsa_results
+    from .rsa_cases import normalize_spectrum_points, resolve_stored_rsa_run, validate_diaphragm_ax_input
 
+    before_result_ids = {k: id(v) for k, v in (getattr(project, "analysis_results", None) or {}).items()}
     applied_defaults: List[Any] = []
+    rsa_messages: List[str] = []
+    resolved_solver = solver.lower().strip()
+    if resolved_solver == "auto":
+        resolved_solver = _detect_solver(project)
+
     try:
-        effective_damping, effective_n_modes = _validate_rsa_damping_and_modal_case(
-            project, damping_ratio=damping_ratio, modal_case_id=modal_case_id, n_modes=n_modes,
-            applied_defaults=applied_defaults,
+        stored_run = resolve_stored_rsa_run(
+            project,
+            analysis_case_id=analysis_case_id,
+            paired_case_id=paired_case_id,
+            explicit={
+                "direction": direction, "spectrum": spectrum, "design_level": design_level,
+                "modal_case_id": modal_case_id, "n_modes": n_modes, "combination": combination,
+                "damping_ratio": damping_ratio, "eccentricity_ratio": eccentricity_ratio,
+                "diaphragm_ax": diaphragm_ax, "cracked_sections": cracked_sections,
+                "spectrum_scale": spectrum_scale, "spectrum_curve": spectrum_curve,
+                "ground_motion": ground_motion, "component": component, "Sa": Sa, "Sd": Sd,
+            },
+            rsa_messages=rsa_messages,
         )
-        spec_mode, is_design_level, criteria, sf_by_dir = _resolve_rsa_spectrum_and_scale(
-            project, spectrum=spectrum, design_level=design_level, spectrum_curve=spectrum_curve,
-            ground_motion=ground_motion, Sa=Sa, Sd=Sd, dirs_to_run=dirs_to_run, spectrum_scale=spectrum_scale,
-        )
+        if stored_run is not None:
+            dirs_to_run = stored_run["dirs_to_run"]
+            eff_direction = stored_run["eff_direction"]
+            eff_combination = stored_run["eff_combination"]
+            effective_damping = stored_run["eff_damping"]
+            effective_n_modes = stored_run["eff_n_modes"]
+            eff_modal_id = stored_run["eff_modal_id"]
+            modal_case = stored_run["modal_case"]
+            eff_cracked = stored_run["eff_cracked"]
+            eff_ecc = stored_run["eff_ecc"]
+            eff_diaph_ax = stored_run["eff_diaph_ax"]
+            z_diaphs = stored_run["z_diaphs"]
+            spec_mode = stored_run["spec_mode"]
+            is_design_level = stored_run["is_design_level"]
+            criteria = stored_run["criteria"]
+            sf_by_dir = stored_run["sf_by_dir"]
+            eff_spectrum_curve = stored_run["spectrum_points"]
+            eff_function_name = stored_run["function_name"]
+        else:
+            eff_direction = "x" if direction is None else str(direction)
+            dir_clean = eff_direction.lower().strip()
+            dirs_to_run = ["x", "y"] if dir_clean in ("both", "xy", "bidirectional") else [dir_clean]
+            if combination is None:
+                eff_combination = str(defaults.MODAL_COMBINATION.value)
+                applied_defaults.append(defaults.MODAL_COMBINATION.record())
+            else:
+                eff_combination = str(combination).strip().upper()
+                if eff_combination not in ("CQC", "SRSS", "ABS"):
+                    raise ValueError(f"combination must be 'CQC', 'SRSS', or 'ABS', got {combination!r}.")
+            eff_design_level = False if design_level is None else bool(design_level)
+            eff_spectrum_scale = 1.0 if spectrum_scale is None else float(spectrum_scale)
+            eff_cracked = False if cracked_sections is None else bool(cracked_sections)
+            if isinstance(spectrum_curve, (list, dict)) and not callable(spectrum_curve):
+                eff_spectrum_curve: Any = normalize_spectrum_points(spectrum_curve)
+            else:
+                eff_spectrum_curve = spectrum_curve
+            eff_function_name = None
+            eff_modal_id = modal_case_id
+            effective_damping, effective_n_modes = _validate_rsa_damping_and_modal_case(
+                project, damping_ratio=damping_ratio, modal_case_id=modal_case_id, n_modes=n_modes,
+                applied_defaults=applied_defaults,
+            )
+            spec_mode, is_design_level, criteria, sf_by_dir = _resolve_rsa_spectrum_and_scale(
+                project, spectrum=spectrum, design_level=eff_design_level, spectrum_curve=eff_spectrum_curve,
+                ground_motion=ground_motion, Sa=Sa, Sd=Sd, dirs_to_run=dirs_to_run, spectrum_scale=eff_spectrum_scale,
+            )
     except ValueError as exc:
         msg = str(exc)
-        err_kind = (
-            "missing_input"
-            if ("is not set" in msg or "has no site values" in msg or "requires spectrum_curve" in msg)
-            else "invalid_input"
-        )
+        if msg.startswith("Unknown "):
+            err_kind = "unknown_case"
+        elif "is not set" in msg or "has no site values" in msg or "requires spectrum_curve" in msg or "requires spectrum_points" in msg:
+            err_kind = "missing_input"
+        else:
+            err_kind = "invalid_input"
         return ToolResult.failure("run_response_spectrum", AgentError(error_type=err_kind, message=msg))
+
+    if second_order and not eff_cracked:
+        return ToolResult.failure(
+            "run_response_spectrum",
+            AgentError(
+                error_type="invalid_input",
+                message="second_order=True requires cracked_sections=True (ACI 318-25 §6.6.4.4.3 and Table 6.6.3.1.1).",
+            ),
+        )
 
     # D9: the design envelope solves the dead and live patterns of the current model (their self-weight); the
     # spectral cases read no load pattern, and the §12.9.1.4 base shear is computed here from the current mass
@@ -1398,33 +1464,38 @@ def run_response_spectrum(
     # is never assigned. With modal_case_id, the modal case's source applies (CSI Analysis Reference Manual §17.21.3).
     from .analysis_cases import resolve_dynamic_mass_source
 
-    modal_case = (
-        next(ac for ac in project.model.analysis_cases if str(ac.id) == str(modal_case_id))
-        if modal_case_id is not None else None
-    )
+    if stored_run is None:
+        modal_case = (
+            next(ac for ac in project.model.analysis_cases if str(ac.id) == str(eff_modal_id))
+            if eff_modal_id is not None else None
+        )
+    mass_messages: List[str] = []
     try:
-        resolved_ms, mass_source_desc, rsa_messages = resolve_dynamic_mass_source(
+        resolved_ms, mass_source_desc, mass_messages = resolve_dynamic_mass_source(
             project, subject=f"response spectrum {analysis_case_id}", stored_case=modal_case,
             explicit_mass_source=mass_source,
         )
     except ValueError as exc:
         return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
+    rsa_messages.extend(mass_messages)
     if modal_case is not None:
         rsa_messages.insert(0, (
-            f"response spectrum {analysis_case_id} uses the mass source of modal case {modal_case_id}: "
+            f"response spectrum {analysis_case_id} uses the mass source of modal case {eff_modal_id}: "
             f"{mass_source_desc} (CSI Analysis Reference Manual §17.21.3)"
         ))
-    resolved_solver = solver.lower().strip()
-    if resolved_solver == "auto":
-        resolved_solver = _detect_solver(project)
 
-    try:
-        eff_ecc, z_diaphs = _resolve_rsa_eccentricity(
-            project, eccentricity_ratio=eccentricity_ratio, resolved_solver=resolved_solver,
-            dirs_to_run=dirs_to_run, applied_defaults=applied_defaults, rsa_messages=rsa_messages,
-        )
-    except ValueError as exc:
-        return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
+    if stored_run is None:
+        try:
+            eff_ecc, z_diaphs = _resolve_rsa_eccentricity(
+                project, eccentricity_ratio=eccentricity_ratio, resolved_solver=resolved_solver,
+                dirs_to_run=dirs_to_run, applied_defaults=applied_defaults, rsa_messages=rsa_messages,
+            )
+            eff_diaph_ax = validate_diaphragm_ax_input(
+                project.model, diaphragm_ax, eccentricity_ratio=eff_ecc, z_diaphs=z_diaphs,
+                rsa_messages=rsa_messages, context=f"RSA run {analysis_case_id!r}",
+            )
+        except ValueError as exc:
+            return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
 
     resolved_gm_by_dir: Dict[str, Any] = {}
     if ground_motion is not None:
@@ -1442,12 +1513,12 @@ def run_response_spectrum(
 
     cracked_notes: List[str] = []
     try:
-        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=cracked_notes) if cracked_sections else None
+        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=cracked_notes) if eff_cracked else None
     except ValueError as exc:
         return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
     rsa_messages.extend(cracked_notes)
     rsa_stiffness_basis = format_stiffness_basis(
-        cracked=cracked_sections,
+        cracked=eff_cracked,
         include_shear_deformation=True if include_shear_deformation else None,
     )
 
@@ -1495,7 +1566,7 @@ def run_response_spectrum(
             )
 
         try:
-            eff_curve_2d = _make_2d_spectrum_curve(spectrum_curve, criteria, is_design_spectrum)
+            eff_curve_2d = _make_2d_spectrum_curve(eff_spectrum_curve, criteria, is_design_spectrum)
             for d_dir in dirs_to_run:
                 sub_res = structure.response_spectrum_analysis(
                     params=None,
@@ -1507,7 +1578,7 @@ def run_response_spectrum(
                     ji=effective_damping,
                     direction=d_dir,
                     scale_factor=sf_by_dir[d_dir],
-                    combination=combination,
+                    combination=eff_combination,
                 )
                 participation = float(np.sum(np.asarray(sub_res["mass_participation_ratio"], dtype=float)))
                 if effective_n_modes is not None and participation < MIN_MASS_PARTICIPATION - 1e-9:
@@ -1523,8 +1594,8 @@ def run_response_spectrum(
                 rsa_res = sub_res
                 rsa_res_by_dir[d_dir] = sub_res
                 base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
-                if cracked_sections and d_dir in ("x", "y"):
-                    story_response[d_dir] = _rsa_story_response(project, structure, sub_res, combination, d_dir)
+                if eff_cracked and d_dir in ("x", "y"):
+                    story_response[d_dir] = _rsa_story_response(project, structure, sub_res, eff_combination, d_dir)
                 dir_forces_2d[d_dir] = {
                     eid: [float(abs(val)) for val in f_el]
                     for eid, f_el in sub_res["combined_element_forces"].items()
@@ -1551,11 +1622,11 @@ def run_response_spectrum(
             from fem3d.adapters import model_from_core as fem3d_model_from_core
             from struct_core import ModalAnalysis as ScModalAnalysis, ResponseSpectrumAnalysis as ScResponseSpectrumAnalysis
 
-            diaph_ax = {d.id: 1.0 for d in z_diaphs} if (eff_ecc > 0.0 and z_diaphs) else {}
+            diaph_ax = dict(eff_diaph_ax)
             existing_modal = any(
                 isinstance(ac, ScModalAnalysis) for ac in (getattr(project.model, "analysis_cases", None) or [])
             )
-            if modal_case_id is None and n_modes is None and existing_modal:
+            if stored_run is None and eff_modal_id is None and n_modes is None and existing_modal:
                 solve_target = project.model_copy(deep=False)
                 solve_target.model = project.model.model_copy(
                     update={
@@ -1569,19 +1640,22 @@ def run_response_spectrum(
 
             spectrum_points: Optional[List[Tuple[float, float]]] = None
             if Sa is None and Sd is None and not is_design_spectrum:
-                first_dir = dirs_to_run[0]
-                gm_ref = resolved_gm_by_dir[first_dir] if first_dir in resolved_gm_by_dir else None
-                spectrum_points = _build_3d_spectrum_points(
-                    project,
-                    resolved_gm=gm_ref,
-                    spectrum_curve=spectrum_curve,
-                    effective_damping=effective_damping,
-                    gm_scale_factor=sf_by_dir[first_dir],
-                    n_modes=effective_n_modes,
-                    mass_source=resolved_ms,
-                    include_shear_deformation=include_shear_deformation,
-                    modifiers=modifiers,
-                )
+                if stored_run is not None:
+                    spectrum_points = list(eff_spectrum_curve)
+                else:
+                    first_dir = dirs_to_run[0]
+                    gm_ref = resolved_gm_by_dir[first_dir] if first_dir in resolved_gm_by_dir else None
+                    spectrum_points = _build_3d_spectrum_points(
+                        project,
+                        resolved_gm=gm_ref,
+                        spectrum_curve=eff_spectrum_curve,
+                        effective_damping=effective_damping,
+                        gm_scale_factor=sf_by_dir[first_dir],
+                        n_modes=effective_n_modes,
+                        mass_source=resolved_ms,
+                        include_shear_deformation=include_shear_deformation,
+                        modifiers=modifiers,
+                    )
 
             for d_dir in dirs_to_run:
                 dir_case_id = f"{analysis_case_id}_E{d_dir.upper()}"
@@ -1602,7 +1676,7 @@ def run_response_spectrum(
                         ji=effective_damping,
                         direction=d_dir,
                         scale_factor=sf_by_dir[d_dir],
-                        combination=combination,
+                        combination=eff_combination,
                         lumped=True,
                         include_rotational_inertia=False,
                         eccentricity_ratio=eff_ecc,
@@ -1620,11 +1694,13 @@ def run_response_spectrum(
                     rsa_case = ScResponseSpectrumAnalysis(
                         id=dir_case_id,
                         direction=d_dir.upper(),
-                        combination=combination.upper(),
+                        combination=eff_combination,
                         damping_ratio=effective_damping,
-                        modal_case_id=modal_case_id,
-                        cracked_sections=cracked_sections,
+                        modal_case_id=eff_modal_id,
+                        cracked_sections=eff_cracked,
                         spectrum="design" if is_design_spectrum else "user",
+                        design_level=is_design_level,
+                        function_name=eff_function_name,
                         spectrum_points=None if is_design_spectrum else spectrum_points,
                         scale_factor=sf_by_dir[d_dir],
                         eccentricity_ratio=eff_ecc,
@@ -1657,8 +1733,8 @@ def run_response_spectrum(
                 rsa_res_by_dir[d_dir] = sub_res
                 core_runs[d_dir] = core_run
                 base_shear_by_direction[d_dir] = float(sub_res["combined_base_shear"][0])
-                if cracked_sections and d_dir in ("x", "y"):
-                    story_response[d_dir] = _rsa_story_response(project, structure, sub_res, combination, d_dir)
+                if eff_cracked and d_dir in ("x", "y"):
+                    story_response[d_dir] = _rsa_story_response(project, structure, sub_res, eff_combination, d_dir)
         except Exception as exc:
             err_msg = str(exc)
             err_type = "zero_mass" if "zero mass" in err_msg.lower() else "rsa_execution_failed"
@@ -1774,6 +1850,7 @@ def run_response_spectrum(
         element_results = _rsa_element_results(structure, comb_forces)
         analysis_result = AnalysisResult(
             analysis_case_id=analysis_case_id,
+            result_type="rsa",
             element_results=element_results,
             node_results=node_results,
             modal_result=modal_result,
@@ -1783,14 +1860,16 @@ def run_response_spectrum(
         directional = {
             d: AnalysisResult(
                 analysis_case_id=f"{analysis_case_id}_E{d.upper()}",
+                result_type="rsa",
                 element_results=_rsa_element_results(structure, forces),
                 node_results=_rsa_support_reactions(
                     project.model,
                     structure,
                     rsa_res_by_dir[d],
-                    combination,
+                    eff_combination,
                     factor=float(elf_scaling["factors"][d]) if "factors" in elf_scaling else 1.0,
                 ),
+                stiffness_basis=rsa_stiffness_basis,
                 notes=list(spec_notes),
             )
             for d, forces in dir_forces_2d.items()
@@ -1849,6 +1928,16 @@ def run_response_spectrum(
         if note not in analysis_result.notes:
             analysis_result.notes.append(note)
     project.analysis_results[analysis_case_id] = analysis_result
+    if stored_run is not None and stored_run["paired"] is not None:
+        paired_id_key = str(stored_run["paired"].id)
+        paired_dir_key = stored_run["paired"].direction.lower()
+        paired_res = directional[paired_dir_key].model_copy(
+            update={"analysis_case_id": paired_id_key, "modal_result": modal_result}
+        )
+        for note in cracked_notes:
+            if note not in paired_res.notes:
+                paired_res.notes.append(note)
+        project.analysis_results[paired_id_key] = paired_res
     project.active_analysis_case = analysis_case_id
 
     # 9. Seismic design envelope: ASCE 7 combinations of gravity cases with the sign-less RSA response
@@ -1863,7 +1952,7 @@ def run_response_spectrum(
                 directional,
                 solver=resolved_solver,
                 include_shear_deformation=include_shear_deformation,
-                cracked_sections=cracked_sections,
+                cracked_sections=eff_cracked,
                 second_order=second_order,
                 centered_by_dir=centered_by_dir,
                 static_torsion_by_dir=static_torsion_by_dir,
@@ -1890,7 +1979,7 @@ def run_response_spectrum(
 
     # 10. ASCE 7-22 story drift and stability (cracked stiffness, recorded seismic criteria)
     if (
-        cracked_sections
+        eff_cracked
         and criteria is not None
         and is_design_level
         and all(d in criteria.systems and criteria.systems[d].has_system for d in story_response)
@@ -1930,6 +2019,9 @@ def run_response_spectrum(
             ),
         )
 
+    if stored_run is not None:
+        stamp_stored_rsa_results(project, before_ids=before_result_ids, stored_run=stored_run, mass_source=mass_source)
+
     combined_base_shear = max(base_shear_by_direction.values())
     mmpr = rsa_res["mass_participation_ratio"]
 
@@ -1939,11 +2031,12 @@ def run_response_spectrum(
         "solver_used": resolved_solver,
         "spectrum": spec_mode,
         "design_level": is_design_level,
-        "direction": direction,
-        "combination_method": combination,
+        "direction": eff_direction,
+        "combination_method": eff_combination,
         "damping_ratio": effective_damping,
         "mass_source": mass_source_desc,
         "eccentricity_ratio": eff_ecc,
+        "diaphragm_ax": eff_diaph_ax,
         "combined_base_shear": combined_base_shear,
         "base_shear_by_direction": base_shear_by_direction,
         "elf_scaling": elf_scaling,
@@ -1959,6 +2052,11 @@ def run_response_spectrum(
         "defaults_applied": [d.model_dump() for d in applied_defaults],
         "generated_loads": generated,
     }
+    if stored_run is not None:
+        out_data["stored_case_id"] = str(stored_run["primary"].id)
+        if stored_run["paired"] is not None:
+            out_data["paired_case_id"] = str(stored_run["paired"].id)
+            out_data["stored_case_ids"] = [str(stored_run["primary"].id), str(stored_run["paired"].id)]
     if is_design_spectrum:
         out_data["spectrum_note"] = TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     if rsa_messages:

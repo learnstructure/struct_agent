@@ -155,6 +155,12 @@ ECCENTRICITY_RATIO = EngineeringDefault(
     None,
     "ASCE 7-22 §12.8.4.2.2 item 2 (5% of building dimension perpendicular to seismic force)",
 )
+MODAL_COMBINATION = EngineeringDefault(
+    "combination",
+    "CQC",
+    None,
+    "ASCE 7-22 §12.9.1.3 (pp. 127–128): Complete Quadratic Combination, required where closely spaced modes have significant cross-correlation",
+)
 MODAL_DAMPING_RATIO = EngineeringDefault(
     "damping_ratio",
     0.05,

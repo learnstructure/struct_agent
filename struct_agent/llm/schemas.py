@@ -710,6 +710,40 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "define_response_spectrum_analysis",
+            "description": (
+                "Define or replace a single-direction ResponseSpectrumAnalysis case ('X', 'Y', or 'Z') on "
+                "model.analysis_cases. Use spectrum='design' for the ASCE 7-22 §11.4.5.2 two-period design spectrum "
+                "(requires Project.seismic_criteria.site and directional R) or spectrum='user' with tabulated "
+                "spectrum_points ([period_s, Sa_g]). For 100%-30% bidirectional combinations, define one 'X' case and "
+                "one 'Y' case and run them together with run_response_spectrum(analysis_case_id=<X>, paired_case_id=<Y>). "
+                "Omitted combination, damping_ratio, and eccentricity_ratio take reported defaults from defaults.py."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string", "description": "Unique identifier for the response spectrum case (e.g. 'RSA_X'). Replaces an existing RSA case with the same ID."},
+                    "direction": {"type": "string", "enum": ["X", "Y", "Z"], "description": "Single excitation direction ('X', 'Y', or 'Z'; required, no default)"},
+                    "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' (ASCE 7-22 §11.4.5 Exception 2 from Project.seismic_criteria.site, always design-level) or 'user' (tabulated spectrum_points). Required."},
+                    "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses"},
+                    "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (default {value_text(D.MODAL_COMBINATION)}; {D.MODAL_COMBINATION.source})", "default": D.MODAL_COMBINATION.value},
+                    "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (default {value_text(D.MODAL_DAMPING_RATIO)}; ASCE 7-22 §12.9.1.3). Does not scale a 5%-damped design spectrum.", "default": D.MODAL_DAMPING_RATIO.value},
+                    "eccentricity_ratio": {"type": "number", "description": f"Accidental eccentricity ratio as a fraction of the perpendicular plan dimension (default {value_text(D.ECCENTRICITY_RATIO)} on 3D models with rigid axis='Z' diaphragms, else 0; ASCE 7-22 §12.8.4.2).", "default": D.ECCENTRICITY_RATIO.value},
+                    "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID. When omitted with eccentricity_ratio > 0, sets Ax = 1.0 (unamplified) and reports it."},
+                    "spectrum_points": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs. Required when spectrum='user'; refused when spectrum='design'."},
+                    "design_level": {"type": "boolean", "description": "Divide user spectrum forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always design-level; false is refused for spectrum='design'). Default false (elastic) for spectrum='user'."},
+                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g and Ie/R factors are applied to store scale_factor in model acceleration units)", "default": 1.0},
+                    "cracked_sections": {"type": "boolean", "description": "Apply ACI 318-25 Table 6.6.3.1.1(a) cracked-section stiffness modifiers at solve time (default: false; refused if frame members already carry I2/I3 modifiers)", "default": False},
+                    "function_name": {"type": "string", "description": "Optional response spectrum function name for CSI exchange"},
+                    "name": {"type": "string", "description": "Optional human-readable analysis case name"},
+                },
+                "required": ["case_id", "direction", "spectrum"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "delete_analysis_case",
             "description": (
                 "Remove an analysis case from model.analysis_cases. Refused while the case is referenced by a "
@@ -911,20 +945,23 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "analysis_case_id": {"type": "string", "description": "Unique ID for storing RSA results (e.g. 'RSA_ASCE_X')"},
-                    "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (defaults to 'design' when no user spectrum input is given, or 'user' when one is)"},
-                    "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative).", "default": False},
-                    "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses"},
-                    "ground_motion": {"type": "string", "description": "Ground motion record used with spectrum='user' to compute the 5%-damped spectrum: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta:hor2'"},
-                    "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
-                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},
-                    "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": "Modal combination rule", "default": "CQC"},
-                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (also for periods, ASCE 7-22 §12.7.3); with design-level criteria, story drift (§12.12.1) and stability (§12.8.7) are checked", "default": False},
+                    "analysis_case_id": {"type": "string", "description": "ID of a stored ResponseSpectrumAnalysis case to run with its stored settings, or a new ID for an ad hoc run (e.g. 'RSA_ASCE_X')"},
+                    "paired_case_id": {"type": "string", "description": "Optional ID of a second stored ResponseSpectrumAnalysis case (orthogonal X+Y pair with identical settings) to run together through direction='both' for 100%-30% combinations (ASCE 7-22 §12.5.1.2(a))"},
+                    "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (for ad hoc runs: defaults to 'design' when no user spectrum input is given, or 'user' when one is; omit when running a stored case)"},
+                    "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative) for ad hoc runs; omit when running a stored case."},
+                    "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses (omit when running a stored case to use its modal case)"},
+                    "spectrum_curve": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs for spectrum='user' (omit when running a stored case)"},
+                    "ground_motion": {"type": "string", "description": "Ground motion record used with spectrum='user' to compute the 5%-damped spectrum: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta:hor2' (ad hoc runs only)"},
+                    "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files; ad hoc runs only)"},
+                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope (ad hoc default 'x'; omit when running a stored case)"},
+                    "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (ad hoc default {value_text(D.MODAL_COMBINATION)}; omit when running a stored case)"},
+                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (also for periods, ASCE 7-22 §12.7.3); with design-level criteria, story drift (§12.12.1) and stability (§12.8.7) are checked (ad hoc default false; omit when running a stored case)"},
                     "second_order": {"type": "boolean", "description": "Include ACI 318-25 §6.6.4 moment magnification in the design envelope. Requires cracked_sections=true.", "default": False},
-                    "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused."},
-                    "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default {value_text(D.MODAL_DAMPING_RATIO)}); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5).", "default": D.MODAL_DAMPING_RATIO.value},
-                    "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": D.ECCENTRICITY_RATIO.value},
-                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g to model-unit conversion is automatic)", "default": 1.0},
+                    "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused. Omit when running a stored case."},
+                    "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default {value_text(D.MODAL_DAMPING_RATIO)}); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5). Omit when running a stored case."},
+                    "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%; omit when running a stored case)."},
+                    "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID (omit when running a stored case to use its stored diaphragm_ax)."},
+                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g to model-unit conversion is automatic; omit when running a stored case)"},
                     "solver": {"type": "string", "enum": ["auto", "fem2d", "fem3d"], "description": "Solver selection", "default": "auto"},
                     "envelope_to_design": {"type": "boolean", "description": "Whether to envelope modal forces for downstream ACI 318 design", "default": True},
                 },

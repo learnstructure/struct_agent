@@ -70,6 +70,8 @@ NAMED = [
     ("set_seismic_criteria", "risk_category", "'II'", D.RISK_CATEGORY, None),
     ("run_response_spectrum", "damping_ratio", "default 0.05", D.MODAL_DAMPING_RATIO, None),
     ("define_modal_analysis", None, "default 12", D.MODAL_NUM_MODES, None),
+    ("define_response_spectrum_analysis", "damping_ratio", "default 0.05", D.MODAL_DAMPING_RATIO, None),
+    ("define_response_spectrum_analysis", "eccentricity_ratio", "default 0.05", D.ECCENTRICITY_RATIO, None),
     ("define_modal_analysis", "num_modes", "default 12", D.MODAL_NUM_MODES, None),
     ("run_analysis", "num_modes", "default 12", D.MODAL_NUM_MODES, None),
     ("apply_wind_loads", "exposure_category", "Default 'B'", D.EXPOSURE_CATEGORY, None),
@@ -97,6 +99,7 @@ NAMED_OUTSIDE = {
     ("apply_gravity_loads", "partition_weight"),  # struct_load LoadGenerator.apply_gravity_loads: 10 psf / 0.48 kPa
     ("run_time_history", "record_scale"),
     ("run_response_spectrum", "spectrum_scale"),
+    ("define_response_spectrum_analysis", "spectrum_scale"),
     ("generate_drawings", None),  # struct_draw scales
 }
 # Matches whose digits are not a default value: a clause or table number, or "no default of 0"
@@ -168,6 +171,9 @@ def _json_default_problems() -> list:
                     ("run_response_spectrum", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("define_modal_analysis", "num_modes"): D.MODAL_NUM_MODES.value,
+                    ("define_response_spectrum_analysis", "combination"): D.MODAL_COMBINATION.value,
+                    ("define_response_spectrum_analysis", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
+                    ("define_response_spectrum_analysis", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("create_model_from_plan_draft", "units"): FloorPlanDraft.model_fields["units"].default}
     # Reported, not changed in M2a: the plan draft's support, read by vision/schemas.py
     known = {("create_model_from_plan_draft", "base_support")}

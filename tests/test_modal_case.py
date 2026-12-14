@@ -400,11 +400,16 @@ def test_schemas_toolset_and_counts():
     tool_map = AgentRunner(provider=_Idle())._tool_map
     schemas = get_tool_schemas()
     schema_names = {s["function"]["name"] for s in schemas}
-    for name in ("define_mass_source", "define_modal_analysis", "delete_analysis_case"):
+    for name in (
+        "define_mass_source",
+        "define_modal_analysis",
+        "define_response_spectrum_analysis",
+        "delete_analysis_case",
+    ):
         assert name in schema_names
         assert name in tool_map
         assert TOOL_CLASSES[name] == CHANGES_PROJECT
         assert name in TOOLSETS["design"]
-    assert len(TOOL_CLASSES) == 51  # 50 after C7a, and analysis_case_statuses (C8)
+    assert len(TOOL_CLASSES) == 52  # 51 after C8, + define_response_spectrum_analysis (C7b)
     assert "define_modal_analysis" in DEFAULT_SYSTEM_PROMPT
     assert "delete_analysis_case" in DEFAULT_SYSTEM_PROMPT

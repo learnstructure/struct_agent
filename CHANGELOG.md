@@ -7,6 +7,19 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Response spectrum analysis (RSA) stored cases, paired X+Y runs, and schema/result completeness (studio Phase 3 step C7b, 13 December 2026).**
+  - `defaults.py`: added `MODAL_COMBINATION` (`"CQC"`, ASCE 7-22 §12.9.1.3 pp. 127–128).
+  - `tools/rsa_cases.py`, `__init__.py`, `tools/__init__.py`, `llm/runner.py`, `llm/schemas.py`, `mcp_server/toolsets.py` (`CHANGES_PROJECT`, `design` toolset, now 49 registry tools / 52 total): added `define_response_spectrum_analysis(project, case_id, direction, spectrum, ...)` creating or replacing a single-direction `ResponseSpectrumAnalysis` case (`'X'`, `'Y'`, or `'Z'`). Refuses unknown or non-`ModalAnalysis` `modal_case_id`, user spectrum without `spectrum_points`, design spectrum with `spectrum_points` or `design_level=False` or missing `Project.seismic_criteria`, invalid `diaphragm_ax`, and `cracked_sections=True` when frame members already carry `I2/I3` modifiers. Reports omitted `combination` (`'CQC'`), `damping_ratio` (`0.05`), and `eccentricity_ratio` (`0.05` on 3D rigid-Z models, else `0.0`) in `defaults_applied`, and reports `Ax=1.0` when `diaphragm_ax` is omitted with `eccentricity_ratio > 0`.
+  - `tools/dynamics.py` (`run_response_spectrum`) & `tools/model_state.py` (`_dynamic_parts`, `stale_reasons`, `stamp_results`, `stamp_stored_rsa_results`):
+    - Running `run_response_spectrum(analysis_case_id=<stored RSA ID>)` reads the stored case's settings, resolves mass source from its modal case (CSI §17.21.3), refuses conflicting explicit arguments or ad hoc inputs (`ground_motion`, `component`, `Sa`, `Sd`), and stamps results with `stored_case_id` and `modal_case_id`.
+    - Added `paired_case_id` to run two stored single-direction RSA cases (one `'X'`, one `'Y'`, identical in every other field; refused otherwise naming the differing field) together through `direction="both"` for 100%-30% envelopes; stamps combined/envelope results with `paired_case_id` and stores directional results under both case IDs so both stored cases show as `current` in `analysis_case_statuses`.
+    - Added optional `diaphragm_ax` parameter matching `define_response_spectrum_analysis` (and reports `Ax=1.0` when omitted with `eccentricity_ratio > 0`).
+    - Exposed `spectrum_curve` in `run_response_spectrum`'s LLM schema for ad hoc user runs while `define_response_spectrum_analysis` uses `spectrum_points`.
+    - Set `result_type="rsa"` on 2D `fem2d` RSA results (`analysis_result` and `directional`).
+  - `tools/analysis_cases.py`: `delete_analysis_case` also checks `load_combinations` referencing analysis cases and clears RSA case defaults (`MODAL_COMBINATION`, `MODAL_DAMPING_RATIO`, `ECCENTRICITY_RATIO`, `MODAL_NUM_MODES`).
+  - `llm/prompts.py`: added Stage 4 guidance bullet for `define_response_spectrum_analysis` and paired `paired_case_id` runs; `SYSTEM_PROMPT_SHA256` renewed (`55b10b6c...d7d7`).
+  - Tests: `tests/test_rsa_case.py`, `tests/test_modal_case.py`, `tests/test_m5_accidental_torsion_tools.py`, `tests/test_schema_defaults.py`, `tests/test_tool_contracts.py`, `tests/test_mcp_toolsets.py`, `tests/test_mcp_assistant.py`.
+
 - **Explicit automatic mass source and ASCE 7-22 §12.9.1.1 participation check (ROADMAP §2 P2, studio Phase 3 M2,
   13 December 2026).**
   - `tools/analysis_cases.py` (`define_modal_analysis`) & `llm/schemas.py`: added `automatic_mass_source: bool = False`

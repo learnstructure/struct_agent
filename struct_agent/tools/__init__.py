@@ -36,6 +36,7 @@ from .loads import (
     generate_load_combinations,
 )
 from .analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
+from .rsa_cases import define_response_spectrum_analysis
 from .generated_loads import recompute_generated_loads
 from .analysis import run_analysis, inspect_analysis_results
 from .dynamics import run_time_history, run_response_spectrum, inspect_dynamic_results
@@ -89,6 +90,7 @@ __all__ = [
     "apply_self_weight",
     "define_mass_source",
     "define_modal_analysis",
+    "define_response_spectrum_analysis",
     "delete_analysis_case",
     "set_load_pattern_types",
     "generate_load_combinations",

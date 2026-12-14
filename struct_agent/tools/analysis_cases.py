@@ -190,7 +190,7 @@ def define_modal_analysis(
 
 
 def _analysis_case_references(model: Any, cid: str) -> List[Dict[str, str]]:
-    """Return every RSA case or ELF load pattern referencing analysis case ``cid``."""
+    """Return every RSA case, ELF load pattern, or load combination referencing analysis case ``cid``."""
     from struct_core import ResponseSpectrumAnalysis
 
     refs: List[Dict[str, str]] = []
@@ -202,6 +202,11 @@ def _analysis_case_references(model: Any, cid: str) -> List[Dict[str, str]]:
         inputs = getattr(rec, "inputs", None) if rec is not None else None
         if inputs is not None and inputs.period_modal_case_id is not None and str(inputs.period_modal_case_id) == cid:
             refs.append({"kind": "load_pattern", "id": str(lc.id), "field": "elf_record.inputs.period_modal_case_id"})
+    pattern_ids = {str(lc.id) for lc in (getattr(model, "load_cases", None) or [])}
+    if cid not in pattern_ids:
+        for comb in getattr(model, "load_combinations", None) or []:
+            if any(str(f.load_case_id) == cid for f in (getattr(comb, "factors", None) or [])):
+                refs.append({"kind": "load_combination", "id": str(comb.id), "field": "factors"})
     return refs
 
 
@@ -245,7 +250,16 @@ def delete_analysis_case(project: Any, case_id: str) -> ToolResult:
 
     removed = cases.pop(idx)
     model.analysis_cases = cases
-    merge_defaults_applied(project, [], {(defaults.MODAL_NUM_MODES.name, cid)})
+    merge_defaults_applied(
+        project,
+        [],
+        {
+            (defaults.MODAL_NUM_MODES.name, cid),
+            (defaults.MODAL_COMBINATION.name, cid),
+            (defaults.MODAL_DAMPING_RATIO.name, cid),
+            (defaults.ECCENTRICITY_RATIO.name, cid),
+        },
+    )
     return ToolResult.success(
         "delete_analysis_case",
         data={
@@ -416,8 +430,8 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
     - one per load pattern (``source="load_pattern"``, ``type="static"``: the static group). Combination and
       envelope results come from the same runs and carry the same stamps, so they have no rows of their own;
     - one per stored modal, response spectrum, and time history case (``source="analysis_case"``). A result stored
-      under the case's ID that was not computed from the stored case (an ad hoc run under the same ID; a response
-      spectrum or time history case cannot be run by ID yet) is ``unknown``;
+      under the case's ID that was not computed from the stored case (an ad hoc run under the same ID; a time
+      history case cannot be run by ID yet) is ``unknown``;
     - one per other stored result that no stored case defines (``source="ad_hoc"``): a run without a stored case,
       or one whose stored case was deleted. Keys that hold the same result object (``envelope``, ``dynamic_envelope``)
       share one row.
