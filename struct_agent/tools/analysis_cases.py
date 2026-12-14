@@ -38,11 +38,19 @@ def _resolve_modal_case_inputs(
     cid: str,
     num_modes: Optional[int],
     mass_source_id: Optional[str],
+    automatic_mass_source: bool = False,
 ) -> Tuple[int, Optional[str], str, List[Any], set, List[str]]:
     """Resolve mode count, mass source ID, and messages for ``define_modal_analysis``."""
     applied_defaults: List[Any] = []
     overridden: set = set()
     messages: List[str] = []
+
+    if not isinstance(automatic_mass_source, bool):
+        raise ValueError(f"automatic_mass_source must be a boolean, got {automatic_mass_source!r}.")
+    if automatic_mass_source and mass_source_id is not None:
+        raise ValueError(
+            f"Specify either mass_source_id ({mass_source_id!r}) or automatic_mass_source=True, not both."
+        )
 
     if num_modes is None:
         eff_modes = int(defaults.MODAL_NUM_MODES.value)
@@ -54,7 +62,18 @@ def _resolve_modal_case_inputs(
         overridden.add((defaults.MODAL_NUM_MODES.name, cid))
 
     defined_ids = [str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])]
-    if mass_source_id is not None:
+    if automatic_mass_source:
+        eff_ms_id: Optional[str] = None
+        ms_desc = AUTOMATIC_MASS_SOURCE
+        active = getattr(model, "mass_source", None)
+        if active is not None:
+            messages.append(
+                f"modal case {cid} uses the {AUTOMATIC_MASS_SOURCE} "
+                f"(automatic_mass_source=True; active mass source {active.id} is not used)"
+            )
+        else:
+            messages.append(f"modal case {cid} uses the {AUTOMATIC_MASS_SOURCE}")
+    elif mass_source_id is not None:
         if not isinstance(mass_source_id, str) or not mass_source_id.strip():
             raise ValueError(f"mass_source_id must be a non-empty string or None, got {mass_source_id!r}.")
         ms_id = mass_source_id.strip()
@@ -64,7 +83,7 @@ def _resolve_modal_case_inputs(
                 f"(defined: {sorted(defined_ids) or 'none'}). Define it with define_mass_source first, or omit "
                 "mass_source_id."
             )
-        eff_ms_id: Optional[str] = ms_id
+        eff_ms_id = ms_id
         ms_desc = ms_id
     else:
         active = getattr(model, "mass_source", None)
@@ -98,14 +117,16 @@ def define_modal_analysis(
     num_modes: Optional[int] = None,
     mass_source_id: Optional[str] = None,
     name: Optional[str] = None,
+    automatic_mass_source: bool = False,
 ) -> ToolResult:
     """Create or replace a ``ModalAnalysis`` case on ``project.model.analysis_cases``.
 
     When ``num_modes`` is omitted, applies ``defaults.MODAL_NUM_MODES`` (12) and reports it in
-    ``defaults_applied``. When ``mass_source_id`` is omitted and the model has an active mass source
-    (``model.mass_source``), stores that source's ID and reports it; with no active mass source, stores
-    ``None`` (the automatic ASCE 7-22 §12.7.2 source) and reports it. A named ``mass_source_id`` must exist
-    in ``model.mass_sources``.
+    ``defaults_applied``. When ``automatic_mass_source=True``, stores ``mass_source_id=None`` (the automatic
+    ASCE 7-22 §12.7.2 source) regardless of any active mass source and reports it; passing ``automatic_mass_source=True``
+    together with ``mass_source_id`` is refused. When ``mass_source_id`` is omitted and ``automatic_mass_source`` is
+    ``False``, uses the active mass source (``model.mass_source``) if defined, else stores ``None`` (the automatic
+    ASCE 7-22 §12.7.2 source). A named ``mass_source_id`` must exist in ``model.mass_sources``.
     """
     from struct_core import ModalAnalysis
 
@@ -132,7 +153,7 @@ def define_modal_analysis(
 
     try:
         eff_modes, eff_ms_id, ms_desc, applied_defaults, overridden, messages = _resolve_modal_case_inputs(
-            model, cid, num_modes, mass_source_id
+            model, cid, num_modes, mass_source_id, automatic_mass_source
         )
         modal_case = ModalAnalysis(
             id=cid,

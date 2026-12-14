@@ -79,6 +79,12 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     # The former models hold MS1 as model.mass_source with model.mass_sources empty: the run notes it (C7a follow-up)
     assert notes[0] == "modal case MODAL_BASE uses the active mass source MS1"
     assert len(notes) == 2 and notes[1].startswith("The active mass source 'MS1' is not in model.mass_sources")
+    # Since studio Phase 3 M2, modal_participation (and run_analysis modal data) carries asce7_12_9_1_1
+    is_2d = model_dict.get("dimension") == "2D"
+    expected_dirs = ("X",) if is_2d else ("X", "Y")
+    asce_check = actual["run_analysis_modal"]["data"].pop("asce7_12_9_1_1")
+    assert asce_check["basic_100pct_checked"] is False
+    assert tuple(asce_check["directions"].keys()) == expected_dirs
 
     # define_mass_source now always reports directional dicts:
     # - seismic_weight & story_masses: {"X": ...} in 2D, {"X": ..., "Y": ...} in 3D (above the base, D4 R1)
@@ -86,8 +92,6 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     exp_dm = expected["define_mass_source"]["data"]
     act_dm = actual["define_mass_source"]["data"]
     assert "total_weight" not in act_dm
-    is_2d = model_dict.get("dimension") == "2D"
-    expected_dirs = ("X",) if is_2d else ("X", "Y")
     expected_mass_axes = ("X", "Y") if is_2d else ("X", "Y", "Z")
     assert tuple(act_dm["seismic_weight"].keys()) == expected_dirs
     assert tuple(act_dm["total_mass"].keys()) == expected_mass_axes

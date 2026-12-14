@@ -8,6 +8,7 @@ itself; the fem2d library owns all of that.
 
 from __future__ import annotations
 
+import math
 from typing import Any, List, Optional
 
 from .. import defaults
@@ -715,17 +716,52 @@ def analyse_validated_model(
     )
 
 
+# ASCE 7-22 §12.9.1.1 (p. 127) Exception threshold: at least 90% of actual mass in each horizontal direction
+ASCE7_12_9_1_1_EXCEPTION_RATIO = 0.90
+_ASCE7_12_9_1_1_BASIC_RULE_NOTE = (
+    "Basic 100% modal mass participation rule (ASCE 7-22 §12.9.1.1, p. 127) is not checked "
+    "(no residual rigid mode for T < 0.05 s is computed); evaluated against the 90% Exception."
+)
+
+
+def _asce7_12_9_1_1_direction(modes: list, ratios: list[float]) -> dict[str, Any]:
+    """Evaluate ASCE 7-22 §12.9.1.1 Exception (90% cumulative mass participation) for one horizontal direction."""
+    first_90: Optional[int] = None
+    cum = 0.0
+    for i, mode in enumerate(modes):
+        cum = math.fsum(ratios[: i + 1])
+        if first_90 is None and cum >= ASCE7_12_9_1_1_EXCEPTION_RATIO - 1e-12:
+            first_90 = int(mode.mode_number)
+    return {
+        "cumulative": cum,
+        "n_modes": len(modes),
+        "last_mode": int(modes[-1].mode_number) if modes else None,
+        "first_mode_reaching_90pct": first_90,
+        "exception_90pct_met": first_90 is not None,
+    }
+
+
 def modal_participation(project: Any, modes: list) -> dict[str, Any]:
     """Modal mass participation ratios per mode and cumulative, in X (and in Y for a Z-vertical 3D model;
-    in a Y-vertical 2D model, Y is vertical and is left out)."""
+    in a Y-vertical 2D model, Y is vertical and is left out), plus the ASCE 7-22 §12.9.1.1 90% Exception check."""
     from struct_core import vertical_axis
 
     axes = ("x", "y") if vertical_axis(project.model) == "z" else ("x",)
     out: dict[str, Any] = {}
+    directions: dict[str, dict[str, Any]] = {}
     for axis in axes:
-        ratios = [float(getattr(m, f"mass_participation_{axis}", 0.0) or 0.0) for m in modes]
+        ratios = [float(getattr(m, f"mass_participation_{axis}")) for m in modes]
         out[f"mass_participation_{axis}"] = [round(r, 4) for r in ratios]
-        out[f"cumulative_mass_participation_{axis}"] = [round(sum(ratios[: i + 1]), 4) for i in range(len(ratios))]
+        out[f"cumulative_mass_participation_{axis}"] = [round(math.fsum(ratios[: i + 1]), 4) for i in range(len(ratios))]
+        directions[axis.upper()] = _asce7_12_9_1_1_direction(modes, ratios)
+    out["asce7_12_9_1_1"] = {
+        "clause": "ASCE 7-22 §12.9.1.1",
+        "threshold": ASCE7_12_9_1_1_EXCEPTION_RATIO,
+        "basic_100pct_checked": False,
+        "basic_rule_note": _ASCE7_12_9_1_1_BASIC_RULE_NOTE,
+        "all_directions_met": bool(directions) and all(d["exception_90pct_met"] for d in directions.values()),
+        "directions": directions,
+    }
     return out
 
 

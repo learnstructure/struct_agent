@@ -687,17 +687,20 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "define_modal_analysis",
             "description": (
                 "Define or replace a ModalAnalysis case on model.analysis_cases. When num_modes is omitted, uses "
-                f"default {value_text(D.MODAL_NUM_MODES)} ({D.MODAL_NUM_MODES.source}). When mass_source_id is omitted "
-                "and the model has an active mass source, uses that source's ID and reports it; with no active "
-                "source, stores None (automatic ASCE 7-22 §12.7.2 source) and reports it. A named mass_source_id "
-                "must exist in model.mass_sources."
+                f"default {value_text(D.MODAL_NUM_MODES)} ({D.MODAL_NUM_MODES.source}). Pass automatic_mass_source=True "
+                "to store None (the automatic ASCE 7-22 §12.7.2 source) regardless of any active mass source; passing "
+                "automatic_mass_source=True with mass_source_id is refused. When both are omitted and the model has an "
+                "active mass source, uses that source's ID and reports it; with no active source, stores None "
+                "(automatic ASCE 7-22 §12.7.2 source) and reports it. A named mass_source_id must exist in "
+                "model.mass_sources."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string", "description": "Unique identifier for the modal analysis case (e.g. 'MODAL'). Replaces an existing modal case with the same ID."},
                     "num_modes": {"type": "integer", "description": f"Number of natural modes to compute (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs at run time)", "default": D.MODAL_NUM_MODES.value},
-                    "mass_source_id": {"type": "string", "description": "ID of a MassSource in model.mass_sources; when omitted, uses the active mass source if defined, else the automatic ASCE 7-22 §12.7.2 source."},
+                    "mass_source_id": {"type": "string", "description": "ID of a MassSource in model.mass_sources; when omitted (and automatic_mass_source is false), uses the active mass source if defined, else the automatic ASCE 7-22 §12.7.2 source."},
+                    "automatic_mass_source": {"type": "boolean", "description": "When true, use the automatic ASCE 7-22 §12.7.2 mass source (mass_source_id=None) even if model.mass_source is active. Refused together with mass_source_id.", "default": False},
                     "name": {"type": "string", "description": "Optional human-readable modal case name"},
                 },
                 "required": ["case_id"],

@@ -366,8 +366,9 @@ def test_modal_participation_vertical_axis_2d_y_and_3d_z():
     assert res_2d.ok, res_2d.error
     modes_2d = proj_2d.analysis_results["MOD2D"].modal_result.modes
     part_2d = modal_participation(proj_2d, modes_2d)
-    assert set(part_2d) == {"mass_participation_x", "cumulative_mass_participation_x"}
+    assert set(part_2d) == {"mass_participation_x", "cumulative_mass_participation_x", "asce7_12_9_1_1"}
     assert part_2d["cumulative_mass_participation_x"][-1] > 0.90
+    assert part_2d["asce7_12_9_1_1"]["all_directions_met"] is True
 
     proj_3d = _build_3d_agent_project(stories=2)
     res_3d = run_analysis(proj_3d, analysis_case_id="MOD3D", analysis_type="modal", num_modes=6)
@@ -379,6 +380,7 @@ def test_modal_participation_vertical_axis_2d_y_and_3d_z():
         "cumulative_mass_participation_x",
         "mass_participation_y",
         "cumulative_mass_participation_y",
+        "asce7_12_9_1_1",
     }
     assert part_3d["cumulative_mass_participation_x"][-1] > 0.85
     assert part_3d["cumulative_mass_participation_y"][-1] > 0.85

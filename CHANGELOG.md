@@ -7,6 +7,21 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **Explicit automatic mass source and ASCE 7-22 §12.9.1.1 participation check (ROADMAP §2 P2, studio Phase 3 M2,
+  13 December 2026).**
+  - `tools/analysis_cases.py` (`define_modal_analysis`) & `llm/schemas.py`: added `automatic_mass_source: bool = False`
+    (default `False`, approved by user). When `True`, stores `mass_source_id=None` (the automatic ASCE 7-22 §12.7.2
+    source) regardless of any active `model.mass_source` and reports it; passing `automatic_mass_source=True` together
+    with `mass_source_id` is refused (`invalid_input`). `ModalAnalysis` schema and CSI exchange are unchanged (`None`
+    already denotes the automatic source).
+  - `tools/analysis.py` (`modal_participation`): extended to return `asce7_12_9_1_1` per horizontal direction (`X` in
+    2D; `X` and `Y` in 3D Z-vertical) with `cumulative`, `n_modes`, `last_mode`, `first_mode_reaching_90pct`,
+    `exception_90pct_met`, `all_directions_met`, `basic_100pct_checked=False`, and `basic_rule_note` stating that the
+    basic 100% modal mass participation rule is not checked (no residual rigid mode for $T < 0.05\text{ s}$ is
+    computed). Carried by `run_analysis(analysis_type="modal")`, `inspect_analysis_results`, and
+    `inspect_dynamic_results`.
+  - Tests: `tests/test_modal_results_m2.py` (7 tests) and `tests/test_modal_case.py`.
+
 - **`analysis_case_statuses(project, fingerprints=None)` (studio Phase 3 M1, 13 December 2026).** A caller that
   already has `model_fingerprints(project)` passes them, as it can to `is_current`; None computes them as before.
   The studio's model tree and Run Analysis dialog read the statuses on every change of the document, and without the
