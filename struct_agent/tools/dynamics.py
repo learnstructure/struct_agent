@@ -37,28 +37,6 @@ from .base import AgentError, ToolResult
 from .model_state import stamps_results
 
 
-def ensure_seismic_mass_source(project: Any, mass_source: Optional[Any]) -> List[str]:
-    """Attach an ASCE 7-22 §12.7.2 mass source when neither the call nor the model defines one.
-
-    ``struct_load.create_asce7_mass_source`` selects the patterns by their load type (dead and super_dead 100 %,
-    storage live 25 %, partitions 100 %, fluids 100 %, general floor live 0 %). Member self-mass comes from
-    element density, so self-weight loads inside dead cases are not counted twice. Returns the report of the
-    patterns left out of W (empty when no mass source is attached). Raises ValueError for a pattern without a
-    load type.
-    """
-    messages: List[str] = []
-    if mass_source is not None or getattr(project.model, "mass_source", None) is not None:
-        return messages
-    if not getattr(project.model, "load_cases", None):
-        return messages
-    from struct_load import create_asce7_mass_source
-
-    project.model.mass_source = create_asce7_mass_source(
-        project.model, units=project.metadata.units, messages=messages
-    )
-    return messages
-
-
 # Suffixes of the ground motion record files the tools read (PEER .AT2, two-column .csv); any other string is the
 # name of a built-in event
 RECORD_FILE_SUFFIXES = (".at2", ".csv")
@@ -437,11 +415,13 @@ def _elf_base_shear_scaling(
     base_shear_by_direction: Dict[str, float],
     *,
     vertical_axis: str,
+    mass_source: Any,
 ) -> Dict[str, Any]:
     """Force scale factors per ASCE 7-22 §12.9.1.4.1 for each analysed direction using that direction's R and T_a.
 
     V = Cs W (Section 12.8) with the period T of the mode that dominates the direction, capped at
-    Cu Ta; where the modal base shear Vt < V, the factor is V / Vt (otherwise 1.0).
+    Cu Ta; where the modal base shear Vt < V, the factor is V / Vt (otherwise 1.0). W comes from ``mass_source``,
+    the source of the modal mass (resolved by the caller).
     """
     criteria = getattr(project, "seismic_criteria", None)
     if criteria is None:
@@ -467,7 +447,7 @@ def _elf_base_shear_scaling(
     )
 
     units = parse_units(raw_units)
-    ms_res = calculate_mass_source(project)
+    ms_res = calculate_mass_source(project, mass_source=mass_source)
     elevations = [float(getattr(n, vertical_axis)) for n in project.model.nodes]
     hn = (max(elevations) - min(elevations)) if elevations else 0.0
     if not ms_res.above_base_seismic_weight or hn <= 1e-9:
@@ -591,6 +571,10 @@ def run_time_history(
         Integration method: ``"newmark_beta"`` (default) or ``"central_difference"``.
     solver
         ``"auto"`` (detect 2D vs 3D), ``"fem2d"``, or ``"fem3d"``.
+    mass_source
+        A ``MassSource`` or the ID of one in the model. When omitted, the active ``model.mass_source`` if any, else
+        the automatic ASCE 7-22 §12.7.2 source (``resolve_dynamic_mass_source``). The source used is reported in
+        ``data["mass_source"]``; ``model.mass_source`` is not changed.
     envelope_to_design
         If True, calculates peak dynamic force envelopes (axial P, shear V, moment M)
         across all time steps for each member, populating ``ElementResult`` so downstream
@@ -660,9 +644,13 @@ def run_time_history(
     if isinstance(warnings, ToolResult):
         return warnings
 
-    # 2. Resolve Solver & Build Structure
+    # 2. Resolve the mass source (passed to the solver; model.mass_source is never assigned) & build the structure
+    from .analysis_cases import resolve_dynamic_mass_source
+
     try:
-        mass_messages = ensure_seismic_mass_source(project, mass_source)
+        resolved_ms, mass_source_desc, mass_messages = resolve_dynamic_mass_source(
+            project, subject=f"time history {analysis_case_id}", stored_case=None, explicit_mass_source=mass_source
+        )
     except ValueError as exc:
         return ToolResult.failure("run_time_history", AgentError(error_type="invalid_input", message=str(exc)))
 
@@ -677,14 +665,14 @@ def run_time_history(
                 project,
                 validate=False,  # validated above (P11)
                 include_shear_deformation=include_shear_deformation,
-                mass_source=mass_source,
+                mass_source=resolved_ms,
             )
         else:
             from fem3d.adapters import model_from_core as fem3d_model_from_core
             structure = fem3d_model_from_core(
                 project,
                 include_shear_deformation=include_shear_deformation,
-                mass_source=mass_source,
+                mass_source=resolved_ms,
             )
     except Exception as exc:
         return ToolResult.failure(
@@ -899,6 +887,7 @@ def run_time_history(
         "ground_motion": getattr(gm, "name", str(ground_motion)),
         "direction": direction,
         "damping_ratio": eff_damping,
+        "mass_source": mass_source_desc,
         "duration": float(time_series[-1]),
         "n_steps": n_t,
         "pga": float(np.max(np.abs(gm.acceleration))),
@@ -1330,6 +1319,12 @@ def run_response_spectrum(
     - ``spectrum='user'``: user curve / ``ground_motion`` / ``Sa`` / ``Sd``; ``design_level=False`` (default,
       approved Q8) runs elastic (no criteria required), while ``design_level=True`` divides by ``R/I_e``
       from ``Project.seismic_criteria``.
+    - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``,
+      that modal case's source (CSI Analysis Reference Manual §17.21.3; a ``mass_source`` other than the case's
+      named source is refused, always when the case uses the automatic source);
+      otherwise ``mass_source`` if given, else the active ``model.mass_source``, else the automatic ASCE 7-22
+      §12.7.2 source. The same source gives the modal mass and W of §12.9.1.4 and §12.12; ``model.mass_source`` is
+      not changed.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -1399,10 +1394,26 @@ def run_response_spectrum(
         return warnings
 
     is_design_spectrum = spec_mode == "design"
+    # The mass source is resolved here and passed to every solver call and to W (§12.9.1.4, §12.12); model.mass_source
+    # is never assigned. With modal_case_id, the modal case's source applies (CSI Analysis Reference Manual §17.21.3).
+    from .analysis_cases import resolve_dynamic_mass_source
+
+    modal_case = (
+        next(ac for ac in project.model.analysis_cases if str(ac.id) == str(modal_case_id))
+        if modal_case_id is not None else None
+    )
     try:
-        rsa_messages: List[str] = ensure_seismic_mass_source(project, mass_source)
+        resolved_ms, mass_source_desc, rsa_messages = resolve_dynamic_mass_source(
+            project, subject=f"response spectrum {analysis_case_id}", stored_case=modal_case,
+            explicit_mass_source=mass_source,
+        )
     except ValueError as exc:
         return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
+    if modal_case is not None:
+        rsa_messages.insert(0, (
+            f"response spectrum {analysis_case_id} uses the mass source of modal case {modal_case_id}: "
+            f"{mass_source_desc} (CSI Analysis Reference Manual §17.21.3)"
+        ))
     resolved_solver = solver.lower().strip()
     if resolved_solver == "auto":
         resolved_solver = _detect_solver(project)
@@ -1459,7 +1470,7 @@ def run_response_spectrum(
                 project,
                 validate=False,  # validated above (P11)
                 include_shear_deformation=include_shear_deformation,
-                mass_source=mass_source,
+                mass_source=resolved_ms,
                 flexural_stiffness_modifiers=modifiers,
             )
             structure.number_dofs()
@@ -1567,7 +1578,7 @@ def run_response_spectrum(
                     effective_damping=effective_damping,
                     gm_scale_factor=sf_by_dir[first_dir],
                     n_modes=effective_n_modes,
-                    mass_source=mass_source,
+                    mass_source=resolved_ms,
                     include_shear_deformation=include_shear_deformation,
                     modifiers=modifiers,
                 )
@@ -1579,7 +1590,7 @@ def run_response_spectrum(
                         structure = fem3d_model_from_core(
                             project,
                             load_case_id=None,
-                            mass_source=mass_source,
+                            mass_source=resolved_ms,
                             include_self_weight=False,
                             include_shear_deformation=include_shear_deformation,
                             flexural_stiffness_modifiers=modifiers,
@@ -1623,7 +1634,7 @@ def run_response_spectrum(
                         solve_target,
                         rsa_case,
                         num_modes=effective_n_modes,
-                        mass_source=mass_source,
+                        mass_source=resolved_ms,
                         include_shear_deformation=include_shear_deformation,
                         flexural_stiffness_modifiers=None,
                         design_level=is_design_level,
@@ -1671,6 +1682,7 @@ def run_response_spectrum(
                 rsa_res_by_dir,
                 base_shear_by_direction,
                 vertical_axis="y" if resolved_solver == "fem2d" else "z",
+                mass_source=resolved_ms,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -1896,7 +1908,7 @@ def run_response_spectrum(
         try:
             drift_checks = _rsa_drift_checks(
                 project, story_response, gravity_results, rsa_res_by_dir,
-                defaults_applied=applied_defaults,
+                defaults_applied=applied_defaults, mass_source=resolved_ms,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -1930,6 +1942,7 @@ def run_response_spectrum(
         "direction": direction,
         "combination_method": combination,
         "damping_ratio": effective_damping,
+        "mass_source": mass_source_desc,
         "eccentricity_ratio": eff_ecc,
         "combined_base_shear": combined_base_shear,
         "base_shear_by_direction": base_shear_by_direction,
@@ -2072,11 +2085,12 @@ def _rsa_drift_checks(
     rsa_by_direction: Dict[str, Dict[str, Any]],
     *,
     defaults_applied: List[Any],
+    mass_source: Any,
 ) -> List[Any]:
     """
     ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response, reading R, I_e,
     and S_1 from Project.seismic_criteria per direction. Drifts are scaled by Cs W / Vt per §12.9.1.4.2 where
-    S1 >= 0.6 and Vt < Cs W (Cs of Eq. 12.8-7).
+    S1 >= 0.6 and Vt < Cs W (Cs of Eq. 12.8-7), with W from ``mass_source``, the source of the modal mass.
     """
     from struct_load import calculate_mass_source, criteria_system
 
@@ -2088,7 +2102,7 @@ def _rsa_drift_checks(
     s1_val = float(criteria.site.s1) if (criteria.site is not None and criteria.site.s1 is not None) else None
 
     drifts, shears = {}, {}
-    ms_res = calculate_mass_source(project)
+    ms_res = calculate_mass_source(project, mass_source=mass_source)
     for direction, stories in story_response.items():
         r_dir = float(criteria_system(criteria, direction).r_factor)
         weight = ms_res.total_seismic_weight[direction.upper()]

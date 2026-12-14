@@ -14,6 +14,7 @@ from struct_load import (
     asce7_design_spectrum_points,
     calculate_mass_source,
     calculate_seismic_response_coefficient,
+    create_asce7_mass_source,
     evaluate_asce7_design_spectrum,
     seismic_parameters,
 )
@@ -169,7 +170,8 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
     dy = res.data["elf_scaling"]["directions"]["y"]
     assert dx["r_factor"] == pytest.approx(8.0)
     assert dy["r_factor"] == pytest.approx(5.0)
-    ms = calculate_mass_source(proj)
+    # W of the RSA's mass source: the automatic ASCE 7-22 §12.7.2 one (model.mass_source stays unset)
+    ms = calculate_mass_source(proj, mass_source=create_asce7_mass_source(proj.model, units=proj.metadata.units))
     cs_x = calculate_seismic_response_coefficient(seismic_parameters(proj.seismic_criteria, "x"), dx["period_used"])
     cs_y = calculate_seismic_response_coefficient(seismic_parameters(proj.seismic_criteria, "y"), dy["period_used"])
     assert dx["cs"] == pytest.approx(cs_x, rel=1e-12)

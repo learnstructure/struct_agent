@@ -447,7 +447,7 @@ def analyse_validated_model(
                 AgentError(error_type="dependency_error", message=f"struct_core/structdyn import error: {exc}"),
             )
 
-        from .analysis_cases import cap_modal_modes, resolve_modal_mass_source
+        from .analysis_cases import cap_modal_modes, resolve_dynamic_mass_source
 
         stored_case = next(
             (ac for ac in (getattr(project.model, "analysis_cases", None) or [])
@@ -492,9 +492,9 @@ def analyse_validated_model(
             modal_defaults.append(defaults.MODAL_NUM_MODES.record(analysis_case_id))
 
         try:
-            resolved_ms, modal_mass_source_desc, ms_notes = resolve_modal_mass_source(
+            resolved_ms, modal_mass_source_desc, ms_notes = resolve_dynamic_mass_source(
                 project,
-                case_id=str(analysis_case_id),
+                subject=f"modal case {analysis_case_id}",
                 stored_case=stored_case,
                 explicit_mass_source=mass_source,
             )

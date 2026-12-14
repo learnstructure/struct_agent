@@ -25,7 +25,8 @@ COMBO_TYPE_NAMES = [COMBO_TYPES[code] for code in sorted(COMBO_TYPES)]
 
 _SEISMIC_WEIGHT_DESC = (
     "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
-    "computed from the active mass source above the base: the dead load plus only the load cases the "
+    "computed from the mass source of the analysis (that of `modal_case_id`, else the active mass source, else "
+    "the automatic §12.7.2 source by load type) above the base: the dead load plus only the load cases the "
     "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
     "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
     "included. It is not total_dead_load."
@@ -820,7 +821,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "default": "auto",
                     },
                     "load_case_id": {"type": "string", "description": "Specific load case or 'envelope' over all combinations"},
-                    "num_modes": {"type": "integer", "description": f"Number of modes for modal analysis (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs; omit when running a stored ModalAnalysis case to use its stored count)", "default": D.MODAL_NUM_MODES.value},
+                    "num_modes": {"type": "integer", "description": f"Number of modes for modal analysis (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs; omit when running a stored ModalAnalysis case to use its stored count)"},
                     "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (0.70 Ig columns, 0.35 Ig beams), required for factored-load analysis of concrete frames and for seismic drift. With seismic loads from apply_seismic_loads, story drift (ASCE 7-22 §12.12.1) and stability (§12.8.7) are checked.", "default": False},
                     "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires cracked_sections=true.", "default": False},
                     "include_self_weight": {
@@ -892,7 +893,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "analysis_case_id": {"type": "string", "description": "Unique ID for storing RSA results (e.g. 'RSA_ASCE_X')"},
                     "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (defaults to 'design' when no user spectrum input is given, or 'user' when one is)"},
                     "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative).", "default": False},
-                    "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes this RSA case uses"},
+                    "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses"},
                     "ground_motion": {"type": "string", "description": "Ground motion record used with spectrum='user' to compute the 5%-damped spectrum: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta:hor2'"},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
                     "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope", "default": "x"},

@@ -76,7 +76,9 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     # Since C7a, ad hoc modal runs report the active mass source chosen (without changing model.mass_source)
     assert actual["run_analysis_modal"]["data"].pop("mass_source") == "MS1"
     notes = actual["run_analysis_modal"]["data"].pop("notes", [])
-    assert notes == ["modal case MODAL_BASE uses the active mass source MS1"]
+    # The former models hold MS1 as model.mass_source with model.mass_sources empty: the run notes it (C7a follow-up)
+    assert notes[0] == "modal case MODAL_BASE uses the active mass source MS1"
+    assert len(notes) == 2 and notes[1].startswith("The active mass source 'MS1' is not in model.mass_sources")
 
     # define_mass_source now always reports directional dicts:
     # - seismic_weight & story_masses: {"X": ...} in 2D, {"X": ..., "Y": ...} in 3D (above the base, D4 R1)

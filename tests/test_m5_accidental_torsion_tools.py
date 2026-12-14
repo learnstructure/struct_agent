@@ -230,7 +230,12 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         eccentricity_ratio=0.05,
         diaphragm_ax=diaph_ax,
     )
-    core_run = solve_response_spectrum_from_core(proj, rsa_case)
+    # The tool passes its resolved mass source (here the automatic ASCE 7-22 §12.7.2 one) and leaves
+    # model.mass_source unset, so the direct call names the same source
+    from struct_load import create_asce7_mass_source
+
+    auto_ms = create_asce7_mass_source(proj.model, units=proj.metadata.units)
+    core_run = solve_response_spectrum_from_core(proj, rsa_case, mass_source=auto_ms)
 
     got = proj.analysis_results["RSA_TOOL"]
     ref = core_run.combined_result
@@ -286,6 +291,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
             eccentricity_ratio=0.05,
             diaphragm_ax=diaph_ax,
         ),
+        mass_source=auto_ms,
     )
     got_cracked_moment = max(
         er.max_moment for er in proj.analysis_results["RSA_CRACKED"].element_results.values()

@@ -1,7 +1,7 @@
 """C6: the agent's automatic ASCE 7-22 §12.7.2 mass sources select patterns by load type, never by ID or name.
 
 Paths: the ELF seismic weight of apply_seismic_loads without a mass source, define_mass_source(asce7_auto=True), and
-the default mass source of a modal analysis (ensure_seismic_mass_source). ASCE 7-22 §12.7.2, p. 123.
+the default mass source of a modal analysis (resolve_dynamic_mass_source). ASCE 7-22 §12.7.2, p. 123.
 """
 
 import pytest

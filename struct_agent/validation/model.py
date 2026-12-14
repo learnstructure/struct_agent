@@ -99,7 +99,7 @@ def validate_model(model_or_project: Any = None, *, project: Any = None) -> Tool
 # signature: ``analysis_issues`` tells them apart by the section's material_id.
 # A time-history analysis (run_time_history) reads what a modal analysis reads: the geometry, the sections and their
 # materials (stiffness and density), the supports, the nodal mass, the mass source and the load patterns it turns into
-# mass (ensure_seismic_mass_source, ASCE 7-22 §12.7.2), and the diaphragms (fem3d constraints). It applies only the
+# mass (tools.analysis_cases.resolve_dynamic_mass_source, ASCE 7-22 §12.7.2), and the diaphragms (fem3d constraints). It applies only the
 # ground motion: it reads no load combination and no analysis case of the model.
 _ALL = ("static", "modal", "response_spectrum", "time_history")
 _DYNAMIC = ("modal", "response_spectrum", "time_history")

@@ -168,7 +168,6 @@ def _json_default_problems() -> list:
                     ("run_response_spectrum", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("define_modal_analysis", "num_modes"): D.MODAL_NUM_MODES.value,
-                    ("run_analysis", "num_modes"): D.MODAL_NUM_MODES.value,
                     ("create_model_from_plan_draft", "units"): FloorPlanDraft.model_fields["units"].default}
     # Reported, not changed in M2a: the plan draft's support, read by vision/schemas.py
     known = {("create_model_from_plan_draft", "base_support")}

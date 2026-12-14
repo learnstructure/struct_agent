@@ -90,7 +90,7 @@ struct_agent/
 |   |   +-- selection.py      # select_objects (changes only the program's selection)
 |   |   +-- sizing.py         # preliminary_sizing
 |   |   +-- analysis.py       # run_analysis, inspect_analysis_results
-|   |   +-- analysis_cases.py # define_modal_analysis, delete_analysis_case, cap_modal_modes, resolve_modal_mass_source
+|   |   +-- analysis_cases.py # define_modal_analysis, delete_analysis_case, cap_modal_modes, resolve_dynamic_mass_source
 |   |   +-- dynamics.py       # run_time_history, inspect_dynamic_results
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
@@ -689,7 +689,7 @@ Solves linear static equilibrium ($\mathbf{K}\mathbf{u} = \mathbf{f}$) or natura
   - `num_modes`: Number of natural vibration modes to extract (for modal). When omitted (`None`) on an ad hoc run or without a stored case, defaults to `defaults.MODAL_NUM_MODES` (`12`, reported in `defaults_applied`), and any count above the model's dynamic DOFs is capped and reported.
 
 #### `define_modal_analysis` & `delete_analysis_case`
-- `define_modal_analysis(project, case_id, num_modes=None, mass_source_id=None, name=None) -> ToolResult`: creates or replaces a `ModalAnalysis` case on `project.model.analysis_cases`. Applies and reports `defaults.MODAL_NUM_MODES` (`12`) when `num_modes` is omitted; uses the active `model.mass_source` ID when `mass_source_id` is omitted and reports it (else stores `None` for the automatic ASCE 7-22 §12.7.2 source); refuses an unknown named `mass_source_id`.
+- `define_modal_analysis(project, case_id, num_modes=None, mass_source_id=None, name=None) -> ToolResult`: creates or replaces a `ModalAnalysis` case on `project.model.analysis_cases`. Applies and reports `defaults.MODAL_NUM_MODES` (`12`) when `num_modes` is omitted; uses the active `model.mass_source` ID when `mass_source_id` is omitted and reports it (else stores `None` for the automatic ASCE 7-22 §12.7.2 source); refuses an unknown named `mass_source_id`. An active source that `model.mass_sources` does not hold (an older saved project, such as one saved after a response spectrum or time history run before 13 December 2026, which holds `MS_ASCE7` this way) is not adopted: the refusal names the remedy (pass `mass_source_id`, or register the source with `define_mass_source`).
 - `delete_analysis_case(project, case_id) -> ToolResult`: removes an analysis case from `project.model.analysis_cases`; refused while referenced by a `ResponseSpectrumAnalysis.modal_case_id` or an ELF pattern's `ElfInputs.period_modal_case_id`, naming every reference.
 - Both tools and `define_mass_source` are exposed in `llm/schemas.py` and the MCP `design` toolset.
   - `include_self_weight`: When `True` (default), automatically computes and includes member self-weight line loads via `struct_load` for any load cases with `include_self_weight=True` without mutating the project schema.
@@ -725,7 +725,7 @@ Executes dynamic earthquake response history integration using `structdyn`. Brid
   - `damping_ratio`: Modal damping ratio $\zeta$ (default: $0.05$).
   - `n_modes_damping`: Number of lowest modes that receive `damping_ratio`; the other modes are left undamped. `None` (default) damps every mode.
   - `envelope_to_design`: When `True`, envelopes member $P, V, T, M$ at the standard stations over all time steps for downstream ACI 318 design.
-- **Seismic mass:** when neither the call nor the model defines a mass source, the ASCE 7-22 §12.7.2 mass source is attached (`struct_load.create_asce7_mass_source`). It selects each pattern by its `load_type`, never by its ID or name: dead and super_dead 100 %, storage_live 25 %, partition 100 %, fluid 100 %, general live 0 %; member self-weight counted once. The patterns left out of W are reported with the reason (`data["messages"]`; `data["notes"]` for a `run_analysis` modal analysis), and a pattern without a load type is refused. The same lumped-mass convention is used by modal analysis and RSA, so all three report the same periods.
+- **Seismic mass:** see "Mass source of the dynamic tools" below. Without a mass source in the call or the model, the automatic ASCE 7-22 §12.7.2 mass source is used (`struct_load.create_asce7_mass_source`). It selects each pattern by its `load_type`, never by its ID or name: dead and super_dead 100 %, storage_live 25 %, partition 100 %, fluid 100 %, general live 0 %; member self-weight counted once. The patterns left out of W are reported with the reason (`data["messages"]`; `data["notes"]` for a `run_analysis` modal analysis), and a pattern without a load type is refused. The same lumped-mass convention is used by modal analysis and RSA, so all three report the same periods.
 - **Validation:** the model check of `run_analysis` (P11, section 5) for a time-history analysis.
 - **Returns (`data`):** `fundamental_period`, `peak_lateral_displacement`, `peak_base_shear` (from global equilibrium of restoring forces), member force envelopes, `n_steps`, `pga`, `warnings` (validation issues the analysis does not read) when there are any, ...
 
@@ -742,6 +742,13 @@ Response spectrum analysis (CQC/SRSS) via `fem3d.solve_response_spectrum_from_co
 - **Cracked sections and second order:** `cracked_sections` (`False` = no modifiers added at solve time) and `second_order` work as in `run_analysis`. Story drifts and story shears are CQC combinations of the modal values; drift is checked against Table 12.12-1 (divided by per-direction $\rho$ per §12.12.1.1 and scaled per §12.9.1.4.2 when $S_1 \ge 0.6$) and $\theta$ against $\theta_{\max}$, using Table 1.5-2 Risk Category inferred from `Project.seismic_criteria`.
 - **Validation:** the model check of `run_analysis` (P11, section 5) for a response spectrum analysis, once for the spectral cases and the gravity cases of the design envelope.
 - **Returns (`data`):** `combined_base_shear` (largest direction, after scaling), `base_shear_by_direction`, `elf_scaling`, `fundamental_period`, `design_case_id`, `warnings` (validation issues the analysis does not read) when there are any, ...
+
+#### Mass source of the dynamic tools
+`run_analysis` (modal), `run_response_spectrum`, and `run_time_history` resolve their mass source with `tools.analysis_cases.resolve_dynamic_mass_source` and pass it to the solver; none of them assigns `model.mass_source` or marks other results stale. The source used is reported in `data["mass_source"]` (an ID, or the automatic ASCE 7-22 §12.7.2 source).
+- A stored modal case run by `run_analysis`, and `run_response_spectrum(modal_case_id=...)`, use the modal case's `mass_source_id` (`None` = the automatic source). A response spectrum case uses the mass source of its modal case (CSI Analysis Reference Manual §17.21.3). The stored case decides, with no exceptions: an explicit `mass_source` is refused unless it names the case's own source, so always when the case uses the automatic source (`mass_source_id=None`). The refusal names the remedy: omit `mass_source`, or redefine the case with `define_modal_analysis(case_id=..., mass_source_id=...)`.
+- Otherwise (an ad hoc modal run, `run_response_spectrum` without `modal_case_id`, `run_time_history`): the explicit `mass_source` if given, else the active `model.mass_source`, else the automatic §12.7.2 source.
+- The response spectrum takes W of the §12.9.1.4.1 force scaling and of the §12.9.1.4.2 drift scaling from the same source as its modal mass.
+- An active source that `model.mass_sources` does not hold (an older saved project, such as one saved after a response spectrum or time history run before 13 December 2026, which holds `MS_ASCE7` this way) is used and noted in the messages with the remedy: register it with `define_mass_source`.
 
 #### `inspect_dynamic_results`
 Summarizes peak dynamic responses, floor displacement envelopes, base shear time histories, and inter-story drift ratios.

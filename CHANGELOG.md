@@ -6,6 +6,48 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **A stored modal case decides the mass source, with no exceptions (CSI Analysis Reference Manual §17.21.3;
+  13 December 2026).** `resolve_dynamic_mass_source` (`tools/analysis_cases.py`) now also refuses an explicit
+  `mass_source` when the stored modal case uses the automatic ASCE 7-22 §12.7.2 source (`mass_source_id=None`);
+  before, the explicit source was used. This applies to `run_analysis` on a stored case and to
+  `run_response_spectrum(modal_case_id=...)`. The message names the automatic source and the remedy (omit
+  `mass_source`, or `define_modal_analysis(case_id=..., mass_source_id=...)`). An explicit source equal to the case's
+  named source is still accepted.
+- **System prompt (Stage 4, `run_response_spectrum`):** W of §12.7.2 is "computed from the mass source of the
+  analysis (that of `modal_case_id`, else the active mass source, else the automatic §12.7.2 source by load
+  type)", no longer "from the active mass source". The prompt shares this sentence with the `run_response_spectrum`
+  schema (`_SEISMIC_WEIGHT_DESC` in `llm/schemas.py`, used only there), which carries the same wording;
+  `tests/test_tool_contracts.py` keeps them identical. The `define_mass_source` docstring keeps "from the active mass
+  source", which is right for the source it defines. `SYSTEM_PROMPT_SHA256` in `tests/test_mcp_assistant.py` renewed.
+  Tests: `tests/test_dynamic_mass_source.py` (both refusals), `tests/test_tool_contracts.py`.
+
+### Fixed
+- **Dynamic runs no longer assign `model.mass_source`; a response spectrum case uses its modal case's mass source
+  (C7a follow-up, 13 December 2026).** `run_response_spectrum` and `run_time_history` called
+  `ensure_seismic_mass_source`, which set `model.mass_source = MS_ASCE7` without adding it to `model.mass_sources`.
+  A later `define_modal_analysis` then failed ("Active mass source 'MS_ASCE7' is not in model.mass_sources"), and
+  the changed model marked earlier dynamic results stale.
+  - `tools/analysis_cases.py`: renamed `resolve_modal_mass_source` to `resolve_dynamic_mass_source(project, *,
+    subject, stored_case, explicit_mass_source)`, which now serves every dynamic tool. With a stored `ModalAnalysis`
+    its `mass_source_id` applies (`None` = automatic source) and a different explicit source is refused; otherwise
+    the explicit source, else the active `model.mass_source`, else the automatic ASCE 7-22 §12.7.2 source. An active
+    source that `model.mass_sources` does not hold (an older saved project) is used and noted, with the remedy
+    (`define_mass_source`).
+  - `tools/dynamics.py`: removed `ensure_seismic_mass_source`. `run_time_history` and `run_response_spectrum`
+    resolve the source and pass it to the fem2d/fem3d adapters, `_build_3d_spectrum_points`,
+    `fem3d.solve_response_spectrum_from_core`, and to W of the §12.9.1.4.1 scaling (`_elf_base_shear_scaling`) and
+    of the §12.9.1.4.2 drift scaling (`_rsa_drift_checks`), which read `model.mass_source` before. With
+    `modal_case_id`, the RSA uses that modal case's source (CSI Analysis Reference Manual §17.21.3). Both report the
+    source in `data["mass_source"]`.
+  - `define_modal_analysis`: the refusal of an active source missing from `model.mass_sources` names the remedy
+    (pass `mass_source_id`, or register the source with `define_mass_source`); the source is not adopted.
+  - `llm/schemas.py`: removed `"default": 12` from `run_analysis.num_modes` (the Python default is `None`, and a
+    stored modal case with another count refuses an explicit `num_modes`); the description still states 12. The
+    `modal_case_id` description of `run_response_spectrum` now names the mass source.
+  Tests: `tests/test_dynamic_mass_source.py` (new), `tests/test_dynamics.py`, `tests/test_equal_mass_baseline.py`,
+  `tests/test_schema_defaults.py`, `tests/test_mass_source_by_type.py`.
+
 ### Added
 - **Modal analysis case tools and single modal mode-count default (ROADMAP §2 P2, studio Phase 3 step C7a, decision D12, 13 December 2026).**
   - `defaults.py`: added `MODAL_NUM_MODES = 12` (`EngineeringDefault` with `"as ETABS; ASCE 7-22 §12.9.1.1 requires 90% participation, checked separately"`), widening `EngineeringDefault.value` to `Union[int, float, str]`.

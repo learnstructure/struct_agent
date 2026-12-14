@@ -139,6 +139,14 @@ def _build_3d_frame_project():
     return create_project(model, title="3D Dynamic Test Frame").data["project"]
 
 
+
+def _automatic_source(project):
+    """The automatic ASCE 7-22 §12.7.2 source the dynamic tools use without a mass source (they pass it to the solver
+    and leave model.mass_source unset, so a check of W names it explicitly)."""
+    from struct_load import create_asce7_mass_source
+
+    return create_asce7_mass_source(project.model, units=project.metadata.units)
+
 def test_2d_modal_analysis_structdyn():
     """Verify 2D modal analysis solves via structdyn MDF."""
     proj = _build_2d_frame_project()
@@ -242,8 +250,9 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     peak base shear agrees with RSA."""
     from structdyn import GroundMotion
     from struct_agent.tools.loads import apply_gravity_loads
+    from struct_agent.tools.generated_loads import AUTOMATIC_MASS_SOURCE
     from struct_agent.tools.model import create_frame_model
-    from struct_load import calculate_mass_source
+    from struct_load import calculate_mass_source, create_asce7_mass_source
 
     record = GroundMotion._data_dir() / "imperialValley_elCentro_1940" / "RSN6_IMPVALL.I_I-ELC180-hor1.AT2"
     proj = create_frame_model(fc=27580.0, num_bays=2, bay_width=5.0, num_stories=2, story_height=3.2, dimension="2d").data["project"]
@@ -260,8 +269,12 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     w_partition = sum(r.fy for r in proj.analysis_results["P"].node_reactions)
     # office floors: 10 psf (0.48 kPa) minimum partition weight, ASCE 7-22 §12.7.2 item 2
     assert w_partition == pytest.approx(0.48 * 10.0 * 5.0 * 2, rel=1e-6)
-    assert [(f.load_case_id, f.factor) for f in proj.model.mass_source.factors] == [("Dead", 1.0), ("PartitionWeight", 1.0)]
-    ms_res = calculate_mass_source(proj.model)
+    # Both runs use the automatic source and leave model.mass_source unset
+    assert th.data["mass_source"] == rsa.data["mass_source"] == AUTOMATIC_MASS_SOURCE
+    assert proj.model.mass_source is None
+    auto = create_asce7_mass_source(proj.model, units=proj.metadata.units)
+    assert [(f.load_case_id, f.factor) for f in auto.factors] == [("Dead", 1.0), ("PartitionWeight", 1.0)]
+    ms_res = calculate_mass_source(proj.model, mass_source=auto)
     assert ms_res.total_mass["X"] * ms_res.gravity_accel == pytest.approx(w_dead + w_partition, rel=1e-6)
     assert ms_res.total_seismic_weight["X"] == pytest.approx(
         w_dead + w_partition - ms_res.story_weights["X"][0.0], rel=1e-6
@@ -602,7 +615,7 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     info = scaling["directions"]["x"]
 
     # Independent ELF base shear with T = min(T_modal, Cu * Ta)
-    w = calculate_mass_source(proj).total_seismic_weight["X"]
+    w = calculate_mass_source(proj, mass_source=_automatic_source(proj)).total_seismic_weight["X"]
     ta = approximate_fundamental_period(14.0, system_type="rc_smf", units="kN, m")
     t_used = min(info["modal_period"], 1.4 * ta)
     cs = calculate_seismic_response_coefficient(
@@ -650,7 +663,7 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     n_cols = 4  # 3 bays -> 4 column lines
     w_base_hand = n_cols * (3.5 / 2.0) * (col_sec.b * col_sec.h) * col_mat.unit_weight
 
-    ms = calculate_mass_source(proj)
+    ms = calculate_mass_source(proj, mass_source=_automatic_source(proj))
     assert ms.story_weights["X"][0.0] == pytest.approx(w_base_hand, rel=1e-6)
     assert scaling["seismic_weight"] == {"X": pytest.approx(ms.total_seismic_weight["X"], rel=1e-12)}
     assert scaling["seismic_weight"]["X"] == pytest.approx(
@@ -676,7 +689,7 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     proj_extra_base = proj.model_copy(deep=True)
     base_node = min(proj_extra_base.model.nodes, key=lambda n: n.y)
     base_node.added_mass = NodalMass(ux=50_000.0, uy=50_000.0)
-    ms_extra = calculate_mass_source(proj_extra_base)
+    ms_extra = calculate_mass_source(proj_extra_base, mass_source=_automatic_source(proj_extra_base))
     assert ms_extra.total_mass["X"] == pytest.approx(ms.total_mass["X"] + 50.0, rel=1e-9)
     assert ms_extra.total_seismic_weight["X"] == pytest.approx(ms.total_seismic_weight["X"], rel=1e-12)
 
@@ -725,6 +738,7 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
             rsa_dummy,
             {"x": 10.0},
             vertical_axis="y",
+            mass_source=None,  # no load patterns: element and added mass only
         )
 
     res = run_response_spectrum(
@@ -809,7 +823,7 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     )
     assert res_eq.ok, res_eq.error
     sw_eq = res_eq.data["elf_scaling"]["seismic_weight"]
-    ms_eq = calculate_mass_source(proj_eq)
+    ms_eq = calculate_mass_source(proj_eq, mass_source=_automatic_source(proj_eq))
     assert set(sw_eq) == {"X", "Y"}
     assert sw_eq["X"] == pytest.approx(ms_eq.total_seismic_weight["X"], rel=1e-12)
     assert sw_eq["Y"] == pytest.approx(ms_eq.total_seismic_weight["Y"], rel=1e-12)
@@ -824,7 +838,7 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     )
     assert res_uneq.ok, res_uneq.error
     sw_uneq = res_uneq.data["elf_scaling"]["seismic_weight"]
-    ms_uneq = calculate_mass_source(proj_uneq)
+    ms_uneq = calculate_mass_source(proj_uneq, mass_source=_automatic_source(proj_uneq))
     assert set(sw_uneq) == {"X", "Y"}
     assert sw_uneq["X"] == pytest.approx(ms_uneq.total_seismic_weight["X"], rel=1e-12)
     assert sw_uneq["Y"] == pytest.approx(ms_uneq.total_seismic_weight["Y"], rel=1e-12)

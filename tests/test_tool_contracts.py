@@ -212,7 +212,9 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
 
     expected_sw = (
         "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
-        "computed from the active mass source above the base: the dead load plus only the load cases the "
+        "computed from the mass source of the analysis (that of `modal_case_id`, else the active mass source, "
+        "else the automatic §12.7.2 source by load type) above the base: the dead load plus only the load cases "
+        "the "
         "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
         "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
         "included. It is not total_dead_load."
@@ -249,7 +251,11 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     assert expected_elf_sw in DEFAULT_SYSTEM_PROMPT
     assert expected_sw in rsa_desc
     assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 1
-    assert expected_sw in doc_norm
+    # define_mass_source reports W of the source it defines and makes active
+    assert expected_sw.replace(
+        "the mass source of the analysis (that of `modal_case_id`, else the active mass source, else the automatic "
+        "§12.7.2 source by load type)", "the active mass source"
+    ) in doc_norm
 
     for text in (lat_desc, rsa_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):
         assert "fluids" not in text.lower()
