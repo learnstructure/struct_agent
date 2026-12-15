@@ -73,7 +73,7 @@ def _detect_solver(project: Any, analysis_type: str = "static") -> str:
     return "fem2d"
 
 
-@stamps_results(with_combinations=True)
+@stamps_results(with_combinations=True, criteria_read=None)  # its modal runs read no seismic criteria
 def run_analysis(
     project: Any,
     *,

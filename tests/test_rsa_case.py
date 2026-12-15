@@ -403,7 +403,7 @@ def test_d14_design_rsa_follows_criteria_r_and_ie_change_at_run_time():
     ).ok
     st = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
     assert st["RSA_X"]["status"] == "stale"
-    assert "model_changed" in st["RSA_X"]["reason_codes"]
+    assert st["RSA_X"]["reason_codes"] == ["seismic_criteria_changed"]  # C14: the criteria, not the model
 
     # Re-run succeeds with updated R=5 and unscaled modal base shear = (8/5) * vt1
     r2 = run_response_spectrum(proj, analysis_case_id="RSA_X")

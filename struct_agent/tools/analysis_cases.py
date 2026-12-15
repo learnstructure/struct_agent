@@ -433,8 +433,9 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
     Rows (``data["rows"]``), each with ``case_id``, ``type``, ``source``, ``status`` (``not_run``, ``current``,
     ``stale``, or ``unknown``), ``result_keys`` (the keys of ``project.analysis_results`` holding the row's result),
     and for a stale row ``reason`` and ``reason_codes`` (``model_state.STALE_REASONS``: the model changed, the
-    combinations changed, the case definition changed, the mass source changed, the stored case was deleted, or
-    computed before per-case staleness):
+    combinations changed, the case definition changed, the mass source changed, the stored case was deleted, the
+    seismic criteria changed (for the runs that read them, C14), computed before per-case staleness, or computed
+    before the seismic criteria had their own stamp):
 
     - one per load pattern (``source="load_pattern"``, ``type="static"``: the static group). Combination and
       envelope results come from the same runs and carry the same stamps, so they have no rows of their own;

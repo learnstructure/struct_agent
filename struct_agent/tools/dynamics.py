@@ -34,7 +34,7 @@ from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
 from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
 from .base import AgentError, ToolResult
-from .model_state import stamps_results
+from .model_state import CRITERIA_ALL, CRITERIA_COMBINATIONS, stamps_results
 from .rsa_results import build_rsa_run_summary, rsa_drift_check_status
 
 
@@ -199,6 +199,38 @@ def _rsa_support_reactions(
     return out
 
 
+def envelope_criteria(criteria: Any) -> Dict[str, Any]:
+    """The values of ``Project.seismic_criteria`` that the ASCE 7-22 combinations of a response spectrum design
+    envelope read (``_rsa_design_envelope``): S_DS (E_v = 0.2 S_DS D, ASCE 7-22 §12.4.2.2 Eq. 12.4-4a), the Seismic
+    Design Category (§11.6; E_v = 0 in SDC B, §12.4.2.2 Exception 2(a)), the E_v policy, and rho of each direction
+    with a system (§12.3.4). The stamp of an elastic response spectrum run hashes them (``model_state``, C14), so
+    that a change of R or C_d leaves it current."""
+    from struct_load import seismic_design_category
+
+    site = criteria.site
+    return {
+        "sds": float(site.sds) if site is not None else None,
+        "sdc": seismic_design_category(criteria) if (site is not None and site.s1 is not None) else None,
+        "vertical_seismic_effect": criteria.vertical_seismic_effect,
+        "rho": {d: system.redundancy_factor for d, system in sorted(criteria.systems.items())},
+    }
+
+
+def rsa_criteria_read(design_level: bool, envelope_to_design: bool) -> Optional[str]:
+    """What a response spectrum run reads of ``Project.seismic_criteria`` (``model_state`` criteria parts, C14):
+    all of them at design level (D14: R and I_e at run time; the design spectrum; the §12.9.1.4 V; the drift
+    checks); else the values of ``envelope_criteria`` when it builds a design envelope (with no criteria, their
+    absence, so that setting them stales the run); else none."""
+    if design_level:
+        return CRITERIA_ALL
+    return CRITERIA_COMBINATIONS if envelope_to_design else None
+
+
+def _criteria_read_of_call(data: Dict[str, Any], arguments: Dict[str, Any]) -> Optional[str]:
+    """``rsa_criteria_read`` of one ``run_response_spectrum`` call (for ``stamps_results``)."""
+    return rsa_criteria_read(bool(data["design_level"]), bool(arguments["envelope_to_design"]))
+
+
 def _rsa_design_envelope(
     project: Any,
     analysis_case_id: str,
@@ -230,7 +262,6 @@ def _rsa_design_envelope(
         check_combination_patterns,
         criteria_system,
         generate_asce7_combinations,
-        seismic_design_category,
     )
 
     from .analysis import _dead_and_live_ids, analyse_validated_model
@@ -284,9 +315,8 @@ def _rsa_design_envelope(
                 "(ASCE 7-22 §12.3.4)."
             )
         rho_by_dir[d] = float(sys_d.redundancy_factor)
-    sds_val = float(criteria.site.sds) if criteria.site is not None else None
-    sdc_val = seismic_design_category(criteria) if (criteria.site is not None and criteria.site.s1 is not None) else None
-    vse = criteria.vertical_seismic_effect
+    read = envelope_criteria(criteria)
+    sds_val, sdc_val, vse = read["sds"], read["sdc"], read["vertical_seismic_effect"]
     env_messages: List[str] = []
     if sdc_val == "B":
         env_messages.append(EV_SDC_B_MESSAGE)
@@ -635,7 +665,7 @@ def _ground_motion_failure(tool_name: str, ground_motion: Any, exc: Exception) -
     )
 
 
-@stamps_results(with_combinations=False)
+@stamps_results(with_combinations=False, criteria_read=None)  # a time history reads no seismic criteria
 def run_time_history(
     project: Any,
     *,
@@ -1412,7 +1442,7 @@ def _make_2d_spectrum_curve(spectrum_curve: Any, criteria: Optional[Any], is_des
     return spectrum_curve
 
 
-@stamps_results(with_combinations=False)
+@stamps_results(with_combinations=False, criteria_read=_criteria_read_of_call)
 def run_response_spectrum(
     project: Any,
     *,
@@ -2180,7 +2210,8 @@ def run_response_spectrum(
         )
 
     if stored_run is not None:
-        stamp_stored_rsa_results(project, before_ids=before_result_ids, stored_run=stored_run, mass_source=mass_source)
+        stamp_stored_rsa_results(project, before_ids=before_result_ids, stored_run=stored_run, mass_source=mass_source,
+                                 criteria_read=rsa_criteria_read(is_design_level, envelope_to_design))
 
     combined_base_shear = max(base_shear_by_direction.values())
     mmpr = rsa_res["mass_participation_ratio"]

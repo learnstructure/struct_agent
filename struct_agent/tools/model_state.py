@@ -7,8 +7,7 @@ stamp every result they produce in two parts; ``run_design`` refuses a result wh
 model.
 
 - ``AnalysisResult.model_fingerprint`` (``model_fingerprint``): what every analysis shares. The model without its
-  metadata, analysis cases, mass sources (active and defined), and load combinations; ``Project.seismic_criteria``;
-  the units.
+  metadata, analysis cases, mass sources (active and defined), and load combinations; the units.
 - ``AnalysisResult.case_fingerprint``: what this run depends on beyond that, as named parts (``part=hash;...``), so
   that a stale result can say why. A static run (``run_kind="static"``): ``combinations`` (the load combinations),
   ``mass_source`` (the mass sources the ELF patterns name, and the mass sources of the modal cases they name), and
@@ -17,9 +16,21 @@ model.
   response spectrum, time history): ``case`` (the stored case it ran, ``stored_case_id``, and the modal case a
   response spectrum used, ``modal_case_id``) and ``mass_source`` (the content of the source the run resolved with
   ``resolve_dynamic_mass_source``).
+- One criteria part in every case stamp, for what the run read of ``Project.seismic_criteria`` (C14). ``criteria``:
+  all of the criteria, read by a static run of a model with struct_load ELF patterns (``recompute_generated_loads``
+  recomputes their story forces from the criteria; the ELF drift checks of a cracked run read C_d and I_e) and by a
+  design-level response spectrum run (D14: R and I_e at run time; the design spectrum; the §12.9.1.4 V; the drift
+  checks). ``combination_criteria``: the values the ASCE 7-22 combinations of a response spectrum design envelope
+  read (``dynamics.envelope_criteria``: S_DS, the SDC, the E_v policy, and rho), for an elastic response spectrum
+  run that builds the envelope. ``criteria=-``: the run read none of them (a modal or time history run, a static
+  run without ELF patterns, an elastic response spectrum run without a design envelope).
 
 Design and detailing results keep one stamp, ``design_fingerprint`` (the model with its mass sources and load
-combinations, without the active mass source and the analysis cases), as before per-case staleness.
+combinations, without the active mass source and the analysis cases; the seismic criteria), as before per-case
+staleness: Chapter 18 design reads the criteria.
+
+A result stamped before C14 has no criteria part, and its ``model_fingerprint`` holds the criteria: it is stale
+(``BEFORE_CRITERIA_PART``) until it is run again, whatever changed since.
 """
 
 from __future__ import annotations
@@ -27,6 +38,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
+import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DYNAMIC_RESULT_TYPES = ("modal", "rsa", "time_history")
@@ -38,16 +50,28 @@ COMBINATIONS_CHANGED = "combinations_changed"
 CASE_CHANGED = "case_definition_changed"
 MASS_SOURCE_CHANGED = "mass_source_changed"
 CASE_DELETED = "stored_case_deleted"
+CRITERIA_CHANGED = "seismic_criteria_changed"
 BEFORE_PER_CASE = "computed_before_per_case_staleness"
+BEFORE_CRITERIA_PART = "computed_before_criteria_staleness"
 STALE_REASONS: Dict[str, str] = {
     MODEL_CHANGED: "the model changed",
     COMBINATIONS_CHANGED: "the load combinations changed",
     CASE_CHANGED: "the case definition changed",
     MASS_SOURCE_CHANGED: "the mass source changed",
     CASE_DELETED: "the stored case was deleted",
+    CRITERIA_CHANGED: "the seismic criteria changed",
     BEFORE_PER_CASE: "computed before per-case staleness; re-run",
+    BEFORE_CRITERIA_PART: "computed before the seismic criteria had their own stamp; re-run",
 }
-_REASON_OF_PART = {"combinations": COMBINATIONS_CHANGED, "case": CASE_CHANGED, "mass_source": MASS_SOURCE_CHANGED}
+
+# What a run read of Project.seismic_criteria: the name of its criteria part (C14)
+CRITERIA_ALL = "criteria"
+CRITERIA_COMBINATIONS = "combination_criteria"
+_CRITERIA_PARTS = (CRITERIA_ALL, CRITERIA_COMBINATIONS)
+_NOT_READ = "-"  # the value of the criteria part of a run that read none of them
+
+_REASON_OF_PART = {"combinations": COMBINATIONS_CHANGED, "case": CASE_CHANGED, "mass_source": MASS_SOURCE_CHANGED,
+                   CRITERIA_ALL: CRITERIA_CHANGED, CRITERIA_COMBINATIONS: CRITERIA_CHANGED}
 
 _SHARED_EXCLUDE = {"metadata", "analysis_cases", "mass_source", "mass_sources", "load_combinations"}
 _DESIGN_EXCLUDE = {"metadata", "analysis_cases", "mass_source"}
@@ -58,25 +82,28 @@ def _hash(parts: Any) -> str:
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
-def _fingerprint(project: Any, exclude: set) -> str:
-    criteria = getattr(project, "seismic_criteria", None)
-    return _hash((project.model.model_dump_json(exclude=exclude),
-                  "" if criteria is None else criteria.model_dump_json(),
-                  str(getattr(project.metadata, "units", ""))))
+def _fingerprint(project: Any, exclude: set, *, with_criteria: bool) -> str:
+    texts = [project.model.model_dump_json(exclude=exclude)]
+    if with_criteria:
+        criteria = getattr(project, "seismic_criteria", None)
+        texts.append("" if criteria is None else criteria.model_dump_json())
+    texts.append(str(getattr(project.metadata, "units", "")))
+    return _hash(texts)
 
 
 def model_fingerprint(project: Any) -> str:
     """The part of every analysis result's stamp that all analyses share (``AnalysisResult.model_fingerprint``): the
     structural model without its metadata, analysis cases, mass sources (active and defined), and load combinations;
-    ``Project.seismic_criteria`` (plan D4); and the units."""
-    return _fingerprint(project, _SHARED_EXCLUDE)
+    and the units. ``Project.seismic_criteria`` is a case part of the runs that read it (C14)."""
+    return _fingerprint(project, _SHARED_EXCLUDE, with_criteria=False)
 
 
 def design_fingerprint(project: Any) -> str:
     """The stamp of design and detailing results (``DesignResult.model_fingerprint``): the model with its defined
     mass sources and load combinations, without the active mass source and the analysis cases; the seismic
-    criteria; and the units (the static stamp before per-case staleness, so designs keep their stale behaviour)."""
-    return _fingerprint(project, _DESIGN_EXCLUDE)
+    criteria, which Chapter 18 design reads; and the units (the static stamp before per-case staleness, so designs
+    keep their stale behaviour)."""
+    return _fingerprint(project, _DESIGN_EXCLUDE, with_criteria=True)
 
 
 def _json(obj: Any) -> str:
@@ -100,8 +127,9 @@ def _named_mass_source(model: Any, ms_id: str) -> str:
         return _MISSING
 
 
-def _join(parts: Dict[str, str]) -> str:
-    return ";".join(f"{name}={_hash([text])}" for name, text in parts.items())
+def _join(parts: Dict[str, Optional[str]]) -> str:
+    """The case stamp of these part texts; a text of None (a criteria part the run did not read) is ``-``."""
+    return ";".join(f"{name}={_NOT_READ if text is None else _hash([text])}" for name, text in parts.items())
 
 
 def _split(stamp: str) -> Dict[str, str]:
@@ -113,11 +141,41 @@ def _split(stamp: str) -> Dict[str, str]:
     return parts
 
 
-def _static_parts(project: Any) -> Dict[str, str]:
+def _criteria_part(project: Any, read: Optional[str]) -> Dict[str, Optional[str]]:
+    """The criteria part of a run that read ``read`` of ``Project.seismic_criteria`` (``CRITERIA_ALL``,
+    ``CRITERIA_COMBINATIONS``, or None for none of them). A run that found no criteria read their absence: setting
+    them later stales it. ``SeismicCriteria.sources`` (where each value came from) is not hashed: no analysis reads
+    it, so restating a value as the user's leaves the results current."""
+    if read is None:
+        return {CRITERIA_ALL: None}
+    criteria = getattr(project, "seismic_criteria", None)
+    if read == CRITERIA_ALL:
+        return {CRITERIA_ALL: _MISSING if criteria is None else criteria.model_dump_json(exclude={"sources"})}
+    if read != CRITERIA_COMBINATIONS:
+        raise ValueError(f"criteria_read must be {CRITERIA_ALL!r}, {CRITERIA_COMBINATIONS!r}, or None, got {read!r}.")
+    if criteria is None:
+        return {CRITERIA_COMBINATIONS: _MISSING}
+    from .dynamics import envelope_criteria
+
+    return {CRITERIA_COMBINATIONS: json.dumps(envelope_criteria(criteria), sort_keys=True, default=str)}
+
+
+def _criteria_read_of(case_stamp: str) -> Optional[str]:
+    """What of the criteria the run of ``case_stamp`` read, from the name and value of its criteria part."""
+    parts = _split(case_stamp)
+    if CRITERIA_COMBINATIONS in parts:
+        return CRITERIA_COMBINATIONS
+    return None if parts.get(CRITERIA_ALL, _NOT_READ) == _NOT_READ else CRITERIA_ALL
+
+
+def _static_parts(project: Any) -> Dict[str, Optional[str]]:
     """What a static run depends on beyond the shared stamp. The ELF story forces it recomputes
     (``recompute_generated_loads``) read the mass source each centered struct_load ELF pattern names
     (``ElfInputs.mass_source_id``; None is the automatic source, built from the load patterns of the shared stamp),
-    and the modal case that gives its period (``ElfInputs.period_modal_case_id``) with that case's mass source."""
+    the modal case that gives its period (``ElfInputs.period_modal_case_id``) with that case's mass source, and the
+    seismic criteria (site values, I_e, the system of each direction; ``criteria``). A model without such patterns
+    reads none of the criteria (``criteria=-``): an imported ELF pattern keeps its loads, and the ELF drift checks of
+    a cracked run need the patterns that ``apply_seismic_loads`` made."""
     from struct_core import ModalAnalysis
 
     from .generated_loads import _elf_groups
@@ -139,7 +197,7 @@ def _static_parts(project: Any) -> Dict[str, str]:
             if isinstance(case, ModalAnalysis) and case.mass_source_id is not None:
                 sources.append(f"{case.id}:{case.mass_source_id}:{_named_mass_source(model, case.mass_source_id)}")
     return {"combinations": "\x1e".join(combinations), "mass_source": "\x1e".join(sources),
-            "case": "\x1e".join(cases)}
+            "case": "\x1e".join(cases), **_criteria_part(project, CRITERIA_ALL if roots else None)}
 
 
 def _dynamic_parts(
@@ -149,12 +207,15 @@ def _dynamic_parts(
     requested_mass_source_id: Optional[str],
     mass_source: Any = None,
     paired_case_id: Optional[str] = None,
-) -> Dict[str, str]:
+    *,
+    criteria_read: Optional[str],
+) -> Dict[str, Optional[str]]:
     """What a dynamic run depends on beyond the shared stamp: the stored case(s) it ran and the modal case a response
-    spectrum used (their definitions), and the mass source the run resolves (``resolve_dynamic_mass_source``: the
+    spectrum used (their definitions), the mass source the run resolves (``resolve_dynamic_mass_source``: the
     source of the modal case that drives the run, else the requested source, else the active one, else the
-    automatic one). ``mass_source``: the source object the run was given, when the model need not hold it (stamping
-    only; a check finds ``requested_mass_source_id`` in the model)."""
+    automatic one), and what it read of the seismic criteria (``criteria_read``, recorded by the run: a modal or
+    time history run reads none). ``mass_source``: the source object the run was given, when the model need not
+    hold it (stamping only; a check finds ``requested_mass_source_id`` in the model)."""
     from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
 
     from .analysis_cases import resolve_dynamic_mass_source
@@ -200,7 +261,7 @@ def _dynamic_parts(
             source = f"{desc}:{obj.model_dump_json()}"
         except Exception:  # the source cannot be resolved now: it differs from the one the run used
             source = _MISSING
-    return {"case": "\x1e".join(cases), "mass_source": source}
+    return {"case": "\x1e".join(cases), "mass_source": source, **_criteria_part(project, criteria_read)}
 
 
 class ModelFingerprints:
@@ -213,8 +274,8 @@ class ModelFingerprints:
         self.project = project
         self._model: Optional[str] = None
         self._design: Optional[str] = None
-        self._static: Optional[Dict[str, str]] = None
-        self._dynamic: Dict[Tuple[Optional[str], Optional[str], Optional[str], Optional[str]], Dict[str, str]] = {}
+        self._static: Optional[Dict[str, Optional[str]]] = None
+        self._dynamic: Dict[Tuple[Optional[str], ...], Dict[str, Optional[str]]] = {}
 
     @property
     def model(self) -> str:
@@ -231,7 +292,7 @@ class ModelFingerprints:
         return self._design
 
     @property
-    def static_parts(self) -> Dict[str, str]:
+    def static_parts(self) -> Dict[str, Optional[str]]:
         """The texts of the static case parts (hashed by ``case_fingerprint``)."""
         if self._static is None:
             self._static = _static_parts(self.project)
@@ -243,23 +304,30 @@ class ModelFingerprints:
         modal_case_id: Optional[str],
         requested_mass_source_id: Optional[str],
         paired_case_id: Optional[str] = None,
-    ) -> Dict[str, str]:
-        """The texts of the dynamic case parts of a run with these references."""
-        key = (stored_case_id, paired_case_id, modal_case_id, requested_mass_source_id)
+        *,
+        criteria_read: Optional[str],
+    ) -> Dict[str, Optional[str]]:
+        """The texts of the dynamic case parts of a run with these references and ``criteria_read``
+        (``stamp_results``)."""
+        key = (stored_case_id, paired_case_id, modal_case_id, requested_mass_source_id, criteria_read)
         if key not in self._dynamic:
             self._dynamic[key] = _dynamic_parts(
-                self.project, stored_case_id, modal_case_id, requested_mass_source_id, paired_case_id=paired_case_id
+                self.project, stored_case_id, modal_case_id, requested_mass_source_id, paired_case_id=paired_case_id,
+                criteria_read=criteria_read,
             )
         return self._dynamic[key]
 
     def case_fingerprint(self, result: Any) -> str:
-        """The ``case_fingerprint`` that ``result`` would carry if its run were repeated on the project now."""
+        """The ``case_fingerprint`` that ``result`` would carry if its run were repeated on the project now. What a
+        dynamic run read of the criteria is a property of the run (design level, design envelope), recorded by the
+        name and value of its criteria part; a static run's follows from the model."""
         if _run_kind(result) == DYNAMIC:
             parts = self.dynamic_parts(
                 result.stored_case_id,
                 result.modal_case_id,
                 result.requested_mass_source_id,
                 paired_case_id=getattr(result, "paired_case_id", None),
+                criteria_read=_criteria_read_of(result.case_fingerprint or ""),
             )
         else:
             parts = self.static_parts
@@ -295,7 +363,9 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
 
     A design or detailing result is stale when ``design_fingerprint`` changed. An analysis result is current when both
     parts of its stamp match. A result with a ``model_fingerprint`` but no ``case_fingerprint`` was stamped before
-    per-case staleness: it is stale (``BEFORE_PER_CASE``), so that ``run_design`` refuses it."""
+    per-case staleness: it is stale (``BEFORE_PER_CASE``), so that ``run_design`` refuses it. A result whose case
+    stamp has no criteria part was stamped before C14, with the criteria in its shared stamp: it is stale
+    (``BEFORE_CRITERIA_PART``), since the two recipes cannot be compared."""
     stamp = getattr(result, "model_fingerprint", None)
     if stamp is None:
         return []
@@ -305,6 +375,8 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
     case_stamp = result.case_fingerprint
     if case_stamp is None:
         return [BEFORE_PER_CASE]
+    if not any(name in _split(case_stamp) for name in _CRITERIA_PARTS):
+        return [BEFORE_CRITERIA_PART]
     reasons = [] if stamp == fps.model else [MODEL_CHANGED]
     expected = fps.case_fingerprint(result)
     if case_stamp == expected:
@@ -317,9 +389,14 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
         ):
             return reasons + [CASE_DELETED]
     now, then = _split(expected), _split(case_stamp)
-    changed = [_REASON_OF_PART[name] for name in _REASON_OF_PART
-               if name in now or name in then if now.get(name) != then.get(name)]
-    return reasons + (changed or [CASE_CHANGED])
+    changed: List[str] = []
+    for name, reason in _REASON_OF_PART.items():
+        if now.get(name) == then.get(name) or reason in changed:
+            continue
+        if name in _CRITERIA_PARTS and _NOT_READ in (now.get(name, _NOT_READ), then.get(name, _NOT_READ)):
+            continue  # the run now reads the criteria and then did not, or the reverse: ELF patterns came or went
+        changed.append(reason)
+    return reasons + (changed or ([] if reasons else [CASE_CHANGED]))
 
 
 def is_current(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> bool:
@@ -338,17 +415,22 @@ def stamp_results(
     paired_case_id: Optional[str] = None,
     modal_case_id: Optional[str] = None,
     mass_source: Any = None,
+    criteria_read: Optional[str],
 ) -> None:
     """Stamp ``results``, all produced by one run on ``project`` as it now stands, with both parts.
 
     ``run_kind``: ``"static"`` or ``"dynamic"``. For a dynamic run: ``stored_case_id``, the stored case it ran;
     ``paired_case_id``, the orthogonal stored RSA case of a paired run; ``modal_case_id``, the modal case a
     response spectrum used; ``mass_source``, the source it was given (an ID or a ``MassSource``; recorded only when
-    no modal case or stored modal case decides the source)."""
+    no modal case or stored modal case decides the source); ``criteria_read``, what the run read of
+    ``Project.seismic_criteria`` (``CRITERIA_ALL``, ``CRITERIA_COMBINATIONS``, or None for none of them). A static
+    run's criteria part follows from the model (its struct_load ELF patterns): None."""
     from struct_core import ModalAnalysis
 
     if run_kind not in (STATIC, DYNAMIC):
         raise ValueError(f"run_kind must be 'static' or 'dynamic', got {run_kind!r}.")
+    if run_kind == STATIC and criteria_read is not None:
+        raise ValueError("A static run's criteria part follows from its model (its ELF patterns): criteria_read=None.")
     shared = model_fingerprint(project)
     requested: Optional[str] = None
     if run_kind == STATIC:
@@ -359,7 +441,8 @@ def stamp_results(
         if modal_case_id is None and not isinstance(stored_obj, ModalAnalysis) and mass_source is not None:
             requested = mass_source if isinstance(mass_source, str) else str(mass_source.id)
         obj = None if isinstance(mass_source, str) or requested is None else mass_source
-        case = _join(_dynamic_parts(project, stored_case_id, modal_case_id, requested, obj, paired_case_id=paired_case_id))
+        case = _join(_dynamic_parts(project, stored_case_id, modal_case_id, requested, obj,
+                                    paired_case_id=paired_case_id, criteria_read=criteria_read))
     for res in results:
         res.model_fingerprint = shared
         res.case_fingerprint = case
@@ -385,12 +468,17 @@ def _dynamic_run_references(project: Any, arguments: Dict[str, Any]) -> Tuple[Op
     return stored_case_id, None if modal_case_id is None else str(modal_case_id), arguments.get("mass_source")
 
 
-def stamps_results(with_combinations: bool) -> Callable:
+def stamps_results(
+    with_combinations: bool,
+    criteria_read: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Optional[str]]],
+) -> Callable:
     """Decorator for analysis tools: stamp each result the tool adds or replaces on ``project.analysis_results``
     (``stamp_results``), all the same way.
 
     ``with_combinations``: the tool runs static analyses (``run_analysis``, whose ``analysis_type="modal"`` runs are
     dynamic); otherwise it runs dynamic ones (response spectrum, time history), which build their own combinations.
+    ``criteria_read``: for a dynamic tool that may read ``Project.seismic_criteria``, what one call read, from the
+    tool's ``data`` and its arguments (defaults applied); None: its dynamic runs read none of them.
     """
     def decorate(tool: Callable) -> Callable:
         signature = inspect.signature(tool)
@@ -401,17 +489,22 @@ def stamps_results(with_combinations: bool) -> Callable:
             before = dict(results) if results is not None else {}
             out = tool(project, *args, **kwargs)
             if getattr(out, "ok", False) and getattr(project, "model", None) is not None:
-                arguments = signature.bind_partial(project, *args, **kwargs).arguments
+                bound = signature.bind_partial(project, *args, **kwargs)
+                arguments = dict(bound.arguments)
                 new = list({id(res): res for key, res in project.analysis_results.items()
                             if before.get(key) is not res and res.case_fingerprint is None}.values())
                 if not new:
                     return out
                 if with_combinations and str(arguments.get("analysis_type", "static")).lower() != "modal":
-                    stamp_results(project, new, STATIC)
+                    stamp_results(project, new, STATIC, criteria_read=None)
                 else:
                     stored, modal, source = _dynamic_run_references(project, arguments)
+                    read = None
+                    if criteria_read is not None:
+                        bound.apply_defaults()
+                        read = criteria_read(out.data, dict(bound.arguments))
                     stamp_results(project, new, DYNAMIC, stored_case_id=stored, modal_case_id=modal,
-                                  mass_source=source)
+                                  mass_source=source, criteria_read=read)
             return out
         return wrapper
     return decorate
@@ -423,8 +516,10 @@ def stamp_stored_rsa_results(
     before_ids: Dict[str, int],
     stored_run: Dict[str, Any],
     mass_source: Any,
+    criteria_read: Optional[str],
 ) -> None:
-    """Stamp results created or replaced by a stored or paired RSA run with per-case provenance."""
+    """Stamp results created or replaced by a stored or paired RSA run with per-case provenance. ``criteria_read``:
+    what the run read of ``Project.seismic_criteria`` (``stamp_results``)."""
     results = project.analysis_results
     primary_id = str(stored_run["primary"].id)
     paired_obj = stored_run["paired"]
@@ -434,7 +529,8 @@ def stamp_stored_rsa_results(
     if paired_obj is None:
         unique = list({id(v): v for v in new_items.values()}.values())
         stamp_results(
-            project, unique, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source
+            project, unique, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source,
+            criteria_read=criteria_read,
         )
         return
 
@@ -449,11 +545,13 @@ def stamp_stored_rsa_results(
     combined_objs = list({id(v): v for k, v in new_items.items() if k not in primary_keys and k not in paired_keys}.values())
     if primary_objs:
         stamp_results(
-            project, primary_objs, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source
+            project, primary_objs, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source,
+            criteria_read=criteria_read,
         )
     if paired_objs:
         stamp_results(
-            project, paired_objs, DYNAMIC, stored_case_id=paired_id, modal_case_id=modal_id, mass_source=mass_source
+            project, paired_objs, DYNAMIC, stored_case_id=paired_id, modal_case_id=modal_id, mass_source=mass_source,
+            criteria_read=criteria_read,
         )
     if combined_objs:
         stamp_results(
@@ -464,4 +562,5 @@ def stamp_stored_rsa_results(
             paired_case_id=paired_id,
             modal_case_id=modal_id,
             mass_source=mass_source,
+            criteria_read=criteria_read,
         )

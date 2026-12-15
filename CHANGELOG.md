@@ -7,6 +7,24 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Fixed
+- **A change of the seismic criteria stales only the results that read them, with its own reason (core step C14,
+  15 December 2026).** `model_state._fingerprint` hashed `Project.seismic_criteria` into `model_fingerprint`, the
+  stamp every analysis result shares. After `set_seismic_criteria(project, r_factor_x=7.0)` on the studio's Phase 3
+  chain project, `analysis_case_statuses` reported every row stale as "the model changed", MODAL included, although a
+  rerun gives the same periods. The shared stamp no longer holds the criteria. Every case stamp now has one criteria
+  part for what its run read: `criteria` (all values except `sources`, which no analysis reads) for a static run of a
+  model with struct_load ELF patterns (`recompute_generated_loads`) and for a design-level response spectrum run (D14
+  R and I_e; the design spectrum; the §12.9.1.4 V; the drift checks), stored, paired, or ad hoc;
+  `combination_criteria` (S_DS, SDC, E_v policy, rho; the new `dynamics.envelope_criteria`, also used by
+  `_rsa_design_envelope`) for an elastic response spectrum run that builds a design envelope; `criteria=-` for a run
+  that reads none (modal, time history, static without ELF patterns, elastic without an envelope). A change gives
+  the new reason `seismic_criteria_changed` ("the seismic criteria changed"). `design_fingerprint` keeps the criteria,
+  so designs go stale as before. A result stamped before C14 has no criteria part: it is stale with the new reason
+  `computed_before_criteria_staleness` ("computed before the seismic criteria had their own stamp; re-run") until it
+  is run again, and `run_design` refuses it. `stamps_results`, `stamp_results`, and `stamp_stored_rsa_results` take
+  a required `criteria_read` (`run_response_spectrum` gives `dynamics.rsa_criteria_read`; `run_analysis` and
+  `run_time_history` give None). The `analysis_case_statuses` schema lists the new reasons. Benchmark and oracle
+  results are unchanged. Tests: `tests/test_criteria_staleness.py` (new); `tests/test_rsa_case.py` (the D14 reason).
 - **`verify_with_csi` compares each modal case with the program solving the same mass (core step C13, 14 December
   2026).** A modal case without `mass_source_id` on a model without an active mass source is solved by `run_analysis`
   with the automatic ASCE 7-22 §12.7.2 source `MS_ASCE7`. The tool pushed no such source, so SAP2000 and ETABS used

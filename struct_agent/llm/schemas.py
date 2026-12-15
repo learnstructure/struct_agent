@@ -769,8 +769,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "time history case, and per other stored result (an ad hoc run), each with status not_run, "
                 "current, stale, or unknown (no stamp), its stored result keys, and for a stale row the reason: "
                 "the model changed, the load combinations changed, the case definition changed, the mass source "
-                "changed, the stored case was deleted, or computed before per-case staleness. run_design refuses a "
-                "stale result."
+                "changed, the stored case was deleted, the seismic criteria changed (only for the runs that read "
+                "them), or computed by an earlier stamp recipe (re-run). run_design refuses a stale result."
             ),
             "parameters": {
                 "type": "object",
