@@ -6,6 +6,22 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- **`verify_with_csi` compares each modal case with the program solving the same mass (core step C13, 14 December
+  2026).** A modal case without `mass_source_id` on a model without an active mass source is solved by `run_analysis`
+  with the automatic ASCE 7-22 §12.7.2 source `MS_ASCE7`. The tool pushed no such source, so SAP2000 and ETABS used
+  element mass only, and the rerun did the same: the studio's small 3D frame gave T1 = 0.1396 s stored against
+  0.0834 s in SAP2000. The tool now resolves the mass source of every modal case it pushes as `run_analysis` does,
+  and of every response spectrum case with the source of its modal case as `run_response_spectrum` does
+  (`resolve_dynamic_mass_source`; `_verification_mass_source`). It passes that `MassSource` to `struct_link` for the
+  push (the program's default mass source, in the form whose program mass equals the ecosystem's) and for the rerun,
+  and states it in `notes`. The programs hold one default mass source for their modal cases, so when cases resolve
+  to different sources the pushed one is the model's default mass source if a case uses it, else the source of the
+  first case. Each case on another source is listed in `not_compared_cases` with the reason, and is left out of the
+  push and of the compared results. The export check now runs on the copy that is pushed, after this choice and
+  before SAP2000 or ETABS starts. No tool schema, prompt, or default changes. Tests:
+  `tests/test_verify_csi_mass_source.py` (offline, stubbed live session); live in `tests/test_link_tools.py`.
+
 ### Changed
 - **`verify_with_csi` imports the public `struct_link.compare.run_ecosystem_with_loads` (core step C11, 14 December
   2026)**, which was the private `_run_ecosystem_with_loads`. Behaviour unchanged.

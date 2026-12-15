@@ -307,6 +307,7 @@ def test_verify_with_csi_etabs_unavailable_and_mocked_dispatch(tmp_path, monkeyp
         stiffness_basis="gross",
         result_source="computed",
         visible=False,
+        mass_source=None,
     ):
         captured["stiffness_basis"] = stiffness_basis
         captured["result_source"] = result_source
@@ -496,8 +497,10 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
         stiffness_basis="gross",
         result_source="computed",
         visible=False,
+        mass_source=None,
     ):
         captured["proj"] = proj_arg
+        captured["mass_source"] = mass_source
         captured["ecosystem_results"] = ecosystem_results
         captured["stiffness_basis"] = stiffness_basis
         captured["result_source"] = result_source
@@ -536,6 +539,10 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
     # Deep copy pushed to SAP2000 must carry ACI cracked I2/I3 modifiers and ModalAnalysis('MODAL')
     csi_model = captured["proj"].model
     assert any(ac.id == "MODAL" and ac.type == "modal" and ac.num_modes == 3 for ac in csi_model.analysis_cases)
+    # The stored MODAL result was solved with the automatic ASCE 7-22 source (no stored case, no active source); the
+    # program gets the same one as its only, default mass source (C13)
+    assert captured["mass_source"].id == "MS_ASCE7"
+    assert csi_model.mass_source == captured["mass_source"] and csi_model.mass_sources == [captured["mass_source"]]
     from struct_core import classify_frame_members
 
     roles = classify_frame_members(csi_model)
@@ -692,6 +699,7 @@ def test_verify_with_csi_honors_run_level_shear_override_from_stiffness_basis(mo
         stiffness_basis="gross",
         result_source="computed",
         visible=False,
+        mass_source=None,
     ):
         captured["proj"] = proj_arg
         captured["stiffness_basis"] = stiffness_basis

@@ -498,6 +498,84 @@ def _select_verification_inputs(
     )
 
 
+def _verification_mass_source(
+    project: Any, csi_model: Any, *, prog_label: str
+) -> tuple[Optional[Any], Dict[str, str], List[str]]:
+    """The one mass source of the modal and response spectrum cases that ``verify_with_csi`` pushes.
+
+    Each case is resolved as the analysis tools resolve it (``resolve_dynamic_mass_source``): a modal case as
+    ``run_analysis`` solves it, a response spectrum case with the source of its modal case as
+    ``run_response_spectrum`` solves it (CSI Analysis Reference Manual §17.21.3). SAP2000 and ETABS solve every modal
+    case with the default mass source (the export refuses another one, ``_check_modal_case_mass_source``), so one
+    source is pushed. When the cases resolve to different sources, the pushed one is the model's default mass source
+    (``mapping.default_mass_source``) if a case uses it, else the source of the first case; each case on another
+    source is returned as not comparable, with the reason.
+
+    Returns ``(mass_source or None when no case is pushed, {case ID: reason not compared}, notes)``. Raises
+    ``ValueError`` when a case cannot be resolved (such as an undefined mass source).
+    """
+    from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
+    from struct_link.backends.csi.mapping import default_mass_source
+
+    from .analysis_cases import resolve_dynamic_mass_source
+    from .rsa_cases import _resolve_modal_for_stored_rsa
+
+    stored_by_id = {str(ac.id): ac for ac in (getattr(project.model, "analysis_cases", None) or [])}
+    resolved: List[tuple[str, str, Any, str]] = []  # (case ID, kind, source, description)
+    for ac in getattr(csi_model, "analysis_cases", None) or []:
+        if isinstance(ac, ModalAnalysis):
+            # A stored result of a case not in the model was solved without a stored case (run_analysis)
+            stored = stored_by_id.get(str(ac.id))
+            kind, subject = "modal case", f"modal case {ac.id}"
+        elif isinstance(ac, ResponseSpectrumAnalysis):
+            stored, _ = _resolve_modal_for_stored_rsa(project.model, ac)
+            kind, subject = "response spectrum case", f"response spectrum {ac.id}"
+        else:
+            continue
+        ms, desc, _ = resolve_dynamic_mass_source(
+            project, subject=subject, stored_case=stored, explicit_mass_source=None
+        )
+        resolved.append((str(ac.id), kind, ms, desc))
+    if not resolved:
+        return None, {}, []
+
+    model_default = default_mass_source(project.model)
+    if all(ms == resolved[0][2] for _, _, ms, _ in resolved):
+        chosen, chosen_desc, basis = resolved[0][2], resolved[0][3], None
+    elif model_default is not None and any(ms == model_default for _, _, ms, _ in resolved):
+        chosen = model_default
+        chosen_desc = next(d for _, _, ms, d in resolved if ms == model_default)
+        basis = "the model's default mass source"
+    else:
+        chosen, chosen_desc = resolved[0][2], resolved[0][3]
+        basis = f"the mass source of {resolved[0][1]} {resolved[0][0]}, the first case"
+    not_comparable = {
+        cid: (
+            f"not compared: {kind} {cid} uses mass source {desc}, and {prog_label} solves every modal case with its "
+            f"one default mass source, {chosen_desc} ({basis}; CSI Analysis Reference Manual §17.21.3)"
+        )
+        for cid, kind, ms, desc in resolved
+        if ms != chosen
+    }
+    notes = [
+        f"Mass source of the modal and response spectrum cases: {chosen_desc}, resolved as the analysis tools resolve "
+        f"it and pushed to {prog_label} as its default mass source, in the form whose program mass equals the "
+        "ecosystem's."
+    ]
+    return chosen, not_comparable, notes
+
+
+def _unsupported_model(prog_label: str, exc: Exception) -> ToolResult:
+    return ToolResult.failure(
+        "verify_with_csi",
+        AgentError(
+            error_type="unsupported_model",
+            message=str(exc),
+            possible_causes=[f"Model contains elements, supports, sections, or loads that {prog_label} live push refuses"],
+        ),
+    )
+
+
 def _rerun_model_check(project: Any, include_modal: bool) -> Union[ToolResult, List[str]]:
     """The model check (P11, MCP_PLAN.md §3.3) of the ecosystem analyses verify_with_csi reruns: static, and modal when
     ``include_modal``. The refusal of the first check that refuses, or the warnings of both."""
@@ -524,8 +602,13 @@ def verify_with_csi(
     The generated loads (member self-weight, ELF story forces) are first recomputed from the current model
     (``recompute_generated_loads``).
 
-    Forwards all six components of each node's ``added_mass`` (``ux, uy, uz, rx, ry, rz``) and the
-    model's mass source (including ``lateral_only`` for ETABS; SAP2000 refuses ``lateral_only=True``).
+    Forwards all six components of each node's ``added_mass`` (``ux, uy, uz, rx, ry, rz``). The modal and response
+    spectrum cases are compared with the mass source the analysis tools solve them with
+    (``resolve_dynamic_mass_source``; a modal case without ``mass_source_id`` uses the automatic ASCE 7-22 §12.7.2
+    source), pushed as the program's default mass source in the form whose program mass equals the ecosystem's
+    (element self-mass, load patterns times factors without their self-weight, joint added masses, and
+    ``lateral_only`` for ETABS; SAP2000 refuses ``lateral_only=True``). The programs solve every modal case with one
+    default mass source, so a case on another source is listed as not compared, with the reason.
     Compares the selected CSI program against the project's stored analysis results when they are current
     (the numbers used in design), and reruns the ecosystem analysis only when there are no stored results
     or the model changed after the analysis. The stiffness basis (gross or cracked, and any run-level shear
@@ -617,33 +700,10 @@ def verify_with_csi(
             ),
         )
 
-    # Validate CSI export capabilities before touching COM or checking installation.
     try:
         csi_units(units)
-        if prog == "etabs":
-            validate_etabs_export(
-                model,
-                allow_partial_export=False,
-                writer_name="verify_with_csi",
-            )
-        else:
-            validate_sap2000_export(
-                model,
-                allow_shells=False,
-                allow_partial_export=False,
-                writer_name="verify_with_csi",
-            )
     except ValueError as exc:
-        return ToolResult.failure(
-            "verify_with_csi",
-            AgentError(
-                error_type="unsupported_model",
-                message=str(exc),
-                possible_causes=[
-                    f"Model contains elements, supports, sections, or loads that {prog_label} live push refuses"
-                ],
-            ),
-        )
+        return _unsupported_model(prog_label, exc)
 
     # D9: SAP2000 or ETABS analyses the loads pushed to it, so the generated loads follow the current model first;
     # stored results whose loads change are then no longer current and the ecosystem analysis is rerun
@@ -698,23 +758,6 @@ def verify_with_csi(
             )
         extra_notes.extend(cracked_notes)
 
-    availability_fn = etabs_availability if prog == "etabs" else sap2000_availability
-    available, reason = availability_fn(program_path=program_path)
-    if not available:
-        env_var = "ETABS_EXE / ETABS_PATH" if prog == "etabs" else "SAP2000_PATH"
-        return ToolResult.failure(
-            "verify_with_csi",
-            AgentError(
-                error_type="csi_unavailable",
-                message=reason,
-                possible_causes=[
-                    f"{prog_label} is not installed on this machine",
-                    f"{env_var} environment variable is not set",
-                    "comtypes is not installed in the active Python environment",
-                ],
-            ),
-        )
-
     # Build a deep copy for SAP2000 so the caller's project is never mutated.
     proj_for_csi = project.model_copy(deep=True)
     if is_cracked and cracked_mods is not None:
@@ -752,6 +795,61 @@ def verify_with_csi(
             elif int(getattr(existing_modal[case_id], "num_modes", 0)) != n_modes:
                 existing_modal[case_id].num_modes = n_modes
 
+    # One mass source for the modal and response spectrum cases, the one the analysis tools use (C13); the program
+    # gets it as its default mass source, and a case on another source is not compared
+    try:
+        dynamic_ms, mass_not_comparable, mass_notes = _verification_mass_source(
+            project, proj_for_csi.model, prog_label=prog_label
+        )
+    except ValueError as exc:
+        return ToolResult.failure("verify_with_csi", AgentError(error_type="invalid_input", message=str(exc)))
+    extra_notes.extend(mass_notes)
+    if dynamic_ms is not None:
+        proj_for_csi.model.analysis_cases = [
+            ac for ac in proj_for_csi.model.analysis_cases if str(ac.id) not in mass_not_comparable
+        ]
+        proj_for_csi.model.mass_source = dynamic_ms
+        proj_for_csi.model.mass_sources = [dynamic_ms]
+        not_compared_cases = {**not_compared_cases, **mass_not_comparable}
+        if stored_results is not None:
+            stored_results = {k: r for k, r in stored_results.items() if k not in mass_not_comparable}
+
+    # Validate the CSI export of the copy before touching COM or checking installation.
+    try:
+        if prog == "etabs":
+            validate_etabs_export(
+                proj_for_csi.model,
+                allow_partial_export=False,
+                writer_name="verify_with_csi",
+            )
+        else:
+            validate_sap2000_export(
+                proj_for_csi.model,
+                allow_shells=False,
+                allow_partial_export=False,
+                writer_name="verify_with_csi",
+                match_mass_source=True,
+            )
+    except ValueError as exc:
+        return _unsupported_model(prog_label, exc)
+
+    availability_fn = etabs_availability if prog == "etabs" else sap2000_availability
+    available, reason = availability_fn(program_path=program_path)
+    if not available:
+        env_var = "ETABS_EXE / ETABS_PATH" if prog == "etabs" else "SAP2000_PATH"
+        return ToolResult.failure(
+            "verify_with_csi",
+            AgentError(
+                error_type="csi_unavailable",
+                message=reason,
+                possible_causes=[
+                    f"{prog_label} is not installed on this machine",
+                    f"{env_var} environment variable is not set",
+                    "comtypes is not installed in the active Python environment",
+                ],
+            ),
+        )
+
     eco_applied = None
     if stored_results is not None:
         eco_res = stored_results
@@ -763,7 +861,9 @@ def verify_with_csi(
                 include_shear_deformation=shear_override,
                 flexural_stiffness_modifiers=cracked_mods,
                 stiffness_basis=stiffness_basis,
+                mass_source=dynamic_ms,
             )
+            eco_res = {k: r for k, r in eco_res.items() if k not in mass_not_comparable}
         except Exception as exc:
             return ToolResult.failure(
                 "verify_with_csi",
@@ -788,6 +888,7 @@ def verify_with_csi(
                 program_path=program_path,
                 stiffness_basis=stiffness_basis,
                 result_source=result_source,
+                mass_source=dynamic_ms,
             )
         else:
             report = verify_project_with_sap2000(
@@ -801,6 +902,7 @@ def verify_with_csi(
                 program_path=program_path,
                 stiffness_basis=stiffness_basis,
                 result_source=result_source,
+                mass_source=dynamic_ms,
             )
     except CsiApiError as exc:
         return ToolResult.failure(

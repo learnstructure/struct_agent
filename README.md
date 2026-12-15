@@ -155,6 +155,7 @@ struct_agent/
 |   +-- test_define_rigid_diaphragms.py # define_rigid_diaphragms: stories kept, refusals, §12.3.1.2 report
 |   +-- test_dynamics.py          # Dynamic time-history, modal response & peak force envelope tests
 |   +-- test_link_tools.py        # SAP2000 & ETABS import/export tool tests
+|   +-- test_verify_csi_mass_source.py # verify_with_csi: the mass source of each modal case, pushed and rerun (C13)
 |   +-- test_loads_integration.py # Preliminary sizing & load generation tests
 |   +-- test_vision_compiler.py   # Deterministic grid snapping, column generation & load combination tests
 |   +-- test_vision_agent.py      # Multimodal attachment encoding, pypdfium2 PDF rendering & VLM loop tests
@@ -504,7 +505,8 @@ Ingests from and exports to ETABS `.e2k` / `.$et` text files with full floor-sto
 Builds the current frame model in SAP2000 or ETABS (live API), runs it, and compares displacements, reactions, equilibrium, frame forces, and modal periods and participating mass ratios with the ecosystem results (`struct_link.compare`).
 - **Signature:** `verify_with_csi(project, *, program="sap2000", include_modal=True) -> ToolResult` (`program` is `"sap2000"` or `"etabs"`; `program_path` is a programmatic override, not offered to the LLM).
 - **Behavior:**
-  - Forwards all six directional nodal added-mass components (`NodalMass`) and mass-source settings (`MassSource.lateral_only` in ETABS; SAP2000 refuses `lateral_only=True`).
+  - Forwards all six directional nodal added-mass components (`NodalMass`).
+  - Compares each modal and response spectrum case with the program solving the same mass: the mass source the analysis tools use for it (`resolve_dynamic_mass_source`; a modal case without `mass_source_id` on a model without an active source uses the automatic ASCE 7-22 §12.7.2 source), pushed as the program's default mass source in the form whose program mass equals the ecosystem's (element self-mass, joint added masses, each load pattern times its factor without the pattern's self-weight, given through a mass-only copy `<pattern>_MASS` with no load case, and `lateral_only` in ETABS; SAP2000 refuses `lateral_only=True`), and solves the rerun with the same source. The programs solve every modal case with one default mass source (CSI Analysis Reference Manual §17.21.3): when cases resolve to different sources, the pushed one is the model's default mass source if a case uses it, else the source of the first case, and each case on another source is listed in `not_compared_cases` with the reason. `notes` states the source pushed.
   - Compares against the project's stored results when they are current. It reruns the ecosystem analysis only when there are none or the model changed after the analysis. `result_source` and `result_source_reason` state which. Before a rerun, and before SAP2000 or ETABS starts, it runs the model check of the analysis tools (P11, section 5) for a static analysis, and for a modal one with `include_modal`: an invalid model is refused (`invalid_model`), and the issues the analysis does not read are reported in `warnings`.
   - Takes the stiffness basis from the stored analysis (`gross` or `cracked`, plus a run-level shear override such as `cracked, shear`). The tool has no stiffness parameter.
   - Sets the CSI eigensolver tolerance of the modal cases it creates to `EigenTol = 1e-11` and states it in `modal_eigen_tol` and the notes. In verification pushes (`SAP2000` and `ETABS`), checks that program-computed `A`, `I2`, and `I3` match `struct_core` to round-off (reporting any larger difference as a disagreement without modifying it) and scales `JMod`, `As2Mod`, and `As3Mod` so `J`, `As2`, and `As3` match `struct_core`, recording each modifier and its size in `notes`.
@@ -1359,6 +1361,7 @@ pytest struct_agent/tests/ -v --csi
 | `test_fem3d_wiring.py` | Auto solver detection, 3D static and modal analysis, combination envelopes |
 | `test_dynamics.py` | Dynamic time-history analysis, ground motion integration, modal analysis, peak force enveloping to ACI 318 |
 | `test_link_tools.py` | SAP2000 & ETABS file import, export, and error handling |
+| `test_verify_csi_mass_source.py` | `verify_with_csi` pushes and reruns each modal case with the mass source the analysis tools resolve; the pushed form gives the ecosystem's mass (stubbed session; live with `--csi`) |
 | `test_model_check_rules.py` | Deterministic model checks MC01–MC10 and Rule 8 guards |
 | `test_model_check_queries_report.py` | Read-only model queries (hand-checked load totals) and Markdown/HTML reports |
 | `test_model_check_tools.py` | Open-model checker tools (`import_open_model`, `check_model`, `describe_model`, `export_model_check_report`) |
