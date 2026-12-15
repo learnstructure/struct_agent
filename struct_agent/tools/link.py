@@ -585,8 +585,8 @@ def verify_with_csi(
         from struct_link.backends.csi.mapping import csi_units
         from struct_link.compare import (
             DEFAULT_MODAL_EIGEN_TOL,
-            _run_ecosystem_with_loads,
             etabs_availability,
+            run_ecosystem_with_loads,
             sap2000_availability,
             verify_project_with_etabs,
             verify_project_with_sap2000,
@@ -757,7 +757,7 @@ def verify_with_csi(
         eco_res = stored_results
     else:
         try:
-            eco_res, eco_applied = _run_ecosystem_with_loads(
+            eco_res, eco_applied = run_ecosystem_with_loads(
                 project,
                 include_modal=include_modal,
                 include_shear_deformation=shear_override,

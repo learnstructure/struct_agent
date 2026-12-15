@@ -6,6 +6,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **`verify_with_csi` imports the public `struct_link.compare.run_ecosystem_with_loads` (core step C11, 14 December
+  2026)**, which was the private `_run_ecosystem_with_loads`. Behaviour unchanged.
+
 ### Added
 - **What a response spectrum run stores for the studio, and stored 100%-30% pairs (studio Phase 3 M3, 14 December
   2026).** Changes a tool schema (`research_paper/experiment_run.md`, 14 December 2026).
