@@ -52,33 +52,51 @@ def _service_level_combinations(result: Any, project: Optional[Any] = None) -> l
     return sorted(asd)
 
 
-def _service_model(project: Any) -> Any:
+def service_result_keys(project: Any, result: Any) -> dict:
+    """The stored key of each load pattern's result for the footing check of the design of ``result``: a response
+    spectrum design envelope ``<id>_design`` reads the gravity patterns its run solved with its own stiffness
+    (``dynamics.rsa_gravity_case_id``: ``<id>_<pattern>``) and the other patterns under their own IDs; any other
+    result reads every pattern under its own ID (the static results of ``run_analysis``)."""
+    from .dynamics import rsa_gravity_case_id
+
+    keys = {lc.id: lc.id for lc in project.model.load_cases}
+    case_id = str(getattr(result, "analysis_case_id", ""))
+    raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
+    if raw_rsa is not None and raw_rsa.modal_result is not None:
+        from .analysis import _dead_and_live_ids
+
+        dead_ids, live_ids = _dead_and_live_ids(project.model)
+        keys.update({cid: rsa_gravity_case_id(case_id[:-7], cid) for cid in dead_ids + live_ids})
+    return keys
+
+
+def _service_model(project: Any, keys: dict) -> Any:
     """A copy of the model for the service combinations: no combinations, and only the load cases that carry loads
-    and have a current stored analysis result."""
+    and have a current stored analysis result under their key (``service_result_keys``)."""
     model = project.model.model_copy(deep=True)
     model.load_combinations = []
     model.load_cases = [
         lc for lc in model.load_cases
         if (getattr(lc, "element_loads", None) or getattr(lc, "point_loads", None)
             or getattr(lc, "include_self_weight", False))
-        and lc.id in project.analysis_results
-        and is_current(project, project.analysis_results[lc.id])
+        and keys[lc.id] in project.analysis_results
+        and is_current(project, project.analysis_results[keys[lc.id]])
     ]
     return model
 
 
-def _service_results(project: Any) -> list:
+def _service_results(project: Any, keys: dict) -> list:
     """Service-level results for the footing bearing check (ACI 318-25 R13.2.6.1): the ASCE 7-22 §2.4 (ASD)
-    combinations superposed from the stored load-case results. A response-spectrum direction (sign-less, with its
-    support reactions) enters as +-0.7|E| on each reaction component independently: one result adds it to every
-    component, a second subtracts it from the vertical reaction (the least axial load with the largest moment).
-    Empty when a load case of the combinations has no current stored result."""
+    combinations superposed from the stored load-case results under ``keys`` (``service_result_keys``). A
+    response-spectrum direction (sign-less, with its support reactions) enters as +-0.7|E| on each reaction component
+    independently: one result adds it to every component, a second subtracts it from the vertical reaction (the least
+    axial load with the largest moment). Empty when a load case of the combinations has no current stored result."""
     from struct_core import LoadCase, vertical_axis
     from struct_core.analysis_result.superposition import superpose_results
     from struct_load import LoadGenerator, check_combination_patterns
 
-    model = _service_model(project)
-    sources = {lc.id: project.analysis_results.get(lc.id) for lc in model.load_cases}
+    model = _service_model(project, keys)
+    sources = {lc.id: project.analysis_results.get(keys[lc.id]) for lc in model.load_cases}
     spectral = {}
     analysis = getattr(project, "seismic_analysis", None)
     criteria = getattr(project, "seismic_criteria", None)
@@ -309,8 +327,10 @@ def run_design(
     if soil_unit_weight is None:
         soil_unit_weight = defaults.SOIL_UNIT_WEIGHT.in_units(units)
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
-    footings_not_checked = _footings_not_checked(project)
-    service = _service_results(project) if project.model.supports and footings_not_checked is None else []
+    service_keys = service_result_keys(project, res)
+    footings_not_checked = _footings_not_checked(project, service_keys)
+    service = (_service_results(project, service_keys)
+               if project.model.supports and footings_not_checked is None else [])
 
     try:
         project.active_analysis_case = case_id
@@ -403,16 +423,16 @@ def run_design(
     )
 
 
-def _footings_not_checked(project: Any) -> Optional[str]:
+def _footings_not_checked(project: Any, keys: dict) -> Optional[str]:
     """Why the footings cannot be checked, or None: the ASCE 7-22 §2.4 service combinations of the bearing check
     (ACI 318-25 R13.2.6.1) need each load pattern's type and each wind or seismic pattern's direction, which are
     never guessed from IDs; the reason names each untyped pattern and each pattern without a direction. The members
-    are designed in any case."""
+    are designed in any case. ``keys``: ``service_result_keys``."""
     if not project.model.supports:
         return None
     from struct_load import undirected_lateral_patterns, untyped_patterns
 
-    model = _service_model(project)
+    model = _service_model(project, keys)
     causes = ([f"untyped pattern {cid}" for cid in untyped_patterns(model)]
               + [f"pattern {cid} has no direction" for cid in undirected_lateral_patterns(model)])
     if not causes:

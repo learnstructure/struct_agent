@@ -224,7 +224,9 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
     assert res.ok, res.error
     assert res.data["design_case_id"] == "RSA_design"
-    assert {"Finishes", "Occupancy"} <= set(proj.analysis_results)
+    # The envelope solved both patterns, stored under the run's own keys (C12); the pattern IDs are run_analysis's
+    assert {"RSA_Finishes", "RSA_Occupancy"} <= set(proj.analysis_results)
+    assert not {"Finishes", "Occupancy"} & set(proj.analysis_results)
 
 
 # ── Existing patterns and self-weight (rules of struct_load.engine.target_patterns) ──

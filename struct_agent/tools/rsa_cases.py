@@ -15,6 +15,11 @@ from .rsa_pairs import (
 )
 
 
+# Ax of a rigid diaphragm when diaphragm_ax is omitted with an eccentricity above 0: unamplified (ASCE 7-22 §12.8.4.3
+# not applied), set and reported by validate_diaphragm_ax_input
+UNAMPLIFIED_AX = 1.0
+
+
 def normalize_spectrum_points(points: Any) -> List[Tuple[float, float]]:
     """Validate and normalize tabulated ``(period [s], Sa [g])`` pairs into a list of 2-tuples."""
     if isinstance(points, dict) and "T" in points and "Sa" in points:
@@ -67,10 +72,10 @@ def validate_diaphragm_ax_input(
             raise ValueError("diaphragm_ax requires eccentricity_ratio > 0.")
         return {}
     if diaphragm_ax is None:
-        eff_ax = {str(d.id): 1.0 for d in z_diaphs}
+        eff_ax = {str(d.id): UNAMPLIFIED_AX for d in z_diaphs}
         rsa_messages.append(
-            f"{context}: diaphragm_ax was omitted, so Ax = 1.0 (unamplified; ASCE 7-22 §12.8.4.3 torsional "
-            "amplification was not applied) was set for all rigid axis='Z' diaphragms."
+            f"{context}: diaphragm_ax was omitted, so Ax = {UNAMPLIFIED_AX} (unamplified; ASCE 7-22 §12.8.4.3 "
+            "torsional amplification was not applied) was set for all rigid axis='Z' diaphragms."
         )
         return eff_ax
     if not isinstance(diaphragm_ax, dict):

@@ -12,7 +12,7 @@ from fem3d import solve_response_spectrum_from_core
 from struct_core import ResponseSpectrumAnalysis as ScResponseSpectrumAnalysis
 from struct_agent import defaults
 from struct_agent.llm.schemas import ENGINEERING_TOOL_SCHEMAS
-from struct_agent.tools.design import _service_results
+from struct_agent.tools.design import _service_results, service_result_keys
 from struct_agent.tools.dynamics import _rsa_design_envelope, run_response_spectrum, run_time_history
 from struct_agent.tools.frame_stability import aci_cracked_stiffness_modifiers
 from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
@@ -346,7 +346,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     assert generate_load_combinations(proj).ok
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
     with pytest.raises(ValueError, match="redundancy_factor"):
-        _service_results(proj)
+        _service_results(proj, service_result_keys(proj, None))
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", 1.0)
 
     ok_elastic = run_response_spectrum(

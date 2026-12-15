@@ -553,7 +553,8 @@ def test_response_spectrum_design_envelope_combines_gravity():
 
     eid = next(iter(proj.analysis_results["RSA"].element_results))
     e_only = proj.analysis_results["RSA"].element_results[eid]
-    dead = proj.analysis_results["Dead"].element_results[eid]
+    dead = proj.analysis_results["RSA_Dead"].element_results[eid]  # the run's own gravity result (C12)
+    assert "Dead" not in proj.analysis_results  # the pattern ID is run_analysis's
     design = proj.analysis_results[design_id].element_results[eid]
     # (1.2 + 0.2 SDS) D + L + E governs over E alone and over 1.4 D at the member ends
     assert abs(design.max_moment) >= abs(e_only.max_moment)

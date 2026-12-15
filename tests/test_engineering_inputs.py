@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from struct_agent.tools.design import _service_results, run_design
+from struct_agent.tools.design import _service_results, run_design, service_result_keys
 from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.link import import_from_etabs, import_from_sap2000
 from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
@@ -98,9 +98,13 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     res = run_response_spectrum(project, analysis_case_id="RSA", spectrum="design", direction="x")
     assert res.ok, res.error
     e = project.analysis_results["RSA_EX"]
-    dead = project.analysis_results["Dead"]
+    # The run's own gravity result (C12: <id>_<pattern>); the pattern ID holds only run_analysis results
+    dead = project.analysis_results["RSA_Dead"]
+    assert "Dead" not in project.analysis_results
+    keys = service_result_keys(project, project.analysis_results["RSA_design"])
+    assert keys["Dead"] == "RSA_Dead" and keys["Live"] == "RSA_Live"
     node = next(iter(e.node_results))
-    service = {r.analysis_case_id: r for r in _service_results(project)}
+    service = {r.analysis_case_id: r for r in _service_results(project, keys)}
     # ASCE 7-22 §2.4.5 with Ev = 0.2 SDS D: (1.0 + 0.14 SDS) D + 0.7 E and (0.6 - 0.14 SDS) D + 0.7 E
     up = service["ASD_1.14D+0.7E"].node_results[node].reaction
     down = service["ASD_1.14D+0.7E_least_axial"].node_results[node].reaction

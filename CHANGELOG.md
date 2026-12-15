@@ -27,11 +27,33 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   - Tests: `tests/test_rsa_summary_m3.py`.
 
 ### Fixed
+- **A response spectrum run no longer replaces the static results of the gravity patterns (core step C12, ROADMAP
+  P1, 14 December 2026).** Changes stored result keys and a tool schema (`research_paper/experiment_run.md`, 14
+  December 2026).
+  - `_rsa_design_envelope` solved the dead and live patterns for the `<id>_design` envelope and stored them under the
+    pattern IDs (`Dead`, `Live`), replacing the results of `run_analysis` with the RSA's stiffness (cracked when the
+    case is cracked) and the RSA's stamp. A static run followed by a cracked RSA run then showed the cracked `Dead`,
+    `verify_with_csi` compared it, and an edit of the RSA case made `Dead` stale. The gravity cases are now solved on
+    a working copy and stored under the run's own keys, `<id>_<pattern>` (`dynamics.rsa_gravity_case_id`, for example
+    `RSX_Dead`), with the run's stamp, as its directional and envelope results. The pattern IDs hold only the
+    results of `run_analysis`. The `<id>_design` envelope, its drift checks, and the tool output are unchanged
+    (compared force by force before and after, gross and cracked, 2D and a 3D 100-30 pair).
+  - `run_design`: the footing check (ASCE 7-22 §2.4 service combinations, ACI 318-25 R13.2.6.1) reads the gravity
+    results of the analysis it designs (`design.service_result_keys`): the design of `<id>_design` reads `<id>_Dead`
+    and `<id>_Live`, the results the envelope used; any other design reads the pattern IDs. Before, it read whichever
+    run last wrote the pattern IDs. A response spectrum run without a static run designs its footings as before.
+  - `run_time_history` solves no gravity cases and writes only `<id>` (and `dynamic_envelope` when absent; ROADMAP
+    P3 item), so it is unchanged.
+  - Tests: `tests/test_rsa_gravity_keys.py`; `test_dynamics.py` and `test_engineering_inputs.py` read the new keys.
 - `tools/dynamics.py` (`_scale_rsa_result_forces`): an element result without combination forces kept
   `combination_forces=None` after the §12.9.1.4.1 scaling (`model_copy` does not validate), so a project with a scaled
   3D response spectrum result was saved with `null` and could not be opened again. It is now `{}`.
 
 ### Changed
+- `define_response_spectrum_analysis` LLM schema: `design_level` states `"default": false` (elastic for a user
+  spectrum, the tool's rule for None), so the studio's RSA case editor reads its prefill with `schema_default`
+  (studio M3 review, 14 December 2026). `tools/rsa_cases.UNAMPLIFIED_AX` (1.0) names the Ax the tool sets and reports
+  when `diaphragm_ax` is omitted with an eccentricity above 0 (ASCE 7-22 §12.8.4.3); the editor shows it.
 - **ASCE 7-22 §12.9.1.4 scaling of response spectrum results, shear deformation of the dynamic tools, and story results (studio Phase 3 step C9; ROADMAP §2 P2 items "The RSA scaling V and the ELF V can use different W and h_n" and "Shear deformation in dynamic tools"; 14 December 2026).** Changes benchmark results (`research_paper/experiment_run.md`, 14 December 2026).
   - `tools/dynamics.py` (`_elf_base_shear_scaling`): V of §12.9.1.4.1 is computed by the ELF code, `struct_load.calculate_elf_story_forces`, with W from the response spectrum's mass source (the sum of the story weights above the base, as the ELF rounds them) and h_n measured from the base (`resolve_base_elevation`), not as the highest node minus the lowest. The S_DS cap of §12.8.1.3 now sees the number of stories, as in the ELF. Reports `base_elevation`, `hn`, `mass_source`, and per direction `seismic_weight`. New `elf_patterns`: the mass source and W of each centered ELF pattern of an analysed direction (recomputed from its `ElfInputs`; stated by the program for imported patterns), with a message naming both sources and both W values where they differ. The ELF patterns are not changed.
   - §12.9.1.4.2: the factor C_s W/V_t (C_s of Eq. 12.8-7 from `struct_load.minimum_cs_eq_12_8_7`, the same W) is computed with the force factor and reported per direction (`cs_eq_12_8_7`, `cs_w_eq_12_8_7`, `drift_scale_factor`, `drift_factors`). It is applied once to every displacement: the node displacements of the directional results and their centered and static torsion parts (`_scale_rsa_result_displacements`, `_scale_rsa_result`), hence of the summary result and the `<id>_design` envelope; and the largest and mean story drifts of the drift check. Before, only the largest story drift was scaled (`_rsa_drift_checks`, with W from `calculate_mass_source` without the ELF's base and rounding). The story shear of θ takes the same factor, so θ (story stiffness V_x/Δ_xe, Eq. 12.8-18) is unchanged. The scaling of drifts now follows the §12.9.1.4 gate (design-level spectrum with site values, not a recorded motion or `Sa`/`Sd`); before, a recorded-motion design-level run with S_1 >= 0.6 scaled its largest drift. Displacements stay elastic (no C_d/I_e); `data["displacement_basis"]` says so.

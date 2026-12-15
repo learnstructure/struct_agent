@@ -255,16 +255,20 @@ def _rsa_design_envelope(
     if not dead_ids:
         return None, {}, None, []
 
+    # The gravity cases are solved on a working copy with its own result store: the static results stored under the
+    # pattern IDs belong to run_analysis and are not replaced (C12). Keyed here by pattern ID, as the combinations name
+    # them; stored below under rsa_gravity_case_id.
+    work = project.model_copy(update={"analysis_results": {}})
     gravity: Dict[str, AnalysisResult] = {}
     for cid in dead_ids + live_ids:  # under run_response_spectrum's model check (P11): its warnings are reported once
         res = analyse_validated_model(
-            project, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
+            work, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
             num_modes=None, include_self_weight=True, include_shear_deformation=include_shear_deformation,
             mass_source=None, cracked_sections=cracked_sections, second_order=False,
         )
         if not res.ok:
             raise RuntimeError(f"gravity case {cid!r} failed: {res.error.message if res.error else res}")
-        gravity[cid] = project.analysis_results[cid]
+        gravity[cid] = work.analysis_results[cid]
 
     active_dirs = (
         sorted(d for d in ("x", "y") if d in centered_by_dir)
@@ -371,10 +375,19 @@ def _rsa_design_envelope(
         cracked=cracked_sections, include_shear_deformation=include_shear_deformation,
     )
     design.code_checks = list(report.checks) if report else []
-    for res in gravity.values():
+    for cid, res in gravity.items():
         res.stiffness_basis = design.stiffness_basis
+        res.analysis_case_id = rsa_gravity_case_id(analysis_case_id, cid)
+        project.analysis_results[res.analysis_case_id] = res
     project.analysis_results[design.analysis_case_id] = design
     return design.analysis_case_id, gravity, report, env_messages
+
+
+def rsa_gravity_case_id(analysis_case_id: str, load_case_id: str) -> str:
+    """The key under which the response spectrum run ``analysis_case_id`` stores its result of the gravity pattern
+    ``load_case_id``, solved with the run's stiffness for its design envelope ``<id>_design``: ``<id>_<pattern>``.
+    The pattern's own ID holds the static result of ``run_analysis``, which the run does not replace."""
+    return f"{analysis_case_id}_{load_case_id}"
 
 
 def _solve_static_case(
