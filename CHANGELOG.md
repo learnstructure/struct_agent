@@ -6,6 +6,49 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **The seismic mass source is defined while modeling and is visible; nothing is built at run time (core step C15a,
+  decision D17, 15 December 2026).**
+  - *Superimposed dead load in its own pattern.* `apply_gravity_loads` puts the superimposed dead load in the pattern
+    `Superimposed Dead` (load type `super_dead`), created when absent; `Dead` keeps the member self-weight. The ID is
+    the default `defaults.SUPER_DEAD_CASE_ID` (approved by the user in D17), reported in `defaults_applied` and
+    `Project.defaults_applied`; the new argument `super_dead_case_id` names another target, and the ID of the dead
+    pattern puts both in it. The result adds `super_dead_case_id`, `total_super_dead_load`, and `n_super_dead_loads`;
+    `total_dead_load` keeps its meaning (self-weight plus superimposed dead load). The combinations factor the pattern
+    as dead load D (1.4D, 1.2D, 0.9D, D of ASD at the factor of `Dead`).
+  - *`MS_ASCE7` from model creation.* `create_frame_model` and `create_model_from_plan_draft` (the vision compiler)
+    create the active source `MS_ASCE7` (element and added mass, the §12.7.2 patterns by load type), marked
+    `generated_by="asce7_mass_source"` (new module `tools/mass_sources.py`). The tools that add, remove, retype, or
+    load patterns (`apply_gravity_loads`, `apply_seismic_loads`, `apply_wind_loads`, `apply_roof_loads`,
+    `distribute_area_loads`, `apply_self_weight`, `set_load_pattern_types`) rebuild it through one decorator,
+    `keeps_generated_mass_source`, and report each rebuild in `messages` and `mass_source_updates` ("Mass source
+    MS_ASCE7 updated: Superimposed Dead added ×1.0; PartitionWeight added ×1.0."), with the builder's notes and one
+    line per dead pattern that carries the self-weight and other loads. `define_mass_source` on `MS_ASCE7` (or another
+    source made active) makes it the engineer's, reported once; `define_mass_source(asce7_auto=True)` (its `name` now
+    defaults to `MS_ASCE7` with `asce7_auto`, else `Default`) makes it generated again, and its result says
+    `generated`.
+  - *No run-time source.* `resolve_dynamic_mass_source` no longer builds the automatic §12.7.2 source: a modal case
+    without `mass_source_id` uses the active source, and a run without one is refused with a message that names
+    `define_mass_source(asce7_auto=True)`. Every caller follows: `run_analysis` (modal), `run_response_spectrum`
+    (modes and the §12.9.1.4 W), `run_time_history`, the ELF W (`generated_loads.elf_mass_source`: the named source,
+    else the §12.7.2 selection that the pattern lists or p_f state, else the active source) in `apply_seismic_loads`,
+    `recompute_generated_loads`, and the RSA comparison of ELF W, `verify_with_csi` (`_verification_mass_source`), and
+    the result stamps (`model_state`; the stamp of a source excludes its generated mark, and a static run with ELF
+    patterns on the active source stamps that source). A run that reads a generated source that no longer matches the
+    load patterns (changed without a rebuild) is refused with the reason (`generated_source_problem`); the source built
+    for that check is never used. `define_modal_analysis` loses `automatic_mass_source`; `AUTOMATIC_MASS_SOURCE` and
+    `active_source_message` are removed. Tool schemas and the system prompt state the active source.
+  - *Old projects.* `load_project` (and the MCP server's `open_project`) runs `migrate_mass_source`: a model without an
+    active source whose modal or response spectrum cases or ELF patterns relied on the automatic source gets
+    `MS_ASCE7` (generated, active); with an active source, those cases are pointed at an `MS_ASCE7` of the engineer.
+    Loads are not moved; the rebuild names a dead pattern that holds the superimposed dead load with the self-weight.
+  - The analysis numbers do not change: on the M6 chain frame the MODAL periods, the RSA V_t, and the ELF V and W
+    equal those of the code before C15a to 1e-9 (`tests/test_generated_mass_source.py`, values recorded from a
+    `git archive` copy of the earlier HEAD). Tests updated for the new pattern and source (hand-made models now define
+    their source): `test_dynamics`, `test_dynamic_mass_source`, `test_modal_case`, `test_modal_results_m2` (the
+    `automatic_mass_source` tests replaced), `test_mass_source_by_type`, `test_verify_csi_mass_source`, and others;
+    `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
+
 ### Fixed
 - **A change of the seismic criteria stales only the results that read them, with its own reason (core step C14,
   15 December 2026).** `model_state._fingerprint` hashed `Project.seismic_criteria` into `model_fingerprint`, the

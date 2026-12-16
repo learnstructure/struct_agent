@@ -6,6 +6,10 @@ Before, run_response_spectrum and run_time_history attached the automatic ASCE 7
 define_modal_analysis then failed ("Active mass source 'MS_ASCE7' is not in model.mass_sources"), and the changed model
 marked earlier dynamic results stale. A response spectrum case now uses the mass source of its modal case (CSI
 Analysis Reference Manual §17.21.3).
+
+Since decision D17 (C15a) no source is built at run time: a run uses the source of its modal case, else the explicit
+one, else the active one (MS_ASCE7 on a model built by create_frame_model, or defined with asce7_auto), and a modal
+case without ``mass_source_id`` uses the active source.
 """
 
 from __future__ import annotations
@@ -18,7 +22,6 @@ from struct_load import calculate_mass_source, create_asce7_mass_source
 from struct_agent import define_mass_source, define_modal_analysis, run_analysis
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
-from struct_agent.tools.generated_loads import AUTOMATIC_MASS_SOURCE
 from struct_agent.tools.model_state import is_current
 from tests.test_modal_case import _build_2d_frame_project, _build_3d_agent_project
 
@@ -30,33 +33,35 @@ def _old_saved_project(builder):
     """A project as saved after an RSA or time history run before this fix: the automatic source is the active
     mass source, and model.mass_sources is empty."""
     proj = builder()
+    proj.model.mass_sources = []
     proj.model.mass_source = create_asce7_mass_source(proj.model, units=proj.metadata.units)
     assert proj.model.mass_source.id == "MS_ASCE7" and not proj.model.mass_sources
     return proj
 
 
-def test_rsa_then_define_modal_analysis_without_a_mass_source():
+def test_rsa_then_define_modal_analysis_on_the_active_source():
     proj = _build_2d_frame_project(stories=2)
+    active = proj.model.mass_source
     rsa = run_response_spectrum(proj, analysis_case_id="RSA", ground_motion="elcentro", direction="x",
                                 envelope_to_design=False)
     assert rsa.ok, rsa.error
-    assert proj.model.mass_source is None
-    assert rsa.data["mass_source"] == AUTOMATIC_MASS_SOURCE
+    assert proj.model.mass_source is active
+    assert rsa.data["mass_source"] == "MS_ASCE7"
 
     res = define_modal_analysis(proj, "MODAL")
     assert res.ok, res.error
-    assert res.data["mass_source_id"] is None
-    assert res.data["mass_source"] == AUTOMATIC_MASS_SOURCE
-    assert next(ac for ac in proj.model.analysis_cases if ac.id == "MODAL").mass_source_id is None
+    assert res.data["mass_source_id"] == res.data["mass_source"] == "MS_ASCE7"
+    assert next(ac for ac in proj.model.analysis_cases if ac.id == "MODAL").mass_source_id == "MS_ASCE7"
 
 
 def test_time_history_leaves_model_mass_source_unchanged_and_results_current():
     proj = _build_2d_frame_project(stories=2)
     assert run_analysis(proj, analysis_case_id="M", analysis_type="modal").ok
+    generated = proj.model.mass_source
     th = run_time_history(proj, analysis_case_id="TH", ground_motion=ACC, dt=DT, direction="x")
     assert th.ok, th.error
-    assert proj.model.mass_source is None
-    assert th.data["mass_source"] == AUTOMATIC_MASS_SOURCE
+    assert proj.model.mass_source is generated
+    assert th.data["mass_source"] == "MS_ASCE7"
     assert is_current(proj, proj.analysis_results["M"])  # the modal result is still current
 
     assert define_mass_source(proj, name="MS1", factors={"DEAD": 1.0}).ok
@@ -110,37 +115,45 @@ def test_rsa_refuses_a_mass_source_that_differs_from_its_modal_case():
     assert "Conflicting mass sources" in res.error.message
 
 
-def _project_with_automatic_modal_case():
-    """3D building whose modal case MODAL uses the automatic source (mass_source_id=None); MS1 is defined after it
-    and is the active source."""
+def _project_with_active_source_modal_case():
+    """3D building whose modal case MODAL names no source (mass_source_id=None: the active source, D17); MS1 is
+    defined after it and is the active source."""
+    from struct_core import ModalAnalysis
+
     proj = _build_3d_agent_project(stories=2)
-    assert define_modal_analysis(proj, "MODAL").ok
-    assert next(ac for ac in proj.model.analysis_cases if ac.id == "MODAL").mass_source_id is None
-    assert define_mass_source(proj, name="MS1", factors={"Dead": 1.0}).ok
+    proj.model.analysis_cases.append(ModalAnalysis(id="MODAL", num_modes=12))
+    assert define_mass_source(proj, name="MS1", factors={"Superimposed Dead": 1.0}).ok
     return proj
 
 
-def _assert_automatic_case_refusal(res):
+def _assert_active_case_refusal(res):
     assert not res.ok
     msg = res.error.message
-    assert "Conflicting mass sources" in msg and AUTOMATIC_MASS_SOURCE in msg and "'MS1'" in msg
-    assert "define_modal_analysis(case_id='MODAL', mass_source_id='MS1')" in msg and "§17.21.3" in msg
+    assert "Conflicting mass sources" in msg and "the active mass source ('MS1')" in msg and "'MS_ASCE7'" in msg
+    assert "define_modal_analysis(case_id='MODAL', mass_source_id='MS_ASCE7')" in msg and "§17.21.3" in msg
 
 
-def test_rsa_refuses_a_mass_source_when_its_modal_case_uses_the_automatic_source():
-    """CSI Analysis Reference Manual §17.21.3: the modal case decides the mass source, the automatic one included."""
-    proj = _project_with_automatic_modal_case()
+def test_a_modal_case_without_a_source_uses_the_active_one_and_refuses_another():
+    """CSI Analysis Reference Manual §17.21.3: the modal case decides the mass source; one without mass_source_id uses
+    the active source, as in SAP2000 and ETABS, so naming that source is accepted and naming another is refused."""
+    proj = _project_with_active_source_modal_case()
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
-                                direction="x", mass_source="MS1")
-    _assert_automatic_case_refusal(res)
+                                direction="x", mass_source="MS_ASCE7")
+    _assert_active_case_refusal(res)
     assert "RSA" not in proj.analysis_results
+    same = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
+                                 direction="x", mass_source="MS1")
+    assert same.ok, same.error
+    assert same.data["mass_source"] == "MS1"
 
 
-def test_run_analysis_refuses_a_mass_source_on_a_stored_case_with_the_automatic_source():
-    proj = _project_with_automatic_modal_case()
-    res = run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", mass_source="MS1")
-    _assert_automatic_case_refusal(res)
+def test_run_analysis_refuses_another_mass_source_on_a_stored_case_without_one():
+    proj = _project_with_active_source_modal_case()
+    res = run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", mass_source="MS_ASCE7")
+    _assert_active_case_refusal(res)
     assert "MODAL" not in proj.analysis_results
+    ok = run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal")
+    assert ok.ok and ok.data["mass_source"] == "MS1"
 
 
 def test_old_saved_project_define_modal_analysis_names_the_remedy():

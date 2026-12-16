@@ -11,6 +11,7 @@ import math
 from typing import Any, Literal, Optional, Union
 from .. import defaults
 from .base import AgentError, ToolResult
+from .mass_sources import keeps_generated_mass_source
 
 
 def _has_eccentric_seismic_cases(model: Any) -> bool:
@@ -40,6 +41,7 @@ _NO_RIGID_DIAPHRAGM_TORSION_MESSAGE = (
 )
 
 
+@keeps_generated_mass_source
 def apply_gravity_loads(
     project: Any,
     *,
@@ -55,6 +57,7 @@ def apply_gravity_loads(
     dead_case_id: Optional[str] = None,
     live_case_id: Optional[str] = None,
     partition_case_id: Optional[str] = None,
+    super_dead_case_id: Optional[str] = None,
 ) -> ToolResult:
     """
     Apply code-compliant Dead and Live gravity loads to a Project's structural model.
@@ -92,6 +95,15 @@ def apply_gravity_loads(
         'Live', and 'PartitionWeight' when omitted). A new ID creates the pattern. An existing pattern must
         have the same load type (dead loads may go into a 'super_dead' pattern, which keeps its type) and
         is replaced only when it holds no loads or only loads of an earlier run of this tool.
+    super_dead_case_id : str, optional
+        Target pattern of the superimposed dead load (load type 'super_dead'; an existing 'dead' pattern also takes
+        it). Omitted: ``defaults.SUPER_DEAD_CASE_ID`` ('Superimposed Dead', decision D17), created when absent and
+        reported in ``defaults_applied``. The dead pattern then holds the member self-weight alone, so the seismic
+        mass source exchanges 1:1 with SAP2000 and ETABS. The ID of the dead pattern puts the superimposed dead load
+        with the self-weight in that pattern (the mass source rebuild then names it).
+
+    The project's generated mass source (``MS_ASCE7``) is rebuilt from the new patterns and the change is reported
+    (``mass_sources.keeps_generated_mass_source``).
 
     Every value is in the model's units (one unit rule: no tool takes a unit argument).
     Pressures above 50 kPa (about 1,040 psf) are rejected: no floor load is that large, so such a value
@@ -139,6 +151,18 @@ def apply_gravity_loads(
                          f"must strictly be given in the model pressure unit ({unit}).")))
 
     targets = _given(dead_case_id=dead_case_id, live_case_id=live_case_id, partition_case_id=partition_case_id)
+    applied = []
+    if super_dead_case_id is None:
+        sdl_target: Optional[str] = str(defaults.SUPER_DEAD_CASE_ID.value)
+        applied.append(defaults.SUPER_DEAD_CASE_ID.record())
+    else:
+        sdl_target = str(super_dead_case_id).strip()
+        if not sdl_target:
+            return ToolResult.failure("apply_gravity_loads", AgentError(
+                error_type="invalid_input", message="super_dead_case_id must be a non-empty pattern ID."))
+    sdl_with_self_weight = sdl_target.lower() == str(targets.get("dead_case_id", "Dead")).lower()
+    if not sdl_with_self_weight:
+        targets["super_dead_case_id"] = sdl_target
     try:
         generator = LoadGenerator(units=model_units)
         dead_case, live_case = generator.apply_gravity_loads(
@@ -175,27 +199,40 @@ def apply_gravity_loads(
             ),
         )
     pressure_unit = unit_label(model_units, "pressure")
+    super_dead_case = generator.super_dead_case
+    # total_dead_load: the dead-load resultant, member self-weight plus superimposed dead load, wherever they are
+    sdl_total = None if super_dead_case is None else _case_total(project, super_dead_case.id)
     totals = {
-        "total_dead_load": _case_total(project, dead_case.id),
+        "total_dead_load": _case_total(project, dead_case.id) + (sdl_total or 0.0),
         "total_live_load": _case_total(project, live_case.id),
     }
+    if sdl_total is not None:
+        totals["total_super_dead_load"] = sdl_total
     if partition_case_id is not None:
         totals["total_partition_weight"] = _case_total(project, partition_case_id)
     messages = list(generator.messages)
+    if sdl_with_self_weight:
+        messages.append(f"The superimposed dead load is in pattern {dead_case.id!r} with the member self-weight "
+                        "(super_dead_case_id names the dead pattern).")
     if dead_case.load_type == "super_dead":
         carried = "the superimposed dead load and the member self-weight" if include_self_weight else (
             "the superimposed dead load")
         messages.append(f"Load pattern {dead_case.id!r} keeps its load type super_dead and now carries the dead "
                         f"loads: {carried}.")
+    from .model import merge_defaults_applied
+
+    merge_defaults_applied(project, applied, set() if applied else {(defaults.SUPER_DEAD_CASE_ID.name, None)})
     return ToolResult.success(
         "apply_gravity_loads",
         data={
             "occupancy": occupancy,
             "tributary_width": tributary_width,
             "dead_case_id": dead_case.id,
+            "super_dead_case_id": dead_case.id if super_dead_case is None else super_dead_case.id,
             "live_case_id": live_case.id,
             "self_weight_case_id": dead_case.id if include_self_weight else None,
             "n_dead_loads": len(dead_case.element_loads),
+            **({} if super_dead_case is None else {"n_super_dead_loads": len(super_dead_case.element_loads)}),
             "n_live_loads": len(live_case.element_loads),
             "live_load": {
                 "value": gravity_ll.value,
@@ -213,6 +250,7 @@ def apply_gravity_loads(
             # Resultant of each case (dead load includes the member self-weight entries), model force unit
             **totals,
             "force_unit": str(parse_units(getattr(project.metadata, "units", None) or "kN, m").force),
+            **({"defaults_applied": [d.model_dump() for d in applied]} if applied else {}),
             **({"messages": messages} if messages else {}),
         },
         next_suggested_stage="LOADS_APPLIED",
@@ -235,6 +273,7 @@ def _case_total(project: Any, case_id: str) -> float:
     return round(res.total_mass["X"] * res.gravity_accel, 3)
 
 
+@keeps_generated_mass_source
 def apply_seismic_loads(
     project: Any,
     *,
@@ -258,10 +297,12 @@ def apply_seismic_loads(
     each centered pattern (``ElfRecord.inputs``): every later analysis run recomputes the story forces from them,
     the current model, and the current criteria (``recompute_generated_loads``), as SAP2000 and ETABS do.
 
-    ``mass_source_id`` names the mass source that gives W; None uses the automatic §12.7.2 source built from the load
-    types and ``storage_live_cases``, ``partition_cases``, ``snow_cases`` (with ``flat_roof_snow_pressure``; when
-    None and snow patterns are part of W, p_f is read from their recorded ``snow_record``, largest when several, and
-    a snow pattern without a record is refused), and the result says when an active mass source was not used. The
+    ``mass_source_id`` names the mass source that gives W; None uses the active mass source (decision D17: a model
+    without one is refused, and no source is built at run time from the load types). ``storage_live_cases``,
+    ``partition_cases``, ``snow_cases``, and ``flat_roof_snow_pressure`` instead state the pattern's own ASCE 7-22
+    §12.7.2 selection (the other items by load type; when p_f is not stated and snow patterns are part of W, it is
+    read from their recorded ``snow_record``, largest when several, and a snow pattern without a record is refused).
+    The
     period T is T_a (§12.8.2.1) unless ``custom_period`` (s) or ``period_modal_case_id`` (a ModalAnalysis case, run
     first: the period of the mode with the largest mass participation in the direction) is given; either is limited
     to C_u T_a (§12.8.2), and the result says so. ``seismic_base_shear`` and ``seismic_story_forces`` are directional
@@ -273,8 +314,8 @@ def apply_seismic_loads(
 
     from .generated_loads import (
         GeneratedLoadsRefused,
-        active_source_message,
         check_mass_source_id,
+        elf_mass_source,
         generate_elf_direction,
         modal_periods,
         period_message,
@@ -394,7 +435,7 @@ def apply_seismic_loads(
     results_data["seismic_story_forces"] = {d: dict(r.story_forces) for d, r in elf_by_dir.items()}
     results_data["seismic_weight"] = {d: r.total_weight for d, r in elf_by_dir.items()}
     results_data["period"] = periods
-    results_data["mass_source"] = mass_source_id or "automatic ASCE 7-22 §12.7.2 source (by load type)"
+    results_data["mass_source"] = elf_mass_source(project, inputs)[1]
     results_data["eccentricity_ratio"] = eff_ecc
     if not all(r.s1_bound_evaluated for r in elf_by_dir.values()):
         results_data["note"] = (
@@ -405,9 +446,6 @@ def apply_seismic_loads(
         note = period_message(cid, periods[d])
         if note:
             tool_messages.append(note)
-    note = active_source_message(project.model, mass_source_id)
-    if note:
-        tool_messages.append(note)
 
     from .seismic_criteria import format_criteria_summary, record_seismic_analysis
 
@@ -436,6 +474,7 @@ def apply_seismic_loads(
     return ToolResult.success("apply_seismic_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
 
 
+@keeps_generated_mass_source
 def apply_wind_loads(
     project: Any,
     *,
@@ -657,6 +696,7 @@ def _resolve_roof_snow_inputs(
     return ce, rc, applied, overridden, sources
 
 
+@keeps_generated_mass_source
 def apply_roof_loads(
     project: Any,
     *,
@@ -847,6 +887,7 @@ def apply_roof_loads(
     )
 
 
+@keeps_generated_mass_source
 def distribute_area_loads(
     project: Any,
     *,
@@ -993,6 +1034,7 @@ def generate_load_combinations(
     )
 
 
+@keeps_generated_mass_source
 def apply_self_weight(
     project: Any,
     *,
@@ -1051,7 +1093,7 @@ def apply_self_weight(
 def define_mass_source(
     project: Any,
     *,
-    name: str = "Default",
+    name: Optional[str] = None,
     factors: Optional[dict[str, float]] = None,
     include_element_mass: bool = True,
     include_added_mass: bool = True,
@@ -1065,8 +1107,8 @@ def define_mass_source(
     ----------
     project : Any
         The project container holding the structural model.
-    name : str
-        Identifier for this mass source definition (default: "Default").
+    name : str, optional
+        Identifier for this mass source definition. Omitted: 'MS_ASCE7' with ``asce7_auto``, else 'Default'.
     factors : dict[str, float], optional
         Load case factors converting load to mass (e.g. {"DEAD": 1.0, "STORAGE_LIVE": 0.25, "PARTITION": 1.0}).
         Note: Per ASCE 7-22 Section 12.7.2, 25% live load factor applies strictly to storage areas;
@@ -1082,8 +1124,14 @@ def define_mass_source(
     asce7_auto : bool, default=False
         Whether to construct the ASCE 7-22 §12.7.2 mass source from the load type of each pattern
         (``struct_load.create_asce7_mass_source``: dead and super_dead 100%, storage_live 25%, partition 100%,
-        fluid 100%, general live 0%; the pattern ID or name is not read). A pattern without a load type is
-        refused, and ``messages`` reports each pattern left out of W with the reason.
+        fluid 100%, general live 0%; the pattern ID or name is not read; with element mass, a dead pattern that
+        carries only member self-weight is left out, since its mass is the element mass). A pattern without a load
+        type is refused, and ``messages`` reports each pattern left out of W with the reason.
+
+    The defined source becomes the active one. ``MS_ASCE7`` defined with ``asce7_auto`` and no ``factors`` is the
+    generated source of decision D17 (``MassSource.generated_by``): it is rebuilt from the load types whenever the
+    load patterns change (``mass_sources.refresh_generated_mass_source``). Any other definition of ``MS_ASCE7``, or
+    another source made active, makes the generated source the engineer's: it is not rebuilt again (reported once).
 
     Returns
     -------
@@ -1131,9 +1179,24 @@ def define_mass_source(
             ),
         )
 
+    from .mass_sources import (
+        GENERATED_MASS_SOURCE_ID,
+        build_generated_mass_source,
+        generated_mass_source,
+        release_generated_mass_source,
+    )
+
+    if name is None:
+        name = GENERATED_MASS_SOURCE_ID if asce7_auto else "Default"
     messages: list[str] = []
     try:
-        if asce7_auto:
+        if asce7_auto and name == GENERATED_MASS_SOURCE_ID and not factors:
+            flags = MassSource(id=name, include_element_mass=include_element_mass,
+                               include_added_mass=include_added_mass, lateral_only=lateral_only)
+            ms = build_generated_mass_source(project, like=flags, messages=messages)
+            messages.append(f"Mass source {name} is generated (decision D17): it is rebuilt from the load types "
+                            "whenever the load patterns change, until it is edited or another source is made active.")
+        elif asce7_auto:
             ms = create_asce7_mass_source(
                 project.model,
                 include_element_mass=include_element_mass,
@@ -1168,6 +1231,11 @@ def define_mass_source(
                 lateral_only=lateral_only,
             )
 
+        previous = generated_mass_source(project.model)
+        if previous is not None and ms.generated_by is None:
+            reason = ("it was defined again by define_mass_source" if str(previous.id) == str(ms.id)
+                      else f"mass source {ms.id} was made active")
+            messages.extend(release_generated_mass_source(project.model, reason))
         project.model.mass_source = ms
         if not hasattr(project.model, "mass_sources") or project.model.mass_sources is None:
             project.model.mass_sources = []
@@ -1198,6 +1266,7 @@ def define_mass_source(
             "center_of_mass": eval_res.center_of_mass,
             "story_masses": {d: dict(sm) for d, sm in eval_res.story_masses.items()},
             "factors": {f.load_case_id: f.factor for f in ms.factors},
+            "generated": ms.generated_by is not None,
             **({"messages": messages} if messages else {}),
         },
         next_suggested_stage="LOADS_APPLIED",

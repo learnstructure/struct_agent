@@ -136,7 +136,10 @@ def test_fem3d_static_analysis_auto():
 
 
 def test_fem3d_modal_analysis():
+    from struct_agent.tools.loads import define_mass_source
+
     project = _create_3d_frame()
+    assert define_mass_source(project, asce7_auto=True).ok  # a hand-made model has no mass source (D17)
     res = run_analysis(project, analysis_case_id="Modal_3D", analysis_type="modal", solver="auto", num_modes=3)
     assert res.ok, f"Modal analysis failed: {res.error}"
     assert res.data["solver_used"] == "fem3d"

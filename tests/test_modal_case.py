@@ -108,7 +108,12 @@ def _build_2d_frame_project(*, stories: int = 2) -> Project:
         elements=elements,
         load_cases=[LoadCase(id="DEAD", load_type="dead", include_self_weight=True)],
     )
-    return Project(model=model, units="kN, m")
+    project = Project(model=model, units="kN, m")
+    # A hand-made model has no mass source (D17): the modeler defines the ASCE 7-22 §12.7.2 source. DEAD holds the
+    # self-weight alone, so it is not listed: its mass is the element mass
+    res = define_mass_source(project, asce7_auto=True)
+    assert res.data["generated"] is True and res.data["factors"] == {}
+    return project
 
 
 def _cantilever_project(
@@ -224,15 +229,22 @@ def test_run_time_history_uses_modal_default_12():
 def test_define_and_delete_modal_analysis_case():
     proj = _build_3d_agent_project(stories=2)
 
-    # 1. Without an active mass source: stores None (automatic ASCE 7-22 §12.7.2 source) and reports it
-    assert proj.model.mass_source is None
+    # 1. create_frame_model made MS_ASCE7 the active source (D17): the case names it. Without an active source the
+    # case stores None, the active source at run time, and says that it cannot run yet
+    assert proj.model.mass_source.id == "MS_ASCE7"
+    bare = proj.model_copy(deep=True)
+    bare.model.mass_source, bare.model.mass_sources = None, []
     res_auto = define_modal_analysis(proj, "MOD_AUTO")
     assert res_auto.ok, res_auto.error
     assert res_auto.data["action"] == "created"
     assert res_auto.data["num_modes"] == 12
-    assert res_auto.data["mass_source_id"] is None
-    assert any("ASCE 7-22" in m for m in res_auto.data["messages"])
+    assert res_auto.data["mass_source_id"] == "MS_ASCE7"
     assert any(d["name"] == "num_modes" and d["value"] == 12 for d in res_auto.data["defaults_applied"])
+    res_none = define_modal_analysis(bare, "MOD_NONE")
+    assert res_none.ok and res_none.data["mass_source_id"] is None
+    assert any("cannot run until one is defined" in m for m in res_none.data["messages"])
+    refused = run_analysis(bare, analysis_case_id="MOD_NONE", analysis_type="modal")
+    assert not refused.ok and "define_mass_source(asce7_auto=True)" in refused.error.message
 
     # 2. Define active mass source MS1 and second mass source MS2
     assert define_mass_source(proj, name="MS1", include_element_mass=True).ok
@@ -306,13 +318,17 @@ def test_run_stored_modal_case_and_downstream_seismic_tools():
     # Running modal analysis must NOT change project.model.mass_source
     assert proj.model.mass_source is not None and proj.model.mass_source.id == "MS_ACTIVE"
 
-    # Also verify an ad-hoc modal run with no active mass source leaves model.mass_source as None
+    # An ad-hoc modal run uses the active source (MS_ASCE7 of create_frame_model) and leaves it as it is; with no
+    # active source the run is refused and nothing is built (D17)
     proj_no_ms = _build_3d_agent_project(stories=2)
-    assert proj_no_ms.model.mass_source is None
+    generated = proj_no_ms.model.mass_source
     res_adhoc = run_analysis(proj_no_ms, analysis_case_id="MOD_ADHOC", analysis_type="modal")
     assert res_adhoc.ok, res_adhoc.error
-    assert proj_no_ms.model.mass_source is None
+    assert res_adhoc.data["mass_source"] == "MS_ASCE7" and proj_no_ms.model.mass_source == generated
     assert res_adhoc.data["n_modes"] == 12
+    proj_no_ms.model.mass_source, proj_no_ms.model.mass_sources = None, []
+    res_refused = run_analysis(proj_no_ms, analysis_case_id="MOD_ADHOC2", analysis_type="modal")
+    assert not res_refused.ok and proj_no_ms.model.mass_source is None
 
     # apply_seismic_loads(period_modal_case_id=...) and run_response_spectrum(modal_case_id=...)
     res_elf = apply_seismic_loads(proj, direction="x", period_modal_case_id="MOD_ALT", seismic_case_id="EQ_X")

@@ -387,4 +387,8 @@ def build_project_from_draft(
         diaphragm_report_out.clear()
         diaphragm_report_out.update(diaph_report)
 
+    # 11. The active seismic mass source MS_ASCE7 from the start (decision D17), built from the patterns above
+    from ..tools.mass_sources import create_generated_mass_source
+
+    create_generated_mass_source(proj)
     return proj

@@ -65,7 +65,12 @@ def _3d_1000kip_frame() -> Project:
         base_elevation=0.0,
         stories=[Story(name="Roof", elevation=hn_ft)],
     )
-    return Project(model=model, units="kip, ft")
+    project = Project(model=model, units="kip, ft")
+    # A hand-made model has no mass source (D17): the modeler defines the ASCE 7-22 §12.7.2 source
+    from struct_agent.tools.loads import define_mass_source
+
+    assert define_mass_source(project, asce7_auto=True).ok
+    return project
 
 
 def test_3d_smf_x_imf_y_hand_calc_and_non_refusal_limitation():

@@ -54,7 +54,9 @@ E2K = Path(__file__).resolve().parents[2] / "struct_link/examples/output/etabs_s
 # set_load_pattern_types (ROADMAP.md §2 P1) and C7a define_modal_analysis / delete_analysis_case (research_paper/experiment_run.md),
 # and again on 13 December 2026 for the RSA seismic_weight source (C7a follow-up, research_paper/experiment_run.md)
 # and for the analysis_case_statuses line (C8 per-case staleness, approved by the user)
-SYSTEM_PROMPT_SHA256 = "55b10b6c6a5f602de6ae4a8bf97aa26c894c17cc01d577af76fce7aad694d7d7"
+# and on 15 December 2026 for the mass source of the ELF and response spectrum W (C15a, decision D17: the active
+# source, no run-time automatic source; research_paper/experiment_run.md)
+SYSTEM_PROMPT_SHA256 = "0abcde7233e9d8b55d88fb83923f1e65443fbe1b409c6d9eece94515e986e7df"
 
 SAP = {"SAP2000.exe": {11, 12}}  # two SAP2000 instances, no ETABS
 INSTANCES = [

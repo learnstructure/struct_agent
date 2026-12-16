@@ -236,6 +236,11 @@ def test_resizing_updates_stored_self_weight_at_the_next_analysis():
     assert gamma == pytest.approx(0.150 * 157.087464)
     self_weight = gamma * (4 * 11.0 * 0.45 ** 2 + 3 * 15.0 * 0.3 * 0.5)
     assert loads["total_dead_load"] == pytest.approx(self_weight + 5.1 * 5.0 * 15.0 * 3, rel=1e-4)
+    # D17: the superimposed dead load is in its own pattern, the self-weight alone in the dead pattern
+    assert loads["total_super_dead_load"] == pytest.approx(5.1 * 5.0 * 15.0 * 3, rel=1e-4)
+    assert loads["super_dead_case_id"] == "Superimposed Dead" != loads["dead_case_id"]
+    sw_total = loads["total_dead_load"] - loads["total_super_dead_load"]
+    assert sw_total == pytest.approx(self_weight, rel=1e-4)
     assert loads["total_partition_weight"] == pytest.approx(0.48 * 5.0 * 15.0 * 3, rel=1e-4)
     assert loads["force_unit"] == "kN"
 
@@ -245,7 +250,7 @@ def test_resizing_updates_stored_self_weight_at_the_next_analysis():
     dead = next(lc for lc in project.model.load_cases if lc.id == loads["dead_case_id"])
     from struct_agent.tools.analysis import run_analysis
     from struct_agent.tools.loads import _case_total
-    assert _case_total(project, dead.id) == pytest.approx(loads["total_dead_load"], rel=1e-4)
+    assert _case_total(project, dead.id) == pytest.approx(sw_total, rel=1e-4)
     run = run_analysis(project, analysis_case_id="D", load_case_id=dead.id)
     assert run.ok, run.error
     assert run.data["generated_loads"]["self_weight"] == {"case_ids": [dead.id], "changed": [dead.id]}
@@ -253,7 +258,8 @@ def test_resizing_updates_stored_self_weight_at_the_next_analysis():
     assert len(sw) == len(project.model.elements)
     # 4 columns per line x 11.0 m of column height, (0.60^2 - 0.45^2) m^2 more area each
     grown = gamma * 4 * 11.0 * (0.6 ** 2 - 0.45 ** 2)
-    assert _case_total(project, dead.id) == pytest.approx(loads["total_dead_load"] + grown, rel=1e-4)
+    assert _case_total(project, dead.id) == pytest.approx(sw_total + grown, rel=1e-4)
+    assert _case_total(project, loads["super_dead_case_id"]) == pytest.approx(loads["total_super_dead_load"], rel=1e-12)
 
 
 def test_section_ids_are_stable_and_reported():

@@ -213,8 +213,8 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
 
     expected_sw = (
         "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
-        "computed from the mass source of the analysis (that of `modal_case_id`, else the active mass source, "
-        "else the automatic §12.7.2 source by load type) above the base: the dead load plus only the load cases "
+        "computed from the mass source of the analysis (that of `modal_case_id`, else the active mass source; a model "
+        "without one is refused) above the base: the dead load plus only the load cases "
         "the "
         "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
         "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
@@ -240,12 +240,13 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     )
     doc_norm = re.sub(r"\s+", " ", define_mass_source.__doc__ or "")
 
-    # ELF (apply_seismic_loads, C2): W from the named mass source or the automatic §12.7.2 source, not the active one
+    # ELF (apply_seismic_loads, C2, D17): W from the named mass source, else the active one (no run-time source)
     expected_elf_sw = (
         "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction above the base, "
-        "from the mass source named by mass_source_id, or else from the automatic §12.7.2 source, which selects the "
-        "patterns by load type (the dead load, storage live at 25%, partitions, snow at 15% where p_f > 45 psf, and "
-        "the other §12.7.2 items); an active mass source is used only when named. It is not total_dead_load."
+        "from the mass source named by mass_source_id, or else from the active mass source (MS_ASCE7 on a model built "
+        "by `create_frame_model`: element mass plus the patterns by load type: superimposed dead, storage live at 25%, "
+        "partitions, snow at 15% where p_f > 45 psf, and the other §12.7.2 items); a model without an active source is "
+        "refused. It is not total_dead_load."
     )
     assert _ELF_SEISMIC_WEIGHT_DESC == expected_elf_sw
     assert expected_elf_sw in lat_desc and expected_sw not in lat_desc
@@ -254,8 +255,8 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 1
     # define_mass_source reports W of the source it defines and makes active
     assert expected_sw.replace(
-        "the mass source of the analysis (that of `modal_case_id`, else the active mass source, else the automatic "
-        "§12.7.2 source by load type)", "the active mass source"
+        "the mass source of the analysis (that of `modal_case_id`, else the active mass source; a model without one is "
+        "refused)", "the active mass source"
     ) in doc_norm
 
     for text in (lat_desc, rsa_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):

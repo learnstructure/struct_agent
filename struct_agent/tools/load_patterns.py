@@ -9,6 +9,7 @@ from struct_load import undirected_lateral_patterns, untyped_patterns
 from struct_load.engine.self_weight import carries_self_weight
 
 from .base import AgentError, ToolResult
+from .mass_sources import keeps_generated_mass_source
 
 _ALLOWED_ENTRY_KEYS = frozenset({"pattern_id", "load_type", "direction"})
 
@@ -151,6 +152,7 @@ def _post_change_report(
     return remaining_untyped, remaining_undirected, affected_generated_combinations, affected_mass_sources, messages
 
 
+@keeps_generated_mass_source
 def set_load_pattern_types(project: Any, patterns: List[Dict[str, Any]]) -> ToolResult:
     """Set the ``load_type`` and ``direction`` of existing load patterns on ``project.model``.
 

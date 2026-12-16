@@ -123,6 +123,14 @@ SOIL_UNIT_WEIGHT = EngineeringDefault(
     "soil_unit_weight", 18.0, "kN/m^3", "assumed unit weight of backfill; confirm by geotechnical investigation",
     "weight_density", "kN, m")
 
+# Gravity (apply_gravity_loads, the studio's Floor Gravity dialog and frame wizards; decision D17, approved by the user
+# on 15 December 2026): the superimposed dead load goes into its own pattern of load type super_dead, so that the dead
+# pattern holds the member self-weight alone and the seismic mass source exchanges 1:1 with SAP2000 and ETABS
+SUPER_DEAD_CASE_ID = EngineeringDefault(
+    "super_dead_case_id", "Superimposed Dead", None,
+    "decision D17: the superimposed dead load in its own pattern (load type super_dead); the dead pattern keeps the "
+    "member self-weight")
+
 # Seismic
 RISK_CATEGORY = EngineeringDefault("risk_category", "II", None, "ASCE 7-22 Table 1.5-1 (ordinary buildings)")
 EXPOSURE_CATEGORY = EngineeringDefault("exposure_category", "B", None, "ASCE 7-22 §26.7.3 (urban and suburban areas)")

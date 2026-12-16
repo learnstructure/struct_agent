@@ -62,7 +62,6 @@ def build_rsa_run_summary(
     from struct_core import RsaDirectionSummary, RsaElfPatternWeight, RsaRunSummary, RsaStoryResult
 
     from .analysis import modal_participation
-    from .generated_loads import AUTOMATIC_MASS_SOURCE
 
     applied = bool(elf_scaling["applied"])  # the scaling keys exist exactly when §12.9.1.4 ran
     checks = modal_participation(project, modes)["asce7_12_9_1_1"]["directions"] if modes else {}
@@ -81,7 +80,7 @@ def build_rsa_run_summary(
     return RsaRunSummary(
         spectrum=spectrum, design_level=design_level, spectrum_scale=float(spectrum_scale),
         importance_factor=importance_factor, combination=combination,
-        mass_source_id=None if mass_source_desc == AUTOMATIC_MASS_SOURCE else mass_source_desc,
+        mass_source_id=mass_source_desc,
         scaling_applied=applied, scaling_reason=elf_scaling["reason"],
         base_elevation=elf_scaling["base_elevation"] if applied else None, hn=elf_scaling["hn"] if applied else None,
         elf_patterns=[RsaElfPatternWeight(**rec) for rec in elf_scaling["elf_patterns"]] if applied else [],

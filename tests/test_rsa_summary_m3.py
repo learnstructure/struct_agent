@@ -54,7 +54,7 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
     assert summary is not None and proj.analysis_results["RSY"].rsa_summary == summary
     assert proj.analysis_results["RSX_design"].rsa_summary is None  # an envelope result: not result_type 'rsa'
     assert (summary.spectrum, summary.design_level, summary.combination) == ("design", True, "CQC")
-    assert summary.importance_factor == data["importance_factor"] and summary.mass_source_id is None
+    assert summary.importance_factor == data["importance_factor"] and summary.mass_source_id == "MS_ASCE7"  # D17
     assert summary.scaling_applied and summary.scaling_reason == data["elf_scaling"]["reason"]
     assert summary.hn == pytest.approx(7.0) and summary.notes == data["elf_scaling"]["messages"]
     assert summary.drift_check == ("checked" if cracked else "gross_sections")

@@ -604,8 +604,8 @@ def verify_with_csi(
 
     Forwards all six components of each node's ``added_mass`` (``ux, uy, uz, rx, ry, rz``). The modal and response
     spectrum cases are compared with the mass source the analysis tools solve them with
-    (``resolve_dynamic_mass_source``; a modal case without ``mass_source_id`` uses the automatic ASCE 7-22 §12.7.2
-    source), pushed as the program's default mass source in the form whose program mass equals the ecosystem's
+    (``resolve_dynamic_mass_source``; a modal case without ``mass_source_id`` uses the active source, and a model
+    without one is refused, decision D17), pushed as the program's default mass source in the form whose program mass equals the ecosystem's
     (element self-mass, load patterns times factors without their self-weight, joint added masses, and
     ``lateral_only`` for ETABS; SAP2000 refuses ``lateral_only=True``). The programs solve every modal case with one
     default mass source, so a case on another source is listed as not compared, with the reason.

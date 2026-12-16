@@ -35,6 +35,7 @@ from struct_core import (
 from ..state.project_state import ProjectState, WorkflowStage
 from ..vision.compiler import build_project_from_draft
 from ..vision.schemas import FloorPlanDraft, normalize_floor_plan_dict
+from .mass_sources import create_generated_mass_source
 from .base import AgentError, ToolResult
 from .. import defaults
 from .materials import concrete_material, rebar_material
@@ -644,11 +645,13 @@ def create_frame_model(
             if author:
                 project.metadata.author = author
             project.defaults_applied = list(applied)
+            mass_lines = create_generated_mass_source(project)  # D17: the active MS_ASCE7 from the start
 
             return ToolResult.success(
                 "create_frame_model",
                 data={
                     "project": project,
+                    "messages": mass_lines,
                     "title": project.metadata.title,
                     "units": active_units.short_label if active_units else "kN, m",
                     "n_nodes": len(nodes),
@@ -740,11 +743,13 @@ def create_frame_model(
         if author:
             project.metadata.author = author
         project.defaults_applied = list(applied)
+        mass_lines = create_generated_mass_source(project)  # D17: the active MS_ASCE7 from the start
 
         return ToolResult.success(
             "create_frame_model",
             data={
                 "project": project,
+                "messages": mass_lines,
                 "title": project.metadata.title,
                 "units": active_units.short_label if active_units else "kN, m",
                 "n_nodes": len(nodes),
@@ -987,7 +992,11 @@ def create_model_from_plan_draft(
 
 
 def load_project(path: str) -> ToolResult:
-    """Load a previously serialized Project from disk."""
+    """Load a previously serialized Project from disk. A project saved before decision D17 whose modal or response
+    spectrum cases or ELF patterns relied on the run-time automatic mass source gets ``MS_ASCE7``
+    (``mass_sources.migrate_mass_source``), reported in ``messages``."""
+    from .mass_sources import migrate_mass_source
+
     try:
         project = load_json(Project, path)
     except Exception as exc:
@@ -1000,9 +1009,10 @@ def load_project(path: str) -> ToolResult:
             ),
         )
 
+    migrated = migrate_mass_source(project)
     return ToolResult.success(
         "load_project",
-        data={"project": project, "path": path},
+        data={"project": project, "path": path, **({"messages": migrated} if migrated else {})},
         next_suggested_stage="MODEL_CREATED",
     )
 

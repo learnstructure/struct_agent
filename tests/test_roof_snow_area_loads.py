@@ -180,12 +180,16 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     # 15% of 2.8*5*6 = 84 kN -> +12.6 kN
     heavy = _portal()
     assert set_seismic_criteria(heavy, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_roof_loads(heavy, tributary_width=5.0, ground_snow_load=4.0,
-                            thermal_condition="heated_unventilated", roof_r_value=3.52).ok
+    roof_hi = apply_roof_loads(heavy, tributary_width=5.0, ground_snow_load=4.0,
+                               thermal_condition="heated_unventilated", roof_r_value=3.52)
+    assert roof_hi.ok, roof_hi.error
+    # D17: the generated MS_ASCE7 follows the new snow pattern at 15% and the roof tool reports why
+    assert "Mass source MS_ASCE7 updated: Snow added ×0.15." in roof_hi.data["messages"]
+    assert any("from snow pattern 'Snow' record" in m and "exceeds 45 psf" in m for m in roof_hi.data["messages"])
     res_hi = apply_seismic_loads(heavy, direction="x")
     assert res_hi.ok, res_hi.error
+    assert res_hi.data["mass_source"] == "MS_ASCE7"
     assert res_hi.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * (2.8 * 5.0 * 6.0), abs=0.02)
-    assert any("from snow pattern 'Snow' record" in m and "exceeds 45 psf" in m for m in res_hi.data["messages"])
     eq_rec = next(lc for lc in heavy.model.load_cases if lc.id == "EQ_X").elf_record
     assert eq_rec.inputs.flat_roof_snow_pressure is None
 
@@ -201,24 +205,28 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     # Case 2: Light snow pf <= 45 psf (pg = 2.5 kPa, thermal_factor_ct=1.0 -> pf = 1.75 kPa <= 2.1546 kPa): left out of W
     light = _portal()
     assert set_seismic_criteria(light, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_roof_loads(light, tributary_width=5.0, ground_snow_load=2.5, thermal_factor_ct=1.0).ok
+    roof_lo = apply_roof_loads(light, tributary_width=5.0, ground_snow_load=2.5, thermal_factor_ct=1.0)
+    assert roof_lo.ok, roof_lo.error
+    assert not any("updated" in m for m in roof_lo.data["mass_source_updates"])  # snow left out: no change
+    assert any("['Snow']" in m and "does not exceed 45 psf" in m for m in roof_lo.data["messages"])
     res_lo = apply_seismic_loads(light, direction="x")
     assert res_lo.ok, res_lo.error
     assert res_lo.data["seismic_weight"]["X"] == pytest.approx(w_sw, abs=0.02)
-    assert any("['Snow']" in m and "does not exceed 45 psf" in m for m in res_lo.data["messages"])
 
     # Case 2b: Multiple snow patterns (pf 1.75 kPa and 2.8 kPa): largest governs and both enter W at 15%
     multi = _portal()
     assert set_seismic_criteria(multi, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
     assert apply_roof_loads(multi, tributary_width=5.0, ground_snow_load=2.5, thermal_factor_ct=1.0,
                             snow_case_id="SnowLow", roof_live_case_id="RoofLive1").ok
-    assert apply_roof_loads(multi, tributary_width=5.0, ground_snow_load=4.0, thermal_factor_ct=1.0,
-                            snow_case_id="SnowHigh", roof_live_case_id="RoofLive2").ok
+    roof_multi = apply_roof_loads(multi, tributary_width=5.0, ground_snow_load=4.0, thermal_factor_ct=1.0,
+                                  snow_case_id="SnowHigh", roof_live_case_id="RoofLive2")
+    assert roof_multi.ok, roof_multi.error
+    assert "Mass source MS_ASCE7 updated: SnowLow added ×0.15; SnowHigh added ×0.15." in roof_multi.data["messages"]
+    assert any("largest of snow records" in m and "governing 'SnowHigh'" in m for m in roof_multi.data["messages"])
     res_multi = apply_seismic_loads(multi, direction="x")
     assert res_multi.ok, res_multi.error
     # Total snow = (1.75 + 2.8) * 5.0 * 6.0 = 136.5 kN -> 15% = 20.475 kN
     assert res_multi.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * (1.75 + 2.8) * 5.0 * 6.0, abs=0.02)
-    assert any("largest of snow records" in m and "governing 'SnowHigh'" in m for m in res_multi.data["messages"])
 
     # Case 3: Manual snow pattern without snow_record and without stated flat_roof_snow_pressure -> refused
     manual = _portal()
@@ -228,8 +236,11 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     manual.model.load_cases.append(
         LoadCase(id="ManualSnow", load_type="snow", element_loads=[DistributedLoad(element_id=beam_id, wy=-14.0)])
     )
+    # Added by hand, without a rebuild: the generated MS_ASCE7 no longer matches the patterns, and it cannot be
+    # rebuilt without p_f, so the ELF is refused with the reason (D17: a stale generated source is never used)
     refused = apply_seismic_loads(manual, direction="x")
     assert not refused.ok and "have no recorded flat roof snow load p_f" in refused.error.message
+    assert "generated mass source MS_ASCE7 cannot be rebuilt" in refused.error.message
     stated = apply_seismic_loads(manual, direction="x", flat_roof_snow_pressure=2.8)
     assert stated.ok, stated.error
     assert stated.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * 84.0, abs=0.02)

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from struct_agent import (
     apply_gravity_loads,
     create_frame_model,
@@ -53,58 +55,29 @@ def _frame_3d(stories: int = 3):
     return proj
 
 
-# ── Part A: explicit automatic_mass_source ────────────────────────────────────────────────────────────────────────
+# ── Part A: a modal case without a mass source uses the active one (D17; the automatic_mass_source flag is gone) ────
 
-def test_automatic_mass_source_true_stores_none_with_active_source():
+def test_a_modal_case_without_a_source_uses_the_active_one_at_run_time():
+    """Decision D17: ``mass_source_id=None`` is the active source at run time, as in SAP2000 and ETABS (before D17 it
+    was the automatic §12.7.2 source built at run time, whatever source was active)."""
+    from struct_core import ModalAnalysis
+
     proj = _frame_2d(stories=2)
-    assert define_mass_source(proj, name="MS1", factors={"Dead": 1.0, "Live": 0.5}, include_element_mass=True).ok
-    assert proj.model.mass_source is not None and proj.model.mass_source.id == "MS1"
-
-    res = define_modal_analysis(proj, "MOD_AUTO", automatic_mass_source=True)
-    assert res.ok, res.error
-    assert res.data["mass_source_id"] is None
-    assert "ASCE 7-22" in res.data["mass_source"]
-    assert any("automatic ASCE 7-22 §12.7.2 source" in m and "MS1" in m for m in res.data["messages"])
-    mc = next(ac for ac in proj.model.analysis_cases if ac.id == "MOD_AUTO")
-    assert mc.mass_source_id is None
-
-    # Running the modal case uses the automatic source (different from MS1 which includes Live 0.5)
-    assert define_modal_analysis(proj, "MOD_MS1", mass_source_id="MS1").ok
-    r_auto = run_analysis(proj, analysis_case_id="MOD_AUTO", analysis_type="modal")
-    r_ms1 = run_analysis(proj, analysis_case_id="MOD_MS1", analysis_type="modal")
-    assert r_auto.ok and r_ms1.ok
-    assert "ASCE 7-22" in r_auto.data["mass_source"]
-    assert r_ms1.data["mass_source"] == "MS1"
-    # MS1 adds 0.5 Live mass while automatic ASCE 7-22 excludes general office Live -> T1 differs
-    assert r_ms1.data["fundamental_period"] > r_auto.data["fundamental_period"]
+    proj.model.analysis_cases.append(ModalAnalysis(id="MOD_ACTIVE", num_modes=4))  # no mass_source_id
+    r_generated = run_analysis(proj, analysis_case_id="MOD_ACTIVE", analysis_type="modal")
+    assert r_generated.ok, r_generated.error
+    assert r_generated.data["mass_source"] == "MS_ASCE7"
+    assert any("uses the active mass source MS_ASCE7 (modal case MOD_ACTIVE names none)" in n
+               for n in r_generated.data["notes"])
+    # MS1 adds 0.5 Live mass, which §12.7.2 leaves out for office floors; made active, the same case follows it
+    assert define_mass_source(proj, name="MS1", factors={"Superimposed Dead": 1.0, "Live": 0.5},
+                              include_element_mass=True).ok
+    r_ms1 = run_analysis(proj, analysis_case_id="MOD_ACTIVE", analysis_type="modal")
+    assert r_ms1.ok and r_ms1.data["mass_source"] == "MS1"
+    assert r_ms1.data["fundamental_period"] > r_generated.data["fundamental_period"]
 
 
-def test_automatic_mass_source_true_bypasses_unregistered_active_source():
-    proj = _frame_2d(stories=1)
-    proj.model.mass_source = MassSource(id="MS_OLD", include_element_mass=True)
-    assert proj.model.mass_sources == []
-
-    res = define_modal_analysis(proj, "MOD_AUTO", automatic_mass_source=True)
-    assert res.ok, res.error
-    assert res.data["mass_source_id"] is None
-
-
-def test_automatic_mass_source_true_with_mass_source_id_or_bad_type_is_refused():
-    proj = _frame_2d(stories=1)
-    assert define_mass_source(proj, name="MS1", asce7_auto=True).ok
-
-    refused = define_modal_analysis(proj, "MOD_BAD", mass_source_id="MS1", automatic_mass_source=True)
-    assert not refused.ok
-    assert refused.error.error_type == "invalid_input"
-    assert "mass_source_id" in refused.error.message and "automatic_mass_source" in refused.error.message
-    assert all(ac.id != "MOD_BAD" for ac in proj.model.analysis_cases)
-
-    bad_type = define_modal_analysis(proj, "MOD_BAD2", automatic_mass_source="yes")  # type: ignore[arg-type]
-    assert not bad_type.ok
-    assert bad_type.error.error_type == "invalid_input"
-
-
-def test_define_modal_analysis_schema_and_runner_support_automatic_mass_source():
+def test_the_automatic_mass_source_flag_is_gone():
     class _Idle(BaseLLMProvider):
         def __init__(self):
             super().__init__(model="contract")
@@ -116,20 +89,15 @@ def test_define_modal_analysis_schema_and_runner_support_automatic_mass_source()
             yield self.generate(messages)
 
     schema = next(s["function"] for s in get_tool_schemas() if s["function"]["name"] == "define_modal_analysis")
-    prop = schema["parameters"]["properties"]["automatic_mass_source"]
-    assert prop["type"] == "boolean"
-    assert prop["default"] is False
-
+    assert "automatic_mass_source" not in schema["parameters"]["properties"]
+    assert "automatic" not in schema["description"]
+    with pytest.raises(TypeError):
+        define_modal_analysis(_frame_2d(stories=1), "M", automatic_mass_source=True)  # type: ignore[call-arg]
     runner = AgentRunner(provider=_Idle())
     runner.project = _frame_2d(stories=1)
-    assert runner.apply_tool_call("define_mass_source", {"name": "MS1", "asce7_auto": True}).ok
-    ok_call = runner.apply_tool_call("define_modal_analysis", {"case_id": "M_AUTO", "automatic_mass_source": True})
-    assert ok_call.ok, ok_call.error
-    assert ok_call.data["mass_source_id"] is None
-    bad_call = runner.apply_tool_call(
-        "define_modal_analysis", {"case_id": "M_BAD", "mass_source_id": "MS1", "automatic_mass_source": True}
-    )
-    assert not bad_call.ok
+    refused = runner.apply_tool_call("define_modal_analysis", {"case_id": "M", "automatic_mass_source": True})
+    assert not refused.ok
+    assert all(ac.id != "M" for ac in runner.project.model.analysis_cases)
 
 
 # ── Part B.1: ASCE 7-22 §12.9.1.1 check ───────────────────────────────────────────────────────────────────────────

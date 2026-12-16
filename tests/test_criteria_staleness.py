@@ -118,9 +118,10 @@ def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_result
     assert _reasons(project, *keys) == dict.fromkeys(keys, [])
     assert {_statuses(project)[k]["status"] for k in keys} == {"current"}
 
-    # ELF patterns added later: the static run now reads the criteria, but the reason is the changed model alone
+    # ELF patterns added later: the static run now reads the criteria, but the reason is the changed model, and for
+    # the static run the mass source its new ELF pattern reads (the active one, D17); not the criteria
     assert apply_seismic_loads(project, direction="x").ok
-    assert _reasons(project, "S", "TH") == {"S": ["model_changed"], "TH": ["model_changed"]}
+    assert _reasons(project, "S", "TH") == {"S": ["model_changed", "mass_source_changed"], "TH": ["model_changed"]}
 
 
 def test_an_elastic_rsa_reads_the_absence_of_criteria_only_when_it_builds_a_design_envelope():

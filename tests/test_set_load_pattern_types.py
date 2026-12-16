@@ -13,7 +13,7 @@ from struct_core import (
 from struct_agent.llm import AgentRunner, BaseLLMProvider, get_tool_schemas
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.load_patterns import set_load_pattern_types
-from struct_agent.tools.loads import apply_seismic_loads, generate_load_combinations
+from struct_agent.tools.loads import apply_seismic_loads, define_mass_source, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
@@ -30,7 +30,8 @@ class _NoModel(BaseLLMProvider):
 
 
 def _imported_style_project():
-    """3D frame with an untyped dead pattern (self-weight) and an undirected seismic pattern (manual nodal load)."""
+    """3D frame with an untyped dead pattern (self-weight) and an undirected seismic pattern (manual nodal load), and,
+    as an imported model, no mass source (D17)."""
     proj = create_frame_model(
         num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, dimension="3d", fc=30000.0,
         slab_type="concrete_slab",
@@ -46,12 +47,13 @@ def _imported_style_project():
             point_loads=[PointLoad(node_id=proj.model.nodes[-1].id, fx=10.0, fy=5.0)],
         ),
     ]
+    proj.model.mass_source, proj.model.mass_sources = None, []
     return proj
 
 
 def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
-    """An untyped pattern and an undirected seismic pattern block combinations, ELF, and modal default mass source;
-    set_load_pattern_types fixes both so all three succeed."""
+    """An untyped pattern and an undirected seismic pattern block combinations and the ASCE 7-22 §12.7.2 mass source
+    (without which ELF and modal are refused, D17); set_load_pattern_types fixes both so all of them succeed."""
     proj = _imported_style_project()
 
     comb_before = generate_load_combinations(proj)
@@ -60,15 +62,15 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
     assert "Loads → Load Patterns…" in comb_before.error.message
     assert "Model > Load Patterns" not in comb_before.error.message
 
-    elf_before = apply_seismic_loads(proj, direction="x", seismic_case_id="EQ_ELF_X")
-    assert not elf_before.ok
-    assert "set_load_pattern_types" in elf_before.error.message
-    assert "Model > Load Patterns" not in elf_before.error.message
+    source_before = define_mass_source(proj, asce7_auto=True)
+    assert not source_before.ok
+    assert "set_load_pattern_types" in source_before.error.message
+    assert "Model > Load Patterns" not in source_before.error.message
 
+    elf_before = apply_seismic_loads(proj, direction="x", seismic_case_id="EQ_ELF_X")
+    assert not elf_before.ok and "no active mass source" in elf_before.error.message
     modal_before = run_analysis(proj, analysis_case_id="MODAL_1", analysis_type="modal", num_modes=3)
-    assert not modal_before.ok
-    assert "set_load_pattern_types" in modal_before.error.message
-    assert "Model > Load Patterns" not in modal_before.error.message
+    assert not modal_before.ok and "define_mass_source(asce7_auto=True)" in modal_before.error.message
 
     # Match IDs without letter case
     res = set_load_pattern_types(proj, [
@@ -97,6 +99,9 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
 
     comb_after = generate_load_combinations(proj)
     assert comb_after.ok, comb_after.error
+    source_after = define_mass_source(proj, asce7_auto=True)
+    assert source_after.ok, source_after.error
+    assert source_after.data["factors"] == {}  # DEAD_IMP holds the self-weight alone: its mass is the element mass
     elf_after = apply_seismic_loads(proj, direction="x", seismic_case_id="EQ_ELF_X")
     assert elf_after.ok, elf_after.error
     modal_after = run_analysis(proj, analysis_case_id="MODAL_1", analysis_type="modal", num_modes=3)

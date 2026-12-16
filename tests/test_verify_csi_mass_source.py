@@ -1,8 +1,9 @@
 """verify_with_csi compares each modal case with the program solving the same mass (C13, ROADMAP.md §1b).
 
-A modal case without ``mass_source_id`` on a model without an active mass source is solved by ``run_analysis`` with
-the automatic ASCE 7-22 §12.7.2 source MS_ASCE7 (``resolve_dynamic_mass_source``). ``verify_with_csi`` pushes that
-source as the program's default mass source, in the form whose program mass equals the ecosystem's
+The modal case MODAL of a frame built by ``create_frame_model`` names the generated ASCE 7-22 §12.7.2 source MS_ASCE7,
+active from the model's creation (decision D17; before D17 the same source was built at run time). ``run_analysis``
+solves it with that source (``resolve_dynamic_mass_source``), and ``verify_with_csi`` pushes it as the program's default
+mass source, in the form whose program mass equals the ecosystem's
 (``struct_link.backends.csi.mapping.csi_mass_source_forms``), and its rerun solves the same source.
 
 SAP2000 and ETABS are replaced by a stub session: it records what is pushed, and its "program" results solve the
@@ -26,9 +27,9 @@ SESSION_MODULES = {
 
 
 def _frame(*, joint_mass: bool = False) -> Any:
-    """The agent's one-bay, one-story 3D frame (kN, m) with gravity loads: Dead (materialized self-weight and the
-    superimposed dead load), Live, PartitionWeight; the modal case MODAL without mass_source_id and no active
-    mass source. ``joint_mass`` adds directional added mass on two top joints."""
+    """The agent's one-bay, one-story 3D frame (kN, m) with gravity loads: Dead (materialized self-weight), Superimposed
+    Dead, Live, PartitionWeight; the modal case MODAL on the active generated source MS_ASCE7 (D17). ``joint_mass``
+    adds directional added mass on two top joints."""
     from struct_agent import apply_gravity_loads, create_frame_model, define_modal_analysis
     from struct_core import NodalMass
 
@@ -42,7 +43,8 @@ def _frame(*, joint_mass: bool = False) -> Any:
         top[1].added_mass = NodalMass(ux=1500.0, uy=1500.0, uz=0.0)
     r = define_modal_analysis(proj, case_id="MODAL", num_modes=6)
     assert r.ok, r.error
-    assert proj.model.mass_source is None and proj.model.analysis_cases[0].mass_source_id is None
+    assert proj.model.mass_source.id == "MS_ASCE7" and proj.model.mass_source.generated_by == "asce7_mass_source"
+    assert proj.model.analysis_cases[0].mass_source_id == "MS_ASCE7"
     return proj
 
 
@@ -131,17 +133,20 @@ def _assert_pushed_asce7(pushed_model: Any) -> None:
     assert ms is not None and ms.id == "MS_ASCE7"
     assert [x.id for x in pushed_model.mass_sources] == ["MS_ASCE7"]
     assert (ms.include_element_mass, ms.include_added_mass, ms.lateral_only) == (True, True, False)
-    assert sorted((f.load_case_id, f.factor) for f in ms.factors) == [("Dead", 1.0), ("PartitionWeight", 1.0)]
+    # D17: Dead holds the self-weight alone (its mass is the element mass) and is not listed
+    assert sorted((f.load_case_id, f.factor) for f in ms.factors) == [("PartitionWeight", 1.0),
+                                                                      ("Superimposed Dead", 1.0)]
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_stored_modal_result_is_compared_with_the_resolved_automatic_source(stub_program: Any, program: str) -> None:
+def test_stored_modal_result_is_compared_with_the_generated_source(stub_program: Any, program: str) -> None:
     """Run Analysis (static and MODAL), then Verify: the stored MODAL result is compared (not a rerun), the program
     gets MS_ASCE7 as its default mass source, and the periods agree."""
     from struct_agent import verify_with_csi
 
     proj = _frame()
     _run(proj)
+    before = proj.model.model_copy(deep=True)
     stored = [md.period for md in proj.analysis_results["MODAL"].modal_result.modes]
     r = verify_with_csi(proj, program=program)
     assert r.ok, r.error
@@ -157,7 +162,7 @@ def test_stored_modal_result_is_compared_with_the_resolved_automatic_source(stub
     program_periods = [md.period for md in run_ecosystem_with_loads(pushed, include_rsa=False)[0]["MODAL"]
                        .modal_result.modes]
     assert program_periods == pytest.approx(stored, rel=1e-9)
-    assert proj.model.mass_source is None and proj.model.mass_sources == []  # the project is not changed
+    assert proj.model.mass_source == before.mass_source and proj.model.mass_sources == before.mass_sources
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
@@ -183,19 +188,19 @@ def test_rerun_solves_the_stored_modal_problem(stub_program: Any, monkeypatch: A
 
 
 def test_different_sources_per_case_are_reported_not_compared(stub_program: Any) -> None:
-    """MODAL resolves to the automatic source, M2 to the registered source MS_EL (the model's default): the program
-    holds one default mass source, so MS_EL is pushed, M2 is compared, and MODAL is listed as not compared."""
+    """MODAL resolves to MS_ASCE7, M2 to MS_EL (made active, so the model's default): the program holds one default
+    mass source, so MS_EL is pushed, M2 is compared, and MODAL is listed as not compared."""
     from struct_agent import define_mass_source, define_modal_analysis, verify_with_csi
 
     proj = _frame()
     r = define_mass_source(proj, name="MS_EL", include_element_mass=True, include_added_mass=True)
-    assert r.ok, r.error
-    proj.model.mass_source = None  # registered, not active: MODAL keeps the automatic source
+    assert r.ok, r.error  # MS_EL is active; MODAL keeps the source it names, MS_ASCE7 (no longer generated)
+    assert any("MS_ASCE7 is no longer generated" in m for m in r.data["messages"])
     assert define_modal_analysis(proj, case_id="M2", num_modes=4, mass_source_id="MS_EL").ok
     r = verify_with_csi(proj, program="sap2000")
     assert r.ok, r.error
     reason = r.data["not_compared_cases"]["MODAL"]
-    assert "MS_EL" in reason and "automatic ASCE 7-22" in reason and "default mass source" in reason
+    assert "MS_EL" in reason and "MS_ASCE7" in reason and "default mass source" in reason
     assert "M2" in r.data["cases_compared"] and "MODAL" not in r.data["cases_compared"]
     pushed = stub_program.pushes[0][0].model
     assert pushed.mass_source.id == "MS_EL" and [ac.id for ac in pushed.analysis_cases] == ["M2"]
@@ -212,7 +217,7 @@ def _rsa(proj: Any, case_id: str, modal_case_id: str) -> None:
 
 
 def test_response_spectrum_cases_use_the_source_of_their_modal_case(stub_program: Any, monkeypatch: Any) -> None:
-    """RSX on MODAL is rerun and pushed with MODAL's automatic source. With M2 on the registered MS_EL (the model's
+    """RSX on MODAL is rerun and pushed with MODAL's source MS_ASCE7. With M2 on MS_EL (made active: the model's
     default) and RS2 on M2, MS_EL is pushed: M2 and RS2 are compared, MODAL and RSX are not."""
     from struct_agent import define_mass_source, define_modal_analysis, verify_with_csi
     from struct_agent.tools.analysis_cases import resolve_dynamic_mass_source
@@ -235,7 +240,6 @@ def test_response_spectrum_cases_use_the_source_of_their_modal_case(stub_program
 
     stub_program.pushes.clear()
     assert define_mass_source(proj, name="MS_EL", include_element_mass=True, include_added_mass=True).ok
-    proj.model.mass_source = None  # registered, not active: MODAL keeps the automatic source
     assert define_modal_analysis(proj, case_id="M2", num_modes=4, mass_source_id="MS_EL").ok
     _rsa(proj, "RS2", "M2")
     r = verify_with_csi(proj, program="sap2000")
@@ -356,7 +360,7 @@ def test_pushed_form_gives_the_ecosystem_mass_with_joint_mass_and_self_weight(st
 @pytest.mark.live
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_live_joint_mass_and_self_weight_pattern(program: str) -> None:
-    """The frame with directional joint masses and Dead's self-weight, analysed (static and MODAL with the automatic
+    """The frame with directional joint masses and Dead's self-weight, analysed (static and MODAL with the generated
     ASCE 7-22 source), verified against the stored results: every quantity agrees, modal periods included. Only the
     instances the call starts may appear, and none is left running."""
     from struct_agent import verify_with_csi

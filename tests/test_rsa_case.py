@@ -158,8 +158,11 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
 
 def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_mass_source():
     proj_stored = _frame_3d(asymmetric_y=True)
-    assert define_mass_source(proj_stored, name="MS_LIGHT", factors={"Dead": 0.4}, include_added_mass=False).ok
-    assert define_mass_source(proj_stored, name="MS_HEAVY", factors={"Dead": 1.0}, include_added_mass=True).ok
+    # The superimposed dead load is in its own pattern (D17); Dead holds the self-weight, whose mass is the element mass
+    assert define_mass_source(proj_stored, name="MS_LIGHT", factors={"Superimposed Dead": 0.4},
+                              include_added_mass=False).ok
+    assert define_mass_source(proj_stored, name="MS_HEAVY", factors={"Superimposed Dead": 1.0},
+                              include_added_mass=True).ok
     # Make MS_HEAVY the active model.mass_source so we prove stored RSA follows MOD_LIGHT -> MS_LIGHT instead
     assert define_modal_analysis(proj_stored, "MOD_LIGHT", num_modes=6, mass_source_id="MS_LIGHT").ok
     assert define_modal_analysis(proj_stored, "MOD_HEAVY", num_modes=6, mass_source_id="MS_HEAVY").ok

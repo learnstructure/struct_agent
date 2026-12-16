@@ -10,7 +10,7 @@ model.
   metadata, analysis cases, mass sources (active and defined), and load combinations; the units.
 - ``AnalysisResult.case_fingerprint``: what this run depends on beyond that, as named parts (``part=hash;...``), so
   that a stale result can say why. A static run (``run_kind="static"``): ``combinations`` (the load combinations),
-  ``mass_source`` (the mass sources the ELF patterns name, and the mass sources of the modal cases they name), and
+  ``mass_source`` (the mass sources the ELF patterns use, and the mass sources of the modal cases they name), and
   ``case`` (the modal cases the ELF patterns name for their period, ``ElfInputs.period_modal_case_id``); the ELF
   story forces that every static run recomputes depend on these. A dynamic run (``run_kind="dynamic"``: modal,
   response spectrum, time history): ``case`` (the stored case it ran, ``stored_case_id``, and the modal case a
@@ -122,9 +122,22 @@ def _named_mass_source(model: Any, ms_id: str) -> str:
     from .analysis_cases import _find_mass_source
 
     try:
-        return _find_mass_source(model, ms_id).model_dump_json()
+        return _mass_source_text(_find_mass_source(model, ms_id))
     except ValueError:
         return _MISSING
+
+
+def _mass_source_text(ms: Any) -> str:
+    """The content of a mass source for a stamp: what gives the mass, without the generated mark (D17), so that the
+    engineer taking over an unchanged ``MS_ASCE7`` leaves the results current."""
+    return ms.model_dump_json(exclude={"generated_by"})
+
+
+def _active_mass_source(model: Any) -> str:
+    """The content of the active mass source (what an ELF pattern or modal case without a source uses), or a marker
+    when there is none."""
+    active = getattr(model, "mass_source", None)
+    return _MISSING if active is None else _mass_source_text(active)
 
 
 def _join(parts: Dict[str, Optional[str]]) -> str:
@@ -171,14 +184,15 @@ def _criteria_read_of(case_stamp: str) -> Optional[str]:
 def _static_parts(project: Any) -> Dict[str, Optional[str]]:
     """What a static run depends on beyond the shared stamp. The ELF story forces it recomputes
     (``recompute_generated_loads``) read the mass source each centered struct_load ELF pattern names
-    (``ElfInputs.mass_source_id``; None is the automatic source, built from the load patterns of the shared stamp),
+    (``ElfInputs.mass_source_id``; None is the active source, or the §12.7.2 selection of the pattern's lists, built
+    from the load patterns of the shared stamp),
     the modal case that gives its period (``ElfInputs.period_modal_case_id``) with that case's mass source, and the
     seismic criteria (site values, I_e, the system of each direction; ``criteria``). A model without such patterns
     reads none of the criteria (``criteria=-``): an imported ELF pattern keeps its loads, and the ELF drift checks of
     a cracked run need the patterns that ``apply_seismic_loads`` made."""
     from struct_core import ModalAnalysis
 
-    from .generated_loads import _elf_groups
+    from .generated_loads import _ELF_LISTS, _elf_groups
 
     model = project.model
     combinations = [c.model_dump_json() for c in getattr(model, "load_combinations", None) or []]
@@ -191,11 +205,15 @@ def _static_parts(project: Any) -> Dict[str, Optional[str]]:
             continue
         if inputs.mass_source_id is not None:
             sources.append(f"{lc.id}:{inputs.mass_source_id}:{_named_mass_source(model, inputs.mass_source_id)}")
+        elif not any(getattr(inputs, n) is not None for n in _ELF_LISTS):
+            sources.append(f"{lc.id}:active:{_active_mass_source(model)}")
         if inputs.period_modal_case_id is not None:
             case = _stored_case(model, inputs.period_modal_case_id)
             cases.append(f"{lc.id}:{inputs.period_modal_case_id}:{_json(case)}")
             if isinstance(case, ModalAnalysis) and case.mass_source_id is not None:
                 sources.append(f"{case.id}:{case.mass_source_id}:{_named_mass_source(model, case.mass_source_id)}")
+            elif isinstance(case, ModalAnalysis):
+                sources.append(f"{case.id}:active:{_active_mass_source(model)}")
     return {"combinations": "\x1e".join(combinations), "mass_source": "\x1e".join(sources),
             "case": "\x1e".join(cases), **_criteria_part(project, CRITERIA_ALL if roots else None)}
 
@@ -212,8 +230,7 @@ def _dynamic_parts(
 ) -> Dict[str, Optional[str]]:
     """What a dynamic run depends on beyond the shared stamp: the stored case(s) it ran and the modal case a response
     spectrum used (their definitions), the mass source the run resolves (``resolve_dynamic_mass_source``: the
-    source of the modal case that drives the run, else the requested source, else the active one, else the
-    automatic one), and what it read of the seismic criteria (``criteria_read``, recorded by the run: a modal or
+    source of the modal case that drives the run, else the requested source, else the active one), and what it read of the seismic criteria (``criteria_read``, recorded by the run: a modal or
     time history run reads none). ``mass_source``: the source object the run was given, when the model need not
     hold it (stamping only; a check finds ``requested_mass_source_id`` in the model)."""
     from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
@@ -258,7 +275,7 @@ def _dynamic_parts(
         try:
             obj, desc, _ = resolve_dynamic_mass_source(project, subject="stamp", stored_case=driving,
                                                        explicit_mass_source=explicit)
-            source = f"{desc}:{obj.model_dump_json()}"
+            source = f"{desc}:{_mass_source_text(obj)}"
         except Exception:  # the source cannot be resolved now: it differs from the one the run used
             source = _MISSING
     return {"case": "\x1e".join(cases), "mass_source": source, **_criteria_part(project, criteria_read)}

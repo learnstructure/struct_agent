@@ -20,7 +20,10 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 GENERATOR_SOURCE = "struct_load"
-AUTOMATIC_MASS_SOURCE = "automatic ASCE 7-22 §12.7.2 source (by load type)"
+# The W of an ELF pattern whose inputs state pattern lists or p_f (and no mass source): the ASCE 7-22 §12.7.2
+# selection those lists make, by load type for the other items (ElfInputs)
+ELF_STATED_SELECTION = "ASCE 7-22 §12.7.2 selection stated on the pattern"
+_ELF_LISTS = ("storage_live_cases", "partition_cases", "snow_cases", "flat_roof_snow_pressure")
 
 
 class GeneratedLoadsRefused(ValueError):
@@ -47,9 +50,29 @@ def check_mass_source_id(model: Any, mass_source_id: Optional[str]) -> None:
     if str(mass_source_id) not in known:
         raise GeneratedLoadsRefused(
             f"Mass source {mass_source_id!r} is not defined in the model (defined: {sorted(set(known)) or 'none'}). "
-            "Define it with define_mass_source, or leave mass_source_id out to use the automatic ASCE 7-22 §12.7.2 "
-            "source."
+            "Define it with define_mass_source, or leave mass_source_id out to use the active mass source."
         )
+
+
+def elf_mass_source(project: Any, inputs: Any) -> Tuple[Any, str]:
+    """The mass source of an ELF pattern's W (decision D17: none is built at run time from the load types alone):
+    its ``mass_source_id``; else, when its inputs state pattern lists or p_f, None (struct_load builds the §12.7.2
+    selection they state, ``ELF_STATED_SELECTION``); else the active source. Returns the ``mass_source`` argument of
+    struct_load and its description. Raises ``GeneratedLoadsRefused`` when the model has no active source."""
+    from .mass_sources import generated_source_problem, no_active_source_message
+
+    model = project.model
+    if inputs.mass_source_id is not None:
+        return inputs.mass_source_id, str(inputs.mass_source_id)
+    if any(getattr(inputs, name) is not None for name in _ELF_LISTS):
+        return None, ELF_STATED_SELECTION
+    active = getattr(model, "mass_source", None)
+    if active is None:
+        raise GeneratedLoadsRefused(no_active_source_message("The ELF effective seismic weight W (ASCE 7-22 §12.7.2)"))
+    problem = generated_source_problem(project, active)
+    if problem is not None:
+        raise GeneratedLoadsRefused(f"The ELF effective seismic weight W (ASCE 7-22 §12.7.2): {problem}")
+    return active, str(active.id)
 
 
 def rigid_z_diaphragms(model: Any) -> List[Any]:
@@ -140,10 +163,11 @@ def generate_elf_direction(
     units = parse_units(getattr(work, "units", None) or getattr(work.metadata, "units", None)
                         or defaults.UNITS.value)
     generator = LoadGenerator(units=units)
+    mass_source, _ = elf_mass_source(work, inputs)
     kwargs: Dict[str, Any] = dict(
         direction=direction.upper(),
         seismic_case_id=target_id,
-        mass_source=inputs.mass_source_id,
+        mass_source=mass_source,
         custom_period=period_input,
         distribution=inputs.distribution,
         storage_live_cases=inputs.storage_live_cases,
@@ -175,15 +199,6 @@ def period_message(case_id: str, period: Dict[str, Any]) -> Optional[str]:
     return (f"ELF pattern {case_id!r}: the {period['source']} period {period['period_input']:g} s exceeds C_u T_a = "
             f"{period['cu']:g} × {period['ta']:g} = {period['cu_ta']:g} s, so T = {period['period_used']:g} s "
             "(ASCE 7-22 §12.8.2).")
-
-
-def active_source_message(model: Any, mass_source_id: Optional[str]) -> Optional[str]:
-    """The report line when the automatic §12.7.2 source is used while the model has an active mass source."""
-    active = getattr(model, "mass_source", None)
-    if mass_source_id is not None or active is None:
-        return None
-    return (f"The active mass source {active.id!r} was not used: the effective seismic weight W comes from the "
-            f"automatic ASCE 7-22 §12.7.2 source (by load type). Pass mass_source_id={str(active.id)!r} to use it.")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -335,7 +350,7 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
         "base_shear": float(elf_res.base_shear),
         "cs": float(elf_res.cs),
         "period": period,
-        "mass_source": inputs.mass_source_id or AUTOMATIC_MASS_SOURCE,
+        "mass_source": elf_mass_source(work, inputs)[1],
         "previous_base_shear": previous_v,
         "eccentric_patterns": [str(lc.id) for lc in eccentric],
     }
@@ -426,10 +441,6 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
         lc.elf_record = new.elf_record
         if cid in report["elf"]:
             report["elf"][cid]["changed"] = _loads_of(lc) != before
-    if any(entry["mass_source"] == AUTOMATIC_MASS_SOURCE for entry in report["elf"].values()):
-        note = active_source_message(model, None)
-        if note:
-            messages.append(note)
     report["messages"] = messages
     return report
 

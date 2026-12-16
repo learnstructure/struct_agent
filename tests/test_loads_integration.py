@@ -85,7 +85,12 @@ def _build_3d_frame():
     ]
     supports = [Support.fixed_3d(node_id=i) for i in (1, 2, 3, 4)]
     model = StructuralModel(nodes=nodes, elements=elements, materials=[mat], sections=[col, bm], supports=supports)
-    return Project(model=model, metadata=Metadata(units=Units(length="m", force="kN")))
+    project = Project(model=model, metadata=Metadata(units=Units(length="m", force="kN")))
+    # A hand-made model has no mass source (D17): the modeler defines the generated ASCE 7-22 §12.7.2 source
+    from struct_agent.tools.loads import define_mass_source
+
+    assert define_mass_source(project, asce7_auto=True).ok
+    return project
 
 
 def test_preliminary_sizing_and_loading_flow():
@@ -113,16 +118,26 @@ def test_preliminary_sizing_and_loading_flow():
     )
     assert grav_res.ok is True
     assert grav_res.next_suggested_stage == "LOADS_APPLIED"
-    # Dead, Live, and (office partition allowance) the seismic-weight-only PartitionWeight case
-    assert len(project.model.load_cases) == 3
+    # Dead (self-weight), Superimposed Dead (D17), Live, and (office partition allowance) the seismic-weight-only
+    # PartitionWeight case
+    assert [lc.id for lc in project.model.load_cases] == ["Dead", "Superimposed Dead", "Live", "PartitionWeight"]
     assert grav_res.data["partition_weight_case_id"] == "PartitionWeight"
 
     # 4. Apply seismic lateral loads
     assert set_seismic_criteria(
         project, sds=0.75, sd1=0.40, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
+    # A hand-made model has no mass source, and none is built at run time (D17): the ELF W is refused until one is
+    # defined, and the refusal names the generated ASCE 7-22 §12.7.2 source
+    from struct_agent.tools.loads import define_mass_source
+
+    refused = apply_seismic_loads(project)
+    assert not refused.ok and "define_mass_source(asce7_auto=True)" in refused.error.message
+    assert define_mass_source(project, asce7_auto=True).data["factors"] == {"Superimposed Dead": 1.0,
+                                                                           "PartitionWeight": 1.0}
     lat_res = apply_seismic_loads(project)
     assert lat_res.ok is True
+    assert lat_res.data["mass_source"] == "MS_ASCE7"
     assert set(lat_res.data["seismic_base_shear"]) == {"X"}
     assert set(lat_res.data["seismic_story_forces"]) == {"X"}
     assert lat_res.data["seismic_base_shear"]["X"] > 0.0
@@ -262,7 +277,8 @@ def test_preliminary_sizing_classifies_3d_members_and_keeps_section_ids():
     project = create_frame_model(fc=27580.0, dimension="3d", bay_widths_x=[5.0, 6.0, 4.5], bay_widths_y=[6.0, 4.0],
                                  story_heights=[4.0, 3.5]).data["project"]
     columns_before = {e.id for e in project.model.elements if e.section_id == "COL"}
-    dead_before = apply_gravity_loads(project, occupancy="office", superimposed_dead=5.1).data["total_dead_load"]
+    loads = apply_gravity_loads(project, occupancy="office", superimposed_dead=5.1).data
+    dead_before = loads["total_dead_load"] - loads["total_super_dead_load"]  # the self-weight pattern Dead (D17)
 
     res = preliminary_sizing(project, min_col_dim=0.30)
     assert res.ok, res.error
@@ -316,12 +332,13 @@ def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
         project, sds=1.2, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     before = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
+    source = project.model.mass_source.model_copy(deep=True)  # MS_ASCE7, active from create_frame_model (D17)
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=3).ok
-    assert project.model.mass_source is None  # C7a: modal run does not mutate model.mass_source
+    assert project.model.mass_source == source  # C7a: modal run does not mutate model.mass_source
     after = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
     assert set(after) == {"X"}
     assert after["X"] == pytest.approx(before["X"])
-    assert project.model.mass_source is None
+    assert project.model.mass_source == source
 
 
 def test_h2_agent_apply_gravity_loads_open_panel():

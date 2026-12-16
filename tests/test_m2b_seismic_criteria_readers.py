@@ -74,8 +74,8 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     combs = generate_load_combinations(proj, orthogonal_seismic=True)
     assert combs.ok, combs.error
     sets = _combo_factor_sets(proj)
-    assert {"Dead": 1.4, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets
-    assert {"Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets
+    assert {"Dead": 1.4, "Superimposed Dead": 1.4, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets
+    assert {"Dead": 0.7, "Superimposed Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets
 
     ana = run_analysis(proj, analysis_case_id="ENV", cracked_sections=True, second_order=True)
     assert ana.ok, ana.error
@@ -121,8 +121,8 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
     assert combs.ok, combs.error
     assert EV_SDC_B_MESSAGE in combs.data["messages"]
     sets = _combo_factor_sets(proj)
-    assert {"Dead": 1.2, "Live": 1.0, "EQ_X": 1.0, "EQ_Y": 0.3} in sets
-    assert {"Dead": 0.9, "EQ_X": 0.3, "EQ_Y": 1.0} in sets
+    assert {"Dead": 1.2, "Superimposed Dead": 1.2, "Live": 1.0, "EQ_X": 1.0, "EQ_Y": 0.3} in sets
+    assert {"Dead": 0.9, "Superimposed Dead": 0.9, "EQ_X": 0.3, "EQ_Y": 1.0} in sets
 
     assert run_analysis(proj, analysis_case_id="ENV", cracked_sections=True).ok
     des = run_design(proj, design_case_id="DES", analysis_case_id="ENV")
@@ -169,7 +169,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
     assert combs.ok, combs.error
     assert EV_OMITTED_MESSAGE in combs.data["messages"]
     assert "outside ASCE 7-22 §12.4.2.2" in combs.data["messages"][-1]
-    assert {"Dead": 1.2, "Live": 1.0, "EQx": 1.0} in _combo_factor_sets(proj)
+    assert {"Dead": 1.2, "Superimposed Dead": 1.2, "Live": 1.0, "EQx": 1.0} in _combo_factor_sets(proj)
 
     # ELF fails naming missing system / site
     assert not apply_seismic_loads(proj, direction="x").ok

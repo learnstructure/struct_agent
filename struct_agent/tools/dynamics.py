@@ -579,7 +579,7 @@ def _elf_pattern_weights(
     from struct_core import get_unit_labels
     from struct_load import calculate_elf_story_forces, seismic_parameters
 
-    from .generated_loads import AUTOMATIC_MASS_SOURCE, GENERATOR_SOURCE
+    from .generated_loads import GENERATOR_SOURCE, elf_mass_source
 
     force = get_unit_labels(units).force
     criteria = project.seismic_criteria
@@ -592,11 +592,18 @@ def _elf_pattern_weights(
         entry: Dict[str, Any] = {"case_id": str(lc.id), "direction": rec.direction, "source": rec.source}
         if rec.inputs is not None and rec.source == GENERATOR_SOURCE:
             inputs = rec.inputs
-            entry["mass_source"] = inputs.mass_source_id or AUTOMATIC_MASS_SOURCE
+            try:
+                elf_source, entry["mass_source"] = elf_mass_source(project, inputs)
+            except ValueError as exc:  # no active source: refused by GeneratedLoadsRefused
+                entry.update(mass_source="none", seismic_weight=None, message=(
+                    f"ELF pattern {str(lc.id)!r}: its W could not be computed for comparison with the ASCE 7-22 "
+                    f"§12.9.1.4 W of this response spectrum: {exc}"))
+                out.append(entry)
+                continue
             try:
                 elf = calculate_elf_story_forces(
                     project.model, {rec.direction.upper(): seismic_parameters(criteria, rec.direction)},
-                    units=units, mass_source=inputs.mass_source_id, storage_live_cases=inputs.storage_live_cases,
+                    units=units, mass_source=elf_source, storage_live_cases=inputs.storage_live_cases,
                     partition_cases=inputs.partition_cases, snow_cases=inputs.snow_cases,
                     flat_roof_snow_pressure=inputs.flat_roof_snow_pressure,
                 )
@@ -724,8 +731,8 @@ def run_time_history(
     solver
         ``"auto"`` (detect 2D vs 3D), ``"fem2d"``, or ``"fem3d"``.
     mass_source
-        A ``MassSource`` or the ID of one in the model. When omitted, the active ``model.mass_source`` if any, else
-        the automatic ASCE 7-22 §12.7.2 source (``resolve_dynamic_mass_source``). The source used is reported in
+        A ``MassSource`` or the ID of one in the model. When omitted, the active ``model.mass_source``; a model
+        without one is refused (decision D17, ``resolve_dynamic_mass_source``). The source used is reported in
         ``data["mass_source"]``; ``model.mass_source`` is not changed.
     include_shear_deformation
         None (default) uses each frame element's own ``include_shear_deformation`` flag, as ``run_analysis``;
@@ -1487,10 +1494,10 @@ def run_response_spectrum(
       from ``Project.seismic_criteria``.
     - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``
       (or a stored case's modal case), that modal case's source (CSI Analysis Reference Manual §17.21.3; a
-      ``mass_source`` other than the case's named source is refused, always when the case uses the automatic source);
-      otherwise ``mass_source`` if given, else the active ``model.mass_source``, else the automatic ASCE 7-22
-      §12.7.2 source. The same source gives the modal mass and W of §12.9.1.4 and §12.12; ``model.mass_source`` is
-      not changed.
+      ``mass_source`` other than the case's source is refused; a case without ``mass_source_id`` uses the active
+      source); otherwise ``mass_source`` if given, else the active ``model.mass_source``. A run without a source is
+      refused (decision D17: none is built at run time). The same source gives the modal mass and W of §12.9.1.4 and
+      §12.12; ``model.mass_source`` is not changed.
     - ASCE 7-22 §12.9.1.4 (design-level runs with site criteria, ``data["elf_scaling"]``): V of §12.8 from the ELF
       code (``struct_load.calculate_elf_story_forces``) with that W, h_n above the base, and the modal period limited
       to C_u T_a. Forces are multiplied by V/V_t where V_t < V (§12.9.1.4.1). Where S_1 >= 0.6 and V_t < C_s W

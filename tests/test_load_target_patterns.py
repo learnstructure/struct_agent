@@ -1,6 +1,6 @@
 """
 Optional target pattern IDs of the load tools (ROADMAP §2): apply_gravity_loads (dead_case_id,
-live_case_id, partition_case_id), apply_seismic_loads (seismic_case_id), apply_wind_loads (wind_case_id), and
+live_case_id, partition_case_id, super_dead_case_id of D17), apply_seismic_loads (seismic_case_id), apply_wind_loads (wind_case_id), and
 apply_roof_loads (snow_case_id, roof_live_case_id). Loads go into the named patterns, the generator's
 own IDs apply when omitted, colliding targets are refused, and later stages use the named patterns.
 
@@ -40,18 +40,20 @@ def _types(project) -> dict:
 def test_gravity_tool_loads_custom_patterns_and_combinations_use_them():
     project = _build_bare_frame()
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
-                              dead_case_id="SDL", live_case_id="LL", partition_case_id="PW")
+                              dead_case_id="SW", live_case_id="LL", partition_case_id="PW", super_dead_case_id="SDL")
     assert res.ok, res.error
-    assert (res.data["dead_case_id"], res.data["live_case_id"], res.data["partition_weight_case_id"]) == (
-        "SDL", "LL", "PW")
-    assert res.data["total_dead_load"] > 0 and res.data["total_partition_weight"] > 0
-    assert _types(project) == {"SDL": "dead", "LL": "live", "PW": "partition"}
+    assert (res.data["dead_case_id"], res.data["live_case_id"], res.data["partition_weight_case_id"],
+            res.data["super_dead_case_id"]) == ("SW", "LL", "PW", "SDL")
+    assert res.data["total_dead_load"] > res.data["total_super_dead_load"] > 0 and res.data["total_partition_weight"] > 0
+    assert "defaults_applied" not in res.data  # the superimposed dead target was given
+    assert _types(project) == {"SW": "dead", "SDL": "super_dead", "LL": "live", "PW": "partition"}
 
     combos = generate_load_combinations(project)
     assert combos.ok, combos.error
     factor_sets = _factor_sets(project)
-    assert {"SDL": 1.4} in factor_sets
-    assert {"SDL": 1.2, "LL": 1.6} in factor_sets
+    # ASCE 7-22 §2.3.1: the superimposed dead pattern is dead load D, at the factor of the self-weight
+    assert {"SW": 1.4, "SDL": 1.4} in factor_sets
+    assert {"SW": 1.2, "SDL": 1.2, "LL": 1.6} in factor_sets
 
 
 def test_gravity_tool_default_ids_when_omitted():
@@ -110,10 +112,10 @@ def test_lateral_tool_loads_custom_patterns_and_combinations_use_them():
     assert generate_load_combinations(project).ok
     factor_sets = _factor_sets(project)
     for wind in ("W_X", "W_Y"):
-        assert {"Dead": 0.9, wind: 1.0} in factor_sets  # 5a
+        assert {"Dead": 0.9, "Superimposed Dead": 0.9, wind: 1.0} in factor_sets  # 5a
     for seismic in ("E_X", "E_Y"):
         # 7. 0.9D - Ev + Eh with Ev = 0.2 SDS D (§12.4.2.2, SDS = 0.75 from criteria): 0.75 D
-        assert {"Dead": 0.75, seismic: 1.0} in factor_sets
+        assert {"Dead": 0.75, "Superimposed Dead": 0.75, seismic: 1.0} in factor_sets
 
 
 def test_lateral_tool_default_ids_when_omitted():
@@ -174,7 +176,7 @@ def test_roof_tool_loads_custom_patterns_and_combinations_use_them():
     assert res.data["load_case_ids"] == ["S1", "LR1"]
     assert (_types(project)["S1"], _types(project)["LR1"]) == ("snow", "roof_live")
     assert generate_load_combinations(project).ok
-    assert {"Dead": 1.2, "LR1": 1.6, "Live": 1.0} in _factor_sets(project)
+    assert {"Dead": 1.2, "Superimposed Dead": 1.2, "LR1": 1.6, "Live": 1.0} in _factor_sets(project)
 
 
 def test_roof_tool_default_ids_when_omitted():
@@ -192,7 +194,7 @@ def test_roof_tool_refuses_type_mismatch_and_duplicates():
     res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated",
                            snow_case_id="R", roof_live_case_id="R")
     assert not res.ok and "name the same load pattern" in res.error.message
-    assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight"]
+    assert sorted(_types(project)) == ["Dead", "Live", "PartitionWeight", "Superimposed Dead"]
 
 
 # ── Schemas and later stages ───────────────────────────────────────────────────
@@ -257,7 +259,7 @@ def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
         assert apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0).ok
         assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated").ok
     assert sorted(_types(project)) == ["Dead", "EQ_X", "EQ_Y", "Live", "PartitionWeight", "RoofLive", "Snow",
-                                       "Wind_X", "Wind_Y"]
+                                       "Superimposed Dead", "Wind_X", "Wind_Y"]
 
 
 def test_gravity_tool_states_that_a_super_dead_target_keeps_its_type():

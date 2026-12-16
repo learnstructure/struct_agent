@@ -91,6 +91,8 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     # - total_mass: active global translational axes from MassSourceResult ({"X", "Y"} in 2D, {"X", "Y", "Z"} in 3D)
     exp_dm = expected["define_mass_source"]["data"]
     act_dm = actual["define_mass_source"]["data"]
+    # Since C15a (D17), define_mass_source says whether the source it defined is the generated MS_ASCE7
+    assert act_dm.pop("generated") is False
     assert "total_weight" not in act_dm
     expected_mass_axes = ("X", "Y") if is_2d else ("X", "Y", "Z")
     assert tuple(act_dm["seismic_weight"].keys()) == expected_dirs

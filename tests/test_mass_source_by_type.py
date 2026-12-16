@@ -59,16 +59,22 @@ def _project() -> Project:
     return Project(model=model, metadata=Metadata(title="C6", units=parse_units("kN, m")))
 
 
-def test_elf_weight_without_a_mass_source_counts_the_dead_pattern_named_dl():
-    """Before C6 W held the self-weight only (20.14 kN): DL and WALL have no 'dead' in their IDs."""
+def test_elf_weight_of_the_generated_source_counts_the_dead_pattern_named_dl():
+    """Before C6 W held the self-weight only (20.14 kN): DL and WALL have no 'dead' in their IDs. Since D17 the ELF W
+    comes from the active source: a hand-made model has none and is refused; MS_ASCE7 selects by load type."""
     project = _project()
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
+    refused = apply_seismic_loads(project, direction="x")
+    assert not refused.ok and "no active mass source" in refused.error.message
+    defined = define_mass_source(project, asce7_auto=True)
+    assert defined.data["generated"] is True
+    assert any("['Apartment'] (general floor live load is not part of W" in m for m in defined.data["messages"])
     res = apply_seismic_loads(project, direction="x")
     assert res.ok, res.error
     (record,) = res.data["elf_records"].values()
     assert record["seismic_weight"] == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
-    assert any("['Apartment'] (general floor live load is not part of W" in m for m in res.data["messages"])
+    assert res.data["mass_source"] == "MS_ASCE7"
 
 
 def test_define_mass_source_asce7_auto_selects_by_load_type_and_reports_the_live_pattern():
@@ -87,13 +93,15 @@ def test_define_mass_source_refuses_a_factor_for_a_pattern_that_does_not_exist()
     assert "['STORAGE']" in res.error.message
 
 
-def test_modal_default_mass_source_selects_by_load_type_and_reports_in_the_notes():
+def test_modal_on_the_generated_source_selects_by_load_type():
+    """D17: no source is built at run time; MS_ASCE7 defined with asce7_auto selects by load type."""
     project = _project()
+    refused = run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=2)
+    assert not refused.ok and "define_mass_source(asce7_auto=True)" in refused.error.message
+    assert define_mass_source(project, asce7_auto=True).data["factors"] == EXPECTED
     res = run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=2)
     assert res.ok, res.error
-    assert project.model.mass_source is None
-    assert "automatic ASCE 7-22 §12.7.2" in res.data["mass_source"]
-    assert any("['Apartment'] (general floor live load" in n for n in res.data["notes"])
+    assert res.data["mass_source"] == "MS_ASCE7"
     # Matches an explicit mass source with the exact §12.7.2 factors
     ref = _project()
     assert define_mass_source(ref, factors=EXPECTED).ok
@@ -101,9 +109,12 @@ def test_modal_default_mass_source_selects_by_load_type_and_reports_in_the_notes
     assert res.data["fundamental_period"] == pytest.approx(ref_res.data["fundamental_period"], rel=1e-9)
 
 
-def test_modal_default_mass_source_refuses_an_untyped_pattern():
+def test_the_generated_source_refuses_an_untyped_pattern():
     project = _project()
     project.model.load_cases.append(LoadCase(id="EXTRA"))
-    res = run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=2)
+    res = define_mass_source(project, asce7_auto=True)
     assert not res.ok
     assert "without a load_type: ['EXTRA']" in res.error.message
+    assert project.model.mass_source is None
+    refused = run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=2)
+    assert not refused.ok and "no active mass source" in refused.error.message
