@@ -78,7 +78,7 @@ def _service_model(project: Any, keys: dict) -> Any:
     model.load_cases = [
         lc for lc in model.load_cases
         if (getattr(lc, "element_loads", None) or getattr(lc, "point_loads", None)
-            or getattr(lc, "include_self_weight", False))
+            or lc.self_weight_multiplier > 0)
         and keys[lc.id] in project.analysis_results
         and is_current(project, project.analysis_results[keys[lc.id]])
     ]

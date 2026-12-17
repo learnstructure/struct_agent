@@ -183,7 +183,7 @@ def test_imported_e2k_eccentric_elf_not_recomputed_and_keeps_final_base_case_id(
                               story_height=3.5, dimension="3d").data["project"]
     assert define_rigid_diaphragms(proj, "all").ok
     assert define_mass_source(proj, name="MS1", include_element_mass=True).ok
-    proj.model.load_cases.append(LoadCase(id="Dead", load_type="dead", include_self_weight=True))
+    proj.model.load_cases.append(LoadCase(id="Dead", load_type="dead", self_weight_multiplier=1.0))
     path = tmp_path / "ecc.e2k"
     EtabsFileWriter().write_model(proj, path)
     top_story = proj.model.stories[-1].name

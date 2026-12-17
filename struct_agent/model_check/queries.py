@@ -188,7 +188,7 @@ def query_load_patterns(project: Project, read_report: ModelReadReport) -> Dict[
         if str(lc.id).upper() not in seen_upper:
             entries.append(
                 _evaluate_imported_pattern(
-                    str(lc.id), None, 1.0 if lc.include_self_weight else 0.0, lc.auto_load, lc, **ctx
+                    str(lc.id), None, lc.self_weight_multiplier, lc.auto_load, lc, **ctx
                 )
             )
 

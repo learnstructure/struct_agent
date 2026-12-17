@@ -297,12 +297,12 @@ def _program_mass_totals(model: Any, units: str, program: str) -> Tuple[float, f
     elements = {str(e.id): e for e in model.elements}
     for pid, sf in form.load_factors:
         lc = patterns[pid]
-        if lc.include_self_weight:
-            self_mass(sf)
+        if lc.self_weight_multiplier:
+            self_mass(sf * lc.self_weight_multiplier)
         for pl in lc.point_loads:
             add(str(pl.node_id), -sf * pl.fz / g)
         assert not lc.element_point_loads and not lc.shell_loads
-        for dl in lc.element_loads:
+        for dl in lc.explicit_element_loads():
             assert not dl.is_local and (dl.start, dl.end) == (0.0, 1.0) and dl.wz_end is None
             i, j, length = element_ends(elements[str(dl.element_id)])
             add(i, -sf * dl.wz * length / 2.0 / g)

@@ -93,7 +93,9 @@ def _validate_entries(model: StructuralModel, patterns: Any) -> List[Tuple[LoadC
                 f"({lc.load_type!r}) and direction ({lc.direction!r}) cannot be changed."
             )
 
-        check_pattern_type(cid, load_type, direction, carries_self_weight(lc))
+        check_pattern_type(cid, load_type, direction, lc.self_weight_multiplier)
+        if load_type != "dead" and carries_self_weight(lc):
+            raise ValueError(f"Self-weight goes into a dead pattern only; {cid!r} is a {load_type} pattern.")
 
         if lc.eccentricity_ratio is not None and lc.eccentricity_ratio > 0.0 and lc.eccentricity_axis is not None:
             if direction == lc.eccentricity_axis:

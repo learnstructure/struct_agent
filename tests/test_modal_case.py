@@ -106,7 +106,7 @@ def _build_2d_frame_project(*, stories: int = 2) -> Project:
             RectangularSection(id="BEAM", material_id="C28", b=0.3, h=0.5),
         ],
         elements=elements,
-        load_cases=[LoadCase(id="DEAD", load_type="dead", include_self_weight=True)],
+        load_cases=[LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)],
     )
     project = Project(model=model, units="kN, m")
     # A hand-made model has no mass source (D17): the modeler defines the ASCE 7-22 §12.7.2 source. DEAD holds the

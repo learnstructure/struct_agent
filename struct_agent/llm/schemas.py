@@ -361,7 +361,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_project",
-            "description": "Inspect the active Project: title, author, and units; the counts of nodes, elements, materials, sections, supports, load cases, load combinations, analysis cases, and stored analysis, design, and detailing results; the sections (id, type, material, dimensions in the model length unit), the materials (id, type, E, f'c or fy and fu, unit weight; model units), the load cases (id, load type, number of loads, self-weight), the load combination IDs, the analysis case IDs, and the diaphragms. Element connectivity is not listed.",
+            "description": "Inspect the active Project: title, author, and units; the counts of nodes, elements, materials, sections, supports, load cases, load combinations, analysis cases, and stored analysis, design, and detailing results; the sections (id, type, material, dimensions in the model length unit), the materials (id, type, E, f'c or fy and fu, unit weight; model units), the load cases (id, load type, number of loads, self_weight_multiplier where 0 = none, 1 = full self-weight), the load combination IDs, the analysis case IDs, and the diaphragms. Element connectivity is not listed.",
             "parameters": {
                 "type": "object",
                 "properties": {},
@@ -522,7 +522,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "two_way": {"type": "boolean", "description": "Force two-way (45-degree yield-line) floor panel distribution in 3D frames"},
                     "include_self_weight": {"type": "boolean", "description": "Whether to automatically compute and apply member self-weight", "default": True},
                     "allow_partial_floor": {"type": "boolean", "description": "Whether to allow floor panels that are not fully closed without raising an error", "default": False},
-                    "dead_case_id": {"type": "string", "description": "Load pattern for the member self-weight; 'Dead' when omitted. A new ID creates a dead pattern. An existing pattern must be of type dead or super_dead and hold no loads other than those of an earlier apply_gravity_loads run; otherwise the call is refused."},
+                    "dead_case_id": {"type": "string", "description": "Load pattern for the member self-weight; 'Dead' when omitted. A new ID creates a dead pattern. An existing pattern must be dead (super_dead is allowed only without self-weight) and hold no loads other than those of an earlier apply_gravity_loads run; otherwise the call is refused."},
                     "live_case_id": {"type": "string", "description": "Load pattern for the live load; 'Live' when omitted. A new ID creates a live pattern. An existing pattern must be of type live and hold no loads other than those of an earlier apply_gravity_loads run."},
                     "partition_case_id": {"type": "string", "description": "Load pattern for the partition weight (seismic weight only); 'PartitionWeight' when omitted. An existing pattern must be of type partition and hold no loads other than those of an earlier apply_gravity_loads run."},
                     "super_dead_case_id": {"type": "string", "description": f"Load pattern for the superimposed dead load (load type super_dead); {D.SUPER_DEAD_CASE_ID.value!r} when omitted (reported in defaults_applied). A new ID creates it; an existing pattern must be of type super_dead or dead and hold no loads other than those of an earlier apply_gravity_loads run. The ID of the dead pattern puts the superimposed dead load with the self-weight."},
@@ -535,11 +535,13 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "apply_self_weight",
-            "description": "Materialize element self-weight distributed gravity loads for any load case where include_self_weight=True (e.g. from SAP2000 SelfWtMult=1 or custom dead load cases).",
+            "description": "Materialize element self-weight distributed gravity loads for any load case where self_weight_multiplier > 0 (0 = none, 1 = full self-weight).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "target_case_id": {"type": "string", "description": "Optional specific load case ID to receive self-weight if no case currently has include_self_weight=True (default: 'DEAD')"},
+                    "self_weight_multiplier": {"type": "number", "minimum": 0,
+                        "description": "Set the named dead pattern (requires target_case_id). 0 = none, 1 = full self-weight. Omit to use the existing pattern scale."},
+                    "target_case_id": {"type": "string", "description": "Optional specific load case ID to receive self-weight if no case currently has self_weight_multiplier > 0 (default: 'DEAD')"},
                     "direction": {"type": "string", "enum": ["-z", "-y"], "description": "Optional gravity direction ('-z' for 3D frames, '-y' for 2D plane frames)"},
                 },
             },
@@ -884,7 +886,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires cracked_sections=true.", "default": False},
                     "include_self_weight": {
                         "type": "boolean",
-                        "description": "Whether to automatically compute and include element self-weight for cases with include_self_weight=True (default: True)",
+                        "description": "Whether to automatically compute and include element self-weight for cases with self_weight_multiplier > 0 (default: True)",
                         "default": True,
                     },
                 },
@@ -1394,7 +1396,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "properties": {
                             "name": {"type": "string", "description": "New pattern name (not used by a pattern; with add_load_case, not by a case or combination)"},
                             "pattern_type": {"type": "string", "enum": PATTERN_TYPES, "description": "Load pattern type"},
-                            "self_weight_multiplier": {"type": "number", "description": "Self weight multiplier, 0 or more (0: no self weight)"},
+                            "self_weight_multiplier": {"type": "number", "minimum": 0, "description": "Self-weight multiplier, 0 = none, 1 = full self-weight"},
                             "add_load_case": {"type": "boolean", "description": "True: the program also adds the linear static case of the same name"},
                         },
                         "required": ["name", "pattern_type", "self_weight_multiplier", "add_load_case"],

@@ -84,7 +84,7 @@ def _stability_project(*, pattern: Optional[ProgramLoadPattern] = None, live: Op
                           ProgramLoadPattern(name="ROOF", program_type="Roof Live", self_weight_multiplier=0.0)]
     inv.diaphragms = [ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=2)]
     project.model.load_cases = [
-        LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
         live or LoadCase(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=-2.4, load_type="live")]),
         LoadCase(id="ROOF", load_type="roof_live", area_loads=[AreaLoad(pressure=-1.0, load_type="roof_live")])]
     rr = project.results_read_report

@@ -34,7 +34,7 @@ def import_from_sap2000(
     materialize_self_weight : bool, optional
         Whether to explicitly materialize element self-weight loads into the model (default: False).
         Note: fem2d and fem3d solvers automatically compute and apply self-weight during analysis
-        for cases with include_self_weight=True without needing to mutate the project model.
+        for cases with self_weight_multiplier > 0 without needing to mutate the project model.
         Leaving this False preserves a clean schema for roundtripping to SAP2000/ETABS without
         duplicated distributed loads.
     fy, fyt, cover : optional

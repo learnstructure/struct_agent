@@ -165,12 +165,12 @@ def test_preliminary_sizing_and_loading_flow():
 def test_apply_self_weight_tool():
     project = _build_bare_frame()
     preliminary_sizing(project)
-    project.model.load_cases = [LoadCase(id="DEAD", include_self_weight=True)]
+    project.model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
     res = apply_self_weight(project)
     assert res.ok is True
     assert res.data["total_element_loads"] == 3
-    assert project.model.load_cases[0].include_self_weight is False
+    assert project.model.load_cases[0].self_weight_multiplier == 1.0
 
 
 def test_apply_roof_loads_tool():

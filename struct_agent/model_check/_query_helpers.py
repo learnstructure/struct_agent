@@ -245,7 +245,7 @@ def _accumulate_distributed_loads(
     story_totals: Dict[str, Dict[str, float]],
     notes: List[Dict[str, Any]],
 ) -> int:
-    for dl in lc.element_loads:
+    for dl in lc.explicit_element_loads():
         el = elements_map.get(str(dl.element_id))
         if el is None:
             notes.append(
@@ -285,7 +285,7 @@ def _accumulate_distributed_loads(
             wz = 0.0 if is_2d else 0.5 * (float(dl.wz) + (float(dl.wz_end) if dl.wz_end is not None else float(dl.wz)))
             fx, fy, fz = wx * loaded_len, wy * loaded_len, wz * loaded_len
         _add_story_force(story_totals, resolver.story_of_frame(el), fx, fy, fz, is_2d)
-    return len(lc.element_loads)
+    return len(lc.explicit_element_loads())
 
 
 def _accumulate_element_point_loads(
@@ -338,7 +338,7 @@ def _accumulate_shell_loads(
     notes: List[Dict[str, Any]],
 ) -> int:
     count = 0
-    for sl in lc.shell_loads:
+    for sl in lc.explicit_shell_loads():
         press, sdir = float(sl.pressure), str(sl.direction)
         for eid in sl.element_ids:
             count += 1
@@ -392,9 +392,8 @@ def _accumulate_frame_self_weight(
     story_totals: Dict[str, Dict[str, float]],
     notes: List[Dict[str, Any]],
 ) -> None:
-    done = {str(dl.element_id) for dl in lc.element_loads if getattr(dl, "is_self_weight", False)}
     for el in model.elements:
-        if str(el.id) in done or str(getattr(el, "type", "")).lower() not in ("beam", "truss", "column", "frame"):
+        if str(getattr(el, "type", "")).lower() not in ("beam", "truss", "column", "frame"):
             continue
         sec, mat = model.section_of(el), model.material_of(el)
         if sec is None or mat is None or el.start_node not in nodes_raw or el.end_node not in nodes_raw:
@@ -432,10 +431,7 @@ def _accumulate_shell_self_weight(
     story_totals: Dict[str, Dict[str, float]],
     notes: List[Dict[str, Any]],
 ) -> None:
-    done = {str(eid) for sl in lc.shell_loads if getattr(sl, "is_self_weight", False) for eid in sl.element_ids}
     for sh in model.shell_elements:
-        if str(sh.id) in done:
-            continue
         sec, mat, area = model.section_of(sh), model.material_of(sh), shell_area_map.get(str(sh.id))
         if sec is None or mat is None or area is None:
             notes.append(

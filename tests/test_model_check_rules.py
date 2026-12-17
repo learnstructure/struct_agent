@@ -97,7 +97,7 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
         Support.pinned_3d("4"),
     ]
     load_cases = [
-        LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
         LoadCase(
             id="SDL",
             load_type="super_dead",

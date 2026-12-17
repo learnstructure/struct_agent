@@ -149,7 +149,7 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         LoadCase(
             id="DEAD",
             load_type="dead",
-            include_self_weight=True,
+            self_weight_multiplier=1.0,
             point_loads=[PointLoad(node_id="5", fz=-10.0)],
         ),
         LoadCase(

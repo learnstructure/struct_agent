@@ -58,7 +58,7 @@ def _portal_project(col_roll: float) -> Project:
         ],
         supports=[Support.fixed("1"), Support.fixed("4")],
         load_cases=[
-            LoadCase(id="DEAD", load_type="dead", include_self_weight=True,
+            LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0,
                      element_loads=[DistributedLoad(element_id="B1", wy=-18.0)]),
             LoadCase(id="LIVE", load_type="live",
                      element_loads=[DistributedLoad(element_id="B1", wy=-10.0)]),

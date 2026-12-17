@@ -51,7 +51,7 @@ def _live_factor(project: Project, name: str) -> Tuple[Optional[float], str, Opt
     if _dropped_loads_of(project, name):
         return None, "", (f"loads of live load pattern '{name}' were dropped from the read, so its intensity "
                           "(§12.8.6.1) is not known")
-    if lc.point_loads or lc.element_loads or lc.element_point_loads or lc.include_self_weight:
+    if lc.point_loads or lc.element_loads or lc.element_point_loads or lc.self_weight_multiplier:
         return None, "", (f"live load pattern '{name}' has loads other than uniform area loads, so the intensity that "
                           "sets 0.8 L_0 or 0.4 L_0 (§12.8.6.1) is not stated")
     pressures = [abs(s.pressure) for s in lc.shell_loads] + [abs(a.pressure) for a in lc.area_loads]

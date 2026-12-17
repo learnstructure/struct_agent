@@ -38,7 +38,8 @@ def _imported_style_project():
     ).data["project"]
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
     proj.model.load_cases = [
-        LoadCase(id="DEAD_IMP", name="Dead Import", load_type=None, include_self_weight=True),
+        LoadCase(id="DEAD_IMP", name="Dead Import", load_type=None,
+                 element_loads=[DistributedLoad(element_id=proj.model.elements[0].id, wz=-1.0, is_self_weight=True)]),
         LoadCase(
             id="EQ_IMP",
             name="Seismic Import",
@@ -157,7 +158,7 @@ def test_refusals_and_atomicity() -> None:
         [{"pattern_id": "EQ_IMP", "load_type": "seismic"}],
         [{"pattern_id": "EQ_IMP", "load_type": "wind", "direction": "z"}],
         [{"pattern_id": "DEAD_IMP", "load_type": "dead", "direction": "x"}],
-        [{"pattern_id": "DEAD_IMP", "load_type": "live"}],  # include_self_weight=True
+        [{"pattern_id": "DEAD_IMP", "load_type": "live"}],  # stored self-weight
         [{"pattern_id": "SW_MAT", "load_type": "super_dead"}],  # is_self_weight=True
     ):
         res = set_load_pattern_types(proj, bad)

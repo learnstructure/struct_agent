@@ -215,9 +215,15 @@ def solved_patterns(model: Any, load_case_id: Optional[str]) -> Optional[Set[str
     return {str(load_case_id)}
 
 
+def _renewable_weight(lc: Any, load: Any) -> bool:
+    # A legacy materialization has no multiplier. With a multiplier only its
+    # generated copies may be refreshed, preserving separate assignments.
+    return load.is_self_weight and (not lc.self_weight_multiplier or load.self_weight_origin == "multiplier")
+
+
 def _self_weight_patterns(model: Any) -> List[Any]:
     return [lc for lc in model.load_cases
-            if any(dl.is_self_weight for dl in lc.element_loads) or any(sl.is_self_weight for sl in lc.shell_loads)]
+            if any(_renewable_weight(lc, load) for load in (*lc.element_loads, *lc.shell_loads))]
 
 
 def _renew_self_weight(work: Any, failed: Dict[str, str]) -> Dict[str, Tuple[list, list]]:
@@ -226,26 +232,27 @@ def _renew_self_weight(work: Any, failed: Dict[str, str]) -> Dict[str, Tuple[lis
     loads it replaces, so a rerun of that generator still recognises the pattern as its own. A pattern whose
     self-weight cannot be computed (a section or material missing) keeps its loads and is listed in ``failed``: the
     model check of the analysis refuses such a model with its own message."""
-    from struct_load.engine.self_weight import calculate_self_weight
+    from struct_load.engine.self_weight import _weight_loads
 
     units = getattr(work.metadata, "units", None)
     out: Dict[str, Tuple[list, list]] = {}
     for lc in _self_weight_patterns(work.model):
         try:
-            fresh = calculate_self_weight(model=work.model, load_case_id=lc.id, units=units)
+            # Before C16 materialization cleared the flag. Those explicit loads represent full weight.
+            scale = lc.self_weight_multiplier if lc.self_weight_multiplier > 0 else 1.0
+            fresh = _weight_loads(work.model, lc.id, scale, None, units, None)
         except ValueError as exc:  # e.g. a missing section or material: the model check refuses the run with it
             failed[str(lc.id)] = f"Member self-weight not recomputed: {exc}"
             continue
-        frame_mark = next((dl.generated_by for dl in lc.element_loads if dl.is_self_weight), None)
-        shell_mark = next((sl.generated_by for sl in lc.shell_loads if sl.is_self_weight), None)
-        has_frame = any(dl.is_self_weight for dl in lc.element_loads)
-        has_shell = any(sl.is_self_weight for sl in lc.shell_loads)
-        element_loads = [dl for dl in lc.element_loads if not dl.is_self_weight]
+        frame_mark = next((dl.generated_by for dl in lc.element_loads if _renewable_weight(lc, dl)), None)
+        has_frame = any(_renewable_weight(lc, dl) for dl in lc.element_loads)
+        has_shell = any(_renewable_weight(lc, sl) for sl in lc.shell_loads)
+        element_loads = [dl for dl in lc.element_loads if not _renewable_weight(lc, dl)]
         if has_frame:
             element_loads += [dl.model_copy(update={"generated_by": frame_mark}) for dl in fresh.element_loads]
-        shell_loads = [sl for sl in lc.shell_loads if not sl.is_self_weight]
+        shell_loads = [sl for sl in lc.shell_loads if not _renewable_weight(lc, sl)]
         if has_shell:
-            shell_loads += [sl.model_copy(update={"generated_by": shell_mark}) for sl in fresh.shell_loads]
+            shell_loads += fresh.shell_loads
         lc.element_loads, lc.shell_loads = element_loads, shell_loads
         out[str(lc.id)] = (element_loads, shell_loads)
     return out

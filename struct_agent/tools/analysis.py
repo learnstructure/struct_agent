@@ -113,7 +113,7 @@ def run_analysis(
         Omit when running a stored ``ModalAnalysis`` case to use its stored count.
     include_self_weight
         Whether to automatically compute and include element self-weight for any
-        load case where ``include_self_weight=True`` (default: True).
+        load case where ``self_weight_multiplier > 0`` (default: True).
     include_shear_deformation
         Whether to consider Timoshenko shear deformation in frame/beam elements.
     mass_source

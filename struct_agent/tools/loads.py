@@ -215,10 +215,8 @@ def apply_gravity_loads(
         messages.append(f"The superimposed dead load is in pattern {dead_case.id!r} with the member self-weight "
                         "(super_dead_case_id names the dead pattern).")
     if dead_case.load_type == "super_dead":
-        carried = "the superimposed dead load and the member self-weight" if include_self_weight else (
-            "the superimposed dead load")
         messages.append(f"Load pattern {dead_case.id!r} keeps its load type super_dead and now carries the dead "
-                        f"loads: {carried}.")
+                        "loads: the superimposed dead load.")
     from .model import merge_defaults_applied
 
     merge_defaults_applied(project, applied, set() if applied else {(defaults.SUPER_DEAD_CASE_ID.name, None)})
@@ -231,6 +229,7 @@ def apply_gravity_loads(
             "super_dead_case_id": dead_case.id if super_dead_case is None else super_dead_case.id,
             "live_case_id": live_case.id,
             "self_weight_case_id": dead_case.id if include_self_weight else None,
+            "self_weight_multiplier": dead_case.self_weight_multiplier,
             "n_dead_loads": len(dead_case.element_loads),
             **({} if super_dead_case is None else {"n_super_dead_loads": len(super_dead_case.element_loads)}),
             "n_live_loads": len(live_case.element_loads),
@@ -262,15 +261,20 @@ _MAX_FLOOR_PRESSURE_KPA = 50.0
 
 def _case_total(project: Any, case_id: str) -> float:
     """Total vertical load of one load case (sum of its loads, in the model force unit)."""
-    from struct_core import MassSource, MassSourceFactor
-    from struct_load.engine.mass_source import calculate_mass_source
+    from struct_core import vertical_axis
+    from struct_link.compare import model_applied_resultant
 
-    source = MassSource(
-        id=f"total_{case_id}", factors=[MassSourceFactor(load_case_id=case_id, factor=1.0)],
-        include_element_mass=False, include_added_mass=False,
-    )
-    res = calculate_mass_source(project, mass_source=source)
-    return round(res.total_mass["X"] * res.gravity_accel, 3)
+    # Report the stored gravity takeoff. Between resizing and the next analysis
+    # the generated loads still describe the previous sections (D9).
+    model = project.model
+    case = next((lc for lc in model.load_cases if lc.id == case_id), None)
+    if case is not None and any(load.self_weight_origin for load in (*case.element_loads, *case.shell_loads)):
+        stored = case.model_copy(update={"self_weight_multiplier": 0.0})
+        model = model.model_copy(update={"load_cases": [stored]})
+    resultant = model_applied_resultant(model, case_id)
+    if resultant is None:
+        raise ValueError(f"Unknown gravity pattern {case_id!r}.")
+    return round(-resultant[1 if vertical_axis(project.model) == "y" else 2], 3)
 
 
 @keeps_generated_mass_source
@@ -1040,9 +1044,10 @@ def apply_self_weight(
     *,
     target_case_id: Optional[str] = None,
     direction: Optional[str] = None,
+    self_weight_multiplier: Optional[float] = None,
 ) -> ToolResult:
     """
-    Materialize member self-weight distributed loads for any load case where include_self_weight=True.
+    Materialize member self-weight distributed loads for any load case where self_weight_multiplier > 0.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -1065,11 +1070,8 @@ def apply_self_weight(
         )
 
     try:
-        run_apply_self_weight(
-            project,
-            target_case_id=target_case_id,
-            direction=direction,
-        )
+        run_apply_self_weight(project, target_case_id=target_case_id, direction=direction,
+                              self_weight_multiplier=self_weight_multiplier)
     except Exception as exc:
         return ToolResult.failure(
             "apply_self_weight",
@@ -1085,6 +1087,8 @@ def apply_self_weight(
         data={
             "n_load_cases": len(project.model.load_cases),
             "total_element_loads": n_loads,
+            "patterns": [{"id": lc.id, "self_weight_multiplier": lc.self_weight_multiplier}
+                         for lc in project.model.load_cases],
         },
         next_suggested_stage="LOADS_APPLIED",
     )

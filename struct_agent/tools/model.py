@@ -1045,7 +1045,7 @@ def inspect_project(project: Project) -> ToolResult:
     """
     Summary of the project for the agent: title, author, units, and the counts of the model and of the stored
     results; compact lists of the sections (ID, type, material, dimensions), materials (``_material_summary``), load
-    cases (ID, load type, number of loads, self-weight), load combination IDs, and analysis case IDs; and the
+    cases (ID, load type, number of loads, self_weight_multiplier), load combination IDs, and analysis case IDs; and the
     diaphragms. Element connectivity is not listed: it is too large for a real model.
     """
     if project is None or getattr(project, "model", None) is None:
@@ -1083,7 +1083,7 @@ def inspect_project(project: Project) -> ToolResult:
         "load_cases": [{"id": lc.id, "load_type": lc.load_type,
                         "n_loads": len(lc.point_loads) + len(lc.element_loads) + len(lc.element_point_loads)
                         + len(lc.area_loads) + len(lc.shell_loads),
-                        "include_self_weight": lc.include_self_weight} for lc in model.load_cases],
+                        "self_weight_multiplier": lc.self_weight_multiplier} for lc in model.load_cases],
         "load_combination_ids": [c.id for c in model.load_combinations],
         "analysis_case_ids": [ac.id for ac in model.analysis_cases],
     }

@@ -90,7 +90,7 @@ def test_import_sap2000_with_self_weight(fixtures_dir):
     # Element loads should have been augmented with self-weight
     dead_case = next(lc for lc in project.model.load_cases if lc.id == "DEAD")
     assert len(dead_case.element_loads) >= 1
-    assert dead_case.include_self_weight is False
+    assert dead_case.self_weight_multiplier == 1.0
 
 
 def test_import_sap2000_allow_partial_import_flag(tmp_path):

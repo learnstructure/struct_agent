@@ -219,7 +219,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
                               dimension="2d").data["project"]
     proj.model.load_cases.append(LoadCase(id="Finishes", load_type="super_dead"))
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
-                               dead_case_id="Finishes", live_case_id="Occupancy").ok
+                               super_dead_case_id="Finishes", live_case_id="Occupancy").ok
     assert set_seismic_criteria(
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
@@ -267,11 +267,11 @@ def test_gravity_tool_states_that_a_super_dead_target_keeps_its_type():
     project.model.load_cases.append(LoadCase(id="SDL", load_type="super_dead"))
     # partition_weight at the §12.7.2 item 2 minimum: no partition message, so the super_dead note is the only one
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
-                              dead_case_id="SDL", partition_weight=0.48)
+                              dead_case_id="SDL", partition_weight=0.48, include_self_weight=False)
     assert res.ok, res.error
     assert res.data["messages"] == [
         "Load pattern 'SDL' keeps its load type super_dead and now carries the dead loads: the superimposed dead "
-        "load and the member self-weight."]
+        "load."]
     assert _types(project)["SDL"] == "super_dead"
 
 

@@ -57,7 +57,7 @@ def _frame(combinations: List[LoadCombination]) -> Project:
         base_elevation=0.0,
         stories=[Story(name="Story1", elevation=3.5)],
         load_cases=[
-            LoadCase(id="DEAD", load_type="dead", include_self_weight=True,
+            LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0,
                      element_loads=[DistributedLoad(element_id=f"B{k}", wz=-10.0) for k in range(4)]),
             LoadCase(id="LIVE", load_type="live",
                      element_loads=[DistributedLoad(element_id=f"B{k}", wz=-5.0) for k in range(4)]),

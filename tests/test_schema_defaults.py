@@ -368,7 +368,7 @@ def test_inspect_project_counts_the_loads_of_each_case():
     assert generate_load_combinations(project).ok
     data = inspect_project(project).data
     for row, lc in zip(data["load_cases"], project.model.load_cases):
-        assert row == {"id": lc.id, "load_type": lc.load_type, "include_self_weight": lc.include_self_weight,
+        assert row == {"id": lc.id, "load_type": lc.load_type, "self_weight_multiplier": lc.self_weight_multiplier,
                        "n_loads": len(lc.point_loads) + len(lc.element_loads) + len(lc.element_point_loads)
                        + len(lc.area_loads) + len(lc.shell_loads)}
     assert data["load_combination_ids"] == [c.id for c in project.model.load_combinations]
@@ -414,3 +414,19 @@ def test_gravity_case_id_defaults_match_struct_load():
     params = inspect.signature(LoadGenerator.apply_gravity_loads).parameters
     assert D.DEAD_CASE_ID.value == params["dead_case_id"].default
     assert D.LIVE_CASE_ID.value == params["live_case_id"].default
+
+
+def test_c16_pattern_report():
+    from struct_core import LoadCase
+
+    project = create_frame_model(num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, fc=27580.0).data["project"]
+    project.model.load_cases = [LoadCase(id="D", load_type="dead", self_weight_multiplier=0.5)]
+    assert inspect_project(project).data["load_cases"][0]["self_weight_multiplier"] == 0.5
+    from struct_agent.tools.loads import apply_self_weight
+
+    field = SCHEMAS["apply_self_weight"]["parameters"]["properties"]["self_weight_multiplier"]
+    assert field["type"] == "number" and "0 = none, 1 = full self-weight" in field["description"]
+    for scale in (1.2, 0.0):
+        result = apply_self_weight(project, target_case_id="D", self_weight_multiplier=scale)
+        assert result.ok and result.data["patterns"] == [{"id": "D", "self_weight_multiplier": scale}]
+        assert bool(project.model.load_cases[0].element_loads) == (scale > 0)
