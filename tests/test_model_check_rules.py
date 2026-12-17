@@ -596,6 +596,27 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
     assert any("SDL" in nc.item for nc in nc_dld)
 
 
+def test_mc06_still_reports_a_double_counted_self_mass_that_the_reader_dropped():
+    """Core step C15b: the readers drop (partial import) a mass source whose element self-mass the ecosystem cannot
+    count as the program does (element self-mass and a self-weight pattern: counted twice, CSI Analysis Reference
+    Manual §17.21.1). MC06 reads the program inventory, so it still reports the double count instead of 'not
+    checked'; any other drop of the source still makes it not checked."""
+    proj, rr = _clean_3d_project()
+    rr.inventory.mass_sources[0].loads.append(ProgramMassSourceLoad(load_pattern="DEAD", multiplier=1.0))
+    rr.dropped_items.append(DroppedItem(kind="mass_source", label="Mass source MS1 (self-weight of the listed patterns)",
+                                        object_ids=["MS1"], reason="counts the element self-mass 2 times"))
+    findings, not_checked = check_mc06(proj, rr)
+    assert [(f.severity, f.objects) for f in findings] == [
+        ("error", [("mass_source", "MS1"), ("load_pattern", "DEAD")])]
+    assert not_checked == []
+    # A source dropped for another reason, with a self-mass the ecosystem can count: not checked, no finding
+    other_proj, other_rr = _clean_3d_project()
+    other_rr.dropped_items.append(DroppedItem(kind="mass_source", label="Mass source MS1", object_ids=["MS1"],
+                                              reason="unparsable multiplier"))
+    f_other, nc_other = check_mc06(other_proj, other_rr)
+    assert f_other == [] and [nc.item for nc in nc_other] == ["MC06"]
+
+
 # ── MC07 ─────────────────────────────────────────────────────────────────────
 
 def test_mc07_unrecognized_load_pattern_types_and_rule8():

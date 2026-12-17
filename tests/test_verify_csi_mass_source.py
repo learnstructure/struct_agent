@@ -154,7 +154,7 @@ def test_stored_modal_result_is_compared_with_the_generated_source(stub_program:
     assert "MODAL" in r.data["cases_compared"] and not r.data["not_compared_cases"]
     (pushed, kwargs), = stub_program.pushes
     _assert_pushed_asce7(pushed.model)
-    assert kwargs["match_mass_source"] is True
+    assert "match_mass_source" not in kwargs  # one rule for every push (C15b)
     assert _modal_row(r.data, "modal_period")["status"] == "agree"
     assert r.data["all_agreed"], r.data["summary_table"]
     from struct_link.compare import run_ecosystem_with_loads
@@ -261,7 +261,8 @@ def _program_mass_totals(model: Any, units: str, program: str) -> Tuple[float, f
 
     u = parse_units(units)
     g = u.gravity_acceleration
-    forms, mass_only, _ = csi_mass_source_forms(model, match_mass_source=True)
+    plan = csi_mass_source_forms(model)
+    forms, mass_only = plan.forms, plan.mass_only_patterns
     form = next(f for f in forms if f.is_default)
     include_added = form.include_elements if program == "sap2000" else form.include_added_mass
     nodes = {str(n.id): n for n in model.nodes}
@@ -361,8 +362,9 @@ def test_pushed_form_gives_the_ecosystem_mass_with_joint_mass_and_self_weight(st
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_live_joint_mass_and_self_weight_pattern(program: str) -> None:
     """The frame with directional joint masses and Dead's self-weight, analysed (static and MODAL with the generated
-    ASCE 7-22 source), verified against the stored results: every quantity agrees, modal periods included. Only the
-    instances the call starts may appear, and none is left running."""
+    ASCE 7-22 source), verified against the stored results: every quantity agrees, modal periods included. Since D17
+    Dead holds the self-weight alone and is not listed, so MS_ASCE7 is pushed 1:1, with no mass-only pattern (core
+    step C15b; the C13 frame listed Dead). Only the instances the call starts may appear, and none is left running."""
     from struct_agent import verify_with_csi
     from struct_link.backends.csi.com import program_pids
     from struct_link.compare import etabs_availability, sap2000_availability
@@ -378,7 +380,7 @@ def test_live_joint_mass_and_self_weight_pattern(program: str) -> None:
     assert program_pids(image) - before == set()
     assert r.ok, r.error
     assert r.data["result_source"] == "stored" and "MODAL" in r.data["cases_compared"]
-    assert any("Dead_MASS" in m for m in r.data["push_messages"])
+    assert not any("_MASS" in m for m in r.data["push_messages"])
     period = _modal_row(r.data, "modal_period")
     assert period["status"] == "agree", r.data["summary_table"]
     assert r.data["all_agreed"], r.data["summary_table"]

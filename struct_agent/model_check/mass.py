@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from struct_core import DroppedItem, ModelCheckFinding, ModelReadReport, NotChecked, Project
-from struct_link.backends.csi.mapping import load_type_from_csi
+from struct_link.backends.csi.mapping import imported_element_mass, load_type_from_csi
 
 from .codes import model_seismic_gate, with_note
 from .common import _ZERO_TOL, _dropped_by_kinds, _format_dropped_sample
@@ -82,6 +82,22 @@ def _select_active_mass_source(
             )
         ]
     return active_ms, not_checked
+
+
+def _self_mass_drop(item: DroppedItem, inventory: Any) -> bool:
+    """Whether the reader dropped this mass source only because the ecosystem cannot count its element self-mass as
+    the program does (``struct_link.backends.csi.mapping.imported_element_mass``, core step C15b). MC06 checks such a
+    source in the program inventory, as the program states it."""
+    if len(item.object_ids) != 1:
+        return False
+    source = next((ms for ms in inventory.mass_sources if ms.name == item.object_ids[0]), None)
+    if source is None:
+        return False
+    sw_mult = {lp.name: float(lp.self_weight_multiplier) for lp in inventory.load_patterns}
+    loads = [(x.load_pattern, float(x.multiplier)) for x in source.loads]
+    if any(p not in sw_mult for p, _ in loads):  # a pattern the program inventory does not hold: not decided here
+        return False
+    return imported_element_mass(source.name, source.include_elements, loads, sw_mult, program="CSI")[0] is None
 
 
 def _check_mc06_double_counted_self_mass(active_ms: Any, sw_upper: Set[str]) -> List[ModelCheckFinding]:
@@ -328,7 +344,8 @@ def check_mc06(
     if not gate.runs:
         return [], [NotChecked(item="MC06", reason=gate.reason[0].upper() + gate.reason[1:] + ".")]
     dropped = read_report.dropped_items
-    dropped_ms = [d for d in _dropped_by_kinds(dropped, ("mass_source",)) if "INCLUDELATERALMASS" not in d.label]
+    dropped_ms = [d for d in _dropped_by_kinds(dropped, ("mass_source",))
+                  if "INCLUDELATERALMASS" not in d.label and not _self_mass_drop(d, read_report.inventory)]
     active_ms, not_checked = _select_active_mass_source(read_report.inventory.mass_sources, dropped_ms)
     if active_ms is None:
         return [], not_checked

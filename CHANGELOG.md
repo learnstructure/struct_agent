@@ -7,6 +7,31 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Changed
+- **The exchange side of D17: the mass source the engineer sees is the one SAP2000 and ETABS get, and the one an
+  import gives back (core step C15b, 15 December 2026).**
+  - *Export report.* `export_to_sap2000` and `export_to_etabs` write the mass sources in the one form of every writer
+    (`struct_link` `mapping.csi_mass_source_forms`; the generated `MS_ASCE7` 1:1) and report it:
+    `mass_sources_written` (each source as the program gets it), `mass_only_patterns` (each `<pattern>_MASS` the writer
+    added for a pattern that carries the self-weight and other loads, with the pattern it copies, the sources, and the
+    reason, CSI Analysis Reference Manual §17.21.1), and `messages` (the writer's notes, not reported before).
+  - *`verify_with_csi`* pushes with the writers' form (`match_mass_source` is removed from `struct_link`), and
+    `_verification_mass_source` no longer carries descriptions or a third branch: since C15a each case takes its
+    `mass_source_id` or the active source (or is refused), so the pushed source is the model's default mass source if
+    a case uses it, else the first case's source. Results unchanged (`tests/test_verify_csi_mass_source.py`).
+  - *MC06* still reports a double-counted element self-mass when the reader drops that source (partial import, as
+    `import_open_model` reads): a source dropped only because the ecosystem cannot count its self-mass
+    (`mapping.imported_element_mass`, recomputed from the program inventory) is checked in the inventory, not listed as
+    not checked. Test: `tests/test_model_check_rules.py::test_mc06_still_reports_a_double_counted_self_mass_that_the_reader_dropped`.
+  - Tests: `tests/test_mass_source_exchange.py` (a studio-like model, 2D and 3D, through `.s2k` and `.e2k` and back:
+    the same patterns, `Superimposed Dead` intact, the same source, total mass per direction, and periods to 1e-9; a
+    `Dead` with an extra line load, a pinned beam, and a joint mass gets a reported `Dead_MASS` and keeps its mass);
+    live (`--csi`): `test_the_studio_model_round_trips_through_the_programs` in the same file (SAP2000 27 and ETABS 23:
+    the push, its periods to the verification tolerance, and the written `.s2k` and `.e2k` opened, with
+    `Superimposed Dead` and `MS_ASCE7` as written).
+  - `tests/test_verify_csi_mass_source.py::test_live_joint_mass_and_self_weight_pattern` expected a `Dead_MASS` push
+    message; since C15a `Dead` holds the self-weight alone and is not listed, so it now expects none (the live
+    test was not run in C15a; found in the C15b live run).
+
 - **The seismic mass source is defined while modeling and is visible; nothing is built at run time (core step C15a,
   decision D17, 15 December 2026).**
   - *Superimposed dead load in its own pattern.* `apply_gravity_loads` puts the superimposed dead load in the pattern

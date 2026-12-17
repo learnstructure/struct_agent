@@ -180,6 +180,7 @@ def export_to_sap2000(
             "n_elements": len(project.model.elements),
             **({"dropped_items": writer.dropped_items} if getattr(writer, "dropped_items", None) else {}),
             **({"dropped_springs": writer.dropped_springs} if getattr(writer, "dropped_springs", None) else {}),
+            **_written_mass_sources(writer),
         },
     )
 
@@ -349,8 +350,23 @@ def export_to_etabs(
             "n_elements": len(project.model.elements),
             **({"dropped_items": writer.dropped_items} if getattr(writer, "dropped_items", None) else {}),
             **({"dropped_springs": writer.dropped_springs} if getattr(writer, "dropped_springs", None) else {}),
+            **_written_mass_sources(writer),
         },
     )
+
+
+def _written_mass_sources(writer: Any) -> Dict[str, Any]:
+    """The export report of the mass sources (decision D17): each mass source as the program gets it (flags and
+    listed patterns), each mass-only pattern the writer added (``<pattern>_MASS``, with the pattern it copies, the
+    sources that list it, and the reason), and the writer's messages (the mass source notes among them)."""
+    out: Dict[str, Any] = {}
+    if getattr(writer, "written_mass_sources", None):
+        out["mass_sources_written"] = list(writer.written_mass_sources)
+    if getattr(writer, "mass_only_patterns", None):
+        out["mass_only_patterns"] = list(writer.mass_only_patterns)
+    if getattr(writer, "messages", None):
+        out["messages"] = list(writer.messages)
+    return out
 
 
 MOMENT_MAGNIFICATION_REASON = "not compared: moment magnification (ACI 318-25 §6.6.4)"
@@ -503,16 +519,17 @@ def _verification_mass_source(
 ) -> tuple[Optional[Any], Dict[str, str], List[str]]:
     """The one mass source of the modal and response spectrum cases that ``verify_with_csi`` pushes.
 
-    Each case is resolved as the analysis tools resolve it (``resolve_dynamic_mass_source``): a modal case as
-    ``run_analysis`` solves it, a response spectrum case with the source of its modal case as
-    ``run_response_spectrum`` solves it (CSI Analysis Reference Manual §17.21.3). SAP2000 and ETABS solve every modal
-    case with the default mass source (the export refuses another one, ``_check_modal_case_mass_source``), so one
-    source is pushed. When the cases resolve to different sources, the pushed one is the model's default mass source
-    (``mapping.default_mass_source``) if a case uses it, else the source of the first case; each case on another
-    source is returned as not comparable, with the reason.
+    Each case takes the source the analysis tools give it (``resolve_dynamic_mass_source``): a modal case its
+    ``mass_source_id``, else the active source (decision D17: there is no run-time source, and a case without either is
+    refused); a response spectrum case the source of its modal case (CSI Analysis Reference Manual §17.21.3).
+    SAP2000 and ETABS solve every modal case with the default mass source (the export refuses another one,
+    ``_check_modal_case_mass_source``), so one source is pushed: the model's default mass source
+    (``mapping.default_mass_source``, the active one) if a case uses it, else the source of the first case. Each case
+    on another source is returned as not comparable, with the reason.
 
     Returns ``(mass_source or None when no case is pushed, {case ID: reason not compared}, notes)``. Raises
-    ``ValueError`` when a case cannot be resolved (such as an undefined mass source).
+    ``ValueError`` when a case has no source (no ``mass_source_id`` and no active source, an undefined source, or a
+    generated source that no longer matches the load patterns).
     """
     from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
     from struct_link.backends.csi.mapping import default_mass_source
@@ -521,7 +538,7 @@ def _verification_mass_source(
     from .rsa_cases import _resolve_modal_for_stored_rsa
 
     stored_by_id = {str(ac.id): ac for ac in (getattr(project.model, "analysis_cases", None) or [])}
-    resolved: List[tuple[str, str, Any, str]] = []  # (case ID, kind, source, description)
+    resolved: List[tuple[str, str, Any]] = []  # (case ID, kind, source)
     for ac in getattr(csi_model, "analysis_cases", None) or []:
         if isinstance(ac, ModalAnalysis):
             # A stored result of a case not in the model was solved without a stored case (run_analysis)
@@ -532,33 +549,26 @@ def _verification_mass_source(
             kind, subject = "response spectrum case", f"response spectrum {ac.id}"
         else:
             continue
-        ms, desc, _ = resolve_dynamic_mass_source(
-            project, subject=subject, stored_case=stored, explicit_mass_source=None
-        )
-        resolved.append((str(ac.id), kind, ms, desc))
+        ms, _, _ = resolve_dynamic_mass_source(project, subject=subject, stored_case=stored, explicit_mass_source=None)
+        resolved.append((str(ac.id), kind, ms))
     if not resolved:
         return None, {}, []
 
     model_default = default_mass_source(project.model)
-    if all(ms == resolved[0][2] for _, _, ms, _ in resolved):
-        chosen, chosen_desc, basis = resolved[0][2], resolved[0][3], None
-    elif model_default is not None and any(ms == model_default for _, _, ms, _ in resolved):
-        chosen = model_default
-        chosen_desc = next(d for _, _, ms, d in resolved if ms == model_default)
-        basis = "the model's default mass source"
+    if model_default is not None and any(ms == model_default for _, _, ms in resolved):
+        chosen, basis = model_default, "the model's default mass source"
     else:
-        chosen, chosen_desc = resolved[0][2], resolved[0][3]
-        basis = f"the mass source of {resolved[0][1]} {resolved[0][0]}, the first case"
+        chosen, basis = resolved[0][2], f"the mass source of {resolved[0][1]} {resolved[0][0]}, the first case"
     not_comparable = {
         cid: (
-            f"not compared: {kind} {cid} uses mass source {desc}, and {prog_label} solves every modal case with its "
-            f"one default mass source, {chosen_desc} ({basis}; CSI Analysis Reference Manual §17.21.3)"
+            f"not compared: {kind} {cid} uses mass source {ms.id}, and {prog_label} solves every modal case with its "
+            f"one default mass source, {chosen.id} ({basis}; CSI Analysis Reference Manual §17.21.3)"
         )
-        for cid, kind, ms, desc in resolved
+        for cid, kind, ms in resolved
         if ms != chosen
     }
     notes = [
-        f"Mass source of the modal and response spectrum cases: {chosen_desc}, resolved as the analysis tools resolve "
+        f"Mass source of the modal and response spectrum cases: {chosen.id}, resolved as the analysis tools resolve "
         f"it and pushed to {prog_label} as its default mass source, in the form whose program mass equals the "
         "ecosystem's."
     ]
@@ -828,7 +838,6 @@ def verify_with_csi(
                 allow_shells=False,
                 allow_partial_export=False,
                 writer_name="verify_with_csi",
-                match_mass_source=True,
             )
     except ValueError as exc:
         return _unsupported_model(prog_label, exc)
