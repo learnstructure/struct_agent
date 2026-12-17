@@ -405,3 +405,12 @@ def test_rebar_unit_weight_is_the_conventional_steel_unit_weight():
         assert bar["weight"] == pytest.approx(3.40 * math.pi * bar["diameter"] ** 2 / 4.0, rel=2e-3), size
     assert D.REBAR_FU.value == 90.0 and D.REBAR_FU.source == (
         "ASTM A615 Grade 60 minimum tensile strength (ASTM table not in references/)")
+
+
+def test_gravity_case_id_defaults_match_struct_load():
+    """DEAD_CASE_ID and LIVE_CASE_ID in defaults.py equal LoadGenerator.apply_gravity_loads defaults (D18)."""
+    from struct_load import LoadGenerator
+
+    params = inspect.signature(LoadGenerator.apply_gravity_loads).parameters
+    assert D.DEAD_CASE_ID.value == params["dead_case_id"].default
+    assert D.LIVE_CASE_ID.value == params["live_case_id"].default

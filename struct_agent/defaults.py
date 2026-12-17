@@ -123,9 +123,15 @@ SOIL_UNIT_WEIGHT = EngineeringDefault(
     "soil_unit_weight", 18.0, "kN/m^3", "assumed unit weight of backfill; confirm by geotechnical investigation",
     "weight_density", "kN, m")
 
-# Gravity (apply_gravity_loads, the studio's Floor Gravity dialog and frame wizards; decision D17, approved by the user
-# on 15 December 2026): the superimposed dead load goes into its own pattern of load type super_dead, so that the dead
-# pattern holds the member self-weight alone and the seismic mass source exchanges 1:1 with SAP2000 and ETABS
+# Gravity (apply_gravity_loads, the studio's Floor Gravity dialog and frame wizards; decisions D17 and D18):
+# the dead pattern holds the member self-weight, live holds the live load, and the superimposed dead load goes into
+# its own pattern of load type super_dead, so that the seismic mass source exchanges 1:1 with SAP2000 and ETABS
+DEAD_CASE_ID = EngineeringDefault(
+    "dead_case_id", "Dead", None,
+    "standard self-weight dead load pattern ID (struct_load LoadGenerator.apply_gravity_loads; decision D18)")
+LIVE_CASE_ID = EngineeringDefault(
+    "live_case_id", "Live", None,
+    "standard live load pattern ID (struct_load LoadGenerator.apply_gravity_loads; decision D18)")
 SUPER_DEAD_CASE_ID = EngineeringDefault(
     "super_dead_case_id", "Superimposed Dead", None,
     "decision D17: the superimposed dead load in its own pattern (load type super_dead); the dead pattern keeps the "

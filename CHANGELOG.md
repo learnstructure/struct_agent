@@ -6,6 +6,13 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- **Standard dead and live pattern ID constants in `defaults.py` (decision D18, 16 December 2026).**
+  Added `DEAD_CASE_ID` (`"Dead"`) and `LIVE_CASE_ID` (`"Live"`) beside `SUPER_DEAD_CASE_ID` in `struct_agent/defaults.py`
+  so the studio wizards reuse the ecosystem pattern IDs without duplicating literals. Test:
+  `tests/test_schema_defaults.py::test_gravity_case_id_defaults_match_struct_load` checks both against
+  `struct_load.LoadGenerator.apply_gravity_loads`.
+
 ### Changed
 - **The exchange side of D17: the mass source the engineer sees is the one SAP2000 and ETABS get, and the one an
   import gives back (core step C15b, 15 December 2026).**
