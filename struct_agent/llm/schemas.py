@@ -80,6 +80,13 @@ def _filter_properties(member_types: tuple) -> Dict[str, Any]:
                                      "list them."},
     }
 
+_EXISTING_LOADS = {
+    "type": "string", "enum": ["replace", "add"],
+    "description": "Omit to refuse other loads. 'replace' deletes the pattern's other loads. 'add' keeps them "
+                   "and may double count if they describe the same load. Ask the user before choosing.",
+}
+
+
 ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
@@ -509,6 +516,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "existing_loads": _EXISTING_LOADS,
                     "occupancy": {
                         "type": "string",
                         "description": "ASCE 7-22 Table 4.3-1 occupancy (sets the live load; 'office' adds the 15 psf partition allowance)",
@@ -522,10 +530,10 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "two_way": {"type": "boolean", "description": "Force two-way (45-degree yield-line) floor panel distribution in 3D frames"},
                     "include_self_weight": {"type": "boolean", "description": "Whether to automatically compute and apply member self-weight", "default": True},
                     "allow_partial_floor": {"type": "boolean", "description": "Whether to allow floor panels that are not fully closed without raising an error", "default": False},
-                    "dead_case_id": {"type": "string", "description": "Load pattern for the member self-weight; 'Dead' when omitted. A new ID creates a dead pattern. An existing pattern must be dead (super_dead is allowed only without self-weight) and hold no loads other than those of an earlier apply_gravity_loads run; otherwise the call is refused."},
-                    "live_case_id": {"type": "string", "description": "Load pattern for the live load; 'Live' when omitted. A new ID creates a live pattern. An existing pattern must be of type live and hold no loads other than those of an earlier apply_gravity_loads run."},
-                    "partition_case_id": {"type": "string", "description": "Load pattern for the partition weight (seismic weight only); 'PartitionWeight' when omitted. An existing pattern must be of type partition and hold no loads other than those of an earlier apply_gravity_loads run."},
-                    "super_dead_case_id": {"type": "string", "description": f"Load pattern for the superimposed dead load (load type super_dead); {D.SUPER_DEAD_CASE_ID.value!r} when omitted (reported in defaults_applied). A new ID creates it; an existing pattern must be of type super_dead or dead and hold no loads other than those of an earlier apply_gravity_loads run. The ID of the dead pattern puts the superimposed dead load with the self-weight."},
+                    "dead_case_id": {"type": "string", "description": "Load pattern for the member self-weight; 'Dead' when omitted. A new ID creates a dead pattern. An existing pattern must be dead (super_dead is allowed only without self-weight)."},
+                    "live_case_id": {"type": "string", "description": "Load pattern for the live load; 'Live' when omitted. A new ID creates a live pattern. An existing pattern must be of type live."},
+                    "partition_case_id": {"type": "string", "description": "Load pattern for the partition weight (seismic weight only); 'PartitionWeight' when omitted. An existing pattern must be of type partition."},
+                    "super_dead_case_id": {"type": "string", "description": f"Load pattern for the superimposed dead load (load type super_dead); {D.SUPER_DEAD_CASE_ID.value!r} when omitted (reported in defaults_applied). A new ID creates it; an existing pattern must be of type super_dead or dead. The ID of the dead pattern puts the superimposed dead load with the self-weight."},
                 },
                 "required": ["occupancy", "superimposed_dead"],
             },
@@ -609,6 +617,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "existing_loads": _EXISTING_LOADS,
                     "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
                     "distribution": {"type": "string", "enum": ["face", "uniform"], "description": "Seismic force distribution across story nodes: 'face' for exterior perimeter nodes or 'uniform' across all floor nodes", "default": "face"},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": D.ECCENTRICITY_RATIO.value},
@@ -619,7 +628,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "flat_roof_snow_pressure": {"type": "number", "description": "Flat roof snow load p_f in the model pressure unit: the snow patterns enter W at 15% only where p_f exceeds 45 psf (2.16 kN/m², ASCE 7-22 §12.7.2 item 4). It states a §12.7.2 selection instead of the active mass source. When it is not given, p_f is read from the snow patterns' recorded snow_record (largest when several, reported); a snow pattern without a record and without a stated p_f is refused."},
                     "custom_period": {"type": "number", "description": "Fundamental period T in seconds from a substantiated analysis; limited to C_u T_a (ASCE 7-22 §12.8.2), and the result says when the limit applied. Omit it to use T_a."},
                     "period_modal_case_id": {"type": "string", "description": "ID of a modal analysis case of the model: before each ELF computation it is run on the current model and T is the period of the mode with the largest mass participation in the direction, limited to C_u T_a (§12.8.2). Not with custom_period."},
-                    "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction and hold no loads other than those of an earlier ELF run."},
+                    "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction."},
                 },
             },
         },
@@ -643,6 +652,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "existing_loads": _EXISTING_LOADS,
                     "wind_speed": {"type": "number", "description": "Basic wind speed V (ASCE 7-22 §26.5) in mi/h in models with inch or foot lengths, in m/s in models with SI lengths (Eq. 26.10-1 or 26.10-1.SI), unless wind_speed_unit states the unit. Refused outside 20 to 150 m/s (44.7 to 335.5 mph)."},
                     "wind_speed_unit": {"type": "string", "enum": ["mph", "m/s"], "description": "Unit of wind_speed when it is not the model's (mph in models with inch or foot lengths, m/s with SI lengths); V is converted, and the result reports the V used with its unit."},
                     "tributary_width": {"type": "number", "description": "Loaded width of the frame for wind, model length unit"},
@@ -651,7 +661,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "topographic_factor_kzt": {"type": "number", "description": f"Topographic factor K_zt of ASCE 7-22 §26.8.2 (Eq. 26.8-1, at least 1.0) for a site on a hill, ridge, or escarpment. Default {value_text(D.TOPOGRAPHIC_FACTOR_KZT)}, reported with its source: {D.TOPOGRAPHIC_FACTOR_KZT.source}."},
                     "ground_elevation_factor_ke": {"type": "number", "description": f"Ground elevation factor K_e of ASCE 7-22 §26.9 (Table 26.9-1). Default {value_text(D.GROUND_ELEVATION_FACTOR_KE)}, reported with its source: {D.GROUND_ELEVATION_FACTOR_KE.source}."},
                     "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
-                    "wind_case_id": {"type": "string", "description": "Load pattern for the wind loads; 'Wind_X' or 'Wind_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a wind pattern of the same direction and hold no loads other than those of an earlier wind run."},
+                    "wind_case_id": {"type": "string", "description": "Load pattern for the wind loads; 'Wind_X' or 'Wind_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a wind pattern of the same direction."},
                 },
                 "required": ["wind_speed", "tributary_width"],
             },
@@ -1538,6 +1548,35 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         },
     },
 ]
+
+
+ENGINEERING_TOOL_SCHEMAS.extend([
+    {"type": "function", "function": {
+        "name": "apply_roof_loads",
+        "description": "Generate roof live and optional snow loads in model units.",
+        "parameters": {"type": "object", "properties": {
+            "existing_loads": _EXISTING_LOADS,
+            **{key: {"type": "number"} for key in (
+                "tributary_width", "ground_snow_load", "roof_live_load", "tributary_area",
+                "exposure_factor_ce", "roof_r_value", "thermal_factor_ct")},
+            "one_way_span": {"type": "string", "enum": ["x", "y"]},
+            "two_way": {"type": "boolean"},
+            "thermal_condition": {"type": "string", "enum": [
+                "heated_unventilated", "unheated", "freezer", "greenhouse"]},
+            "risk_category": {"type": "string"},
+            "snow_case_id": {"type": "string"},
+            "roof_live_case_id": {"type": "string"},
+        }, "required": []}}},
+    {"type": "function", "function": {
+        "name": "distribute_area_loads",
+        "description": "Distribute area panels onto bounding beams in their own load patterns.",
+        "parameters": {"type": "object", "properties": {
+            "existing_loads": _EXISTING_LOADS,
+            "target_case_id": {"type": "string"},
+            "load_type_filter": {"type": "string"},
+            "design_action": {"type": "string", "enum": ["moment", "shear"]},
+        }, "required": []}}},
+])
 
 
 def get_tool_schemas() -> List[Dict[str, Any]]:

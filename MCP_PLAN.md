@@ -239,7 +239,7 @@ The ChatGPT web chat reaches only remote servers [O2]. A remote server is a late
 
 ### 2.3 Tools from the existing registry
 
-- **Tool list.** `get_tool_schemas()` gives 49 schemas (48 until 13 December 2026 when C7b added `define_response_spectrum_analysis`). For each tool of the chosen toolset, the server lists
+- **Tool list.** `get_tool_schemas()` gives 51 schemas (C17 added roof and area distribution on 17 December 2026). For each tool of the chosen toolset, the server lists
   `name = function.name`, `description = function.description`, and `inputSchema = function.parameters`, unchanged.
   It adds MCP annotations from the classification of §3.2.
 - **Calls.** The server holds one `AgentRunner`, built with a provider that never generates (the pattern of
@@ -469,7 +469,7 @@ Classes (in `mcp_server/toolsets.py` since M0, as `TOOL_CLASSES`):
 | `inspect_project`, `validate_model`, `inspect_analysis_results`, `inspect_dynamic_results`, `analysis_case_statuses`, `inspect_design_results`, `inspect_detailing_results`, `describe_model`, `describe_results`, `describe_edits` | R | yes |
 | `import_open_model`, `import_open_results` | P (they read the engineer's program without a change, and replace the server's project) | yes |
 | `check_model`, `check_results` | P (they store their report on the project) | yes |
-| `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `set_load_pattern_types`, `generate_load_combinations`, `run_analysis`, `run_time_history`, `run_response_spectrum`, `run_design` | P | yes |
+| `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `apply_roof_loads`, `distribute_area_loads`, `set_load_pattern_types`, `generate_load_combinations`, `run_analysis`, `run_time_history`, `run_response_spectrum`, `run_design` | P | yes |
 | `import_from_sap2000`, `import_from_etabs` | P (they read a file) | yes |
 | `export_to_sap2000`, `export_to_etabs` | F, and P (since C3, 12 December 2026, they recompute the generated loads of the server's project before they write; `TOOL_CLASSES` keeps F, which ties them to the work-folder path rule) | yes |
 | `generate_drawings`, `export_model_check_report` | F | yes |
@@ -588,10 +588,10 @@ one conversation (P2). Each toolset is a tuple of tool names in `toolsets.py`.
 | Toolset | Registry tools | Server tools |
 |---|---|---|
 | `assistant`: the open-model assistant (9 tools) | `import_open_model`, `import_open_results`, `check_model`, `describe_model`, `check_results`, `describe_results`, `export_model_check_report`, `describe_edits`, `select_objects` | `list_programs` |
-| `design`: modeling, analysis, design, and exchange (35 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `define_mass_source`, `define_modal_analysis`, `define_response_spectrum_analysis`, `delete_analysis_case`, `analysis_case_statuses`, `set_load_pattern_types`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
+| `design`: modeling, analysis, design, and exchange (37 tools) | `create_frame_model`, `create_model_from_plan_draft`, `create_project`, `inspect_project`, `set_project_units`, `modify_project`, `define_rigid_diaphragms`, `preliminary_sizing`, `apply_gravity_loads`, `apply_self_weight`, `set_seismic_criteria`, `apply_seismic_loads`, `apply_wind_loads`, `apply_roof_loads`, `distribute_area_loads`, `define_mass_source`, `define_modal_analysis`, `define_response_spectrum_analysis`, `delete_analysis_case`, `analysis_case_statuses`, `set_load_pattern_types`, `generate_load_combinations`, `validate_model`, `run_analysis`, `inspect_analysis_results`, `run_time_history`, `run_response_spectrum`, `inspect_dynamic_results`, `run_design`, `inspect_design_results`, `inspect_detailing_results`, `generate_drawings`, `import_from_sap2000`, `export_to_sap2000`, `import_from_etabs`, `export_to_etabs`, `verify_with_csi` | `save_project`, `open_project` |
 | Not offered in v1 (5 tools) | `propose_fix`, `propose_frame_edit`, `propose_load_edit`, `propose_combination_edit`, `propose_undo` | |
 
-9 + 35 + 5 = 49, all registry tools (52 total entries in `TOOL_CLASSES`, including 3 server tools; `analysis_case_statuses` added by C8 and `define_response_spectrum_analysis` added by C7b, 13 December 2026). In v2 the five `propose_*` tools join `assistant`.
+9 + 37 + 5 = 51, all registry tools (54 total entries in `TOOL_CLASSES`, including 3 server tools; `analysis_case_statuses` added by C8 and `define_response_spectrum_analysis` added by C7b, 13 December 2026). In v2 the five `propose_*` tools join `assistant`.
 
 ## 5. Tests
 

@@ -134,6 +134,7 @@ def generate_elf_direction(
     eccentricity_ratio: Optional[float],
     modal: Optional[Dict[str, Tuple[float, int]]],
     messages: List[str],
+    existing_loads: Optional[str] = None,
 ) -> Tuple[Any, Dict[str, Any]]:
     """Generate the ELF pattern ``target_id`` of one direction (``'x'`` or ``'y'``) on ``work`` from ``inputs``
     (``struct_core.ElfInputs``), with its eccentric patterns when ``include_torsion``. The centered pattern's
@@ -179,7 +180,7 @@ def generate_elf_direction(
     if include_torsion:
         kwargs["eccentricity_ratio"] = float(eccentricity_ratio)
     try:
-        _, elf_res = generator.apply_lateral_seismic(work, **kwargs)
+        _, elf_res = generator.apply_lateral_seismic(work, existing_loads=existing_loads, **kwargs)
     finally:
         messages.extend(m for m in generator.messages if m not in messages)
     centered = next(lc for lc in work.model.load_cases if str(lc.id) == str(target_id))
@@ -330,7 +331,7 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
     previous_v = root.elf_record.base_shear
     try:
         elf_res, period = generate_elf_direction(
-            work, inputs, direction, str(root.id), include_torsion=False, eccentricity_ratio=None, modal=modal,
+            work, inputs, direction, str(root.id), include_torsion=False, eccentricity_ratio=None, modal=modal, existing_loads="add",
             messages=messages,
         )
     except GeneratedLoadsRefused:
@@ -338,15 +339,22 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
     except ValueError as exc:
         raise GeneratedLoadsRefused(f"ELF pattern {str(root.id)!r}: {exc}") from None
     centered = next(lc for lc in work.model.load_cases if str(lc.id) == str(root.id))
+    from struct_load.engine.target_patterns import TargetPlan
+
+    # Build eccentric forces only from the centered generator output.
+    generated = centered.model_copy(update={
+        "point_loads": [p for p in centered.point_loads if p.generated_by == "seismic"]})
     for ecc in eccentric:
         try:
             rebuilt = build_eccentric_seismic_case(
-                work, centered, ecc.eccentricity_sign, eccentricity_ratio=float(ecc.eccentricity_ratio),
+                work, generated, ecc.eccentricity_sign, eccentricity_ratio=float(ecc.eccentricity_ratio),
                 case_id=str(ecc.id), name=ecc.name,
             )
         except ValueError as exc:
             raise GeneratedLoadsRefused(f"Eccentric ELF pattern {str(ecc.id)!r}: {exc}") from None
-        rebuilt = mark_generated(rebuilt, "seismic")
+        plan = TargetPlan("add")
+        plan.check(ecc, "seismic", str(ecc.id))
+        rebuilt = plan.merge(mark_generated(rebuilt, "seismic"))
         work.model.load_cases = [rebuilt if str(lc.id) == str(ecc.id) else lc for lc in work.model.load_cases]
     note = period_message(str(root.id), period)
     if note:

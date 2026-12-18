@@ -233,7 +233,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
 
 # ── Existing patterns and self-weight (rules of struct_load.engine.target_patterns) ──
 
-def test_gravity_tool_refuses_a_pattern_with_manual_loads_and_suggests_an_id():
+def test_gravity_tool_refuses_a_pattern_with_manual_loads_and_offers_existing_load_choices():
     from struct_core import DistributedLoad
 
     project = _build_bare_frame()
@@ -241,9 +241,9 @@ def test_gravity_tool_refuses_a_pattern_with_manual_loads_and_suggests_an_id():
         LoadCase(id="Live", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-4.0)]))
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert not res.ok
-    assert "'Live', which holds loads that the gravity generator did not create (1 distributed loads)" in (
+    assert "'Live' holds 1 loads the gravity generator did not create." in (
         res.error.message)
-    assert "for example 'Live_gravity'" in res.error.message
+    assert "existing_loads='add'" in res.error.message
     assert [lc.id for lc in project.model.load_cases] == ["Live"]
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                               live_case_id="Live_gravity")

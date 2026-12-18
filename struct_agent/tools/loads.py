@@ -58,6 +58,7 @@ def apply_gravity_loads(
     live_case_id: Optional[str] = None,
     partition_case_id: Optional[str] = None,
     super_dead_case_id: Optional[str] = None,
+    existing_loads: Optional[str] = None,
 ) -> ToolResult:
     """
     Apply code-compliant Dead and Live gravity loads to a Project's structural model.
@@ -93,8 +94,8 @@ def apply_gravity_loads(
     dead_case_id, live_case_id, partition_case_id : str, optional
         Target load patterns, as in ``struct_load.LoadGenerator.apply_gravity_loads`` (its IDs 'Dead',
         'Live', and 'PartitionWeight' when omitted). A new ID creates the pattern. An existing pattern must
-        have the same load type (dead loads may go into a 'super_dead' pattern, which keeps its type) and
-        is replaced only when it holds no loads or only loads of an earlier run of this tool.
+        have the same load type (dead loads may go into a 'super_dead' pattern, which keeps its type).
+        Other loads require existing_loads="add" or "replace".
     super_dead_case_id : str, optional
         Target pattern of the superimposed dead load (load type 'super_dead'; an existing 'dead' pattern also takes
         it). Omitted: ``defaults.SUPER_DEAD_CASE_ID`` ('Superimposed Dead', decision D17), created when absent and
@@ -167,6 +168,7 @@ def apply_gravity_loads(
         generator = LoadGenerator(units=model_units)
         dead_case, live_case = generator.apply_gravity_loads(
             project,
+            existing_loads=existing_loads,
             occupancy=occupancy,
             tributary_width=tributary_width,
             one_way_span=one_way_span,
@@ -223,6 +225,7 @@ def apply_gravity_loads(
     return ToolResult.success(
         "apply_gravity_loads",
         data={
+            **({"deleted_loads": generator.deleted_loads} if generator.deleted_loads else {}),
             "occupancy": occupancy,
             "tributary_width": tributary_width,
             "dead_case_id": dead_case.id,
@@ -292,6 +295,7 @@ def apply_seismic_loads(
     custom_period: Optional[float] = None,
     period_modal_case_id: Optional[str] = None,
     seismic_case_id: Optional[str] = None,
+    existing_loads: Optional[str] = None,
 ) -> ToolResult:
     """
     Generate the ASCE 7-22 Equivalent Lateral Force (ELF) story forces (§12.8) in seismic load patterns.
@@ -402,13 +406,14 @@ def apply_seismic_loads(
     elf_by_dir: dict[str, Any] = {}
     periods: dict[str, Any] = {}
     try:
-        check_target_patterns(work.model, seismic_targets({d.upper(): c for d, c in target_by_dir.items()},
-                                                          include_torsion), ignore_case=False)
+        plan = check_target_patterns(work.model, seismic_targets({d.upper(): c for d, c in target_by_dir.items()},
+                                                          include_torsion), ignore_case=False, existing_loads=existing_loads)
         modal = modal_periods(work, period_modal_case_id) if period_modal_case_id is not None else None
         for d in active_dirs:
             elf_by_dir[d.upper()], periods[d.upper()] = generate_elf_direction(
                 work, inputs, d, target_by_dir[d], include_torsion=include_torsion,
                 eccentricity_ratio=eff_ecc if include_torsion else None, modal=modal, messages=gen_messages,
+                existing_loads=existing_loads,
             )
     except GeneratedLoadsRefused as exc:
         return refuse(str(exc))
@@ -475,6 +480,8 @@ def apply_seismic_loads(
 
         results_data["defaults_applied"] = [d.model_dump() for d in applied]
         merge_defaults_applied(project, applied, set())
+    if plan.deleted:
+        results_data["deleted_loads"] = plan.deleted
     return ToolResult.success("apply_seismic_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
 
 
@@ -491,6 +498,7 @@ def apply_wind_loads(
     ground_elevation_factor_ke: Optional[float] = None,
     direction: str = "both",
     wind_case_id: Optional[str] = None,
+    existing_loads: Optional[str] = None,
 ) -> ToolResult:
     """
     Generate ASCE 7-22 MWFRS wind story forces (Chapter 27, Directional Procedure) in wind load patterns.
@@ -588,6 +596,7 @@ def apply_wind_loads(
     try:
         w_result, wind_res = generator.apply_lateral_wind(
             project,
+            existing_loads=existing_loads,
             basic_wind_speed=speed_used,
             exposure_category=exposure,
             tributary_width=tributary_width,
@@ -642,6 +651,8 @@ def apply_wind_loads(
         results_data["defaults_applied"] = [d.model_dump() for d in applied]
     # a factor given now replaces the record of its default from an earlier call
     merge_defaults_applied(project, applied, {(name, None) for name, src in factor_sources.items() if src == "given"})
+    if generator.deleted_loads:
+        results_data["deleted_loads"] = generator.deleted_loads
     return ToolResult.success("apply_wind_loads", data=results_data, next_suggested_stage="LOADS_APPLIED")
 
 
@@ -717,6 +728,7 @@ def apply_roof_loads(
     risk_category: Optional[str] = None,
     snow_case_id: Optional[str] = None,
     roof_live_case_id: Optional[str] = None,
+    existing_loads: Optional[str] = None,
 ) -> ToolResult:
     """
     Calculate and apply ASCE 7-22 Snow and/or Roof Live loads to roof framing beams (every value in the model's
@@ -798,6 +810,7 @@ def apply_roof_loads(
         generator = LoadGenerator(units=model_units)
         created = generator.apply_roof_loads(
             project,
+            existing_loads=existing_loads,
             ground_snow_load=ground_snow_load,
             roof_live_load=roof_live_load,
             tributary_width=tributary_width,
@@ -884,6 +897,8 @@ def apply_roof_loads(
     if has_snow:
         merge_defaults_applied(project, applied, overridden)
 
+    if generator.deleted_loads:
+        data["deleted_loads"] = generator.deleted_loads
     return ToolResult.success(
         "apply_roof_loads",
         data=data,
@@ -898,6 +913,7 @@ def distribute_area_loads(
     target_case_id: Optional[str] = None,
     load_type_filter: Optional[str] = None,
     design_action: str = "moment",
+    existing_loads: Optional[str] = None,
 ) -> ToolResult:
     """Distribute AreaLoad surface pressures onto perimeter beam elements.
 
@@ -930,6 +946,7 @@ def distribute_area_loads(
         generator = LoadGenerator()
         n_loads = generator.distribute_area_loads(
             project,
+            existing_loads=existing_loads,
             target_case_id=target_case_id,
             load_type_filter=load_type_filter,
             design_action=design_action,
@@ -947,6 +964,7 @@ def distribute_area_loads(
     return ToolResult.success(
         "distribute_area_loads",
         data={
+            **({"deleted_loads": generator.deleted_loads} if generator.deleted_loads else {}),
             "distributed_loads_created": n_loads,
             "target_case_id": target_case_id,
             "pattern_ids": list(dist.pattern_ids) if dist is not None else [],

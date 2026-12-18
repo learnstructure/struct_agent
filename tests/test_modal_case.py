@@ -426,6 +426,6 @@ def test_schemas_toolset_and_counts():
         assert name in tool_map
         assert TOOL_CLASSES[name] == CHANGES_PROJECT
         assert name in TOOLSETS["design"]
-    assert len(TOOL_CLASSES) == 52  # 51 after C8, + define_response_spectrum_analysis (C7b)
+    assert len(TOOL_CLASSES) == 54  # C17 adds roof and area distribution to the previous 52.
     assert "define_modal_analysis" in DEFAULT_SYSTEM_PROMPT
     assert "delete_analysis_case" in DEFAULT_SYSTEM_PROMPT

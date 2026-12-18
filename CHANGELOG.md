@@ -14,6 +14,7 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   `struct_load.LoadGenerator.apply_gravity_loads`.
 
 ### Changed
+- **Generator targets (C17, D20, 17 December 2026).** Expose existing_loads and deleted_loads for all five generator tools. Register roof and area distribution schemas and handlers. Preserve other loads during ELF regeneration.
 - **Self-weight multiplier (C16, 17 December 2026).** Report the numeric self-weight multiplier in project inspection and load tools. Accept it for a named pattern in `apply_self_weight`. Compute gravity totals from applied loads independently of the mass source. Load refresh and gravity totals preserve separate assignments alongside a multiplier.
 - **The exchange side of D17: the mass source the engineer sees is the one SAP2000 and ETABS get, and the one an
   import gives back (core step C15b, 15 December 2026).**
