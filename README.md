@@ -722,15 +722,17 @@ The extreme member forces of an analysis case, the support reactions, and the mo
 Executes dynamic earthquake response history integration using `structdyn`. Bridges the model directly to an MDF dynamic system, runs numerical integration (modal superposition or Newmark-Beta), and envelopes peak member dynamic internal forces into an `AnalysisResult` ready for code design.
 - **Signature:**
   ```python
-  run_time_history(project, *, analysis_case_id, ground_motion, component=None, direction="x", dt=None, record_scale=1.0, scale_factor=None, damping_ratio=0.05, n_modes_damping=None, method="newmark_beta", solver="auto", mass_source=None, include_shear_deformation=None, envelope_to_design=True) -> ToolResult
+  run_time_history(project, *, analysis_case_id, ground_motion, component=None, direction="x", dt=None, record_scale=1.0, damping_ratio=0.05, n_modes_damping=None, method="newmark_beta", solver="auto", mass_source=None, include_shear_deformation=None, envelope_to_design=True) -> ToolResult
   ```
 - **Parameters:**
   - `ground_motion`: record file path (PEER `.AT2`, or two-column `.csv` of time [s] and acceleration [g]), built-in event name (`"elcentro"`, `"loma_prieta"`, `"loma_prieta:hor2"`), `GroundMotion` object, or acceleration array in g.
+  - Supply `dt` in seconds for arrays. For every form, the solver applies the samples in g × the model's gravity acceleration × `record_scale` (dimensionless, default 1.0). The result reports `unit_conversion`, `record_scale` and their product `acceleration_scale_factor`. For example, doubling a kN-m record gives 9.80665 × 2 = 19.6133 m/s² per g.
+  - For Python objects, use `GroundMotion(acc_g, dt, scale_factor=1)` for automatic conversion or supply the exact model gravity acceleration. Rounded conversions such as 9.81 are refused. The caller's object stays unchanged. The run stamp uses the effective factor, so changing amplitude invalidates the previous result.
   - `component`: Component of a built-in event (`"hor1"`, `"hor2"`, `"up"`). Inferred from `direction` if omitted.
   - `direction`: Excitation direction (`"x"`, `"y"`, or `"z"`).
   - `damping_ratio`: Modal damping ratio $\zeta$ (default: $0.05$).
   - `n_modes_damping`: Number of lowest modes that receive `damping_ratio`; the other modes are left undamped. `None` (default) damps every mode.
-  - `envelope_to_design`: When `True`, envelopes member $P, V, T, M$ at the standard stations over all time steps for downstream ACI 318 design.
+  - `envelope_to_design`: When `True`, envelopes unfactored member $P, V, T, M$ at the standard stations over all time steps.
   - `include_shear_deformation`: as in `run_analysis` (see "Shear deformation of the dynamic tools" below).
 - **Seismic mass:** see "Mass source of the dynamic tools" below: the source in the call, else the active one; a model without one is refused (decision D17). The same lumped-mass convention is used by modal analysis and RSA, so all three report the same periods.
 - **Validation:** the model check of `run_analysis` (P11, section 5) for a time-history analysis.
@@ -1191,78 +1193,30 @@ python struct_agent\packaging\build_release.py lock --out C:\builds\struct_agent
   <out>\bundles\<name>.mcpb` the same tests run from the bundle unpacked into a temporary folder (as a client
   installs it) after `mcpb validate`, and T16 also starts the server from the manifest's command.
 
-### Dynamic Time-History Analysis & Seismic Design
+### Dynamic Time-History Analysis
 
-`struct_agent` connects `structdyn` directly into the structural workflow. You can run modal analysis or earthquake time-history integration (with El Centro, Kobe, or custom acceleration records) and automatically envelope the peak dynamic internal forces into an `AnalysisResult` that directly feeds downstream ACI 318-19 RC design:
+This example doubles the El Centro record in a kN-m model. The effective factor is 19.6133 m/s² per g.
+The peak force envelope contains unfactored actions. Member design requires a separate analysis with factored combinations.
 
 ```python
-from struct_agent import (
-    create_project,
-    create_frame_model,
-    apply_gravity_loads,
-    validate_model,
-    run_analysis,
-    run_time_history,
-    inspect_dynamic_results,
-    run_design,
-    inspect_design_results,
+from struct_agent import apply_gravity_loads, create_frame_model, run_time_history
+
+model = create_frame_model(
+    fc=27580.0, num_bays=2, bay_width=6.0, num_stories=3, story_height=3.5, dimension="2d"
 )
+assert model.ok, model.error
+project = model.data["project"]
+loads = apply_gravity_loads(project, occupancy="office", tributary_width=4.0, superimposed_dead=1.5)
+assert loads.ok, loads.error
 
-# 1. Build parametric model & apply gravity loads
-model = create_frame_model(bays=2, stories=3, bay_width=6.0, story_height=3.5)
-res_proj = create_project(model, title="3-Story Seismic RC Frame")
-project = res_proj.data["project"]
-apply_gravity_loads(project, occupancy="office", tributary_width=4.0)
-validate_model(project)
-
-# 2. Modal analysis (natural frequencies, periods, mode shapes)
-res_modal = run_analysis(project, analysis_case_id="Modal", analysis_type="modal", num_modes=3)
-T1 = res_modal.data["summary"]["fundamental_period_s"]
-print(f"Fundamental Period T1 = {T1:.3f} s")
-
-# 3. Dynamic ground motion time-history analysis (El Centro 1940 record)
-# Automatically builds MDF dynamic model, integrates response, and extracts peak forces
-res_th = run_time_history(
-    project,
-    analysis_case_id="Earthquake_ElCentro",
-    ground_motion="elcentro",
-    direction="x",
-    record_scale=1.0,
-    damping_ratio=0.05,
-    envelope_to_design=True,  # Saves peak forces into Project as an AnalysisResult
+result = run_time_history(
+    project, analysis_case_id="Earthquake_ElCentro", ground_motion="elcentro", record_scale=2.0
 )
-
-# Inspect peak dynamic response
-dyn_summary = inspect_dynamic_results(project, "Earthquake_ElCentro")
-print("Max dynamic base shear:", dyn_summary.data["summary"]["max_base_shear_kN"], "kN")
-print("Max roof displacement:", dyn_summary.data["summary"]["max_disp_m"], "m")
-
-# 4. Downstream ACI 318-19 RC member design using dynamic peak force envelope
-res_design = run_design(
-    project,
-    design_case_id="ACI318_Dynamic_Design",
-    analysis_case_id="Earthquake_ElCentro",
-)
-print("Design status:", res_design.data["summary"]["status"])
-
-# 5. Production CAD drawings via unified generate_drawings tool
-# General Arrangement (GA) framing plans & elevations:
-res_framing = generate_drawings(
-    project,
-    output_path="framing_sheet.dxf",
-    drawing_type="framing",
-    view_mode="both",  # "plan", "elevation", or "both"
-)
-print("GA Framing drawing generated:", res_framing.data["output_path"])
-
-# Reinforced concrete rebar detailing (cross-sections, rebar mats, stirrups):
-res_detailing = generate_drawings(
-    project,
-    output_path="rebar_detailing.dxf",
-    drawing_type="detailing",
-    design_case_id="ACI318_Dynamic_Design",
-)
-print("RC Detailing drawing generated:", res_detailing.data["output_path"])
+assert result.ok, result.error
+data = result.data
+print(data["unit_conversion"], "×", data["record_scale"], "=", data["acceleration_scale_factor"])
+print("Peak base shear (kN)", data["peak_base_shear"])
+print("Peak lateral displacement (m)", data["peak_lateral_displacement"])
 ```
 
 

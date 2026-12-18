@@ -56,7 +56,8 @@ E2K = Path(__file__).resolve().parents[2] / "struct_link/examples/output/etabs_s
 # and for the analysis_case_statuses line (C8 per-case staleness, approved by the user)
 # and on 15 December 2026 for the mass source of the ELF and response spectrum W (C15a, decision D17: the active
 # source, no run-time automatic source; research_paper/experiment_run.md)
-SYSTEM_PROMPT_SHA256 = "0abcde7233e9d8b55d88fb83923f1e65443fbe1b409c6d9eece94515e986e7df"
+# C24 (18 December 2026) adds the time-history amplitude rule to the shared design prompt.
+SYSTEM_PROMPT_SHA256 = "38339abe597db460b9a23415e1f6110c62665d4e413b039f88a4376c2376e2dd"
 
 SAP = {"SAP2000.exe": {11, 12}}  # two SAP2000 instances, no ETABS
 INSTANCES = [

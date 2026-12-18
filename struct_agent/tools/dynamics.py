@@ -60,7 +60,7 @@ def _resolve_ground_motion(
 ):
     """Build a structdyn GroundMotion from any supported ``ground_motion`` input.
 
-    Accepts a ``GroundMotion`` instance, an acceleration array in g (``dt`` defaults to 0.02 s),
+    Accepts a ``GroundMotion`` instance, an acceleration array in g (``dt`` required),
     a record file path (PEER ``.AT2`` or two-column ``.csv`` of time [s] / acceleration [g]),
     or a built-in event name such as ``"elcentro"`` or ``"loma_prieta:hor2"``.
     """
@@ -674,7 +674,6 @@ def run_time_history(
     direction: str = "x",
     dt: Optional[float] = None,
     record_scale: float = 1.0,
-    scale_factor: Optional[float] = None,
     damping_ratio: float = 0.05,
     n_modes_damping: Optional[int] = None,
     method: str = "newmark_beta",
@@ -697,7 +696,7 @@ def run_time_history(
         - Record file path: PEER NGA ``.AT2`` or two-column ``.csv`` (time [s], acceleration [g])
         - Preset string name (e.g. ``"elcentro"``, ``"loma_prieta"``, ``"san_fernando"``)
         - Composite string with component (e.g. ``"loma_prieta:hor2"``)
-        - A ``GroundMotion`` instance
+        - A ``GroundMotion`` with scale_factor 1 (g) or the model's exact gravity acceleration
         - A 1D list or numpy array of acceleration values in g (requires ``dt``)
     component
         Component to load when ``ground_motion`` is a string (``"hor1"``, ``"hor2"``, ``"up"``).
@@ -710,9 +709,8 @@ def run_time_history(
     dt
         Time step in seconds for array input. Records carry their own dt.
     record_scale
-        Dimensionless amplitude multiplier (default: 1.0; g to model-unit conversion is automatic).
-    scale_factor
-        Deprecated: use record_scale instead.
+        Dimensionless amplitude multiplier for every record (default 1.0). The result reports
+        unit_conversion times record_scale as acceleration_scale_factor.
     damping_ratio
         Modal damping ratio zeta (default: 0.05 for 5% damping).
     n_modes_damping
@@ -748,16 +746,6 @@ def run_time_history(
     if refusal is not None:
         return refusal
 
-    if scale_factor is not None:
-        return ToolResult.failure(
-            "run_time_history",
-            AgentError(
-                error_type="invalid_input",
-                message="scale_factor was replaced by record_scale (dimensionless); the g to model-unit conversion is automatic.",
-                possible_causes=["Pass record_scale instead of scale_factor"],
-            ),
-        )
-
     applied_defaults = []
     try:
         eff_damping = float(damping_ratio)
@@ -784,15 +772,28 @@ def run_time_history(
         raise ValueError("Units unknown: pass units= or use a Project")
     from struct_core.units import parse_units
     parsed_u = parse_units(u) if isinstance(u, (str, dict)) else u
-    sf = parsed_u.gravity_acceleration * float(record_scale)
+    from structdyn import GroundMotion
+    conversion = parsed_u.gravity_acceleration
+    sf = conversion * float(record_scale)
 
-    # 2. Resolve Ground Motion
-    try:
-        gm = _resolve_ground_motion(
-            ground_motion, component=component, direction=direction, scale_factor=sf, dt=dt
-        )
-    except Exception as exc:
-        return _ground_motion_failure("run_time_history", ground_motion, exc)
+    # Only time history interprets an object's conversion separately from the requested amplitude.
+    if isinstance(ground_motion, GroundMotion):
+        if ground_motion.scale_factor not in (1.0, conversion):
+            return ToolResult.failure("run_time_history", AgentError(
+                error_type="invalid_input",
+                message=(f"GroundMotion.scale_factor is {ground_motion.scale_factor}. The model requires "
+                         f"{conversion} {parsed_u.length}/{parsed_u.time}² per g. "
+                         "Build the record in g with scale_factor = 1 for automatic conversion or match the model's units."),
+            ))
+        gm = GroundMotion(ground_motion.acc_g.copy(), ground_motion.dt, name=ground_motion.name,
+                          component=ground_motion.component, scale_factor=sf)
+    else:
+        try:
+            gm = _resolve_ground_motion(
+                ground_motion, component=component, direction=direction, scale_factor=sf, dt=dt
+            )
+        except Exception as exc:
+            return _ground_motion_failure("run_time_history", ground_motion, exc)
 
     # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
     warnings = check_model_for_analysis(project, "time_history", "run_time_history")
@@ -1044,6 +1045,9 @@ def run_time_history(
         "analysis_case_id": analysis_case_id,
         "solver_used": resolved_solver,
         "ground_motion": getattr(gm, "name", str(ground_motion)),
+        "unit_conversion": conversion,
+        "record_scale": float(record_scale),
+        "acceleration_scale_factor": gm.scale_factor,
         "direction": direction,
         "damping_ratio": eff_damping,
         "mass_source": mass_source_desc,

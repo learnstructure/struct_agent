@@ -58,7 +58,7 @@ _HIDDEN_ON_PURPOSE = {
     "preliminary_sizing": {"rho_kg_m3"},
     "generate_load_combinations": {"reduce_live_in_seismic"},
     "run_analysis": {"include_shear_deformation"},
-    "run_time_history": {"include_shear_deformation", "scale_factor"},
+    "run_time_history": {"include_shear_deformation"},
     "run_response_spectrum": {"include_shear_deformation", "Sa", "Sd", "scale_factor"},
     "generate_drawings": {"detailing_case_id", "scale", "unit"},
     "import_from_sap2000": {"materialize_self_weight"},

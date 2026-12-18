@@ -934,7 +934,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
                     "direction": {"type": "string", "enum": ["x", "y", "z"], "description": "Excitation direction", "default": "x"},
                     "dt": {"type": "number", "description": "Time step in seconds for raw acceleration arrays only (record files carry their own dt)"},
-                    "record_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g to model-unit conversion is automatic)", "default": 1.0},
+                    "record_scale": {"type": "number", "description": "Dimensionless amplitude multiplier for every record. The tool converts g to model units automatically and reports unit_conversion × record_scale as acceleration_scale_factor.", "default": 1.0},
                     "damping_ratio": {"type": "number", "description": "Modal damping ratio (e.g. 0.05 for 5% damping)", "default": 0.05},
                     "n_modes_damping": {"type": "integer", "description": "Number of lowest modes that receive the damping ratio; the remaining modes are left undamped. Omit it to damp every mode (default), which is what a stated modal damping ratio means."},
                     "method": {"type": "string", "enum": ["newmark_beta", "central_difference"], "description": "Numerical time integration method", "default": "newmark_beta"},

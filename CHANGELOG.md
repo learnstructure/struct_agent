@@ -84,6 +84,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Time-history amplitude (C24, 18 December 2026).** `run_time_history` applies `record_scale` to
+  arrays, files, events and copies of caller records. A `GroundMotion` must specify 1 or the model's
+  exact gravity acceleration. The result reports `unit_conversion`, `record_scale` and their product
+  `acceleration_scale_factor`. C23 stamps that product. Removed the deprecated tool keyword `scale_factor`
+  and updated the prompt and shared agent and MCP schema.
 - **Gravity pattern selection (C22, 18 December 2026).** ELF and RSA drift, stability, member
   magnification and RSA service result lookup use the combination generator's typed D and L terms.
   An untyped pattern is refused by ID. RSA reports the refusal before recomputing gravity loads.

@@ -96,6 +96,10 @@ def test_t1_each_toolset_lists_its_tools_with_the_registry_schemas_and_the_hints
     registry = {t["function"]["name"]: t["function"] for t in get_tool_schemas()}
     assert sorted(t.name for t in tools) == sorted(TOOLSETS[toolset])
     for tool in tools:
+        if tool.name == "run_time_history":
+            properties = tool.input_schema["properties"]
+            assert "scale_factor" not in properties
+            assert "acceleration_scale_factor" in properties["record_scale"]["description"]
         if tool.name in PATH_TOOLS:  # MCP_PLAN.md §2.5: one required string parameter, path
             assert tool.input_schema["required"] == ["path"] and list(tool.input_schema["properties"]) == ["path"]
             assert tool.input_schema["properties"]["path"]["type"] == "string" and tool.description
