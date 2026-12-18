@@ -55,8 +55,9 @@ def _resolve_ground_motion(
     *,
     component: Optional[str],
     direction: str,
+    units: Any,
     scale_factor: float,
-    dt: Optional[float] = None,
+    dt: Optional[float],
 ):
     """Build a structdyn GroundMotion from any supported ``ground_motion`` input.
 
@@ -67,10 +68,21 @@ def _resolve_ground_motion(
     from structdyn import GroundMotion
 
     if isinstance(ground_motion, GroundMotion):
-        return ground_motion
+        # Check the input conversion before applying amplitude or a directional design reduction.
+        conversion = units.gravity_acceleration
+        if ground_motion.scale_factor not in (1.0, conversion):
+            raise ValueError(
+                f"GroundMotion.scale_factor is {ground_motion.scale_factor}. The model requires "
+                f"{conversion} {units.length}/{units.time}² per g. "
+                "Build the record in g with scale_factor = 1 for automatic conversion or match the model's units."
+            )
+        return GroundMotion(ground_motion.acc_g.copy(), ground_motion.dt, name=ground_motion.name,
+                            component=ground_motion.component, scale_factor=scale_factor)
     if isinstance(ground_motion, (list, np.ndarray)):
         if dt is None:
             raise ValueError("dt is required for array ground_motion input")
+        if not math.isfinite(dt) or dt <= 0:
+            raise ValueError("dt must be finite and positive for array ground_motion input")
         return GroundMotion.from_arrays(
             np.asarray(ground_motion, dtype=float), dt=dt, scale_factor=scale_factor
         )
@@ -652,6 +664,8 @@ def _scale_rsa_result(result: Optional[AnalysisResult], force_factor: float, dri
 def _ground_motion_failure(tool_name: str, ground_motion: Any, exc: Exception) -> ToolResult:
     from structdyn import GroundMotion
 
+    if isinstance(ground_motion, GroundMotion) and isinstance(exc, ValueError):
+        return ToolResult.failure(tool_name, AgentError(error_type="invalid_input", message=str(exc)))
     return ToolResult.failure(
         tool_name,
         AgentError(
@@ -772,28 +786,15 @@ def run_time_history(
         raise ValueError("Units unknown: pass units= or use a Project")
     from struct_core.units import parse_units
     parsed_u = parse_units(u) if isinstance(u, (str, dict)) else u
-    from structdyn import GroundMotion
     conversion = parsed_u.gravity_acceleration
     sf = conversion * float(record_scale)
 
-    # Only time history interprets an object's conversion separately from the requested amplitude.
-    if isinstance(ground_motion, GroundMotion):
-        if ground_motion.scale_factor not in (1.0, conversion):
-            return ToolResult.failure("run_time_history", AgentError(
-                error_type="invalid_input",
-                message=(f"GroundMotion.scale_factor is {ground_motion.scale_factor}. The model requires "
-                         f"{conversion} {parsed_u.length}/{parsed_u.time}² per g. "
-                         "Build the record in g with scale_factor = 1 for automatic conversion or match the model's units."),
-            ))
-        gm = GroundMotion(ground_motion.acc_g.copy(), ground_motion.dt, name=ground_motion.name,
-                          component=ground_motion.component, scale_factor=sf)
-    else:
-        try:
-            gm = _resolve_ground_motion(
-                ground_motion, component=component, direction=direction, scale_factor=sf, dt=dt
-            )
-        except Exception as exc:
-            return _ground_motion_failure("run_time_history", ground_motion, exc)
+    try:
+        gm = _resolve_ground_motion(
+            ground_motion, component=component, direction=direction, units=parsed_u, scale_factor=sf, dt=dt
+        )
+    except Exception as exc:
+        return _ground_motion_failure("run_time_history", ground_motion, exc)
 
     # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
     warnings = check_model_for_analysis(project, "time_history", "run_time_history")
@@ -1319,7 +1320,7 @@ def _resolve_rsa_spectrum_and_scale(
     Sd: Any,
     dirs_to_run: List[str],
     spectrum_scale: float,
-) -> Tuple[str, bool, Optional[Any], Dict[str, float]]:
+) -> Tuple[str, bool, Optional[Any], Dict[str, float], Any]:
     """Resolve spectrum ('design' vs 'user'), criteria requirements, and per-direction scale factors."""
     has_user_input = spectrum_curve is not None or ground_motion is not None or Sa is not None or Sd is not None
     if spectrum is None:
@@ -1373,7 +1374,7 @@ def _resolve_rsa_spectrum_and_scale(
     else:
         for d in dirs_to_run:
             sf_by_dir[d] = g * float(spectrum_scale)
-    return spec_mode, is_design_level, criteria, sf_by_dir
+    return spec_mode, is_design_level, criteria, sf_by_dir, parsed_u
 
 
 def _resolve_rsa_eccentricity(
@@ -1460,6 +1461,7 @@ def run_response_spectrum(
     spectrum_curve: Optional[Any] = None,
     ground_motion: Any = None,
     component: Optional[str] = None,
+    dt: Optional[float] = None,
     Sa: Optional[Union[List[float], np.ndarray]] = None,
     Sd: Optional[Union[List[float], np.ndarray]] = None,
     direction: Optional[str] = None,
@@ -1491,6 +1493,8 @@ def run_response_spectrum(
     - ``spectrum='user'``: user curve / ``ground_motion`` / ``Sa`` / ``Sd``; ``design_level=False`` (default,
       approved Q8) runs elastic (no criteria required), while ``design_level=True`` divides by ``R/I_e``
       from ``Project.seismic_criteria``.
+    - Recorded spectra use samples in g times model gravity and ``spectrum_scale`` before any design
+      reduction. Arrays require ``dt`` in seconds. Objects follow the time-history unit check.
     - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``
       (or a stored case's modal case), that modal case's source (CSI Analysis Reference Manual §17.21.3; a
       ``mass_source`` other than the case's source is refused; a case without ``mass_source_id`` uses the active
@@ -1545,6 +1549,8 @@ def run_response_spectrum(
         resolved_solver = _detect_solver(project)
 
     try:
+        if dt is not None and not isinstance(ground_motion, (list, np.ndarray)):
+            raise ValueError("dt applies only to array ground_motion input.")
         stored_run = resolve_stored_rsa_run(
             project,
             analysis_case_id=analysis_case_id,
@@ -1604,7 +1610,7 @@ def run_response_spectrum(
                 project, damping_ratio=damping_ratio, modal_case_id=modal_case_id, n_modes=n_modes,
                 applied_defaults=applied_defaults,
             )
-            spec_mode, is_design_level, criteria, sf_by_dir = _resolve_rsa_spectrum_and_scale(
+            spec_mode, is_design_level, criteria, sf_by_dir, record_units = _resolve_rsa_spectrum_and_scale(
                 project, spectrum=spectrum, design_level=eff_design_level, spectrum_curve=eff_spectrum_curve,
                 ground_motion=ground_motion, Sa=Sa, Sd=Sd, dirs_to_run=dirs_to_run, spectrum_scale=eff_spectrum_scale,
             )
@@ -1709,7 +1715,8 @@ def run_response_spectrum(
         for d_dir in dirs_to_run:
             try:
                 resolved_gm_by_dir[d_dir] = _resolve_ground_motion(
-                    ground_motion, component=component, direction=d_dir, scale_factor=sf_by_dir[d_dir]
+                    ground_motion, component=component, direction=d_dir, units=record_units,
+                    scale_factor=sf_by_dir[d_dir], dt=dt,
                 )
             except Exception as exc:
                 return _ground_motion_failure("run_response_spectrum", ground_motion, exc)
@@ -2273,6 +2280,7 @@ def run_response_spectrum(
         "spectrum": spec_mode,
         "design_level": is_design_level,
         "spectrum_scale": eff_spectrum_scale,
+        **({"unit_conversion": record_units.gravity_acceleration} if resolved_gm_by_dir else {}),
         "acceleration_scale_factor": {d: float(sf_by_dir[d]) for d in dirs_to_run},
         "direction": eff_direction,
         "combination_method": eff_combination,

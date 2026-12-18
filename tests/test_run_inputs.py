@@ -6,6 +6,7 @@ import pytest
 from struct_core import Project
 from structdyn import GroundMotion
 from tests.test_modal_case import _cantilever_project
+from tests.test_rsa_case import _frame_3d
 from struct_agent.tools.model_state import is_current, stale_reasons
 from tests.test_criteria_staleness import (
     ACC, DT, CRITERIA_2D, USER_SPECTRUM, _frame_2d, define_modal_analysis, define_response_spectrum_analysis,
@@ -135,6 +136,96 @@ def test_c24_mismatched_object():
 def test_c24_removed_keyword():
     with pytest.raises(TypeError, match="unexpected keyword argument 'scale_factor'"):
         run_time_history(frame(), analysis_case_id="TH", ground_motion=ACC, dt=DT, scale_factor=2)
+
+
+def recorded_rsa(p, record, scale, **kw):
+    out = run_response_spectrum(p, analysis_case_id="RS", spectrum="user", direction="x",
+                                ground_motion=record, spectrum_scale=scale, envelope_to_design=False, **kw)
+    assert out.ok, out.error
+    return out.data
+
+
+@pytest.mark.parametrize("make_frame", [frame, _frame_3d])
+@pytest.mark.parametrize("conversion", [1., 9.80665])
+def test_c25_recorded_rsa(make_frame, conversion):
+    p = make_frame()
+    gm = GroundMotion(ACC, DT, scale_factor=conversion)
+    first = recorded_rsa(p, gm, 1)
+    second = recorded_rsa(p, gm, 2)
+    assert second["combined_base_shear"] == pytest.approx(2 * first["combined_base_shear"])
+    for scale, data in [(1, first), (2, second)]:
+        array = recorded_rsa(p, ACC, scale, dt=DT)
+        assert data["combined_base_shear"] == pytest.approx(array["combined_base_shear"])
+        assert data["unit_conversion"] == 9.80665
+        assert data["spectrum_scale"] == scale
+        assert data["acceleration_scale_factor"] == {"x": 9.80665 * scale}
+    assert gm.scale_factor == conversion and gm.acc_g.tolist() == ACC
+
+
+def test_c25_stamp_uses_effective_motion():
+    p = frame()
+    gm = GroundMotion(ACC, DT, scale_factor=9.80665)
+    recorded_rsa(p, gm, 1)
+    old = p.analysis_results["RS"]
+    recorded_rsa(p, gm, 2)
+    latest = p.analysis_results["RS"]
+    assert old.case_fingerprint != latest.case_fingerprint
+    assert stale_reasons(p, old) == ["run_inputs_changed"]
+    recorded_rsa(p, GroundMotion(ACC, DT, scale_factor=1), 2)
+    assert latest.case_fingerprint == p.analysis_results["RS"].case_fingerprint
+    recorded_rsa(p, ACC, 2, dt=DT)
+    assert is_current(p, latest)
+
+
+def test_c25_kip_in():
+    p = _cantilever_project(units="kip, in", dimension="2D", mass_mode="tip", n_elements=1)
+    g = 9.80665 / 0.0254
+    array = recorded_rsa(p, ACC, 2, dt=DT)
+    for factor in (1, g):
+        data = recorded_rsa(p, GroundMotion(ACC, DT, scale_factor=factor), 2)
+        assert data["unit_conversion"] == g
+        assert data["acceleration_scale_factor"] == {"x": 2 * g}
+        assert data["combined_base_shear"] == pytest.approx(array["combined_base_shear"])
+
+
+@pytest.mark.parametrize("dt", [None, 0, -DT, float("nan")])
+def test_c25_array_requires_valid_step(dt):
+    p = frame()
+    out = run_response_spectrum(p, analysis_case_id="RS", ground_motion=ACC, dt=dt)
+    assert not out.ok and "dt" in out.error.message and not p.analysis_results
+
+
+def test_c25_wrong_conversion():
+    p = frame()
+    gm = GroundMotion(ACC, DT, scale_factor=386.09)
+    th = run_time_history(p, analysis_case_id="TH", ground_motion=gm)
+    rsa = run_response_spectrum(p, analysis_case_id="RS", ground_motion=gm, spectrum_scale=2)
+    assert not rsa.ok and not p.analysis_results
+    assert rsa.error.message == th.error.message
+    assert "386.09" in rsa.error.message and "9.80665" in rsa.error.message
+
+
+@pytest.mark.parametrize("kind", ["file", "event"])
+def test_c25_file_and_event(kind, tmp_path):
+    record = "elcentro"
+    if kind == "file":
+        record = tmp_path / "motion.csv"
+        record.write_text("t,g\n" + "".join(f"{i * DT},{a}\n" for i, a in enumerate(ACC)))
+    p = frame()
+    first = recorded_rsa(p, record, 1)
+    second = recorded_rsa(p, record, 2)
+    assert second["combined_base_shear"] == pytest.approx(2 * first["combined_base_shear"])
+    assert second["unit_conversion"] == 9.80665
+    assert second["acceleration_scale_factor"] == {"x": 19.6133}
+
+
+def test_c25_design_record_conversion_before_reduction():
+    p = frame()
+    data = recorded_rsa(p, GroundMotion(ACC, DT, scale_factor=9.80665), 1, design_level=True)
+    elastic = recorded_rsa(p, GroundMotion(ACC, DT), 1)
+    assert data["combined_base_shear"] == pytest.approx(elastic["combined_base_shear"] / 8)
+    assert data["unit_conversion"] == 9.80665
+    assert data["acceleration_scale_factor"] == {"x": 9.80665 / 8}
 
 
 def test_modal_modes_independent_of_rsa():

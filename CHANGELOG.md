@@ -84,6 +84,12 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Recorded-motion response spectra (C25, 18 December 2026).** Both dynamic tools now use one
+  record builder and unit check. In 2D and 3D, `run_response_spectrum` applies `spectrum_scale`
+  and any directional design reduction to a copy of a caller's record. The result includes
+  `unit_conversion` and the stamp uses the effective record. The Python and shared agent/MCP
+  interfaces accept arrays in g with an explicit `dt` in seconds. Both tools reject nonpositive
+  and nonfinite array time steps.
 - **Time-history amplitude (C24, 18 December 2026).** `run_time_history` applies `record_scale` to
   arrays, files, events and copies of caller records. A `GroundMotion` must specify 1 or the model's
   exact gravity acceleration. The result reports `unit_conversion`, `record_scale` and their product
