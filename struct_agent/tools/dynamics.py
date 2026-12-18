@@ -254,7 +254,6 @@ def _rsa_design_envelope(
     from struct_load import (
         EV_OMITTED_MESSAGE,
         EV_SDC_B_MESSAGE,
-        check_combination_patterns,
         criteria_system,
         generate_asce7_combinations,
     )
@@ -276,7 +275,6 @@ def _rsa_design_envelope(
         ]
 
     # Gravity patterns by their stated load type, whatever their IDs: an untyped pattern is refused, not guessed
-    check_combination_patterns(project.model, need_directions=False)
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     if not dead_ids:
         return None, {}, None, []
@@ -1639,6 +1637,11 @@ def run_response_spectrum(
 
     try:
         dead_ids, live_ids = _dead_and_live_ids(project.model)
+    except ValueError as exc:
+        return ToolResult.failure(
+            "run_response_spectrum", AgentError(error_type="design_envelope_failed", message=str(exc))
+        )
+    try:
         generated = recompute_generated_loads(project, solved_case_ids=[*dead_ids, *live_ids])
     except GeneratedLoadsRefused as exc:
         return refused_result("run_response_spectrum", exc)

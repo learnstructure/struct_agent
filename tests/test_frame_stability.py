@@ -20,17 +20,71 @@ from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
 
-def _elf_frame(system="rc_smf", r=8.0):
+def _elf_frame(system="rc_smf", r=8.0, *, gravity_ids=None, seismic_id=None):
     proj = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                               dimension="2d", col_b=0.45, col_h=0.45, beam_b=0.30, beam_h=0.55).data["project"]
-    apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
+    gravity = apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                                  **({} if gravity_ids is None else gravity_ids))
+    assert gravity.ok, gravity.error
     crit = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, r_factor=r, system_type=system, risk_category="II",
                                 redundancy_factor=1.0)
     assert crit.ok, crit.error
-    res = apply_seismic_loads(proj, direction="x", distribution="uniform")
+    res = apply_seismic_loads(proj, direction="x", distribution="uniform", seismic_case_id=seismic_id)
     assert res.ok, res.error
     generate_load_combinations(proj)
     return proj
+
+
+def test_c22_free_pattern_ids():
+    def checks(ids, lateral):
+        project = _elf_frame(gravity_ids=ids, seismic_id=lateral)
+        analysis = run_analysis(project, analysis_case_id="env", cracked_sections=True, second_order=True)
+        assert analysis.ok, analysis.error
+        design = run_design(project, design_case_id="d", analysis_case_id="env")
+        assert design.ok, design.error
+        result = project.design_results["d"]
+        return ([e.code_checks for e in result.element_results.values()], result.system_checks)
+
+    assert checks(dict(dead_case_id="Dead", super_dead_case_id="Superimposed Dead",
+                       live_case_id="Live", partition_case_id="PartitionWeight"), "EX") == checks(
+        dict(dead_case_id="D1", super_dead_case_id="G2", live_case_id="LL", partition_case_id="P3"), "H4")
+
+
+@pytest.mark.parametrize("procedure", ["elf", "rsa"])
+def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
+    from struct_core import AnalysisResult, BeamSectionForce, ElementResult, LoadCase
+    from struct_agent.tools import frame_stability
+    from struct_agent.tools.analysis import _elf_drift_checks
+    from struct_agent.tools.dynamics import _rsa_drift_checks
+
+    project = _elf_frame()
+    story = frame_stories(project.model)[0]
+    eid = story.column_ids[0]
+    loads = [("D1", "dead", 100), ("G2", "super_dead", 20), ("LL", "live", 30),
+             ("Q", "storage_live", 10), ("live", "partition", 15), ("dead", "roof_live", 40)]
+    lateral = [lc for lc in project.model.load_cases if lc.load_type == "seismic"]
+    project.model.load_cases = lateral + [LoadCase(id=cid, load_type=kind) for cid, kind, _ in loads]
+    results = {
+        cid: AnalysisResult(analysis_case_id=cid, element_results={
+            eid: ElementResult(element_id=eid, forces=[BeamSectionForce(station=.5, P=-p)])})
+        for cid, _, p in loads
+    }
+    results.update({lc.id: AnalysisResult(analysis_case_id=lc.id) for lc in lateral})
+    monkeypatch.setattr(frame_stability, "story_drifts", lambda *args: [0.001])
+    monkeypatch.setattr(frame_stability, "drift_and_stability_checks",
+                        lambda project, drifts, shears, px, *args, **kwargs: px)
+
+    def story_loads():
+        if procedure == "elf":
+            return _elf_drift_checks(project, results, [])
+        return _rsa_drift_checks(project, {"x": {story.index: (.001, .001, 25)}}, results,
+                                 {"x": 1.}, defaults_applied=[])
+
+    px = story_loads()
+    assert px[story.index] == pytest.approx(100 + 20 + .4 * (30 + 10))
+    project.model.load_cases.append(LoadCase(id="DeadGuess"))
+    with pytest.raises(ValueError, match="DeadGuess"):
+        story_loads()
 
 
 def test_cracked_modifiers_follow_aci_table_6_6_3_1_1():

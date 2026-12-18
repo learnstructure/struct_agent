@@ -84,6 +84,9 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Gravity pattern selection (C22, 18 December 2026).** ELF and RSA drift, stability, member
+  magnification and RSA service result lookup use the combination generator's typed D and L terms.
+  An untyped pattern is refused by ID. RSA reports the refusal before recomputing gravity loads.
 - **Ad hoc analysis currency (C23, 18 December 2026).** Record the resolved run inputs in the case stamp of
   every ad hoc output. Repeating a run with other inputs makes the prior design and detailing stale.
   Earlier ad hoc stamps require a rerun. Stored cases retain their existing stamps. Refresh a time history's

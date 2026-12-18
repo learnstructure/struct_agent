@@ -330,6 +330,7 @@ def run_design(
     units = project.metadata.units
     applied = []
     try:
+        service_keys = service_result_keys(project, res)
         check_realistic("allowable_bearing_pressure", allowable_bearing_pressure, units)
         check_realistic("footing_cover", footing_cover, units)
         check_realistic("soil_depth", soil_depth, units)
@@ -348,7 +349,6 @@ def run_design(
     if soil_unit_weight is None:
         soil_unit_weight = defaults.SOIL_UNIT_WEIGHT.in_units(units)
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
-    service_keys = service_result_keys(project, res)
     footings_not_checked = _footings_not_checked(project, service_keys)
     service, used = (_service_results(project, service_keys)
                      if project.model.supports and footings_not_checked is None else ([], set()))

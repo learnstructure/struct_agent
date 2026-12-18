@@ -800,14 +800,16 @@ def shear_deformation_use(model: Any, include_shear_deformation: Optional[bool])
 
 def _dead_and_live_ids(model: Any) -> tuple:
     """Dead-type case IDs and live case IDs using canonical load classification."""
-    from struct_core import classify_load_case
+    from struct_load import check_combination_patterns, combination_term
+
+    check_combination_patterns(model, need_directions=False)
     dead = []
     live = []
     for lc in model.load_cases:
-        cat = classify_load_case(lc, allow_unknown=True)
-        if cat in ("dead", "super_dead"):
+        term = combination_term(lc)
+        if term == "D":
             dead.append(lc.id)
-        elif cat in ("live", "storage_live"):
+        elif term == "L":
             live.append(lc.id)
     return dead, live
 

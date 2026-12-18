@@ -795,6 +795,10 @@ Summarizes peak dynamic responses, floor displacement envelopes, base shear time
 ### 7. RC Design & Detailing Tools (`aci318`)
 
 #### `run_design`
+
+Beam capacity shear, footing dead factors, ELF and RSA drift and stability, and member magnification
+read the same `load_type` terms as generated combinations. Use `set_load_pattern_types` for missing types.
+An untyped pattern prevents a capacity shear check even if its ID is `Dead` or `Live`.
 Designs the reinforcement and runs reinforced concrete code checks per **ACI 318-25** using `aci318`. Beams are reinforced for the analysis envelope. Column longitudinal bars are designed between 1 % and 8 % of $A_g$ (6 % for special moment frames) for axial-flexural strength and, in special moment frames, strong-column/weak-beam. Evaluates beam flexure ($M_u \le \phi M_n$), beam shear ($V_u \le \phi V_n$), column axial-flexural P-M interaction, and shear ties, and reports stirrup schedules and demand-capacity ratios (DCR).
 - **Signature:**
   ```python
