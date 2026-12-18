@@ -84,6 +84,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Ad hoc analysis currency (C23, 18 December 2026).** Record the resolved run inputs in the case stamp of
+  every ad hoc output. Repeating a run with other inputs makes the prior design and detailing stale.
+  Earlier ad hoc stamps require a rerun. Stored cases retain their existing stamps. Refresh a time history's
+  own dynamic envelope when it is repeated.
 - **Design currency (C21, 17 December 2026).** `run_design` records the selected result and the service results
   used for footings on both outputs. A stale, replaced or removed source now invalidates both. Restoring the
   matching sources restores currency. Older designs need a new design run. Drawing generation checks both

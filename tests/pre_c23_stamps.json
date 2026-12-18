@@ -1,0 +1,23 @@
+{
+  "MOD": "case=7be37fa45a08adf5212b1c1340facc2ab385e5ff;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=-",
+  "RSX_EX": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "RSX": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "RSX_Dead": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "RSX_Superimposed Dead": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "RSX_Live": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "RSX_design": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "dynamic_envelope": "case=a88e6b4226390188c3f3d14eed0dadbccb9695b1;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=1939e53643f64d51094a14ae77cc808d74f41df6",
+  "Dead": "combinations=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=da39a3ee5e6b4b0d3255bfef95601890afd80709;case=da39a3ee5e6b4b0d3255bfef95601890afd80709;criteria=-",
+  "Superimposed Dead": "combinations=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=da39a3ee5e6b4b0d3255bfef95601890afd80709;case=da39a3ee5e6b4b0d3255bfef95601890afd80709;criteria=-",
+  "Live": "combinations=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=da39a3ee5e6b4b0d3255bfef95601890afd80709;case=da39a3ee5e6b4b0d3255bfef95601890afd80709;criteria=-",
+  "PartitionWeight": "combinations=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=da39a3ee5e6b4b0d3255bfef95601890afd80709;case=da39a3ee5e6b4b0d3255bfef95601890afd80709;criteria=-",
+  "S": "combinations=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=da39a3ee5e6b4b0d3255bfef95601890afd80709;case=da39a3ee5e6b4b0d3255bfef95601890afd80709;criteria=-",
+  "M": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=-",
+  "TH": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;criteria=-",
+  "RU_EX": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;combination_criteria=be27d9e8b2dcfb9487024229e09950849146a6af",
+  "RU": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;combination_criteria=be27d9e8b2dcfb9487024229e09950849146a6af",
+  "RU_Dead": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;combination_criteria=be27d9e8b2dcfb9487024229e09950849146a6af",
+  "RU_Superimposed Dead": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;combination_criteria=be27d9e8b2dcfb9487024229e09950849146a6af",
+  "RU_Live": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;combination_criteria=be27d9e8b2dcfb9487024229e09950849146a6af",
+  "RU_design": "case=da39a3ee5e6b4b0d3255bfef95601890afd80709;mass_source=b1604fbf813c90227eb0a43f4b02ab0cbcf72761;combination_criteria=be27d9e8b2dcfb9487024229e09950849146a6af"
+}

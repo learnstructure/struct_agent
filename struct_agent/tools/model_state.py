@@ -25,6 +25,9 @@ model.
   run that builds the envelope. ``criteria=-``: the run read none of them (a modal or time history run, a static
   run without ELF patterns, an elastic response spectrum run without a design envelope).
 
+Ad hoc runs also record run_inputs (C23), a digest of the resolved inputs outside the model and C21
+fields. Stored cases keep their case definitions instead. A pre-C23 ad hoc stamp needs one rerun.
+
 Design and detailing results keep the stamps of the analyses used (C21) and
 ``design_fingerprint`` (the model with its mass sources and load
 combinations, without the active mass source and the analysis cases; the seismic criteria), as before per-case
@@ -36,11 +39,9 @@ A result stamped before C14 has no criteria part, and its ``model_fingerprint`` 
 
 from __future__ import annotations
 
-import functools
 import hashlib
-import inspect
 import json
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 DYNAMIC_RESULT_TYPES = ("modal", "rsa", "time_history")
 STATIC, DYNAMIC = "static", "dynamic"
@@ -58,7 +59,12 @@ SOURCE_RERUN = "source_analysis_rerun"
 SOURCE_STALE = "source_analysis_stale"
 SOURCE_REMOVED = "source_analysis_removed"
 BEFORE_DESIGN_SOURCE = "before_design_source"
+RUN_INPUTS = "run_inputs"
+BEFORE_RUN_INPUTS = "computed_before_run_inputs"
+RUN_INPUTS_CHANGED = "run_inputs_changed"
 STALE_REASONS: Dict[str, str] = {
+    BEFORE_RUN_INPUTS: "computed before ad hoc runs recorded their inputs; re-run",
+    RUN_INPUTS_CHANGED: "the ad hoc run was repeated with other inputs",
     SOURCE_RERUN: "the source analysis was rerun with other options",
     SOURCE_STALE: "the source analysis is stale ({reason})",
     SOURCE_REMOVED: "the source analysis result was removed",
@@ -356,7 +362,16 @@ class ModelFingerprints:
             )
         else:
             parts = self.static_parts
-        return _join(parts)
+        expected = _join(parts)
+        if result.stored_case_id is None:
+            # Run arguments are immutable provenance, not properties of today's model. A retained
+            # result can also be checked against the replacement stored under its own case ID.
+            latest = self.project.analysis_results.get(result.analysis_case_id)
+            reference = result if latest is None or latest.stored_case_id is not None else latest
+            digest = _split(reference.case_fingerprint or "").get(RUN_INPUTS)
+            if digest is not None:
+                expected += f";{RUN_INPUTS}={digest}"
+        return expected
 
 
 def model_fingerprints(project: Any) -> ModelFingerprints:
@@ -432,6 +447,8 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
         return [BEFORE_PER_CASE]
     if not any(name in _split(case_stamp) for name in _CRITERIA_PARTS):
         return [BEFORE_CRITERIA_PART]
+    if result.stored_case_id is None and not _split(case_stamp).get(RUN_INPUTS):
+        return [BEFORE_RUN_INPUTS]
     reasons = [] if stamp == fps.model else [MODEL_CHANGED]
     expected = fps.case_fingerprint(result)
     if case_stamp == expected:
@@ -445,6 +462,8 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
             return reasons + [CASE_DELETED]
     now, then = _split(expected), _split(case_stamp)
     changed: List[str] = []
+    if RUN_INPUTS in now and now[RUN_INPUTS] != then.get(RUN_INPUTS):
+        changed.append(RUN_INPUTS_CHANGED)
     for name, reason in _REASON_OF_PART.items():
         if now.get(name) == then.get(name) or reason in changed:
             continue
@@ -461,6 +480,23 @@ def is_current(project: Any, result: Any, fingerprints: Optional[ModelFingerprin
     return not stale_reasons(project, result, fingerprints)
 
 
+def _input_value(value: Any) -> Any:
+    """Keep array values and precision, never an abbreviated array display or an object address."""
+    import numpy as np
+    from structdyn import GroundMotion
+
+    if isinstance(value, GroundMotion):
+        return {"dt": value.dt, "acc_g": value.acc_g.tolist(), "scale_factor": value.scale_factor}
+    if isinstance(value, (np.ndarray, np.generic)):
+        return value.tolist()
+    raise TypeError(f"Unsupported run input type: {type(value).__name__}")
+
+
+def new_results(project: Any, before: Dict[str, Any]) -> List[Any]:
+    """All outputs of one run, once per object even when the result has multiple storage keys."""
+    return list({id(r): r for key, r in project.analysis_results.items() if before.get(key) is not r}.values())
+
+
 def stamp_results(
     project: Any,
     results: List[Any],
@@ -471,6 +507,7 @@ def stamp_results(
     modal_case_id: Optional[str] = None,
     mass_source: Any = None,
     criteria_read: Optional[str],
+    **run_inputs: Any,
 ) -> None:
     """Stamp ``results``, all produced by one run on ``project`` as it now stands, with both parts.
 
@@ -479,7 +516,8 @@ def stamp_results(
     response spectrum used; ``mass_source``, the source it was given (an ID or a ``MassSource``; recorded only when
     no modal case or stored modal case decides the source); ``criteria_read``, what the run read of
     ``Project.seismic_criteria`` (``CRITERIA_ALL``, ``CRITERIA_COMBINATIONS``, or None for none of them). A static
-    run's criteria part follows from the model (its struct_load ELF patterns): None."""
+    run's criteria part follows from the model (its struct_load ELF patterns): None.
+    For an ad hoc run, ``run_inputs`` contains the resolved options outside the existing stamp parts."""
     from struct_core import ModalAnalysis
 
     if run_kind not in (STATIC, DYNAMIC):
@@ -498,6 +536,9 @@ def stamp_results(
         obj = None if isinstance(mass_source, str) or requested is None else mass_source
         case = _join(_dynamic_parts(project, stored_case_id, modal_case_id, requested, obj,
                                     paired_case_id=paired_case_id, criteria_read=criteria_read))
+    if stored_case_id is None:
+        canonical = json.dumps(run_inputs, sort_keys=True, separators=(",", ":"), default=_input_value)
+        case += ";" + _join({RUN_INPUTS: canonical})
     for res in results:
         res.model_fingerprint = shared
         res.case_fingerprint = case
@@ -508,67 +549,10 @@ def stamp_results(
         res.requested_mass_source_id = requested
 
 
-def _dynamic_run_references(project: Any, arguments: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], Any]:
-    """The stored case, modal case, and explicit mass source of a dynamic tool call, from its arguments:
-    ``run_analysis(analysis_type="modal")`` runs the stored ``ModalAnalysis`` named by ``analysis_case_id`` when there
-    is one; ``run_response_spectrum`` names its ``modal_case_id``; each takes ``mass_source``."""
-    from struct_core import ModalAnalysis
-
-    stored_case_id = None
-    if str(arguments.get("analysis_type", "")).lower() == "modal":
-        case = _stored_case(project.model, arguments.get("analysis_case_id"))
-        if isinstance(case, ModalAnalysis):
-            stored_case_id = str(case.id)
-    modal_case_id = arguments.get("modal_case_id")
-    return stored_case_id, None if modal_case_id is None else str(modal_case_id), arguments.get("mass_source")
-
-
-def stamps_results(
-    with_combinations: bool,
-    criteria_read: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Optional[str]]],
-) -> Callable:
-    """Decorator for analysis tools: stamp each result the tool adds or replaces on ``project.analysis_results``
-    (``stamp_results``), all the same way.
-
-    ``with_combinations``: the tool runs static analyses (``run_analysis``, whose ``analysis_type="modal"`` runs are
-    dynamic); otherwise it runs dynamic ones (response spectrum, time history), which build their own combinations.
-    ``criteria_read``: for a dynamic tool that may read ``Project.seismic_criteria``, what one call read, from the
-    tool's ``data`` and its arguments (defaults applied); None: its dynamic runs read none of them.
-    """
-    def decorate(tool: Callable) -> Callable:
-        signature = inspect.signature(tool)
-
-        @functools.wraps(tool)
-        def wrapper(project: Any, *args: Any, **kwargs: Any) -> Any:
-            results = getattr(project, "analysis_results", None)
-            before = dict(results) if results is not None else {}
-            out = tool(project, *args, **kwargs)
-            if getattr(out, "ok", False) and getattr(project, "model", None) is not None:
-                bound = signature.bind_partial(project, *args, **kwargs)
-                arguments = dict(bound.arguments)
-                new = list({id(res): res for key, res in project.analysis_results.items()
-                            if before.get(key) is not res and res.case_fingerprint is None}.values())
-                if not new:
-                    return out
-                if with_combinations and str(arguments.get("analysis_type", "static")).lower() != "modal":
-                    stamp_results(project, new, STATIC, criteria_read=None)
-                else:
-                    stored, modal, source = _dynamic_run_references(project, arguments)
-                    read = None
-                    if criteria_read is not None:
-                        bound.apply_defaults()
-                        read = criteria_read(out.data, dict(bound.arguments))
-                    stamp_results(project, new, DYNAMIC, stored_case_id=stored, modal_case_id=modal,
-                                  mass_source=source, criteria_read=read)
-            return out
-        return wrapper
-    return decorate
-
-
 def stamp_stored_rsa_results(
     project: Any,
     *,
-    before_ids: Dict[str, int],
+    before: Dict[str, Any],
     stored_run: Dict[str, Any],
     mass_source: Any,
     criteria_read: Optional[str],
@@ -580,7 +564,7 @@ def stamp_stored_rsa_results(
     paired_obj = stored_run["paired"]
     modal_id = stored_run["eff_modal_id"]
 
-    new_items = {k: v for k, v in results.items() if before_ids.get(k) != id(v)}
+    new_items = {k: v for k, v in results.items() if before.get(k) is not v}
     if paired_obj is None:
         unique = list({id(v): v for v in new_items.values()}.values())
         stamp_results(

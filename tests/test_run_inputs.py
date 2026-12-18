@@ -1,0 +1,133 @@
+"""C23. The run inputs travel with every result created by the same ad hoc call."""
+import json
+from pathlib import Path
+
+import pytest
+from struct_core import Project
+from struct_agent.tools.model_state import is_current, stale_reasons
+from tests.test_criteria_staleness import (
+    ACC, DT, CRITERIA_2D, USER_SPECTRUM, _frame_2d, define_modal_analysis, define_response_spectrum_analysis,
+    run_analysis, run_design, run_response_spectrum, run_time_history, set_seismic_criteria,
+)
+
+
+def frame():
+    p = _frame_2d()
+    assert set_seismic_criteria(p, **CRITERIA_2D).ok
+    return p
+
+
+def spectrum(p, curve, **kw):
+    out = run_response_spectrum(p, analysis_case_id="RU", spectrum="user", spectrum_curve=curve, **kw)
+    assert out.ok, out.error
+    return p.analysis_results["RU_design"]
+
+
+def test_curve_repeat_and_replacement():
+    p = frame()
+    first = spectrum(p, USER_SPECTRUM)
+    assert run_design(p, analysis_case_id="RU_design", design_case_id="D").ok
+    design = p.design_results["D"]
+    repeat = spectrum(p, USER_SPECTRUM, direction="x")
+    assert first.case_fingerprint == repeat.case_fingerprint and is_current(p, design)
+    changed = spectrum(p, [(t, 2 * a) for t, a in USER_SPECTRUM])
+    assert is_current(p, changed)
+    for result in (design, p.detailing_results["D"]):
+        assert stale_reasons(p, result) == ["source_analysis_rerun"]
+    restored = Project.model_validate_json(p.model_dump_json())
+    assert is_current(restored, restored.analysis_results["RU_design"])
+    assert not is_current(restored, restored.design_results["D"])
+    spectrum(p, USER_SPECTRUM)
+    assert is_current(p, design)
+
+
+@pytest.mark.parametrize("option", [{"spectrum_scale": 1.1}, {"damping_ratio": 0.03}, {"combination": "SRSS"}])
+def test_every_rsa_output(option):
+    p = frame()
+    old = spectrum(p, USER_SPECTRUM)
+    new = spectrum(p, USER_SPECTRUM, **option)
+    assert old.case_fingerprint != new.case_fingerprint
+    for k in ("RU", "RU_EX", "RU_design", "RU_Dead", "RU_Live", "RU_Superimposed Dead", "dynamic_envelope"):
+        assert p.analysis_results[k].case_fingerprint == new.case_fingerprint
+
+
+def test_callable_samples():
+    p = frame()
+    ordinate = 0.3
+    def curve(t):
+        return ordinate
+    old = spectrum(p, curve)
+    assert spectrum(p, curve).case_fingerprint == old.case_fingerprint
+    ordinate *= 2
+    assert spectrum(p, curve).case_fingerprint != old.case_fingerprint
+
+
+def test_record_scale_and_envelope():
+    p = frame()
+    assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok
+    prior = p.analysis_results["dynamic_envelope"]
+    assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT, record_scale=2.).ok
+    latest = p.analysis_results["TH"]
+    assert latest.case_fingerprint != prior.case_fingerprint
+    assert is_current(p, latest) and not is_current(p, prior)
+    assert stale_reasons(p, prior) == ["run_inputs_changed"]
+    assert p.analysis_results["dynamic_envelope"] is latest
+
+
+def test_modal_modes_independent_of_rsa():
+    p = frame()
+    assert run_analysis(p, analysis_type="modal", analysis_case_id="M", num_modes=2).ok
+    old = p.analysis_results["M"]
+    rsa = spectrum(p, USER_SPECTRUM)
+    assert run_analysis(p, analysis_type="modal", analysis_case_id="M", num_modes=3).ok
+    assert old.case_fingerprint != p.analysis_results["M"].case_fingerprint
+    assert is_current(p, rsa)  # RSA solves its own modes
+
+
+def test_static_weight_and_pattern():
+    p = frame()
+    def run(pattern, weight):
+        assert run_analysis(p, analysis_case_id="S", load_case_id=pattern, include_self_weight=weight).ok
+        return p.analysis_results["S"].case_fingerprint
+    assert len({run("Dead", True), run("Dead", False), run("Live", True)}) == 3
+
+
+def test_bidirectional_ax_and_named_modal_definition():
+    from tests.test_rsa_case import _frame_3d
+
+    p = _frame_3d()
+    assert define_modal_analysis(p, "MOD", num_modes=6).ok
+
+    def run(ax, **options):
+        out = run_response_spectrum(p, analysis_case_id="R", spectrum="design", direction="both",
+                                    modal_case_id="MOD", eccentricity_ratio=0.05, diaphragm_ax=ax, **options)
+        assert out.ok, out.error
+        stamps = {r.case_fingerprint for r in p.analysis_results.values()}
+        assert len(stamps) == 1
+        return stamps.pop()
+
+    first = run({"D1": 1., "D2": 1.3})
+    assert run({"D2": 1.3, "D1": 1.}, n_modes=6) == first
+    assert run({"D1": 1., "D2": 1.2}) != first
+    assert define_modal_analysis(p, "MOD", num_modes=5).ok
+    assert stale_reasons(p, p.analysis_results["R_design"]) == ["case_definition_changed"]
+
+
+def test_saved_stamps():
+    saved = json.loads(Path(__file__).with_name("pre_c23_stamps.json").read_text())
+    p = frame()
+    assert define_modal_analysis(p, "MOD", num_modes=6).ok
+    assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MOD").ok
+    assert run_analysis(p, analysis_case_id="MOD", analysis_type="modal").ok
+    assert run_response_spectrum(p, analysis_case_id="RSX").ok
+    for k, result in p.analysis_results.items():
+        assert result.case_fingerprint == saved[k] and is_current(p, result)
+    assert run_analysis(p, analysis_case_id="S").ok
+    assert run_analysis(p, analysis_case_id="M", analysis_type="modal", num_modes=2).ok
+    assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok
+    spectrum(p, USER_SPECTRUM)
+    for key in ("S", "M", "TH", "RU", "RU_design", "RU_Dead"):
+        result = p.analysis_results[key]
+        assert is_current(p, result)
+        result.case_fingerprint = saved[key]
+        assert stale_reasons(p, result) == ["computed_before_run_inputs"]

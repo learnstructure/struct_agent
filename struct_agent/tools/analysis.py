@@ -15,7 +15,7 @@ from .. import defaults
 from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
 from .base import AgentError, ToolResult
-from .model_state import stamps_results
+from .model_state import DYNAMIC, STATIC, new_results, stamp_results
 
 
 def shell_model_refusal(tool_name: str, project: Any) -> Optional[ToolResult]:
@@ -73,7 +73,6 @@ def _detect_solver(project: Any, analysis_type: str = "static") -> str:
     return "fem2d"
 
 
-@stamps_results(with_combinations=True, criteria_read=None)  # its modal runs read no seismic criteria
 def run_analysis(
     project: Any,
     *,
@@ -181,12 +180,16 @@ def run_analysis(
     check = check_model_for_analysis(project, analysis_type, "run_analysis")
     if isinstance(check, ToolResult):
         return check
+    before = dict(project.analysis_results)
     result = analyse_validated_model(
         project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
         load_case_id=load_case_id, num_modes=num_modes, include_self_weight=include_self_weight,
         include_shear_deformation=include_shear_deformation, mass_source=mass_source,
         cracked_sections=cracked_sections, second_order=second_order, warnings=check,
     )
+    if result.ok and analysis_type == "static":
+        stamp_results(project, new_results(project, before), STATIC, criteria_read=None, solver=resolved_solver,
+                      load_case_id=load_case_id, include_self_weight=include_self_weight, second_order=second_order)
     if generated is not None:
         result.data["generated_loads"] = generated
     return result
@@ -671,6 +674,10 @@ def analyse_validated_model(
             data={"analysis_case_id": analysis_case_id},
         )
 
+    if analysis_type == "modal":
+        stamp_results(project, [analysis_result], DYNAMIC, mass_source=mass_source, criteria_read=None,
+                      stored_case_id=None if stored_case is None else str(stored_case.id),
+                      solver=resolved_solver, num_modes=requested_modes)
     out_data: dict[str, Any] = {
         "analysis_case_id": analysis_case_id,
         "solver_used": resolved_solver,

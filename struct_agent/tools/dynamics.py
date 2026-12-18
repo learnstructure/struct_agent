@@ -34,7 +34,7 @@ from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
 from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
 from .base import AgentError, ToolResult
-from .model_state import CRITERIA_ALL, CRITERIA_COMBINATIONS, stamps_results
+from .model_state import CRITERIA_ALL, CRITERIA_COMBINATIONS, DYNAMIC, new_results, stamp_results
 from .rsa_results import build_rsa_run_summary, rsa_drift_check_status
 
 
@@ -224,11 +224,6 @@ def rsa_criteria_read(design_level: bool, envelope_to_design: bool) -> Optional[
     if design_level:
         return CRITERIA_ALL
     return CRITERIA_COMBINATIONS if envelope_to_design else None
-
-
-def _criteria_read_of_call(data: Dict[str, Any], arguments: Dict[str, Any]) -> Optional[str]:
-    """``rsa_criteria_read`` of one ``run_response_spectrum`` call (for ``stamps_results``)."""
-    return rsa_criteria_read(bool(data["design_level"]), bool(arguments["envelope_to_design"]))
 
 
 def _rsa_design_envelope(
@@ -672,7 +667,6 @@ def _ground_motion_failure(tool_name: str, ground_motion: Any, exc: Exception) -
     )
 
 
-@stamps_results(with_combinations=False, criteria_read=None)  # a time history reads no seismic criteria
 def run_time_history(
     project: Any,
     *,
@@ -1032,7 +1026,8 @@ def run_time_history(
     )
 
     project.analysis_results[analysis_case_id] = analysis_result
-    if "dynamic_envelope" not in project.analysis_results:
+    envelope = project.analysis_results.get("dynamic_envelope")
+    if envelope is None or (envelope.result_type == "time_history" and envelope.analysis_case_id == analysis_case_id):
         project.analysis_results["dynamic_envelope"] = analysis_result
     project.active_analysis_case = analysis_case_id
 
@@ -1072,6 +1067,9 @@ def run_time_history(
         **({"messages": mass_messages} if mass_messages else {}),
     }
 
+    stamp_results(project, [analysis_result], DYNAMIC, criteria_read=None, mass_source=mass_source,
+                  solver=resolved_solver, ground_motion=gm, direction=direction, damping_ratio=eff_damping,
+                  n_modes_damping=n_modes_damping, method=method, envelope_to_design=envelope_to_design)
     return ToolResult.success(
         "run_time_history",
         data=out_data,
@@ -1449,7 +1447,6 @@ def _make_2d_spectrum_curve(spectrum_curve: Any, criteria: Optional[Any], is_des
     return spectrum_curve
 
 
-@stamps_results(with_combinations=False, criteria_read=_criteria_read_of_call)
 def run_response_spectrum(
     project: Any,
     *,
@@ -1538,7 +1535,7 @@ def run_response_spectrum(
     from .model_state import stamp_stored_rsa_results
     from .rsa_cases import normalize_spectrum_points, resolve_stored_rsa_run, validate_diaphragm_ax_input
 
-    before_result_ids = {k: id(v) for k, v in (getattr(project, "analysis_results", None) or {}).items()}
+    before = dict(project.analysis_results)
     applied_defaults: List[Any] = []
     rsa_messages: List[str] = []
     resolved_solver = solver.lower().strip()
@@ -1649,6 +1646,18 @@ def run_response_spectrum(
     warnings = check_model_for_analysis(project, "response_spectrum", "run_response_spectrum")
     if isinstance(warnings, ToolResult):
         return warnings
+
+    samples = []
+    if callable(eff_spectrum_curve):
+        # Observe the actual solver evaluations, including closures, without invoking the function twice.
+        function = eff_spectrum_curve
+
+        def sampled_curve(period):
+            ordinate = float(function(period))
+            samples.append((float(period), ordinate))
+            return ordinate
+
+        eff_spectrum_curve = sampled_curve
 
     is_design_spectrum = spec_mode == "design"
     # The mass source is resolved here and passed to every solver call and to W (§12.9.1.4, §12.12); model.mass_source
@@ -2216,9 +2225,21 @@ def run_response_spectrum(
             ),
         )
 
+    read = rsa_criteria_read(is_design_level, envelope_to_design)
     if stored_run is not None:
-        stamp_stored_rsa_results(project, before_ids=before_result_ids, stored_run=stored_run, mass_source=mass_source,
-                                 criteria_read=rsa_criteria_read(is_design_level, envelope_to_design))
+        stamp_stored_rsa_results(project, before=before, stored_run=stored_run, mass_source=mass_source,
+                                 criteria_read=read)
+    else:
+        stamp_results(
+            project, new_results(project, before), DYNAMIC, modal_case_id=eff_modal_id, mass_source=mass_source,
+            criteria_read=read, solver=resolved_solver, spectrum=spec_mode, design_level=is_design_level,
+            spectrum_curve=samples if callable(eff_spectrum_curve) else eff_spectrum_curve, Sa=Sa, Sd=Sd,
+            ground_motion=resolved_gm_by_dir, spectrum_scale=eff_spectrum_scale, directions=dirs_to_run,
+            combination=eff_combination, damping_ratio=effective_damping,
+            n_modes=effective_n_modes if eff_modal_id is None else None,  # named mode count is in the case part
+            eccentricity_ratio=eff_ecc, diaphragm_ax=eff_diaph_ax, second_order=second_order,
+            envelope_to_design=envelope_to_design,
+        )
 
     combined_base_shear = max(base_shear_by_direction.values())
     mmpr = rsa_res["mass_participation_ratio"]
