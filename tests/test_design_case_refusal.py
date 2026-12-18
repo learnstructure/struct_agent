@@ -9,7 +9,6 @@ from struct_agent.tools.loads import apply_gravity_loads, generate_load_combinat
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.model_state import is_current
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
-from struct_core import DesignResult
 
 
 def _portal():
@@ -78,8 +77,7 @@ def test_is_current_with_precomputed_fingerprints_agrees_and_computes_none(monke
 
     project = _analysed()
     assert run_analysis(project, analysis_case_id="M", analysis_type="modal").ok
-    project.design_results["D"] = DesignResult(analysis_case_id="S1",
-                                               model_fingerprint=model_state.design_fingerprint(project))
+    assert run_design(project, design_case_id="D", analysis_case_id="S1").ok
     stale = _resized(project)
     results = [r for r in [*project.analysis_results.values(), *project.design_results.values()]
                if r.model_fingerprint is not None]  # the stamped results (an unstamped one always passes)

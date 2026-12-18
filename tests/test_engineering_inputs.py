@@ -106,7 +106,8 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     assert keys["Dead"] == "RSA_Dead" and keys["Superimposed Dead"] == "RSA_Superimposed Dead"
     assert keys["Live"] == "RSA_Live"
     node = next(iter(e.node_results))
-    service = {r.analysis_case_id: r for r in _service_results(project, keys)}
+    results, _ = _service_results(project, keys)
+    service = {r.analysis_case_id: r for r in results}
     # ASCE 7-22 §2.4.5 with Ev = 0.2 SDS D: (1.0 + 0.14 SDS) D + 0.7 E and (0.6 - 0.14 SDS) D + 0.7 E, with D the
     # self-weight and the superimposed dead load, at the same factor
     up = service["ASD_1.14D+0.7E"].node_results[node].reaction

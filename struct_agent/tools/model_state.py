@@ -25,7 +25,8 @@ model.
   run that builds the envelope. ``criteria=-``: the run read none of them (a modal or time history run, a static
   run without ELF patterns, an elastic response spectrum run without a design envelope).
 
-Design and detailing results keep one stamp, ``design_fingerprint`` (the model with its mass sources and load
+Design and detailing results keep the stamps of the analyses used (C21) and
+``design_fingerprint`` (the model with its mass sources and load
 combinations, without the active mass source and the analysis cases; the seismic criteria), as before per-case
 staleness: Chapter 18 design reads the criteria.
 
@@ -53,7 +54,15 @@ CASE_DELETED = "stored_case_deleted"
 CRITERIA_CHANGED = "seismic_criteria_changed"
 BEFORE_PER_CASE = "computed_before_per_case_staleness"
 BEFORE_CRITERIA_PART = "computed_before_criteria_staleness"
+SOURCE_RERUN = "source_analysis_rerun"
+SOURCE_STALE = "source_analysis_stale"
+SOURCE_REMOVED = "source_analysis_removed"
+BEFORE_DESIGN_SOURCE = "before_design_source"
 STALE_REASONS: Dict[str, str] = {
+    SOURCE_RERUN: "the source analysis was rerun with other options",
+    SOURCE_STALE: "the source analysis is stale ({reason})",
+    SOURCE_REMOVED: "the source analysis result was removed",
+    BEFORE_DESIGN_SOURCE: "made before designs recorded their analysis; run the design again",
     MODEL_CHANGED: "the model changed",
     COMBINATIONS_CHANGED: "the load combinations changed",
     CASE_CHANGED: "the case definition changed",
@@ -101,8 +110,7 @@ def model_fingerprint(project: Any) -> str:
 def design_fingerprint(project: Any) -> str:
     """The stamp of design and detailing results (``DesignResult.model_fingerprint``): the model with its defined
     mass sources and load combinations, without the active mass source and the analysis cases; the seismic
-    criteria, which Chapter 18 design reads; and the units (the static stamp before per-case staleness, so designs
-    keep their stale behaviour)."""
+    criteria, which Chapter 18 design reads; and the units. Source runs are checked separately."""
     return _fingerprint(project, _DESIGN_EXCLUDE, with_criteria=True)
 
 
@@ -374,21 +382,51 @@ def _is_analysis_result(result: Any) -> bool:
     return isinstance(result, AnalysisResult)
 
 
+def _design_status(result: Any, fps: ModelFingerprints) -> Tuple[List[str], str]:
+    """Check the selected key first, then each service result the footing check used."""
+    from struct_core import AnalysisStamp
+
+    stamps = result.source_analysis_stamps
+    primary = result.analysis_case_id
+    if not stamps or primary not in stamps:
+        return [BEFORE_DESIGN_SOURCE], ""
+    if result.model_fingerprint != fps.design:
+        return [MODEL_CHANGED], ""
+    for key in [primary, *(k for k in stamps if k != primary)]:
+        source = fps.project.analysis_results.get(key)
+        if source is None:
+            return [SOURCE_REMOVED], ""
+        reasons = stale_reasons(fps.project, source, fps)
+        if reasons:
+            return [SOURCE_STALE], "; ".join(STALE_REASONS[r] for r in reasons)
+        if AnalysisStamp.model_validate(source, from_attributes=True) != stamps[key]:
+            return [SOURCE_RERUN], ""
+    return [], ""
+
+
+def stale_reason_text(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> str:
+    """The displayed reasons, including the underlying analysis reason for a stale source."""
+    if _is_analysis_result(result):
+        return "; ".join(STALE_REASONS[r] for r in stale_reasons(project, result, fingerprints))
+    codes, reason = _design_status(result, fingerprints if fingerprints is not None else ModelFingerprints(project))
+    return "; ".join(STALE_REASONS[r].format(reason=reason) for r in codes)
+
+
 def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> List[str]:
     """Why ``result`` no longer describes ``project`` (codes of ``STALE_REASONS``); empty when it is current, and for
-    a result with no stamp (which passes, as before per-case staleness).
+    an analysis with no stamp (which passes, as before per-case staleness).
 
-    A design or detailing result is stale when ``design_fingerprint`` changed. An analysis result is current when both
+    A design or detailing needs its own stamp and current, matching sources. An analysis result is current when both
     parts of its stamp match. A result with a ``model_fingerprint`` but no ``case_fingerprint`` was stamped before
     per-case staleness: it is stale (``BEFORE_PER_CASE``), so that ``run_design`` refuses it. A result whose case
     stamp has no criteria part was stamped before C14, with the criteria in its shared stamp: it is stale
     (``BEFORE_CRITERIA_PART``), since the two recipes cannot be compared."""
+    fps = fingerprints if fingerprints is not None else ModelFingerprints(project)
+    if not _is_analysis_result(result):
+        return _design_status(result, fps)[0]
     stamp = getattr(result, "model_fingerprint", None)
     if stamp is None:
         return []
-    fps = fingerprints if fingerprints is not None else ModelFingerprints(project)
-    if not _is_analysis_result(result):
-        return [] if stamp == fps.design else [MODEL_CHANGED]
     case_stamp = result.case_fingerprint
     if case_stamp is None:
         return [BEFORE_PER_CASE]
@@ -417,7 +455,7 @@ def stale_reasons(project: Any, result: Any, fingerprints: Optional[ModelFingerp
 
 
 def is_current(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> bool:
-    """False when ``result`` was computed from an earlier state of the model (``stale_reasons``; unstamped results
+    """False when ``result`` was computed from an earlier state of the model (``stale_reasons``; unstamped analyses
     pass). ``fingerprints``: ``model_fingerprints(project)``, computed once by a caller that checks many results;
     None: computed here."""
     return not stale_reasons(project, result, fingerprints)

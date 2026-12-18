@@ -84,6 +84,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Design currency (C21, 17 December 2026).** `run_design` records the selected result and the service results
+  used for footings on both outputs. A stale, replaced or removed source now invalidates both. Restoring the
+  matching sources restores currency. Older designs need a new design run. Drawing generation checks both
+  outputs and no longer substitutes the last detailing case for a missing one. A refusal names the reason
+  and the analysis to repeat.
 - **A change of the seismic criteria stales only the results that read them, with its own reason (core step C14,
   15 December 2026).** `model_state._fingerprint` hashed `Project.seismic_criteria` into `model_fingerprint`, the
   stamp every analysis result shares. After `set_seismic_criteria(project, r_factor_x=7.0)` on the studio's Phase 3

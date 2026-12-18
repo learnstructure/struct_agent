@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
-from .model_state import ModelFingerprints, is_current
+from .model_state import ModelFingerprints, is_current, stale_reason_text
 from ..unit_text import unit_label
 from .units_input import check_realistic
 
@@ -85,18 +85,20 @@ def _service_model(project: Any, keys: dict) -> Any:
     return model
 
 
-def _service_results(project: Any, keys: dict) -> list:
+def _service_results(project: Any, keys: dict) -> tuple[list, set[str]]:
     """Service-level results for the footing bearing check (ACI 318-25 R13.2.6.1): the ASCE 7-22 §2.4 (ASD)
     combinations superposed from the stored load-case results under ``keys`` (``service_result_keys``). A
     response-spectrum direction (sign-less, with its support reactions) enters as +-0.7|E| on each reaction component
     independently: one result adds it to every component, a second subtracts it from the vertical reaction (the least
-    axial load with the largest moment). Empty when a load case of the combinations has no current stored result."""
+    axial load with the largest moment). Return the results and the keys actually superposed, both empty when a
+    load case of the combinations has no current stored result."""
     from struct_core import LoadCase, vertical_axis
     from struct_core.analysis_result.superposition import superpose_results
     from struct_load import LoadGenerator, check_combination_patterns
 
     model = _service_model(project, keys)
     sources = {lc.id: project.analysis_results.get(keys[lc.id]) for lc in model.load_cases}
+    source_keys = dict(keys)
     spectral = {}
     analysis = getattr(project, "seismic_analysis", None)
     criteria = getattr(project, "seismic_criteria", None)
@@ -124,11 +126,12 @@ def _service_results(project: Any, keys: dict) -> list:
             placeholder = f"EQ_{direction.upper()}_RSA"
             model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction.upper()))
             sources[placeholder] = project.analysis_results.get(case_id)
+            source_keys[placeholder] = case_id
             spectral[placeholder] = sources[placeholder]
     from .analysis import _dead_and_live_ids
     dead_ids, _ = _dead_and_live_ids(model)
     if not dead_ids:
-        return []
+        return [], set()
     gen_kwargs: dict[str, Any] = {"design_method": "ASD"}
     from .loads import _has_eccentric_seismic_cases
 
@@ -138,20 +141,22 @@ def _service_results(project: Any, keys: dict) -> list:
     combinations = LoadGenerator(units=project.metadata.units).generate_combinations(
         service_proj, **gen_kwargs)
     results = []
+    used = set()
     for combination in combinations:
         factors = {f.load_case_id: f.factor for f in combination.factors}
         if any(sources.get(c) is None or not is_current(project, sources[c]) for c in factors):
-            return []
+            return [], set()
         spectral_ids = [c for c in factors if c in spectral]
         if any(factors[c] < 0 for c in spectral_ids):
             continue
+        used.update(source_keys[c] for c in factors)
         sup = superpose_results(case_results=sources, factors=factors, output_case_id=combination.id,
                                 spectral_case_ids=spectral_ids)
         results.append(sup)
         if spectral_ids:
             vert = "fz" if getattr(getattr(project, "model", None), "dimension", "") == "3D" or any(abs(n.z) > 1e-9 for n in project.model.nodes) else "fy"
             results.append(_least_axial(sup, sources, factors, spectral_ids, vert))
-    return results
+    return results, used
 
 
 def _least_axial(combined: Any, sources: dict, factors: dict, spectral_ids: list, vertical: str) -> Any:
@@ -172,6 +177,22 @@ def _least_axial(combined: Any, sources: dict, factors: dict, spectral_ids: list
 def _reaction(result: Any, node_id: Any) -> Any:
     nr = result.node_results.get(node_id) or result.node_results.get(str(node_id))
     return getattr(nr, "reaction", None)
+
+
+def _repeat_analysis(case_id: str, result: Any) -> str:
+    """Name the tool and case, including both stored directions of a paired spectrum run."""
+    if result.result_type == "modal":
+        return f"run_analysis(analysis_case_id={case_id!r}, analysis_type='modal')"
+    if result.result_type == "time_history":
+        return f"run_time_history(analysis_case_id={case_id!r})"
+    if result.run_kind != "dynamic":
+        return f"run_analysis(analysis_case_id={case_id!r})"
+    run_id = result.stored_case_id
+    if run_id is None:
+        # Ad hoc envelopes use the storage key assigned by _rsa_design_envelope, even through dynamic_envelope.
+        run_id = result.analysis_case_id.removesuffix("_design")
+    pair = "" if result.paired_case_id is None else f", paired_case_id={result.paired_case_id!r}"
+    return f"run_response_spectrum(analysis_case_id={run_id!r}{pair})"
 
 
 def design_case_refusal(project: Any, analysis_case_id: Optional[str],
@@ -200,12 +221,12 @@ def design_case_refusal(project: Any, analysis_case_id: Optional[str],
         return AgentError(
             error_type="invalid_input",
             message=f"'{case_id}' is a seismic-only response spectrum result, not a set of design actions; {hint}.")
-    if not is_current(project, res, fingerprints):
+    why = stale_reason_text(project, res, fingerprints)
+    if why:
         return AgentError(
             error_type="invalid_input",
-            message=f"'{case_id}' was computed before the latest change of the model (sections, loads, load "
-                    "combinations or seismic basis), so its demands do not describe the current model; run the "
-                    "analysis again and design the new result.")
+            message=f"'{case_id}' was computed before the latest change of the model ({why}). "
+                    f"Repeat {_repeat_analysis(case_id, res)} and design the new result.")
     if not _carries_factored_actions(project, res):
         return AgentError(
             error_type="invalid_input",
@@ -329,8 +350,8 @@ def run_design(
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
     service_keys = service_result_keys(project, res)
     footings_not_checked = _footings_not_checked(project, service_keys)
-    service = (_service_results(project, service_keys)
-               if project.model.supports and footings_not_checked is None else [])
+    service, used = (_service_results(project, service_keys)
+                     if project.model.supports and footings_not_checked is None else ([], set()))
 
     try:
         project.active_analysis_case = case_id
@@ -358,12 +379,16 @@ def run_design(
             ),
         )
 
+    from struct_core import AnalysisStamp
     from .model_state import design_fingerprint
     fp = design_fingerprint(project)
-    design_res.analysis_case_id = case_id
-    design_res.model_fingerprint = fp
-    detail_res.analysis_case_id = case_id
-    detail_res.model_fingerprint = fp
+    for result in (design_res, detail_res):
+        result.analysis_case_id = case_id
+        result.model_fingerprint = fp
+        result.source_analysis_stamps = {
+            key: AnalysisStamp.model_validate(project.analysis_results[key], from_attributes=True)
+            for key in sorted(used | {case_id})
+        }
 
     if design_res.inputs is not None:
         model_defaults = list(getattr(project, "defaults_applied", None) or [])

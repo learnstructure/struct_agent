@@ -195,14 +195,15 @@ def generate_drawings(
         )
 
     des_res = project.design_results[target_case_id]
-    from .model_state import is_current
-    if not is_current(project, des_res):
+    from .model_state import model_fingerprints, stale_reason_text
+    fingerprints = model_fingerprints(project)
+    why = stale_reason_text(project, des_res, fingerprints)
+    if why:
         return ToolResult.failure(
             "generate_drawings",
             AgentError(
                 error_type="stale_result",
-                message=f"Design result '{target_case_id}' was computed before the latest model change. Run design again before generating drawings.",
-                possible_causes=["Model geometry, sections, or loads changed after design was run"],
+                message=f"Design result '{target_case_id}' is stale — {why}.",
             ),
             next_suggested_stage="DESIGN_COMPLETE",
         )
@@ -220,19 +221,6 @@ def generate_drawings(
     else:
         if getattr(project, "detailing_results", None) and target_case_id in project.detailing_results:
             detail_id = target_case_id
-        elif getattr(project, "detailing_results", None):
-            detail_id = list(project.detailing_results.keys())[-1]
-        elif mode_type == "auto":
-            return _render_framing_drawings(
-                project=project,
-                output_path=output_path,
-                view_mode=view_mode,
-                story_level=story_level,
-                grid_line=grid_line,
-                title=title,
-                scale=scale,
-                unit=unit,
-            )
         else:
             return ToolResult.failure(
                 "generate_drawings",
@@ -242,6 +230,15 @@ def generate_drawings(
                     possible_causes=["run_design must produce a DetailingResult"],
                 ),
             )
+
+    det_obj = project.detailing_results[detail_id]
+    why = stale_reason_text(project, det_obj, fingerprints)
+    if why:
+        return ToolResult.failure(
+            "generate_drawings",
+            AgentError(error_type="stale_result", message=f"Detailing result '{detail_id}' is stale — {why}."),
+            next_suggested_stage="DESIGN_COMPLETE",
+        )
 
     try:
         from struct_draw.adapters import draw_from_core  # local import
@@ -257,9 +254,8 @@ def generate_drawings(
 
     try:
         view_t = "detailing" if mode_type == "detailing" else "auto"
-        det_obj = project.detailing_results.get(detail_id) if getattr(project, "detailing_results", None) else project
         output = draw_from_core(
-            det_obj or project,
+            det_obj,
             design_result=project.design_results[target_case_id],
             model_or_project=project,
             view_type=view_t,
