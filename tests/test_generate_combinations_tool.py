@@ -16,6 +16,67 @@ def _project(*cases: LoadCase, manual_ids=("SERV1",)) -> Project:
     return Project(model=StructuralModel(load_cases=list(cases), load_combinations=manual))
 
 
+def test_c26_static_warning_until_regeneration():
+    from tests.test_rsa_case import _frame_2d
+    from struct_agent import run_analysis
+    p = _frame_2d()
+    assert generate_load_combinations(p).ok
+    live = next(c for c in p.model.load_cases if c.load_type == "live")
+    p.model.load_cases.append(live.model_copy(deep=True, update={"id": "Late"}))
+    before = p.model.model_dump()["load_combinations"]
+    result = run_analysis(p, analysis_case_id="S")
+    assert result.ok, result.error
+    warning = "Loaded patterns outside all combinations: Late. Please generate the combinations again: generated combinations are built by load type."
+    assert warning in result.data["warnings"]
+    assert p.model.model_dump()["load_combinations"] == before
+    assert generate_load_combinations(p).ok
+    after = run_analysis(p, analysis_case_id="S")
+    assert after.ok and ("warnings" not in after.data or warning not in after.data["warnings"])
+
+
+def test_c26_generator_warns_about_uncovered_duplicate():
+    from struct_core import PointLoad
+    p = _project(LoadCase(id="DEAD", load_type="dead"), LoadCase(id="Roof", load_type="roof_live"),
+                 LoadCase(id="Annex", load_type="roof_live", point_loads=[PointLoad(node_id=1, fy=-2.)]))
+    out = generate_load_combinations(p)
+    assert out.ok, out.error
+    assert any("Annex" in w and "generate the combinations again" in w for w in out.data["warnings"])
+
+
+def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
+    from tests.test_run_inputs import frame, USER_SPECTRUM, run_response_spectrum
+    p = frame()
+    live = next(c for c in p.model.load_cases if c.load_type == "live")
+    tank = live.model_copy(deep=True, update={"id": "Tank", "load_type": "fluid"})
+    p.model.load_cases.append(tank)
+    from struct_agent.tools.loads import define_mass_source
+    assert define_mass_source(p, factors={"Dead": 1.0}).ok
+    rsa = run_response_spectrum(p, analysis_case_id="RS", spectrum="user", spectrum_curve=USER_SPECTRUM)
+    assert rsa.ok, rsa.error
+    assert "RS_Tank" in p.analysis_results
+    from struct_agent.tools.design import service_result_keys, _service_results
+    keys = service_result_keys(p, p.analysis_results["RS_design"])
+    assert keys["Tank"] == "RS_Tank"
+    assert "RS_Tank" in _service_results(p, keys)[1]
+    tank.load_type = "soil"
+    refused = run_response_spectrum(p, analysis_case_id="RS2", spectrum="user", spectrum_curve=USER_SPECTRUM)
+    assert not refused.ok and "Tank" in refused.error.message and "2.3.1" in refused.error.message
+
+
+def test_c26_service_refusal_is_reported():
+    from struct_agent.tools.analysis import run_analysis
+    from struct_agent.tools.design import run_design
+    from test_roll_angle_180 import _portal_project
+
+    p = _portal_project(0.)
+    next(lc for lc in p.model.load_cases if lc.id == "LIVE").load_type = "temperature"
+    assert run_analysis(p, analysis_case_id="ENV").ok
+    result = run_design(p, design_case_id="DES", analysis_case_id="ENV")
+    assert result.ok, result.error
+    assert result.data["foundations"]["not_checked"]
+    assert "LIVE" in result.data["foundations"]["reason"]
+
+
 def test_tool_keeps_manual_combinations_and_returns_created_replaced_kept():
     project = _project(LoadCase(id="DEAD", load_type="dead"))
     first = generate_load_combinations(project)

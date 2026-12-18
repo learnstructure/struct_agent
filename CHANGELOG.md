@@ -84,6 +84,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Combination coverage (C26, 18 December 2026).** Static analysis and combination generation
+  warn about loaded patterns outside all combinations. RSA design envelopes solve fluid cases
+  and the footing service check uses those results. Automatic combinations refuse soil,
+  temperature and other patterns by name. A refusal in the bearing check explains why the
+  footings were not checked. Tool schemas are unchanged.
 - **Recorded-motion response spectra (C25, 18 December 2026).** Both dynamic tools now use one
   record builder and unit check. In 2D and 3D, `run_response_spectrum` applies `spectrum_scale`
   and any directional design reduction to a copy of a caller's record. The result includes

@@ -261,7 +261,6 @@ def _rsa_design_envelope(
 
     Returns (design envelope case ID or None, gravity case results, SecondOrderReport or None, messages).
     """
-    from struct_core import LoadCaseFactor
     from struct_core.analysis_result import envelope_results, superpose_results
     from struct_load import (
         EV_OMITTED_MESSAGE,
@@ -270,7 +269,7 @@ def _rsa_design_envelope(
         generate_asce7_combinations,
     )
 
-    from .analysis import _dead_and_live_ids, analyse_validated_model
+    from .analysis import _dead_and_live_ids, _fluid_ids, analyse_validated_model
     from .frame_stability import (
         SecondOrderReport,
         aci_cracked_stiffness_modifiers,
@@ -296,7 +295,8 @@ def _rsa_design_envelope(
     # them; stored below under rsa_gravity_case_id.
     work = project.model_copy(update={"analysis_results": {}})
     gravity: Dict[str, AnalysisResult] = {}
-    for cid in dead_ids + live_ids:  # under run_response_spectrum's model check (P11): its warnings are reported once
+    fluid_ids = _fluid_ids(project.model)
+    for cid in dead_ids + live_ids + fluid_ids:
         res = analyse_validated_model(
             work, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
             num_modes=None, include_self_weight=True, include_shear_deformation=include_shear_deformation,
@@ -340,7 +340,8 @@ def _rsa_design_envelope(
             **{r.analysis_case_id: r for r in static_torsion_by_dir.values()},
         }
         combos = generate_asce7_combinations(
-            dead_case_id=dead_ids[0],
+            dead_case_id=dead_ids,
+            fluid_case_ids=fluid_ids,
             live_case_id=live_ids or None,
             seismic_case_id=centered_by_dir["x"].analysis_case_id if has_x else None,
             seismic_y_case_id=centered_by_dir["y"].analysis_case_id if has_y else None,
@@ -362,7 +363,8 @@ def _rsa_design_envelope(
         spectral_ids = [r.analysis_case_id for r in directional.values()]
         case_results = {**gravity, **{r.analysis_case_id: r for r in directional.values()}}
         combos = generate_asce7_combinations(
-            dead_case_id=dead_ids[0],
+            dead_case_id=dead_ids,
+            fluid_case_ids=fluid_ids,
             live_case_id=live_ids or None,
             seismic_case_id=directional["x"].analysis_case_id if has_x else None,
             seismic_y_case_id=directional["y"].analysis_case_id if has_y else None,
@@ -373,10 +375,6 @@ def _rsa_design_envelope(
             vertical_seismic_effect=vse,
         )
         directions = {r.analysis_case_id: d for d, r in directional.items()}
-
-    for comb in combos:  # every dead-type case takes the dead-load factor
-        f_dead = next((f.factor for f in comb.factors if f.load_case_id == dead_ids[0]), 0.0)
-        comb.factors.extend(LoadCaseFactor(load_case_id=cid, factor=f_dead) for cid in dead_ids[1:])
 
     def _superpose_all(results: Dict[str, AnalysisResult]) -> List[AnalysisResult]:
         out = []
@@ -1642,17 +1640,20 @@ def run_response_spectrum(
 
     # D9: the design envelope solves the dead and live patterns of the current model (their self-weight); the
     # spectral cases read no load pattern, and the §12.9.1.4 base shear is computed here from the current mass
-    from .analysis import _dead_and_live_ids
+    from .analysis import _dead_and_live_ids, _fluid_ids
     from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result
 
     try:
+        if envelope_to_design and project.seismic_criteria is not None:
+            from struct_load import check_generated_combination_types
+            check_generated_combination_types(project.model)
         dead_ids, live_ids = _dead_and_live_ids(project.model)
     except ValueError as exc:
         return ToolResult.failure(
             "run_response_spectrum", AgentError(error_type="design_envelope_failed", message=str(exc))
         )
     try:
-        generated = recompute_generated_loads(project, solved_case_ids=[*dead_ids, *live_ids])
+        generated = recompute_generated_loads(project, solved_case_ids=[*dead_ids, *live_ids, *_fluid_ids(project.model)])
     except GeneratedLoadsRefused as exc:
         return refused_result("run_response_spectrum", exc)
     # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings

@@ -657,13 +657,17 @@ Sets `load_type` and `direction` on existing load patterns (for example, pattern
 - **Returns (`data`):** `changed` (`[{pattern_id, old_load_type, new_load_type, old_direction, new_direction}]`), optional `unchanged`, `untyped_patterns`, `undirected_lateral_patterns`, `affected_generated_combinations`, `affected_mass_sources`, and `messages` noting when `generate_load_combinations` or `define_mass_source` should be run again (it does not regenerate combinations or mass sources itself).
 
 #### `generate_load_combinations`
+Static `run_analysis` and this tool list loaded patterns outside every combination in `data["warnings"]`. Generate again after adding a pattern and check any remaining warnings. Neither tool automatically rebuilds combinations during analysis. Separate partition weight is mass only. The live load includes the partition allowance.
+
+For `fluid` use ASCE 7-22 F with specified pressure and maximum height. The generator applies the basic D factors where required, excluding wind uplift and keeping the vertical seismic term on D. Soil (including groundwater pressure), temperature and other patterns require engineering decisions and stop generation by name. Define their combinations manually.
+
 Generates standard factored strength design (LRFD) and serviceability (ASD) load combinations per ACI 318 / ASCE 7 (e.g. $1.4D$, $1.2D + 1.6L$, $1.4D + \rho E + 1.0L$), reading $S_{DS}$, per-direction $\rho$ and $\Omega_0$, SDC, and `vertical_seismic_effect` from `Project.seismic_criteria`.
 - **Signature:**
   ```python
-  generate_load_combinations(project, *, standard="ACI318_LRFD", orthogonal_seismic=True, include_overstrength=False) -> ToolResult
+  generate_load_combinations(project, *, standard="ACI318_LRFD", orthogonal_seismic=True, include_overstrength=False, reduce_live_in_seismic=False) -> ToolResult
   ```
 - Each load pattern needs its `load_type`, and each wind or seismic pattern its `direction`; neither is guessed from the ID. A rerun replaces only the combinations the tool created (`generated_by="combinations"`) and keeps the others (defined by the engineer or imported). A new combination ID equal to a kept one is refused and nothing changes. Untyped or undirected patterns can be set with `set_load_pattern_types` (in the studio: *Loads → Load Patterns…*); the agent has no tool that removes or renames a combination (in the studio: *Loads → Combinations → Define…*).
-- **Returns (`data`):** `{"standard": str, "method": str, "n_combinations": int, "created_combination_ids": list, "replaced_combination_ids": list, "kept_combination_ids": list, "messages"?: list}`
+- **Returns (`data`):** `{"standard": str, "method": str, "n_combinations": int, "created_combination_ids": list, "replaced_combination_ids": list, "kept_combination_ids": list, "messages"?: list, "warnings"?: list}`
 
 ---
 

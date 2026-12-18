@@ -63,22 +63,23 @@ def service_result_keys(project: Any, result: Any) -> dict:
     case_id = str(getattr(result, "analysis_case_id", ""))
     raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
     if raw_rsa is not None and raw_rsa.modal_result is not None:
-        from .analysis import _dead_and_live_ids
+        from .analysis import _dead_and_live_ids, _fluid_ids
 
         dead_ids, live_ids = _dead_and_live_ids(project.model)
-        keys.update({cid: rsa_gravity_case_id(case_id[:-7], cid) for cid in dead_ids + live_ids})
+        keys.update({cid: rsa_gravity_case_id(case_id[:-7], cid) for cid in dead_ids + live_ids + _fluid_ids(project.model)})
     return keys
 
 
 def _service_model(project: Any, keys: dict) -> Any:
     """A copy of the model for the service combinations: no combinations, and only the load cases that carry loads
     and have a current stored analysis result under their key (``service_result_keys``)."""
+    from struct_load import pattern_carries_loads
+
     model = project.model.model_copy(deep=True)
     model.load_combinations = []
     model.load_cases = [
         lc for lc in model.load_cases
-        if (getattr(lc, "element_loads", None) or getattr(lc, "point_loads", None)
-            or lc.self_weight_multiplier > 0)
+        if pattern_carries_loads(lc)
         and keys[lc.id] in project.analysis_results
         and is_current(project, project.analysis_results[keys[lc.id]])
     ]
@@ -455,9 +456,13 @@ def _footings_not_checked(project: Any, keys: dict) -> Optional[str]:
     are designed in any case. ``keys``: ``service_result_keys``."""
     if not project.model.supports:
         return None
-    from struct_load import undirected_lateral_patterns, untyped_patterns
+    from struct_load import check_generated_combination_types, undirected_lateral_patterns, untyped_patterns
 
     model = _service_model(project, keys)
+    try:
+        check_generated_combination_types(model)
+    except ValueError as exc:
+        return f"Footings not checked: {exc}"
     causes = ([f"untyped pattern {cid}" for cid in untyped_patterns(model)]
               + [f"pattern {cid} has no direction" for cid in undirected_lateral_patterns(model)])
     if not causes:

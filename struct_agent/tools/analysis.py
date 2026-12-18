@@ -180,6 +180,9 @@ def run_analysis(
     check = check_model_for_analysis(project, analysis_type, "run_analysis")
     if isinstance(check, ToolResult):
         return check
+    if analysis_type == "static":
+        from .loads import combination_warnings
+        check.extend(combination_warnings(project.model))
     before = dict(project.analysis_results)
     result = analyse_validated_model(
         project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
@@ -796,6 +799,11 @@ def shear_deformation_use(model: Any, include_shear_deformation: Optional[bool])
     else:
         elements = "mixed"
     return {"elements": elements, "with_shear": with_shear, "frame_elements": len(frames), "source": source}
+
+
+def _fluid_ids(model: Any) -> list:
+    from struct_load import combination_term
+    return [lc.id for lc in model.load_cases if combination_term(lc) == "F"]
 
 
 def _dead_and_live_ids(model: Any) -> tuple:

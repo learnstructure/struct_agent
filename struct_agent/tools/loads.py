@@ -975,6 +975,17 @@ def distribute_area_loads(
     )
 
 
+def combination_warnings(model: Any) -> list[str]:
+    """Warn only when the model has combinations and a loaded pattern outside all of them."""
+    from struct_load import patterns_outside_combinations
+
+    missing = patterns_outside_combinations(model).missing
+    if not missing:
+        return []
+    return [f"Loaded patterns outside all combinations: {', '.join(missing)}. "
+            "Please generate the combinations again: generated combinations are built by load type."]
+
+
 def generate_load_combinations(
     project: Any,
     *,
@@ -1041,9 +1052,11 @@ def generate_load_combinations(
             ),
         )
 
+    warnings = combination_warnings(project.model)
     return ToolResult.success(
         "generate_load_combinations",
         data={
+            **({"warnings": warnings} if warnings else {}),
             "standard": standard,
             "method": method,
             "n_combinations": len(combs),
