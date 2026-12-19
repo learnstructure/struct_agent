@@ -606,8 +606,8 @@ def record_seismic_analysis(
     directions: List[str],
     note: Optional[str] = None,
 ) -> SeismicAnalysisRecord:
-    """Record the run's procedure, lateral case IDs, and directions on ``Project.seismic_analysis``."""
-    previous: Optional[SeismicAnalysisRecord] = getattr(project, "seismic_analysis", None)
+    """Keep the latest run and retain the ELF directions independently for static checks."""
+    previous = project.elf_analysis if procedure == "elf" else project.seismic_analysis
     norm_dirs = [str(d).strip().lower() for d in directions]
     rec = SeismicAnalysisRecord(
         procedure=procedure,
@@ -623,6 +623,8 @@ def record_seismic_analysis(
             directions=[d for _, d in kept] + rec.directions,
             note=note,
         )
+    if rec.procedure == "elf":
+        project.elf_analysis = rec
     project.seismic_analysis = rec
     return rec
 

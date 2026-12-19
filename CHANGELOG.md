@@ -84,6 +84,8 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Static checks after RSA (C18, 18 December 2026).** Cracked static runs read the retained ELF cases
+  for drift and stability. Updating one ELF direction after RSA preserves the other direction.
 - **Combination coverage (C26, 18 December 2026).** Static analysis and combination generation
   warn about loaded patterns outside all combinations. RSA design envelopes solve fluid cases
   and the footing service check uses those results. Automatic combinations refuse soil,

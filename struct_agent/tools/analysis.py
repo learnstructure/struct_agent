@@ -405,8 +405,7 @@ def analyse_validated_model(
                         )
                 for comb_res in comb_results:
                     project.analysis_results[comb_res.analysis_case_id] = comb_res
-                if cracked_sections and getattr(project, "seismic_analysis", None) is not None \
-                        and project.seismic_analysis.procedure == "elf":
+                if cracked_sections and project.elf_analysis is not None:
                     try:
                         stability_checks = _elf_drift_checks(project, case_results, drift_defaults)
                     except Exception as exc:
@@ -846,12 +845,12 @@ def _apply_second_order(project: Any, case_results: dict, combinations: list, fi
 
 
 def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list) -> list:
-    """ASCE 7-22 story drift and stability checks from the ELF lateral cases of ``Project.seismic_analysis``."""
+    """ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 checks from the retained ELF lateral cases."""
     from struct_core import frame_stories
 
     from .frame_stability import drift_and_stability_checks, gravity_story_load, story_drifts, story_shear
 
-    analysis = project.seismic_analysis
+    analysis = project.elf_analysis
     if getattr(project, "seismic_criteria", None) is None:
         raise ValueError("Project.seismic_criteria is required for ELF story drift and stability checks.")
     model = project.model

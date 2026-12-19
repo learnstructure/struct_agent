@@ -147,3 +147,54 @@ def test_a_pair_needs_a_3d_model():
     refused = define_response_spectrum_analysis(proj, "R2", "Y", "user", spectrum_points=[[0.0, 0.3]],
                                                 paired_case_id="R1")
     assert not refused.ok and "3D model" in refused.error.message
+
+
+def _elf_pair():
+    from struct_agent.tools.loads import apply_seismic_loads
+
+    project = create_frame_model(fc=30000., bays_x=2, bays_y=1, bay_width_x=5., bay_width_y=4., num_stories=3,
+                                 story_height=3.5, dimension="3d", slab_type="concrete_slab").data["project"]
+    assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
+    assert set_seismic_criteria(project, sds=0.8, sd1=0.45, tl=8., site_class="D", risk_category="II",
+                                system_type="rc_smf", redundancy_factor=1.).ok
+    assert apply_seismic_loads(project, direction="both", distribution="uniform").ok
+    assert generate_load_combinations(project).ok
+    assert define_modal_analysis(project, "MODAL").ok
+    _pair(project, cracked=True)
+    return project
+
+
+def _static_checks(project):
+    from struct_agent.tools.analysis import run_analysis
+
+    result = run_analysis(project, analysis_case_id="envelope", solver="fem3d", cracked_sections=True)
+    assert result.ok, result.error
+    checks = project.analysis_results["envelope"].code_checks
+    for clause in ("ASCE 7-22 §12.12.1", "ASCE 7-22 §12.8.7"):
+        assert sum(c.clause == clause for c in checks) == 6  # three stories in X and Y
+    return checks
+
+
+@pytest.mark.parametrize("order", ["static_first", "rsa_first", "reload"])
+def test_c18_static_checks_across_pair(order, tmp_path):
+    project = _elf_pair()
+    baseline = _static_checks(_elf_pair() if order == "rsa_first" else project)
+    result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+    assert result.ok, result.error
+    if order == "reload":
+        path = tmp_path / "pair.json"
+        project.save_json(path)
+        project = Project.load_json(path)
+    assert _static_checks(project) == baseline
+    assert project.seismic_analysis.procedure == "rsa"
+
+
+def test_c18_partial_elf_after_pair():
+    from struct_agent.tools.loads import apply_seismic_loads
+
+    project = _elf_pair()
+    assert run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY").ok
+    assert apply_seismic_loads(project, direction="x", distribution="face").ok
+    assert project.seismic_analysis.lateral_case_ids == ["EQ_Y", "EQ_X"]
+    assert project.elf_analysis == project.seismic_analysis
+    assert project.elf_analysis.directions == ["y", "x"]
