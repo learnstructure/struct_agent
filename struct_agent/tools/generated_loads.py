@@ -87,7 +87,7 @@ def rigid_z_diaphragms(model: Any) -> List[Any]:
 def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]:
     """Run the modal case ``modal_case_id`` on ``work`` and return, per horizontal direction, the period T_mode of
     the mode with the largest mass participation in that direction and its mode number (ETABS Lateral Loads Manual
-    §2.18.1, "Program Calculated"). The run uses gross sections and the mass that ``run_analysis(analysis_type=
+    §2.18.1, "Program Calculated"). The run uses the current section and frame factors and the mass that ``run_analysis(analysis_type=
     'modal')`` uses; its result is not stored."""
     from struct_core import ModalAnalysis
 
@@ -108,7 +108,7 @@ def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]
     res = analyse_validated_model(
         work, analysis_case_id=key, analysis_type="modal", solver=_detect_solver(work, "modal"), warnings=[],
         load_case_id=None, num_modes=None, include_self_weight=True, include_shear_deformation=None,
-        mass_source=None, cracked_sections=False, second_order=False,
+        mass_source=None, second_order=False,
     )
     if not res.ok:
         raise GeneratedLoadsRefused(

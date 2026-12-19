@@ -14,7 +14,6 @@ from struct_agent import defaults
 from struct_agent.llm.schemas import ENGINEERING_TOOL_SCHEMAS
 from struct_agent.tools.design import _service_results, service_result_keys
 from struct_agent.tools.dynamics import _rsa_design_envelope, run_response_spectrum, run_time_history
-from struct_agent.tools.frame_stability import aci_cracked_stiffness_modifiers
 from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
@@ -273,7 +272,6 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         combination="CQC",
         damping_ratio=0.05,
         eccentricity_ratio=0.05,
-        cracked_sections=True,
         envelope_to_design=False,
     )
     assert tool_cracked.ok, tool_cracked.error
@@ -284,7 +282,6 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
             direction="X",
             combination="CQC",
             damping_ratio=0.05,
-            cracked_sections=True,
             spectrum="user",
             spectrum_points=pts,
             spectrum_scale=1.0,

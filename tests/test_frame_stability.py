@@ -3,15 +3,15 @@ Cracked-section analysis, ACI 318-25 slenderness (Section 6.6.4), ASCE 7-22 drif
 checks, and the frame-level design checks (joints, Chapter 18).
 """
 
+from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 
-from struct_core import frame_stories
+from struct_core import cracked_flexural_status, frame_stories
 from struct_load import seismic_design_category
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.design import run_design
 from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.frame_stability import (
-    aci_cracked_stiffness_modifiers,
     story_drifts,
     story_shear,
 )
@@ -38,7 +38,8 @@ def _elf_frame(system="rc_smf", r=8.0, *, gravity_ids=None, seismic_id=None):
 def test_c22_free_pattern_ids():
     def checks(ids, lateral):
         project = _elf_frame(gravity_ids=ids, seismic_id=lateral)
-        analysis = run_analysis(project, analysis_case_id="env", cracked_sections=True, second_order=True)
+        assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+        analysis = run_analysis(project, analysis_case_id="env", second_order=True)
         assert analysis.ok, analysis.error
         design = run_design(project, design_case_id="d", analysis_case_id="env")
         assert design.ok, design.error
@@ -76,7 +77,8 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
 
     def story_loads():
         if procedure == "elf":
-            return _elf_drift_checks(project, results, [], True)
+            assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+            return _elf_drift_checks(project, results, [], cracked_flexural_status(project.model))
         return _rsa_drift_checks(project, {"x": {story.index: (.001, .001, 25)}}, results,
                                  {"x": 1.}, defaults_applied=[])
 
@@ -89,7 +91,8 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
 
 def test_cracked_modifiers_follow_aci_table_6_6_3_1_1():
     proj = _elf_frame()
-    mods = aci_cracked_stiffness_modifiers(proj.model)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    mods = {e.id: e.stiffness_modifiers["I3"] for e in proj.model.elements}
     assert set(mods.values()) == {0.70, 0.35}
     assert all(mods[e.id] == (0.70 if str(e.id).startswith("C") else 0.35) for e in proj.model.elements)
 
@@ -121,15 +124,16 @@ def test_seismic_system_is_validated_not_dropped():
     assert not rsa.ok and "system" in rsa.error.message.lower()
 
 
-def test_second_order_requires_cracked_sections():
+def test_second_order_requires_cracked_flexure():
     proj = _elf_frame()
     res = run_analysis(proj, analysis_case_id="env", second_order=True)
-    assert not res.ok and "cracked_sections" in res.error.message
+    assert not res.ok and "apply_aci_stiffness_modifiers" in res.error.message
 
 
 def test_drift_check_matches_hand_calculation():
     proj = _elf_frame()
-    res = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    res = run_analysis(proj, analysis_case_id="env")
     assert res.ok, res.error
     env = proj.analysis_results["env"]
     assert env.stiffness_basis == "cracked"
@@ -148,7 +152,8 @@ def test_drift_check_reports_the_table_12_12_1_row_default():
     """The row of ASCE 7-22 Table 12.12-1 (the model states no structure type) is reported like the other applied
     defaults (RESULTS_QUESTIONS_PLAN.md R2b, A4)."""
     proj = _elf_frame()
-    res = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    res = run_analysis(proj, analysis_case_id="env")
     assert res.ok, res.error
     assert [(d["name"], d["value"], d["applies_to"]) for d in res.data["defaults_applied"]] == [
         ("drift_limit_structure_type", "all_other", "ASCE 7-22 §12.12.1 story drift")]
@@ -160,7 +165,8 @@ def test_cracked_stiffness_increases_drift():
     gross = _elf_frame()
     run_analysis(gross, analysis_case_id="env")
     cracked = _elf_frame()
-    run_analysis(cracked, analysis_case_id="env", cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(cracked, mode="aci_cracked").ok
+    run_analysis(cracked, analysis_case_id="env")
     story = frame_stories(gross.model)[0]
     d_gross = max(map(abs, story_drifts(gross.model, gross.analysis_results["EQ_X"], story, "x")))
     d_cracked = max(map(abs, story_drifts(cracked.model, cracked.analysis_results["EQ_X"], story, "x")))
@@ -169,7 +175,8 @@ def test_cracked_stiffness_increases_drift():
 
 def test_second_order_magnifies_lateral_combinations():
     proj = _elf_frame()
-    res = run_analysis(proj, analysis_case_id="env", cracked_sections=True, second_order=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    res = run_analysis(proj, analysis_case_id="env", second_order=True)
     assert res.ok, res.error
     story = frame_stories(proj.model)[0]
     s1 = next(s for s in res.data["second_order"] if s["story"] == 1)
@@ -186,7 +193,8 @@ def test_second_order_magnifies_lateral_combinations():
 
 def test_design_reports_joint_and_chapter_18_checks():
     proj = _elf_frame()
-    run_analysis(proj, analysis_case_id="env", cracked_sections=True, second_order=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    run_analysis(proj, analysis_case_id="env", second_order=True)
     des = run_design(proj, design_case_id="d", analysis_case_id="env")
     assert des.ok, des.error
     design = proj.design_results["d"]
@@ -208,7 +216,8 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
                                 redundancy_factor=1.0).ok
     apply_seismic_loads(proj, direction="x", distribution="uniform")
     generate_load_combinations(proj)
-    run_analysis(proj, analysis_case_id="env", cracked_sections=True, second_order=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    run_analysis(proj, analysis_case_id="env", second_order=True)
     assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
     design = proj.design_results["d"]
     ag = (0.40 / 0.0254) ** 2  # in^2
@@ -224,8 +233,9 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
     assert set_seismic_criteria(
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design",
-                                direction="x", cracked_sections=True, second_order=True)
+                                direction="x", second_order=True)
     assert res.ok, res.error
     assert res.data["seismic_analysis"]["recorded"] and proj.seismic_analysis.procedure == "rsa"
     checks = proj.analysis_results[res.data["design_case_id"]].code_checks
@@ -330,7 +340,8 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
         res = apply_seismic_loads(proj, direction="both", distribution="uniform")
         assert res.ok, res.error
         generate_load_combinations(proj, orthogonal_seismic=True)
-        ana = run_analysis(proj, analysis_case_id="env", cracked_sections=True)
+        assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+        ana = run_analysis(proj, analysis_case_id="env")
         assert ana.ok, ana.error
         return proj
 
@@ -368,31 +379,8 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
             assert check.demand == pytest.approx(expected_theta, rel=1e-12)
 
 
-def test_cracked_sections_refuses_pre_cracked_model_and_reports_brace_assumption():
+def test_aci_brace_assumption():
     from struct_core import BeamElement
-    from struct_agent.tools.link import verify_with_csi
-
-    # 1. Model with existing 0.35 beam modifiers is refused by every caller
-    proj = _elf_frame()
-    beam = next(e for e in proj.model.elements if str(e.id).startswith("B"))
-    beam.stiffness_modifiers = {"I2": 0.35, "I3": 0.35}
-
-    r_static = run_analysis(proj, analysis_case_id="env_dc", cracked_sections=True)
-    assert not r_static.ok and "0.1225 Ig" in r_static.error.message and str(beam.id) in r_static.error.message
-
-    r_modal = run_analysis(proj, analysis_case_id="mod_dc", analysis_type="modal", cracked_sections=True)
-    assert not r_modal.ok and "0.1225 Ig" in r_modal.error.message
-
-    r_rsa = run_response_spectrum(proj, analysis_case_id="rsa_dc", spectrum="design", cracked_sections=True)
-    assert not r_rsa.ok and "0.1225 Ig" in r_rsa.error.message
-
-    # Pre-seed an analysis result with stiffness_basis='cracked' so verify_with_csi invokes aci_cracked_stiffness_modifiers
-    from struct_core import AnalysisResult
-    proj.analysis_results["DEAD"] = AnalysisResult(analysis_case_id="DEAD", stiffness_basis="cracked")
-    proj.active_analysis_case = "DEAD"
-    r_csi = verify_with_csi(proj, program="sap2000", include_modal=False)
-    assert not r_csi.ok and "0.1225 Ig" in r_csi.error.message
-
     # 2. Model with a diagonal brace gets 0.70 and reports "braces taken as columns" citing Table 6.6.3.1.1(a)
     proj_br = _elf_frame()
     c_nodes = [e for e in proj_br.model.elements if str(e.id).startswith("C")]
@@ -401,16 +389,6 @@ def test_cracked_sections_refuses_pre_cracked_model_and_reports_brace_assumption
     proj_br.model.elements.append(
         BeamElement(id="BR1", start_node=col0.start_node, end_node=col1.end_node, section_id=col0.section_id)
     )
-    notes_br: list[str] = []
-    mods_br = aci_cracked_stiffness_modifiers(proj_br.model, notes=notes_br)
-    assert mods_br["BR1"] == 0.70 and any("braces taken as columns" in n for n in notes_br)
-
-    res_br = run_analysis(proj_br, analysis_case_id="env_br", cracked_sections=True)
-    assert res_br.ok, res_br.error
-    assert any("braces taken as columns" in n and "Table 6.6.3.1.1(a)" in n for n in res_br.data["notes"])
-    assert any("braces taken as columns" in n for n in proj_br.analysis_results["env_br"].notes)
-
-    rsa_br = run_response_spectrum(proj_br, analysis_case_id="rsa_br", spectrum="design", cracked_sections=True)
-    assert rsa_br.ok, rsa_br.error
-    assert any("braces taken as columns" in m and "Table 6.6.3.1.1(a)" in m for m in rsa_br.data["messages"])
-    assert any("braces taken as columns" in n for n in proj_br.analysis_results["rsa_br"].notes)
+    result = apply_aci_stiffness_modifiers(proj_br, mode="aci_cracked")
+    assert result.ok and proj_br.model.elements[-1].stiffness_modifiers == {"I2": .7, "I3": .7}
+    assert any("braces taken as columns" in note for note in result.data["notes"])

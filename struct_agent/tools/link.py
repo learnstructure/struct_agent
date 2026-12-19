@@ -388,7 +388,8 @@ def _select_verification_inputs(
 
     Returns ``(stored_results_or_none, not_compared_cases, stiffness_basis, result_source, reason, notes)``.
     """
-    from struct_core.analysis_result import STIFFNESS_BASIS_VALUES
+    from struct_core import cracked_flexural_status
+    from struct_core.analysis_result import STIFFNESS_BASIS_VALUES, format_stiffness_basis, parse_stiffness_basis
     from .model_state import is_current
 
     model = project.model
@@ -427,7 +428,7 @@ def _select_verification_inputs(
         return None
 
     # Infer stiffness basis from the agent's analysis (prefer current active/envelope/static/modal,
-    # falling back to the latest stored result when stale so a rerun keeps the same basis).
+    # using a stale result only to recover the shear override for a rerun).
     stiffness_basis = "gross"
     for candidate in (active_res, env_res):
         if candidate is not None and is_current(project, candidate) and _basis_of(candidate):
@@ -445,6 +446,11 @@ def _select_verification_inputs(
                     stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
                     break
 
+    # A rerun keeps the shear override, but always uses the current model for flexure.
+    _, shear = parse_stiffness_basis(stiffness_basis)
+    stiffness_basis = format_stiffness_basis(
+        cracked=cracked_flexural_status(model).status == "cracked", include_shear_deformation=shear
+    )
     notes: list[str] = []
     if not stored_static and not stored_modal:
         return (
@@ -753,31 +759,10 @@ def verify_with_csi(
             ),
         )
 
-    is_cracked, shear_override = parse_stiffness_basis(stiffness_basis)
-    cracked_mods: Optional[Dict[Any, float]] = None
-    cracked_notes: List[str] = []
-    if is_cracked:
-        from .frame_stability import aci_cracked_stiffness_modifiers
-
-        try:
-            cracked_mods = aci_cracked_stiffness_modifiers(model, notes=cracked_notes)
-        except ValueError as exc:
-            return ToolResult.failure(
-                "verify_with_csi",
-                AgentError(error_type="invalid_input", message=str(exc)),
-            )
-        extra_notes.extend(cracked_notes)
+    _, shear_override = parse_stiffness_basis(stiffness_basis)
 
     # Build a deep copy for SAP2000 so the caller's project is never mutated.
     proj_for_csi = project.model_copy(deep=True)
-    if is_cracked and cracked_mods is not None:
-        for el in proj_for_csi.model.elements:
-            factor = cracked_mods.get(el.id)
-            if factor is not None and abs(factor - 1.0) > 1e-12:
-                existing = dict(getattr(el, "stiffness_modifiers", None) or {})
-                existing["I2"] = float(existing.get("I2", 1.0)) * float(factor)
-                existing["I3"] = float(existing.get("I3", 1.0)) * float(factor)
-                el.stiffness_modifiers = existing
     if shear_override is not None:
         for el in proj_for_csi.model.elements:
             if getattr(el, "type", None) == "beam":
@@ -868,7 +853,6 @@ def verify_with_csi(
                 project,
                 include_modal=include_modal,
                 include_shear_deformation=shear_override,
-                flexural_stiffness_modifiers=cracked_mods,
                 stiffness_basis=stiffness_basis,
                 mass_source=dynamic_ms,
             )

@@ -333,7 +333,8 @@ DESIGNED_FRAME = (
                             "story_height": 3.5, "fc": 27580.0, "slab_type": "concrete_slab"}),
     ("apply_gravity_loads", {"occupancy": "office", "superimposed_dead": 1.5}),
     ("generate_load_combinations", {}),
-    ("run_analysis", {"analysis_case_id": "Static", "cracked_sections": True}),
+    ("apply_aci_stiffness_modifiers", {"mode": "aci_cracked"}),
+    ("run_analysis", {"analysis_case_id": "Static"}),
     ("run_design", {"design_case_id": "D", "analysis_case_id": "Static"}),
 )
 RESULT_FILE = re.compile(r"(?P<tool>[a-z_]+)_\d{8}-\d{6}-\d{6}\.json")

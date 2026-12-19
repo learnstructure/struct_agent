@@ -275,7 +275,13 @@ def test_saved_stamps():
     assert run_analysis(p, analysis_case_id="MOD", analysis_type="modal").ok
     assert run_response_spectrum(p, analysis_case_id="RSX").ok
     for k, result in p.analysis_results.items():
-        assert result.case_fingerprint == saved[k] and is_current(p, result)
+        assert is_current(p, result)
+        if k == "MOD":
+            assert result.case_fingerprint == saved[k]
+        else:
+            # C28 removed a field from the stored RSA definition. Its old stamp requires a rerun.
+            old = result.model_copy(update={"case_fingerprint": saved[k]})
+            assert stale_reasons(p, old) == ["case_definition_changed"]
     assert run_analysis(p, analysis_case_id="S").ok
     assert run_analysis(p, analysis_case_id="M", analysis_type="modal", num_modes=2).ok
     assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok

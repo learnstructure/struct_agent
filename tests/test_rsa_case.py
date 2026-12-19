@@ -255,7 +255,6 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         {"spectrum": "user"},
         {"design_level": False},
         {"spectrum_scale": 1.5},
-        {"cracked_sections": True},
         {"modal_case_id": "MOD_HEAVY"},
         {"n_modes": 4},
         {"spectrum_curve": pts},
@@ -346,7 +345,6 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
         ("damping_ratio", {"damping_ratio": 0.03}),
         ("diaphragm_ax", {"diaphragm_ax": {"D1": 1.0, "D2": 1.0}}),
         ("eccentricity_ratio", {"eccentricity_ratio": 0.0, "diaphragm_ax": None}),
-        ("cracked_sections", {"cracked_sections": True}),
     ]
     for expected_field, kwargs in mismatches:
         p = copy.deepcopy(proj_ref)

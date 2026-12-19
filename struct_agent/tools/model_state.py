@@ -98,7 +98,11 @@ def _hash(parts: Any) -> str:
 
 
 def _fingerprint(project: Any, exclude: set, *, with_criteria: bool) -> str:
-    texts = [project.model.model_dump_json(exclude=exclude)]
+    # Preserve the pre-C28 stamp when no section has a property assignment.
+    fields = dict.fromkeys(exclude, True)
+    if not any(section.stiffness_modifiers for section in project.model.sections):
+        fields["sections"] = {"__all__": {"stiffness_modifiers"}}
+    texts = [project.model.model_dump_json(exclude=fields)]
     if with_criteria:
         criteria = getattr(project, "seismic_criteria", None)
         texts.append("" if criteria is None else criteria.model_dump_json())

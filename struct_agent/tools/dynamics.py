@@ -245,7 +245,6 @@ def _rsa_design_envelope(
     *,
     solver: str,
     include_shear_deformation: Optional[bool],
-    cracked_sections: bool = False,
     second_order: bool = False,
     centered_by_dir: Optional[Dict[str, AnalysisResult]] = None,
     static_torsion_by_dir: Optional[Dict[str, AnalysisResult]] = None,
@@ -272,7 +271,6 @@ def _rsa_design_envelope(
     from .analysis import _dead_and_live_ids, _fluid_ids, analyse_validated_model
     from .frame_stability import (
         SecondOrderReport,
-        aci_cracked_stiffness_modifiers,
         magnify_member_curvature,
         magnify_sway_cases,
         pattern_flexibility,
@@ -300,7 +298,7 @@ def _rsa_design_envelope(
         res = analyse_validated_model(
             work, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
             num_modes=None, include_self_weight=True, include_shear_deformation=include_shear_deformation,
-            mass_source=None, cracked_sections=cracked_sections, second_order=False,
+            mass_source=None, second_order=False,
         )
         if not res.ok:
             raise RuntimeError(f"gravity case {cid!r} failed: {res.error.message if res.error else res}")
@@ -387,12 +385,9 @@ def _rsa_design_envelope(
     report = None
     if second_order:
         report = SecondOrderReport()
-        env_cracked_notes: List[str] = []
-        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=env_cracked_notes)
-        env_messages.extend(env_cracked_notes)
         flexibility = pattern_flexibility(
             project,
-            lambda case: _solve_static_case(project, case, solver, modifiers, include_shear_deformation),
+            lambda case: _solve_static_case(project, case, solver, include_shear_deformation),
             sorted(set(directions.values())),
         )
         magnified = magnify_sway_cases(
@@ -403,9 +398,11 @@ def _rsa_design_envelope(
             project, _superpose_all(magnified), first_by_id, case_results, combos, dead_ids, report
         )
     design = envelope_results(comb_results, output_case_id=f"{analysis_case_id}_design")
+    from struct_core import cracked_flexural_status
     from struct_core.analysis_result import format_stiffness_basis
     design.stiffness_basis = format_stiffness_basis(
-        cracked=cracked_sections, include_shear_deformation=include_shear_deformation,
+        cracked=cracked_flexural_status(project.model).status == "cracked",
+        include_shear_deformation=include_shear_deformation,
     )
     design.code_checks = list(report.checks) if report else []
     for cid, res in gravity.items():
@@ -430,7 +427,7 @@ def rsa_gravity_case_id(analysis_case_id: str, load_case_id: str) -> str:
 
 
 def _solve_static_case(
-    project: Any, load_case: Any, solver: str, modifiers: Optional[Dict[Any, float]],
+    project: Any, load_case: Any, solver: str,
     include_shear_deformation: Optional[bool],
 ) -> AnalysisResult:
     """Linear static analysis of an auxiliary load case on a copy of the project model."""
@@ -446,7 +443,7 @@ def _solve_static_case(
 
         struct = model_from_core(
             trial, load_case_id=load_case.id, include_self_weight=False, validate=False,  # checked by the tool (P11)
-            include_shear_deformation=include_shear_deformation, flexural_stiffness_modifiers=modifiers,
+            include_shear_deformation=include_shear_deformation,
         )
         struct.solve()
         return result_to_core(struct, analysis_case_id=load_case.id)
@@ -454,7 +451,7 @@ def _solve_static_case(
 
     struct = model_from_core(
         trial, load_case_id=load_case.id, include_self_weight=False,
-        include_shear_deformation=include_shear_deformation, flexural_stiffness_modifiers=modifiers,
+        include_shear_deformation=include_shear_deformation,
     )
     struct.solve()
     res = result_to_core(struct)
@@ -1016,6 +1013,7 @@ def run_time_history(
     th_result = TimeHistoryResult(dt=float(gm.dt), time_steps=th_steps)
 
     # 8. Assemble AnalysisResult
+    from struct_core import cracked_flexural_status
     from struct_core.analysis_result import format_stiffness_basis
 
     analysis_result = AnalysisResult(
@@ -1026,7 +1024,10 @@ def run_time_history(
         time_history_result=th_result,
         result_type="time_history",
         carries_factored_actions=False,
-        stiffness_basis=format_stiffness_basis(cracked=False, include_shear_deformation=include_shear_deformation),
+        stiffness_basis=format_stiffness_basis(
+            cracked=cracked_flexural_status(project.model).status == "cracked",
+            include_shear_deformation=include_shear_deformation,
+        ),
     )
 
     project.analysis_results[analysis_case_id] = analysis_result
@@ -1206,7 +1207,6 @@ def _build_3d_spectrum_points(
     n_modes: Optional[int],
     mass_source: Any,
     include_shear_deformation: Optional[bool],
-    modifiers: Optional[Dict[Any, float]],
 ) -> List[Tuple[float, float]]:
     """Build strictly increasing ``(T, Sa_in_g)`` points for ``ResponseSpectrumAnalysis.spectrum_points``."""
     if isinstance(spectrum_curve, dict) and "T" in spectrum_curve and "Sa" in spectrum_curve:
@@ -1235,7 +1235,6 @@ def _build_3d_spectrum_points(
             mass_source=mass_source,
             include_self_weight=False,
             include_shear_deformation=include_shear_deformation,
-            flexural_stiffness_modifiers=modifiers,
         )
         mdf = MDF.from_fem3d(probe, zeta=effective_damping, n_modes=n_modes, lumped=True, include_rotational_inertia=False)
         if np.max(np.abs(mdf.M)) < 1e-12:
@@ -1480,7 +1479,6 @@ def run_response_spectrum(
     mass_source: Optional[Any] = None,
     include_shear_deformation: Optional[bool] = None,
     envelope_to_design: bool = True,
-    cracked_sections: Optional[bool] = None,
     second_order: bool = False,
 ) -> ToolResult:
     """
@@ -1513,7 +1511,7 @@ def run_response_spectrum(
       (no C_d/I_e); the story drift check applies C_d/I_e. A message names an ELF pattern whose W differs.
     - ``data["story_results"]`` (horizontal directions of design-level or cracked-section runs on a frame with
       columns): per story the elevation, story force and shear (after §12.9.1.4.1), drift, and, where the drift checks
-      run (``cracked_sections=True``), C_d δ/I_e, the drift ratio, the §12.12.1 limit, pass/fail, and θ (§12.8.7);
+      run (effective cracked flexural modifiers on all concrete frames), C_d δ/I_e, the drift ratio, the §12.12.1 limit, pass/fail, and θ (§12.8.7);
       with the cumulative modal mass participation of the direction.
     - ``include_shear_deformation``: None (default) uses each frame element's own flag, as ``run_analysis``; True or
       False overrides every element. ``data["shear_deformation"]`` states which elements had it (all, none, or
@@ -1563,7 +1561,7 @@ def run_response_spectrum(
                 "direction": direction, "spectrum": spectrum, "design_level": design_level,
                 "modal_case_id": modal_case_id, "n_modes": n_modes, "combination": combination,
                 "damping_ratio": damping_ratio, "eccentricity_ratio": eccentricity_ratio,
-                "diaphragm_ax": diaphragm_ax, "cracked_sections": cracked_sections,
+                "diaphragm_ax": diaphragm_ax,
                 "spectrum_scale": spectrum_scale, "spectrum_curve": spectrum_curve,
                 "ground_motion": ground_motion, "component": component, "Sa": Sa, "Sd": Sd,
             },
@@ -1577,7 +1575,6 @@ def run_response_spectrum(
             effective_n_modes = stored_run["eff_n_modes"]
             eff_modal_id = stored_run["eff_modal_id"]
             modal_case = stored_run["modal_case"]
-            eff_cracked = stored_run["eff_cracked"]
             eff_ecc = stored_run["eff_ecc"]
             eff_diaph_ax = stored_run["eff_diaph_ax"]
             z_diaphs = stored_run["z_diaphs"]
@@ -1603,7 +1600,6 @@ def run_response_spectrum(
                     raise ValueError(f"combination must be 'CQC', 'SRSS', or 'ABS', got {combination!r}.")
             eff_design_level = False if design_level is None else bool(design_level)
             eff_spectrum_scale = 1.0 if spectrum_scale is None else float(spectrum_scale)
-            eff_cracked = False if cracked_sections is None else bool(cracked_sections)
             if isinstance(spectrum_curve, (list, dict)) and not callable(spectrum_curve):
                 eff_spectrum_curve: Any = normalize_spectrum_points(spectrum_curve)
             else:
@@ -1635,12 +1631,17 @@ def run_response_spectrum(
             err_kind = "invalid_input"
         return ToolResult.failure("run_response_spectrum", AgentError(error_type=err_kind, message=msg))
 
+    from struct_core import cracked_flexural_status
+    from .modifiers import stiffness_refusal, unchecked_stiffness
+
+    status = cracked_flexural_status(project.model)
+    eff_cracked = status.status == "cracked"
     if second_order and not eff_cracked:
         return ToolResult.failure(
             "run_response_spectrum",
             AgentError(
                 error_type="invalid_input",
-                message="second_order=True requires cracked_sections=True (ACI 318-25 §6.6.4.4.3 and Table 6.6.3.1.1).",
+                message="second_order=True requires cracked concrete frames (ACI 318-25 §6.6.4). " + stiffness_refusal(status)[1],
             ),
         )
 
@@ -1728,16 +1729,9 @@ def run_response_spectrum(
             except Exception as exc:
                 return _ground_motion_failure("run_response_spectrum", ground_motion, exc)
 
-    from .frame_stability import aci_cracked_stiffness_modifiers
     from struct_core import TWO_PERIOD_DESIGN_SPECTRUM_NOTE, parse_units
     from struct_core.analysis_result import envelope_results, format_stiffness_basis
 
-    cracked_notes: List[str] = []
-    try:
-        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=cracked_notes) if eff_cracked else None
-    except ValueError as exc:
-        return ToolResult.failure("run_response_spectrum", AgentError(error_type="invalid_input", message=str(exc)))
-    rsa_messages.extend(cracked_notes)
     rsa_stiffness_basis = format_stiffness_basis(cracked=eff_cracked, include_shear_deformation=include_shear_deformation)
 
     rsa_res = None
@@ -1760,7 +1754,6 @@ def run_response_spectrum(
                 validate=False,  # validated above (P11)
                 include_shear_deformation=include_shear_deformation,
                 mass_source=resolved_ms,
-                flexural_stiffness_modifiers=modifiers,
             )
             structure.number_dofs()
             structure.apply_boundary_conditions()
@@ -1869,7 +1862,6 @@ def run_response_spectrum(
                         n_modes=effective_n_modes,
                         mass_source=resolved_ms,
                         include_shear_deformation=include_shear_deformation,
-                        modifiers=modifiers,
                     )
 
             for d_dir in dirs_to_run:
@@ -1882,7 +1874,6 @@ def run_response_spectrum(
                             mass_source=resolved_ms,
                             include_self_weight=False,
                             include_shear_deformation=include_shear_deformation,
-                            flexural_stiffness_modifiers=modifiers,
                         )
                     sub_res = structure.response_spectrum_analysis(
                         Sa=Sa,
@@ -1912,7 +1903,7 @@ def run_response_spectrum(
                         combination=eff_combination,
                         damping_ratio=effective_damping,
                         modal_case_id=eff_modal_id,
-                        cracked_sections=eff_cracked,
+
                         spectrum="design" if is_design_spectrum else "user",
                         design_level=is_design_level,
                         function_name=eff_function_name,
@@ -1927,7 +1918,6 @@ def run_response_spectrum(
                         num_modes=effective_n_modes,
                         mass_source=resolved_ms,
                         include_shear_deformation=include_shear_deformation,
-                        flexural_stiffness_modifiers=None,
                         design_level=is_design_level,
                     )
                     sub_res = core_run.rsa_output
@@ -2148,9 +2138,6 @@ def run_response_spectrum(
     max_structure_shear = max((er.max_shear for er in element_results.values()), default=0.0)
     max_structure_moment = max((er.max_moment for er in element_results.values()), default=0.0)
 
-    for note in cracked_notes:
-        if note not in analysis_result.notes:
-            analysis_result.notes.append(note)
     project.analysis_results[analysis_case_id] = analysis_result
     if stored_run is not None and stored_run["paired"] is not None:
         paired_id_key = str(stored_run["paired"].id)
@@ -2158,9 +2145,6 @@ def run_response_spectrum(
         paired_res = directional[paired_dir_key].model_copy(
             update={"analysis_case_id": paired_id_key, "modal_result": modal_result}
         )
-        for note in cracked_notes:
-            if note not in paired_res.notes:
-                paired_res.notes.append(note)
         project.analysis_results[paired_id_key] = paired_res
     project.active_analysis_case = analysis_case_id
 
@@ -2176,7 +2160,7 @@ def run_response_spectrum(
                 directional,
                 solver=resolved_solver,
                 include_shear_deformation=include_shear_deformation,
-                cracked_sections=eff_cracked,
+
                 second_order=second_order,
                 centered_by_dir=centered_by_dir,
                 static_torsion_by_dir=static_torsion_by_dir,
@@ -2195,9 +2179,6 @@ def run_response_spectrum(
         if design_case_id is not None:
             if is_design_spectrum and TWO_PERIOD_DESIGN_SPECTRUM_NOTE not in project.analysis_results[design_case_id].notes:
                 project.analysis_results[design_case_id].notes.append(TWO_PERIOD_DESIGN_SPECTRUM_NOTE)
-            for note in cracked_notes:
-                if note not in project.analysis_results[design_case_id].notes:
-                    project.analysis_results[design_case_id].notes.append(note)
             project.active_analysis_case = design_case_id
         project.analysis_results["dynamic_envelope"] = project.analysis_results[design_case_id or analysis_case_id]
 
@@ -2206,7 +2187,7 @@ def run_response_spectrum(
 
     drift_status = rsa_drift_check_status(
         recorded=seismic_analysis_summary["recorded"], design_level=is_design_level,
-        cracked=eff_cracked, criteria=criteria, story_response=story_response,
+        flexure=status, criteria=criteria, story_response=story_response,
     )
     if drift_status == "checked":
         if not gravity_results:
@@ -2231,7 +2212,8 @@ def run_response_spectrum(
         if design_case_id is not None:
             project.analysis_results[design_case_id].code_checks.extend(drift_checks)
     else:
-        drift_report = unchecked_report("rsa", drift_status)
+        drift_report = (unchecked_stiffness("rsa", status) if is_design_level and not eff_cracked
+                        else unchecked_report("rsa", drift_status))
     analysis_result.drift_stability = drift_report
     if design_case_id is not None:
         project.analysis_results[design_case_id].drift_stability = drift_report

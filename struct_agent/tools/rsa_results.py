@@ -10,14 +10,15 @@ from typing import Any, Dict, List, Optional
 
 
 def rsa_drift_check_status(
-    *, recorded: bool, design_level: bool, cracked: bool, criteria: Any, story_response: Dict[str, Any]
+    *, recorded: bool, design_level: bool, flexure: Any, criteria: Any, story_response: Dict[str, Any]
 ) -> str:
     """Why the story drift checks of a response spectrum run ran or not (``struct_core.RSA_DRIFT_CHECK_TEXT``), in
     the order of the conditions ``run_response_spectrum`` tests."""
     if not design_level:
         return "elastic_spectrum"
-    if not cracked:
-        return "gross_sections"
+    if flexure.status != "cracked":
+        from .modifiers import stiffness_refusal
+        return stiffness_refusal(flexure)[0]
     if criteria is None or not all(d in criteria.systems and criteria.systems[d].has_system for d in story_response):
         return "no_system"
     if not recorded or not any(story_response.values()):

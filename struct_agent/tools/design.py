@@ -326,7 +326,7 @@ def run_design(
     if refusal is not None:
         return ToolResult.failure("run_design", refusal)
     res = project.analysis_results[case_id]
-    analysis_basis, basis_warnings = design_analysis_basis(case_id, res)
+    analysis_basis, basis_warnings = design_analysis_basis(project, case_id, res)
 
     # Foundation inputs: the given values, else the defaults (recorded)
     units = project.metadata.units
@@ -496,22 +496,30 @@ def _footings_not_checked(model: Any) -> Optional[str]:
             "Loads → Load Patterns…) and run run_design again; the members were designed.")
 
 
-def design_analysis_basis(case_id: str, result: Any) -> tuple:
+def design_analysis_basis(project: Any, case_id: str, result: Any) -> tuple:
     """P12 (MCP_PLAN.md §3.3): the stiffness basis of the analysis result a design uses and whether its member
     forces include moment magnification (ACI 318-25 §6.6.4), and a warning when it used gross sections. ACI 318-25
     §6.6.3.1.1 (p. 85) requires the section properties of Table 6.6.3.1.1(a) or (b) for factored-load analysis
     unless a more rigorous analysis is used; because such an analysis is allowed, the design is warned, not refused.
     Returns ``(basis, warnings)``."""
-    from struct_core.analysis_result import parse_stiffness_basis
+    from struct_core import cracked_flexural_status
+    from .modifiers import stiffness_refusal
 
-    cracked, _shear = parse_stiffness_basis(result.stiffness_basis)
+    status = cracked_flexural_status(project.model)
     basis = {"analysis_case_id": case_id, "stiffness_basis": result.stiffness_basis,
              "moment_magnified": result.moment_magnified}
-    warnings = [] if cracked else [
-        f"'{case_id}' was analysed with gross section stiffness. ACI 318-25 §6.6.3.1.1 requires the moments of "
-        "inertia and areas of Table 6.6.3.1.1(a) or (b) for a factored-load analysis, \"unless a more rigorous "
-        "analysis is used\". Run run_analysis with cracked_sections=true and design that analysis, or state the "
-        "more rigorous analysis these forces come from."]
+    if status.status == "cracked":
+        return basis, []
+    description = {
+        "gross": "gross section stiffness",
+        "partial": "partially reduced section stiffness",
+        "no_concrete_frames": "no concrete frames",
+    }[status.status]
+    warnings = [
+        f"'{case_id}' was analysed with {description}. ACI 318-25 §6.6.3.1.1 requires the moments of "
+        'inertia and areas of Table 6.6.3.1.1(a) or (b) for a factored-load analysis, "unless a more rigorous '
+        f'analysis is used". {stiffness_refusal(status)[1]} Rerun the analysis after changing stiffness.'
+    ]
     return basis, warnings
 
 

@@ -26,6 +26,7 @@ from ..state.project_state import ProjectState, StageTransitionError, WorkflowSt
 from ..tools import (
     apply_gravity_loads,
     apply_seismic_loads,
+    apply_aci_stiffness_modifiers,
     apply_self_weight,
     apply_wind_loads,
     apply_roof_loads,
@@ -273,6 +274,7 @@ class AgentRunner:
             "apply_wind_loads": apply_wind_loads,
             "apply_roof_loads": apply_roof_loads,
             "distribute_area_loads": distribute_area_loads,
+            "apply_aci_stiffness_modifiers": apply_aci_stiffness_modifiers,
             "apply_self_weight": apply_self_weight,
             "set_load_pattern_types": set_load_pattern_types,
             "generate_load_combinations": generate_load_combinations,

@@ -16,6 +16,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   `struct_load.LoadGenerator.apply_gravity_loads`.
 
 ### Changed
+- **C28, 19 December 2026.** Added `apply_aci_stiffness_modifiers` to Python, the runner and the MCP design toolset.
+  Analysis, RSA, generated modal periods, time history, MC09, design and CSI verification use explicit model
+  properties. Removed `cracked_sections` from analysis and RSA definitions, schemas and prompts.
+  Drift and second-order guidance identify incomplete reductions. Stored RSA definitions need a fresh run.
 - **Generator targets (C17, D20, 17 December 2026).** Expose existing_loads and deleted_loads for all five generator tools. Register roof and area distribution schemas and handlers. Preserve other loads during ELF regeneration.
 - **Self-weight multiplier (C16, 17 December 2026).** Report the numeric self-weight multiplier in project inspection and load tools. Accept it for a named pattern in `apply_self_weight`. Compute gravity totals from applied loads independently of the mass source. Load refresh and gravity totals preserve separate assignments alongside a multiplier.
 - **The exchange side of D17: the mass source the engineer sees is the one SAP2000 and ETABS get, and the one an

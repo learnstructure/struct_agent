@@ -63,6 +63,7 @@ from .tools.loads import (
     generate_load_combinations,
 )
 from .tools.analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
+from .tools.modifiers import apply_aci_stiffness_modifiers
 from .tools.rsa_cases import define_response_spectrum_analysis
 from .tools.diaphragms import define_rigid_diaphragms
 from .tools.seismic_criteria import set_seismic_criteria
@@ -150,6 +151,7 @@ __all__ = [
     "recompute_generated_loads",
     "apply_roof_loads",
     "distribute_area_loads",
+    "apply_aci_stiffness_modifiers",
     "apply_self_weight",
     "define_mass_source",
     "define_modal_analysis",

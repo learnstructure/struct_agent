@@ -209,7 +209,6 @@ def _resolve_rsa_definition_options(
     damping_ratio: Optional[float],
     eccentricity_ratio: Optional[float],
     diaphragm_ax: Optional[Dict[str, float]],
-    cracked_sections: bool,
 ) -> Dict[str, Any]:
     """Validate and resolve direction, spectrum, modal case, combination, damping, and torsion for RSA definition."""
     from struct_core import ModalAnalysis
@@ -231,8 +230,6 @@ def _resolve_rsa_definition_options(
     if not isinstance(spectrum, str) or spectrum.strip().lower() not in ("design", "user"):
         raise ValueError(f"spectrum must be 'design' or 'user', got {spectrum!r}.")
     spec_norm = spectrum.strip().lower()
-    if not isinstance(cracked_sections, bool):
-        raise ValueError(f"cracked_sections must be a boolean, got {cracked_sections!r}.")
 
     eff_modal_id: Optional[str] = None
     if modal_case_id is not None:
@@ -353,7 +350,6 @@ def _build_validated_rsa_case(
     spectrum_points: Optional[Any],
     design_level: Optional[bool],
     spectrum_scale: float,
-    cracked_sections: bool,
     function_name: Optional[str],
     name: Optional[str],
     paired_case_id: Optional[str],
@@ -369,7 +365,7 @@ def _build_validated_rsa_case(
     opts = _resolve_rsa_definition_options(
         model, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
         combination=combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
-        diaphragm_ax=diaphragm_ax, cracked_sections=cracked_sections,
+        diaphragm_ax=diaphragm_ax,
     )
     eff_dl, eff_pts, eff_scale = _resolve_rsa_definition_spectrum(
         project, cid, dir_norm=opts["direction"], spec_norm=opts["spectrum"],
@@ -380,7 +376,7 @@ def _build_validated_rsa_case(
     rsa_case = ResponseSpectrumAnalysis(
         id=cid, name=name_clean, direction=opts["direction"], combination=opts["combination"],
         damping_ratio=opts["damping_ratio"], modal_case_id=opts["modal_case_id"],
-        cracked_sections=cracked_sections, spectrum=opts["spectrum"], design_level=eff_dl,
+        spectrum=opts["spectrum"], design_level=eff_dl,
         spectrum_scale=eff_scale, function_name=fn_clean, spectrum_points=eff_pts,
         eccentricity_ratio=opts["eccentricity_ratio"], diaphragm_ax=opts["diaphragm_ax"],
         paired_case_id=paired_case_id,
@@ -411,7 +407,6 @@ def define_response_spectrum_analysis(
     spectrum_points: Optional[Any] = None,
     design_level: Optional[bool] = None,
     spectrum_scale: float = 1.0,
-    cracked_sections: bool = False,
     function_name: Optional[str] = None,
     name: Optional[str] = None,
     paired_case_id: Optional[str] = None,
@@ -450,7 +445,7 @@ def define_response_spectrum_analysis(
             project, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
             combination=combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
             diaphragm_ax=diaphragm_ax, spectrum_points=spectrum_points, design_level=design_level,
-            spectrum_scale=spectrum_scale, cracked_sections=cracked_sections, function_name=function_name, name=name,
+            spectrum_scale=spectrum_scale, function_name=function_name, name=name,
             paired_case_id=eff_pair,
         )
     except ValueError as exc:
@@ -474,7 +469,7 @@ def define_response_spectrum_analysis(
         "design_level": rsa_case.design_level, "modal_case_id": rsa_case.modal_case_id,
         "combination": rsa_case.combination, "damping_ratio": rsa_case.damping_ratio,
         "eccentricity_ratio": rsa_case.eccentricity_ratio, "diaphragm_ax": dict(rsa_case.diaphragm_ax),
-        "spectrum_scale": rsa_case.spectrum_scale, "cracked_sections": rsa_case.cracked_sections,
+        "spectrum_scale": rsa_case.spectrum_scale,
         "function_name": rsa_case.function_name, "name": rsa_case.name, "paired_case_id": rsa_case.paired_case_id,
         "messages": opts["messages"],
     }
@@ -612,11 +607,6 @@ def check_stored_rsa_conflicts(
                 f"Conflicting damping_ratio: stored case {primary.id!r} has damping_ratio={primary.damping_ratio:g}, "
                 f"vs damping_ratio={exp_damp:g}."
             )
-    if explicit.get("cracked_sections") is not None and bool(explicit["cracked_sections"]) != bool(primary.cracked_sections):
-        raise ValueError(
-            f"Conflicting cracked_sections: stored case {primary.id!r} has cracked_sections={primary.cracked_sections!r}, "
-            f"vs cracked_sections={explicit['cracked_sections']!r}."
-        )
     _check_stored_torsion_conflicts(primary, explicit)
     _check_stored_spectrum_conflicts(primary, paired=paired, criteria=criteria, units=units, explicit=explicit)
 
@@ -766,7 +756,6 @@ def resolve_stored_rsa_run(
         "z_diaphs": z_diaphs,
         "spec_mode": primary.spectrum,
         "is_design_level": bool(primary.design_level),
-        "eff_cracked": bool(primary.cracked_sections),
         "criteria": criteria,
         "spectrum_scale": float(primary.spectrum_scale),
         "sf_by_dir": sf_by_dir,

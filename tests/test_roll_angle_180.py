@@ -6,6 +6,7 @@ roll_angle = 180 degrees.
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 
 from struct_core import (
@@ -84,8 +85,10 @@ def test_agent_second_order_analysis_and_design_invariant_for_180_degree_columns
     p0 = _portal_project(0.0)
     p180 = _portal_project(180.0)
 
-    a0 = run_analysis(p0, analysis_case_id="ENV", cracked_sections=True, second_order=True)
-    a180 = run_analysis(p180, analysis_case_id="ENV", cracked_sections=True, second_order=True)
+    assert apply_aci_stiffness_modifiers(p0, mode="aci_cracked").ok
+    a0 = run_analysis(p0, analysis_case_id="ENV", second_order=True)
+    assert apply_aci_stiffness_modifiers(p180, mode="aci_cracked").ok
+    a180 = run_analysis(p180, analysis_case_id="ENV", second_order=True)
     assert a0.ok and a180.ok
 
     # Magnified combination moments on columns are negated, with identical stability checks

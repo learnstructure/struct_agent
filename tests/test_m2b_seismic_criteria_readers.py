@@ -16,6 +16,7 @@ Hand-calculated expected values (ASCE 7-22):
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 
 from struct_load import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE
@@ -77,7 +78,8 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert {"Dead": 1.4, "Superimposed Dead": 1.4, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets
     assert {"Dead": 0.7, "Superimposed Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets
 
-    ana = run_analysis(proj, analysis_case_id="ENV", cracked_sections=True, second_order=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    ana = run_analysis(proj, analysis_case_id="ENV", second_order=True)
     assert ana.ok, ana.error
     res = proj.analysis_results["ENV"]
     drift_x = [c for c in res.code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(x)" in c.description]
@@ -124,7 +126,8 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
     assert {"Dead": 1.2, "Superimposed Dead": 1.2, "Live": 1.0, "EQ_X": 1.0, "EQ_Y": 0.3} in sets
     assert {"Dead": 0.9, "Superimposed Dead": 0.9, "EQ_X": 0.3, "EQ_Y": 1.0} in sets
 
-    assert run_analysis(proj, analysis_case_id="ENV", cracked_sections=True).ok
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    assert run_analysis(proj, analysis_case_id="ENV").ok
     des = run_design(proj, design_case_id="DES", analysis_case_id="ENV")
     assert des.ok, des.error
     assert not any("12.2.1" in f["clause"] for f in des.data["failing_system_checks"])

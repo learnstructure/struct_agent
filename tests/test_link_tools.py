@@ -2,6 +2,7 @@
 Tests for struct_agent SAP2000 and ETABS link tools.
 """
 
+from struct_agent import apply_aci_stiffness_modifiers
 from pathlib import Path
 import pytest
 from struct_agent import (
@@ -193,11 +194,11 @@ def _build_analyzed_frame_project(
     else:
         assert generate_load_combinations(proj, standard="ASCE7_LRFD").ok
 
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked" if cracked else "gross").ok
     assert run_analysis(
         proj,
         analysis_case_id="STATIC",
         analysis_type="static",
-        cracked_sections=cracked,
         second_order=second_order,
         include_shear_deformation=include_shear_deformation,
     ).ok
@@ -206,14 +207,13 @@ def _build_analyzed_frame_project(
             proj,
             analysis_case_id="MODAL",
             analysis_type="modal",
-            cracked_sections=cracked,
             include_shear_deformation=include_shear_deformation,
             num_modes=3,
         ).ok
     return proj
 
 
-def _build_analyzed_3d_frame_project(*, use_cracked_sections: bool = False):
+def _build_analyzed_3d_frame_project():
     from struct_agent import (
         apply_gravity_loads,
         create_frame_model,
@@ -235,11 +235,11 @@ def _build_analyzed_3d_frame_project(*, use_cracked_sections: bool = False):
     r_grav = apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5)
     assert r_grav.ok, r_grav.error
 
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     r_stat = run_analysis(
         proj,
         analysis_case_id="STATIC",
         analysis_type="static",
-        cracked_sections=use_cracked_sections,
     )
     assert r_stat.ok, r_stat.error
 
@@ -248,7 +248,6 @@ def _build_analyzed_3d_frame_project(*, use_cracked_sections: bool = False):
         analysis_case_id="MODAL",
         analysis_type="modal",
         num_modes=6,
-        cracked_sections=use_cracked_sections,
     )
     assert r_mod.ok, r_mod.error
     return proj
@@ -280,7 +279,7 @@ def test_verify_with_csi_etabs_unavailable_and_mocked_dispatch(tmp_path, monkeyp
     from struct_agent import verify_with_csi
     from struct_link.compare import CaseComparison, ComparisonReport, QuantityComparison
 
-    proj_3d = _build_analyzed_3d_frame_project(use_cracked_sections=True)
+    proj_3d = _build_analyzed_3d_frame_project()
 
     # 1. Missing ETABS executable path -> csi_unavailable
     missing_exe = tmp_path / "NoSuchETABS.exe"
@@ -370,7 +369,7 @@ def test_verify_with_csi_live_etabs_cracked_static_and_modal():
         pytest.skip(f"ETABS not available: {reason}")
 
     pre_pids = program_pids("ETABS.exe")
-    proj_3d = _build_analyzed_3d_frame_project(use_cracked_sections=True)
+    proj_3d = _build_analyzed_3d_frame_project()
 
     res = verify_with_csi(proj_3d, program="etabs", include_modal=True)
     assert program_pids("ETABS.exe") - pre_pids == set()
@@ -618,7 +617,8 @@ def test_verify_with_csi_second_order_magnified_combinations_and_runner_dispatch
 
     proj = _build_analyzed_frame_project(cracked=True, second_order=True, with_lateral=True)
     # Keep COMB_1.4D as an explicit first-order combination alongside magnified lateral combinations
-    assert run_analysis(proj, analysis_case_id="COMB_1.4D", load_case_id="COMB_1.4D", cracked_sections=True).ok
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    assert run_analysis(proj, analysis_case_id="COMB_1.4D", load_case_id="COMB_1.4D").ok
     proj.active_analysis_case = "STATIC"
 
     def fake_verify(
@@ -651,8 +651,8 @@ def test_verify_with_csi_second_order_magnified_combinations_and_runner_dispatch
     runner = AgentRunner(provider=_Idle())
     runner.project = proj
 
-    # LLM cannot choose cracked_sections on verify_with_csi
-    bad = runner.apply_tool_call("verify_with_csi", {"cracked_sections": False})
+    # LLM cannot choose stiffness_basis on verify_with_csi
+    bad = runner.apply_tool_call("verify_with_csi", {"stiffness_basis": False})
     assert not bad.ok
     assert bad.error.error_type == "invalid_arguments"
 
@@ -785,11 +785,11 @@ def test_verify_with_csi_live_second_order_and_shear_override():
         include_shear_deformation=True,
     )
     # Also compute one first-order combination (COMB_1.4D) explicitly while lateral combinations stay magnified
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert run_analysis(
         proj,
         analysis_case_id="COMB_1.4D",
         load_case_id="COMB_1.4D",
-        cracked_sections=True,
         include_shear_deformation=True,
     ).ok
     proj.active_analysis_case = "STATIC"

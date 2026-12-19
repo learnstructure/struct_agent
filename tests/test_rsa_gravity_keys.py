@@ -10,6 +10,7 @@ its stamp; the footing check of the design of ``<id>_design`` reads them (``desi
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 
 from struct_agent import define_modal_analysis, define_response_spectrum_analysis
@@ -45,8 +46,8 @@ def _frame(cracked: bool):
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert define_modal_analysis(project, "MODAL").ok
-    assert define_response_spectrum_analysis(project, "RSX", "X", "design", modal_case_id="MODAL",
-                                             cracked_sections=cracked).ok
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked" if cracked else "gross").ok
+    assert define_response_spectrum_analysis(project, "RSX", "X", "design", modal_case_id="MODAL").ok
     return project
 
 
@@ -60,7 +61,7 @@ def _stamp(result):
 
 def test_a_cracked_rsa_run_leaves_the_static_gravity_results_unchanged():
     project = _frame(cracked=True)
-    assert run_analysis(project, analysis_case_id="envelope").ok  # gross sections
+    assert run_analysis(project, analysis_case_id="envelope").ok
     static = {cid: project.analysis_results[cid] for cid in ("Dead", "Live")}
     before = {cid: (_forces(res), _stamp(res), res.stiffness_basis) for cid, res in static.items()}
 
@@ -70,14 +71,13 @@ def test_a_cracked_rsa_run_leaves_the_static_gravity_results_unchanged():
         after = project.analysis_results[cid]
         assert after is static[cid]
         assert (_forces(after), _stamp(after), after.stiffness_basis) == (forces, stamp, basis)
-        assert basis == "gross" and after.run_kind == "static"
+        assert basis == "cracked" and after.run_kind == "static"
         own = project.analysis_results[rsa_gravity_case_id("RSX", cid)]  # the run's own, cracked
         assert own.analysis_case_id == f"RSX_{cid}" and own.stiffness_basis == "cracked"
-        assert _forces(own) != forces
+        assert _forces(own) == forces
 
     # An edit of the RSA case stales the run's results, never the static ones
-    assert define_response_spectrum_analysis(project, "RSX", "X", "design", modal_case_id="MODAL",
-                                             cracked_sections=True, damping_ratio=0.03).ok
+    assert define_response_spectrum_analysis(project, "RSX", "X", "design", modal_case_id="MODAL", damping_ratio=0.03).ok
     for cid in ("Dead", "Live", "envelope"):
         assert is_current(project, project.analysis_results[cid]), cid
     for key in ("RSX", "RSX_design", "RSX_Dead", "RSX_Live"):

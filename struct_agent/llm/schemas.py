@@ -542,6 +542,20 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "apply_aci_stiffness_modifiers",
+            "description": "Clear concrete section and frame I2/I3. aci_cracked sets concrete frame factors "
+                           "per ACI 318-25 Table 6.6.3.1.1(a), treating braces as columns. gross leaves both "
+                           "levels at unity. Preserves other properties. Run before concrete design and drift analysis.",
+            "parameters": {
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["aci_cracked", "gross"]}},
+                "required": ["mode"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "apply_self_weight",
             "description": "Materialize element self-weight distributed gravity loads for any load case where self_weight_multiplier > 0 (0 = none, 1 = full self-weight).",
             "parameters": {
@@ -747,7 +761,6 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "spectrum_points": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs. Required when spectrum='user'; refused when spectrum='design'."},
                     "design_level": {"type": "boolean", "description": "Divide user spectrum forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always design-level; false is refused for spectrum='design'). Default false (elastic) for spectrum='user'.", "default": False},
                     "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier stored on the case (default: 1.0; multiplied at run time by g for elastic cases or g*Ie/R from current Project.seismic_criteria for design-level cases)", "default": 1.0},
-                    "cracked_sections": {"type": "boolean", "description": "Apply ACI 318-25 Table 6.6.3.1.1(a) cracked-section stiffness modifiers at solve time (default: false; refused if frame members already carry I2/I3 modifiers)", "default": False},
                     "function_name": {"type": "string", "description": "Optional response spectrum function name for CSI exchange"},
                     "name": {"type": "string", "description": "Optional human-readable analysis case name"},
                     "paired_case_id": {"type": "string", "description": "Optional ID of the stored orthogonal ResponseSpectrumAnalysis case (a 'Y' case for an 'X' case, or the reverse; 3D models) that runs with this one for the 100%-30% combination (ASCE 7-22 §12.5.1.2(a)). Both cases then name each other, and run_response_spectrum runs them together with paired_case_id. Omitted: a new case is unpaired, a redefined case keeps its pair."},
@@ -892,8 +905,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                     "load_case_id": {"type": "string", "description": "Specific load case or 'envelope' over all combinations"},
                     "num_modes": {"type": "integer", "description": f"Number of modes for modal analysis (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs; omit when running a stored ModalAnalysis case to use its stored count)"},
-                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (0.70 Ig columns, 0.35 Ig beams), required for factored-load analysis of concrete frames and for seismic drift. With seismic loads from apply_seismic_loads, story drift (ASCE 7-22 §12.12.1) and stability (§12.8.7) are checked.", "default": False},
-                    "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires cracked_sections=true.", "default": False},
+                    "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires effective cracked flexural modifiers on every concrete frame.", "default": False},
                     "include_self_weight": {
                         "type": "boolean",
                         "description": "Whether to automatically compute and include element self-weight for cases with self_weight_multiplier > 0 (default: True)",
@@ -974,8 +986,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files; ad hoc runs only)"},
                     "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope (ad hoc default 'x'; omit when running a stored case)"},
                     "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (ad hoc default {value_text(D.MODAL_COMBINATION)}; omit when running a stored case)"},
-                    "cracked_sections": {"type": "boolean", "description": "Use ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness (also for periods, ASCE 7-22 §12.7.3); with design-level criteria, story drift (§12.12.1) and stability (§12.8.7) are checked (ad hoc default false; omit when running a stored case)"},
-                    "second_order": {"type": "boolean", "description": "Include ACI 318-25 §6.6.4 moment magnification in the design envelope. Requires cracked_sections=true.", "default": False},
+                    "second_order": {"type": "boolean", "description": "Include ACI 318-25 §6.6.4 moment magnification in the design envelope. Requires effective cracked flexural modifiers on every concrete frame.", "default": False},
                     "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused. Omit when running a stored case."},
                     "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default {value_text(D.MODAL_DAMPING_RATIO)}); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5). Omit when running a stored case."},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%; omit when running a stored case)."},

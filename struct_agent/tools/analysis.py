@@ -84,7 +84,6 @@ def run_analysis(
     include_self_weight: bool = True,
     include_shear_deformation: Optional[bool] = None,
     mass_source: Optional[Any] = None,
-    cracked_sections: bool = False,
     second_order: bool = False,
 ) -> ToolResult:
     """
@@ -117,15 +116,10 @@ def run_analysis(
         Whether to consider Timoshenko shear deformation in frame/beam elements.
     mass_source
         Optional MassSource definition or ID to use for dynamic mass matrix assembly.
-    cracked_sections
-        Use the ACI 318-25 Table 6.6.3.1.1 member stiffness (0.70 Ig columns, 0.35 Ig beams), as
-        required for factored-load analysis of concrete frames and for seismic drift (ASCE 7-22
-        §12.7.3). With a seismic design basis recorded by ``apply_seismic_loads`` (ELF), the story
-        drift (§12.12.1) and stability coefficient (§12.8.7) checks are added to the envelope.
     second_order
         Include slenderness effects by moment magnification (ACI 318-25 §6.6.4): sway moments of the
         lateral cases are magnified by the story delta_s and column moments by the member delta.
-        Requires ``cracked_sections=True``. The limit checks are stored on the envelope.
+        Requires effective cracked flexural modifiers on all concrete frames. The limit checks are stored on the envelope.
 
     A static analysis first recomputes the generated loads from the current model (member self-weight and ELF story
     forces, ``recompute_generated_loads``) and reports the values used in ``data["generated_loads"]``.
@@ -188,7 +182,7 @@ def run_analysis(
         project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
         load_case_id=load_case_id, num_modes=num_modes, include_self_weight=include_self_weight,
         include_shear_deformation=include_shear_deformation, mass_source=mass_source,
-        cracked_sections=cracked_sections, second_order=second_order, warnings=check,
+        second_order=second_order, warnings=check,
     )
     if result.ok and analysis_type == "static":
         stamp_results(project, new_results(project, before), STATIC, criteria_read=None, solver=resolved_solver,
@@ -210,7 +204,6 @@ def analyse_validated_model(
     include_self_weight: bool,
     include_shear_deformation: Optional[bool],
     mass_source: Optional[Any],
-    cracked_sections: bool,
     second_order: bool,
 ) -> ToolResult:
     """The static or modal analysis of ``run_analysis`` (its parameters, every one given: the defaults are
@@ -218,26 +211,25 @@ def analyse_validated_model(
     ``'fem3d'``; ``warnings`` are the check's warnings, reported in the result. The response spectrum design envelope
     runs its gravity cases with it, under its own check."""
     resolved_solver = solver
-    if second_order and not cracked_sections:
+    from struct_core import cracked_flexural_status
+    from .modifiers import stiffness_refusal
+
+    status = cracked_flexural_status(project.model)
+    cracked = status.status == "cracked"
+    if second_order and not cracked:
         return ToolResult.failure(
             "run_analysis",
             AgentError(
                 error_type="invalid_input",
-                message="second_order=True requires cracked_sections=True (ACI 318-25 §6.6.4.4.3 and Table 6.6.3.1.1).",
+                message="second_order=True requires cracked concrete frames (ACI 318-25 §6.6.4). " + stiffness_refusal(status)[1],
             ),
         )
 
     from struct_core.analysis_result import format_stiffness_basis
 
-    from .frame_stability import aci_cracked_stiffness_modifiers
-
-    cracked_notes: list = []
-    try:
-        modifiers = aci_cracked_stiffness_modifiers(project.model, notes=cracked_notes) if cracked_sections else None
-    except ValueError as exc:
-        return ToolResult.failure("run_analysis", AgentError(error_type="invalid_input", message=str(exc)))
+    analysis_notes: list = []
     stiffness_basis = format_stiffness_basis(
-        cracked=cracked_sections,
+        cracked=cracked,
         include_shear_deformation=include_shear_deformation,
     )
     second_order_report = None
@@ -261,7 +253,6 @@ def analyse_validated_model(
                     validate=False,  # validated above (P11): issues this analysis does not read are warnings
                     include_self_weight=include_self_weight,
                     include_shear_deformation=include_shear_deformation,
-                    flexural_stiffness_modifiers=modifiers,
                 )
                 struct.solve()
                 res = result_to_core(struct, analysis_case_id=target_lc_id or "LCASE1")
@@ -273,7 +264,6 @@ def analyse_validated_model(
                     load_case_id=target_lc_id,
                     include_self_weight=include_self_weight,
                     include_shear_deformation=include_shear_deformation,
-                    flexural_stiffness_modifiers=modifiers,
                 )
                 struct.solve()
                 res = fem3d_result_to_core(struct)
@@ -378,7 +368,7 @@ def analyse_validated_model(
             if load_combinations or len(case_results) > 1:
                 try:
                     drift_report, stability_checks = _elf_drift_checks(
-                        project, case_results, drift_defaults, cracked_sections
+                        project, case_results, drift_defaults, status
                     )
                 except Exception as exc:
                     return ToolResult.failure(
@@ -509,7 +499,7 @@ def analyse_validated_model(
                 stored_case=stored_case,
                 explicit_mass_source=mass_source,
             )
-            cracked_notes.extend(ms_notes)
+            analysis_notes.extend(ms_notes)
         except ValueError as exc:
             return ToolResult.failure("run_analysis", AgentError(error_type="invalid_input", message=str(exc)))
         try:
@@ -520,7 +510,6 @@ def analyse_validated_model(
                     validate=False,  # validated above (P11)
                     include_shear_deformation=include_shear_deformation,
                     mass_source=resolved_ms,
-                    flexural_stiffness_modifiers=modifiers,
                 )
             else:
                 from fem3d.adapters import model_from_core as fem3d_model_from_core
@@ -528,7 +517,6 @@ def analyse_validated_model(
                     project,
                     include_shear_deformation=include_shear_deformation,
                     mass_source=resolved_ms,
-                    flexural_stiffness_modifiers=modifiers,
                 )
 
             structure.number_dofs()
@@ -550,7 +538,7 @@ def analyse_validated_model(
 
             n_calc, cap_note = cap_modal_modes(mdf, requested_modes)
             if cap_note:
-                cracked_notes.append(cap_note)
+                analysis_notes.append(cap_note)
             omega, phi = mdf.modal.modal_analysis(n_modes=n_calc)
         except Exception as exc:
             return ToolResult.failure(
@@ -664,7 +652,7 @@ def analyse_validated_model(
     else:
         raise ValueError(f"analyse_validated_model runs a static or modal analysis, got {analysis_type!r}")
 
-    for note in cracked_notes:
+    for note in analysis_notes:
         if note not in analysis_result.notes:
             analysis_result.notes.append(note)
     project.analysis_results[analysis_case_id] = analysis_result
@@ -692,8 +680,8 @@ def analyse_validated_model(
         "n_element_results": len(analysis_result.element_results),
         "stiffness_basis": stiffness_basis,
     }
-    if cracked_notes:
-        out_data["notes"] = list(cracked_notes)
+    if analysis_notes:
+        out_data["notes"] = list(analysis_notes)
     if warnings:
         out_data["warnings"] = warnings
     if second_order_report is not None:
@@ -849,7 +837,7 @@ def _apply_second_order(project: Any, case_results: dict, combinations: list, fi
     return combos, report
 
 
-def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, cracked: bool) -> tuple:
+def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, flexure: Any) -> tuple:
     """ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 checks from the retained ELF lateral cases."""
     from struct_core import frame_stories
     from struct_interpret.asce7_22.drift_stability import unchecked_report
@@ -857,8 +845,9 @@ def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, 
     from .frame_stability import drift_and_stability_checks, gravity_story_load, story_drifts, story_shear
 
     analysis = project.elf_analysis
-    if not cracked:
-        return unchecked_report("elf", "gross_sections"), []
+    if flexure.status != "cracked":
+        from .modifiers import unchecked_stiffness
+        return unchecked_stiffness("elf", flexure), []
     if project.seismic_criteria is None:
         return unchecked_report("elf", "no_criteria"), []
     stories = frame_stories(project.model)

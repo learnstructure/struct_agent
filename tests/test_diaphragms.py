@@ -10,6 +10,7 @@ Milestone 6 tests for struct_agent rigid floor diaphragms:
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import math
 from typing import Any, Dict, List
 
@@ -382,8 +383,9 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     eqx_res = proj.analysis_results["EQ_X"]
     _assert_floor_rigid_kinematics(proj.model, {nr.node_id: nr.displacement for nr in eqx_res.node_results.values()})
 
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     st_pdelta = run_analysis(
-        proj, analysis_case_id="STATIC_PD", analysis_type="static", cracked_sections=True, second_order=True
+        proj, analysis_case_id="STATIC_PD", analysis_type="static", second_order=True
     )
     assert st_pdelta.ok, st_pdelta.error
     assert st_pdelta.data.get("second_order")
@@ -393,7 +395,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
 
     # 2. Modal analysis (uses structure.influence_vector & expand_displacements)
     mod_res = run_analysis(
-        proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=6, cracked_sections=True
+        proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=6
     )
     assert mod_res.ok, mod_res.error
     assert mod_res.data["n_modes"] == 6
@@ -408,7 +410,6 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
         analysis_case_id="RSA",
         spectrum="design",
         direction="both",
-        cracked_sections=True,
     )
     assert rsa_res.ok, rsa_res.error
     vb = rsa_res.data["base_shear_by_direction"]
@@ -421,11 +422,9 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     from structdyn import MDF
     from struct_load import SeismicParameters
     from struct_agent.tools.dynamics import _rsa_story_response
-    from struct_agent.tools.frame_stability import aci_cracked_stiffness_modifiers
 
     st_chk = fem3d_model_from_core(
         proj,
-        flexural_stiffness_modifiers=aci_cracked_stiffness_modifiers(proj.model),
     )
     st_chk.number_dofs()
     st_chk.apply_boundary_conditions()
@@ -465,19 +464,18 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     proj_csi.model.mass_source = MassSource(
         id="MS_CSI", include_element_mass=True, include_added_mass=True
     )
+    assert apply_aci_stiffness_modifiers(proj_csi, mode="aci_cracked").ok
     assert run_analysis(
         proj_csi,
         analysis_case_id="STATIC_CSI",
         analysis_type="static",
         load_case_id="EQ_X",
-        cracked_sections=True,
     ).ok
     assert run_analysis(
         proj_csi,
         analysis_case_id="MODAL",
         analysis_type="modal",
         num_modes=6,
-        cracked_sections=True,
     ).ok
 
     for prog_name, avail_attr, verif_attr in (
@@ -558,8 +556,9 @@ def test_verify_with_csi_live_sap2000_with_rigid_diaphragms():
     assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
     assert apply_seismic_loads(proj, direction="x").ok
     assert generate_load_combinations(proj).ok
-    assert run_analysis(proj, analysis_case_id="STATIC", analysis_type="static", cracked_sections=True).ok
-    assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=3, cracked_sections=True).ok
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    assert run_analysis(proj, analysis_case_id="STATIC", analysis_type="static").ok
+    assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=3).ok
 
     vres = verify_with_csi(proj, program="sap2000", include_modal=True)
     assert program_pids("SAP2000.exe") - pre == set()

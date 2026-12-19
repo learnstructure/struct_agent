@@ -26,7 +26,7 @@ def test_rerun_and_restore(collection):
     assert is_current(p, result)
     reopened = Project.model_validate_json(p.model_dump_json())
     assert is_current(reopened, getattr(reopened, collection)["D"])
-    assert run_analysis(p, analysis_case_id="S", cracked_sections=True).ok
+    assert run_analysis(p, analysis_case_id="S", include_shear_deformation=True).ok
     assert is_current(p, p.analysis_results["envelope"])
     assert stale_reasons(p, result) == ["source_analysis_rerun"]
     restored = Project.model_validate_json(p.model_dump_json())
@@ -71,11 +71,11 @@ def test_static_refusal():
 def _edited_pair():
     p = _frame_3d()
     assert define_modal_analysis(p, "MOD", num_modes=6).ok
-    for cracked in (False, True):
+    for edited in (False, True):
         for direction in "XY":
             assert define_response_spectrum_analysis(p, "RS" + direction, direction, "design",
-                                                     modal_case_id="MOD", cracked_sections=cracked).ok
-        if not cracked:
+                                                     modal_case_id="MOD", damping_ratio=0.04 if edited else 0.05).ok
+        if not edited:
             assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
             assert run_design(p, design_case_id="D", analysis_case_id="RSX_design").ok
     assert stale_reasons(p, p.analysis_results["RSX_design"]) == ["case_definition_changed"]
@@ -105,7 +105,7 @@ def test_drawing_refusal(tmp_path):
 
 def test_independently_stale_detailing(tmp_path):
     p = _static()
-    assert run_analysis(p, analysis_case_id="S", cracked_sections=True).ok
+    assert run_analysis(p, analysis_case_id="S", include_shear_deformation=True).ok
     assert run_design(p, design_case_id="new", analysis_case_id="envelope").ok
     out = generate_drawings(p, design_case_id="new", detailing_case_id="D", output_path=str(tmp_path / "old.dxf"))
     assert not out.ok and "the source analysis was rerun with other options" in out.error.message

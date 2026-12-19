@@ -10,6 +10,7 @@ dynamic tools, and the structured story results of a response spectrum run.
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 
 from struct_agent.tools.analysis import run_analysis
@@ -126,8 +127,8 @@ def _drift_run(s1: float, monkeypatch):
     proj = _frame_3d(num_stories=3)
     assert set_seismic_criteria(proj, sds=0.5, sd1=0.15, s1=s1, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x",
-                                cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
     assert res.ok, res.error
     return res, proj, captured
 
@@ -245,8 +246,8 @@ def test_rsa_story_results_table():
     proj = _frame_3d(num_stories=3)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="both",
-                                cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="both")
     assert res.ok, res.error
     checks = proj.analysis_results["RSA"].code_checks
     for d in ("x", "y"):

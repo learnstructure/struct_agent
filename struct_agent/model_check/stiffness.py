@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from struct_core import ModelCheckFinding, ModelReadReport, NotChecked, Project
+from struct_core import ModelCheckFinding, ModelReadReport, NotChecked, Project, cracked_flexural_status
 from struct_link.backends.csi.mapping import load_type_from_csi
 from struct_load.codes.asce7_diaphragm import check_rigid_diaphragm_eligibility
 
@@ -17,18 +17,6 @@ from .common import (
     _format_dropped_sample,
     _is_lateral_analysis_case,
 )
-
-_STIFFNESS_MOD_KEYS_ONLY: Tuple[str, ...] = ("A", "As2", "As3", "J", "I2", "I3")
-
-
-def _has_gross_stiffness(elem: Any) -> bool:
-    mods = getattr(elem, "stiffness_modifiers", None)
-    if not mods:
-        return True
-    for k in _STIFFNESS_MOD_KEYS_ONLY:
-        if k in mods and abs(float(mods[k]) - 1.0) > 1e-6:
-            return False
-    return True
 
 
 def _model_has_lateral_loads(model: Any, inv: Any) -> bool:
@@ -90,9 +78,10 @@ def check_mc09(
             )
         )
 
+    unmodified = set(cracked_flexural_status(model).unmodified_element_ids)
     gross_by_section: Dict[str, List[Any]] = {}
     for el in model.elements:
-        if _element_is_concrete(model, el) and _has_gross_stiffness(el):
+        if el.id in unmodified:
             gross_by_section.setdefault(str(el.section_id), []).append(el)
 
     findings = [
@@ -102,8 +91,8 @@ def check_mc09(
             objects=[("frame", str(el.id)) for el in elems],
             clause="ASCE 7-22 §12.7.3; ACI 318-25 §6.6.3.1.1",
             message=(
-                f"{len(elems)} concrete frame(s) of section '{sid}' use gross uncracked stiffness modifiers "
-                "(all modifiers = 1.0) in a model with lateral loads; ACI 318-25 Table 6.6.3.1.1(a) specifies "
+                f"{len(elems)} concrete frame(s) of section '{sid}' lack reduced flexural stiffness "
+                "in a model with lateral loads; ACI 318-25 Table 6.6.3.1.1(a) specifies "
                 "reduced moments of inertia (0.35 Ig for beams, 0.70 Ig for columns)."
             ),
         )

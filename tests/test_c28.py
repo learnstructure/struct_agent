@@ -1,0 +1,111 @@
+import pytest
+from test_frame_stability import _elf_frame
+
+
+@pytest.mark.parametrize("procedure", ["static", "rsa"])
+def test_partial(procedure):
+    from struct_agent.tools.analysis import run_analysis
+    from struct_agent.tools.dynamics import run_response_spectrum
+
+    project = _elf_frame()
+    for member in project.model.elements[1:]:
+        member.stiffness_modifiers = {"I3": .5}
+    missing = str(project.model.elements[0].id)
+    solve = run_analysis if procedure == "static" else run_response_spectrum
+    kwargs = {} if procedure == "static" else {"spectrum": "design", "direction": "x"}
+    result = solve(project, analysis_case_id="E", **kwargs)
+    assert result.ok, result.error
+    report = project.analysis_results["E"].drift_stability
+    assert report.status == "not_checked" and missing in report.unchecked_reason
+    refused = solve(project, analysis_case_id="E", second_order=True, **kwargs)
+    assert not refused.ok and missing in refused.error.message
+
+
+def test_shared_section_and_reset():
+    from struct_agent import apply_aci_stiffness_modifiers
+    from struct_core import ElasticMaterial, RectangularSection, BeamElement
+
+    project = _elf_frame()
+    model = project.model
+    member = model.elements[0]
+    section = model.get_section(member.section_id)
+    keep = {"J": .2, "mass": .8, "weight": .9}
+    section.stiffness_modifiers = dict(keep, I2=.5, I3=.5)
+    for e in model.elements:
+        e.section_id = section.id
+        e.stiffness_modifiers = dict(keep, I2=.3, I3=.3)
+    model.materials.append(ElasticMaterial(id="steel", E=2e8))
+    model.sections.append(RectangularSection(id="s", material_id="steel", b=.2, h=.3,
+                                             stiffness_modifiers={"I2": .4}))
+    model.elements.append(BeamElement(id="other", section_id="s", start_node=member.start_node,
+                                      end_node=member.end_node, stiffness_modifiers={"I3": .6}))
+    nodes = {n.id: n for n in model.nodes}
+    for _ in range(2):
+        result = apply_aci_stiffness_modifiers(project, mode="aci_cracked")
+        assert result.ok and result.data["skipped_element_ids"] == ["other"]
+        assert result.data["skipped_section_ids"] == ["s"]
+        assert section.stiffness_modifiers == keep
+        for e in model.elements[:-1]:
+            factor = .35 if nodes[e.start_node].y == nodes[e.end_node].y else .7
+            assert e.stiffness_modifiers == dict(keep, I2=factor, I3=factor)
+    assert apply_aci_stiffness_modifiers(project, mode="gross").ok
+    assert section.stiffness_modifiers == keep
+    assert all(e.stiffness_modifiers == keep for e in model.elements[:-1])
+    assert model.sections[-1].stiffness_modifiers == {"I2": .4}
+    assert model.elements[-1].stiffness_modifiers == {"I3": .6}
+
+
+def test_explicit_elf_matches_archived_analysis_and_design():
+    """Static second-order baseline from struct_agent c567cdd with its ACI solve-time option."""
+    from struct_agent import apply_aci_stiffness_modifiers, run_analysis, run_design
+
+    project = _elf_frame()
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+    assert run_analysis(project, analysis_case_id="env", second_order=True).ok
+    env = project.analysis_results["env"]
+    beam = env.element_results["B_1_1"]
+    assert (beam.max_moment, beam.max_shear, beam.max_axial) == pytest.approx(
+        (-113.76707325282256, 101.01875782592458, 8.232176344897196), rel=1e-9)
+    roof = project.analysis_results["EQ_X"].node_results[16].displacement
+    assert roof.ux == pytest.approx(.010187257472860336, rel=1e-9)
+    rows = env.drift_stability.rows
+    assert [row.design_drift for row in rows] == pytest.approx(
+        [.017128392469679808, .02337063730432025, .015577054193180232], rel=1e-9)
+    assert [row.stability_coefficient for row in rows] == pytest.approx(
+        [.008676120012203307, .00942491647162918, .0052318168982890025], rel=1e-9)
+    assert run_design(project, design_case_id="d", analysis_case_id="env").ok
+    assert project.design_results["d"].governing_dcr == pytest.approx(.9982074174019667, rel=1e-9)
+
+
+def test_current_model_controls_verification_and_reset():
+    from struct_agent import apply_aci_stiffness_modifiers
+    from struct_agent.tools.link import _select_verification_inputs
+
+    project = _elf_frame()
+    for section in project.model.sections:
+        section.stiffness_modifiers = {"I3": .7}
+    assert _select_verification_inputs(project, include_modal=False)[2] == "cracked"
+    assert apply_aci_stiffness_modifiers(project, mode="gross").ok
+    assert all(s.stiffness_modifiers is None for s in project.model.sections)
+    assert all(e.stiffness_modifiers is None for e in project.model.elements)
+    assert _select_verification_inputs(project, include_modal=False)[2] == "gross"
+
+
+@pytest.mark.parametrize("concrete", [True, False])
+def test_unchecked_guidance(concrete):
+    from struct_agent import run_analysis
+    from struct_core import ElasticMaterial
+
+    project = _elf_frame()
+    if not concrete:
+        model = project.model
+        model.materials.append(ElasticMaterial(id="steel", E=2e8, unit_weight=77))
+        for section in model.sections:
+            section.material_id = "steel"
+    result = run_analysis(project, analysis_case_id="S")
+    assert result.ok, result.error
+    report = project.analysis_results["S"].drift_stability
+    remedy = 'apply_aci_stiffness_modifiers(mode="aci_cracked")' if concrete else "no concrete frames"
+    assert report.status == "not_checked" and remedy in report.unchecked_reason
+    refusal = run_analysis(project, analysis_case_id="P", second_order=True)
+    assert not refusal.ok and remedy in refusal.error.message

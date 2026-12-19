@@ -36,6 +36,7 @@ from .loads import (
     generate_load_combinations,
 )
 from .analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
+from .modifiers import apply_aci_stiffness_modifiers
 from .rsa_cases import define_response_spectrum_analysis
 from .generated_loads import recompute_generated_loads
 from .analysis import run_analysis, inspect_analysis_results
@@ -87,6 +88,7 @@ __all__ = [
     "recompute_generated_loads",
     "apply_roof_loads",
     "distribute_area_loads",
+    "apply_aci_stiffness_modifiers",
     "apply_self_weight",
     "define_mass_source",
     "define_modal_analysis",

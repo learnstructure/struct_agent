@@ -1,7 +1,6 @@
 """
 Frame-level stability checks evaluated with the analysis:
 
-- ACI 318-25 Table 6.6.3.1.1 cracked-section stiffness for factored-load analysis.
 - ACI 318-25 Section 6.6.4 slenderness by moment magnification: the sway moments of the lateral
   load cases are magnified by the story delta_s = 1/(1 - Q) (Eq. 6.6.4.6.2a), and every column
   moment by the member-curvature magnifier delta (Eq. 6.6.4.5.2) with M2 >= M2,min. The limits of
@@ -17,7 +16,6 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from fem3d import ACI_CRACKED_INERTIA, aci_cracked_stiffness_modifiers
 from struct_core import (
     AnalysisResult,
     CodeCheckResult,
@@ -35,7 +33,6 @@ from struct_interpret.asce7_22.drift_stability import (
     column_ends, midheight_axial, gravity_story_load, story_axial_load, story_drifts, story_shear,
 )
 
-# Re-exported from fem3d (ACI 318-25 Table 6.6.3.1.1(a): ACI_CRACKED_INERTIA, aci_cracked_stiffness_modifiers)
 
 
 def _project_units(project: Any) -> Any:

@@ -4,6 +4,7 @@ it designs from, warning for gross sections (ACI 318-25 §6.6.3.1.1)."""
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 from struct_core import DistributedLoad, ObjectGroup
 
@@ -146,7 +147,7 @@ def test_an_unknown_analysis_type_is_refused_before_the_model_check(monkeypatch)
 @pytest.mark.parametrize("analysis_type", ["response_spectrum", "rsa"])
 def test_run_analysis_refuses_a_response_spectrum_and_names_its_tool(analysis_type):
     """run_analysis takes 'static' and 'modal' (its schema); a response spectrum has one input path,
-    run_response_spectrum, whose options (cracked_sections, second_order, ...) a handover dropped."""
+    run_response_spectrum, whose options (second_order, ...) a handover dropped."""
     project = _seismic(_frame())
     result = run_analysis(project, analysis_case_id="R", analysis_type=analysis_type)
     assert not result.ok and result.error.error_type == "unsupported_analysis_type"
@@ -234,12 +235,13 @@ def test_design_from_gross_sections_warns_with_the_clause():
                                              "moment_magnified": False}
     (warning,) = result.data["warnings"]
     assert "ACI 318-25 §6.6.3.1.1" in warning and "unless a more rigorous analysis is used" in warning
-    assert "cracked_sections=true" in warning
+    assert "apply_aci_stiffness_modifiers" in warning
 
 
-def test_design_from_cracked_sections_has_no_warning():
+def test_design_from_cracked_model_has_no_warning():
     project = _frame()
-    assert run_analysis(project, analysis_case_id="S", cracked_sections=True).ok
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+    assert run_analysis(project, analysis_case_id="S").ok
     result = run_design(project, design_case_id="D", analysis_case_id="S")
     assert result.ok and "warnings" not in result.data
     assert result.data["analysis_basis"]["stiffness_basis"] == "cracked"
@@ -250,7 +252,8 @@ def test_design_states_moment_magnification_of_a_second_order_envelope():
     The center column of a symmetric 2 x 2 bay frame has almost no end moment under gravity, so its design moment is
     delta x M2,min (§6.6.4.5.4) and differs from the first-order one: the combinations are magnified."""
     project = _frame(bays=2)
-    assert run_analysis(project, analysis_case_id="S", cracked_sections=True, second_order=True).ok
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+    assert run_analysis(project, analysis_case_id="S", second_order=True).ok
     combos = [c.id for c in project.model.load_combinations]
     assert any(project.analysis_results[c].moment_magnified for c in combos)
     result = run_design(project, design_case_id="D", analysis_case_id="S")

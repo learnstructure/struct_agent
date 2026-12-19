@@ -91,7 +91,7 @@ def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) ->
             f"{case_a.id!r} (direction={case_a.direction!r}) and {case_b.id!r} (direction={case_b.direction!r})."
         )
     case_x, case_y = (case_a, case_b) if case_a.direction == "X" else (case_b, case_a)
-    for field in ("spectrum", "design_level", "modal_case_id", "cracked_sections"):
+    for field in ("spectrum", "design_level", "modal_case_id"):
         if getattr(case_x, field) != getattr(case_y, field):
             raise ValueError(
                 f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in {field}: "

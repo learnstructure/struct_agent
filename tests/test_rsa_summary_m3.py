@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from struct_agent import apply_aci_stiffness_modifiers
 import math
 
 import pytest
@@ -33,10 +34,9 @@ def _frame_3d():
 
 
 def _pair(proj, cracked: bool):
-    assert define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL",
-                                             cracked_sections=cracked).ok
-    res = define_response_spectrum_analysis(proj, "RSY", "Y", "design", modal_case_id="MODAL",
-                                            cracked_sections=cracked, paired_case_id="RSX")
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked" if cracked else "gross").ok
+    assert define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL").ok
+    res = define_response_spectrum_analysis(proj, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX")
     assert res.ok, res.error
     assert res.data["paired_case_id"] == "RSX"
     cases = {str(c.id): c for c in proj.model.analysis_cases}
@@ -167,7 +167,8 @@ def _elf_pair():
 def _static_checks(project):
     from struct_agent.tools.analysis import run_analysis
 
-    result = run_analysis(project, analysis_case_id="envelope", solver="fem3d", cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+    result = run_analysis(project, analysis_case_id="envelope", solver="fem3d")
     assert result.ok, result.error
     checks = project.analysis_results["envelope"].code_checks
     for clause in ("ASCE 7-22 §12.12.1", "ASCE 7-22 §12.8.7"):
@@ -206,7 +207,8 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
 
     if procedure == "elf":
         project = _elf_pair()
-        result = run_analysis(project, analysis_case_id="E", cracked_sections=cracked)
+        assert apply_aci_stiffness_modifiers(project, mode="aci_cracked" if cracked else "gross").ok
+        result = run_analysis(project, analysis_case_id="E")
         keys = ["E", "envelope"]
         count = 6
     else:
@@ -247,9 +249,10 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
 def test_c19_elastic_pair(tmp_path):
     project = _frame_3d()
     for axis, pair in (("X", None), ("Y", "RSX")):
+        assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
         assert define_response_spectrum_analysis(
             project, "RS" + axis, axis, "user", modal_case_id="MODAL", paired_case_id=pair,
-            spectrum_points=[[0., .4], [1., .4], [4., .1]], cracked_sections=True).ok
+            spectrum_points=[[0., .4], [1., .4], [4., .1]]).ok
     result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
     assert result.ok, result.error
     path = str(tmp_path / "elastic.json")
@@ -266,7 +269,8 @@ def test_c19_missing_elf_basis():
     from struct_agent import run_analysis
 
     project = _frame_3d()
-    assert run_analysis(project, analysis_case_id="envelope", cracked_sections=True).ok
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+    assert run_analysis(project, analysis_case_id="envelope").ok
     assert project.analysis_results["envelope"].drift_stability.unchecked_code == "no_elf_basis"
 
 
@@ -275,7 +279,8 @@ def test_c19_static_no_criteria():
 
     project = _frame_3d()
     project.seismic_criteria = None
-    run = run_analysis(project, analysis_case_id="E", cracked_sections=True)
+    assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
+    run = run_analysis(project, analysis_case_id="E")
     assert run.ok, run.error
     report = project.analysis_results["E"].drift_stability
     assert report.unchecked_code == "no_criteria" and report.unchecked_reason and not report.rows
