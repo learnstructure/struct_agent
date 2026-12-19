@@ -4,7 +4,7 @@
 [Structural Engineering Ecosystem](../README.md).
 
 Its job is to make the engineering libraries
-(`struct_core`, `struct_load`, `struct_link`, `fem2d`, `fem3d`, `structdyn`, `aci318`, `struct_draw`) usable as a
+(`struct_core`, `struct_load`, `struct_interpret`, `struct_link`, `fem2d`, `fem3d`, `structdyn`, `aci318`, `struct_draw`) usable as a
 small, validated, deterministic toolset that any LLM framework
 can call.
 
@@ -56,6 +56,7 @@ struct_load           struct_link                 struct_core
 | Package | Location | Version | Responsibility |
 |---|---|---|---|
 | `struct_core` | `../struct_core/` | 0.1.0 | Common schemas: `Project`, `StructuralModel`, `AnalysisResult`, `DesignResult`, `DetailingResult`, serialization |
+| `struct_interpret` | `../struct_interpret/` | 0.1.0 | ASCE 7-22 drift and stability |
 | `struct_load` | `../struct_load/` | 0.1.0 | ASCE 7 / IBC code load calculations (gravity, wind, seismic ELF, combinations) |
 | `struct_link` | `../struct_link/` | 0.1.0 | Commercial CAE link: SAP2000 & ETABS .s2k / .e2k file import/export and live COM |
 | `fem2d` | `../fem2d/` | 0.4.0 | 2D linear static FEM & combination envelopes — matrix assembly, direct stiffness solver |
@@ -307,6 +308,12 @@ Every tool in `struct_agent` returns a deterministic [`ToolResult`](file:///c:/U
 ---
 
 ## Tool Reference & Documentation
+
+Static envelopes and response spectrum runs save `AnalysisResult.drift_stability` alongside the existing
+code checks. The paired RSA case and design envelope share the run report. For cracked ELF and design RSA,
+`struct_interpret` evaluates the story inputs using the reported `DRIFT_LIMIT_STRUCTURE_TYPE` from
+`defaults.py`. Gross stiffness, elastic spectra and missing prerequisites yield a structured reason.
+ACI 318 §6.6.4 moment magnification stays in `tools/frame_stability.py`.
 
 ### 1. Model & Project Lifecycle Tools
 
@@ -1407,7 +1414,7 @@ pip install -e .
 pip install -e ".[mcp]"
 ```
 
-All library dependencies (`struct_core`, `struct_load`, `struct_link`, `fem2d`, `fem3d`, `structdyn`, `aci318`,
+All library dependencies (`struct_core`, `struct_load`, `struct_interpret`, `struct_link`, `fem2d`, `fem3d`, `structdyn`, `aci318`,
 `struct_draw`) must be installed first, from their folders: `pyproject.toml` declares them, but most are not on PyPI. Use the workspace-level `environment.yml` to
 create the full `structeng` environment.
 

@@ -31,7 +31,7 @@ from struct_core import (
     vertical_axis,
 )
 
-from ..tools.frame_stability import _column_ends, _horizontal, story_drifts
+from ..tools.frame_stability import column_ends, _horizontal, story_drifts
 
 _TOL = 1e-6
 
@@ -75,7 +75,7 @@ def computed_story_forces(
                 "no_story_columns" if not stories else "non_column_load_path")))
             continue
         for story in stories:
-            tops = [(str(cid), str(_column_ends(model, cid)[1])) for cid in story.column_ids]
+            tops = [(str(cid), str(column_ends(model, cid)[1])) for cid in story.column_ids]
             missing = [cid for cid, top in tops if (name, cid, top) not in by_key]
             if missing:
                 messages.append(f"Story forces of case '{name}' from {story.bottom:g} to {story.top:g} are not "
@@ -100,7 +100,7 @@ def _across(model: Any, story: FrameStory, direction: str) -> List[float]:
     """Coordinates of the story's columns across ``direction`` (Y for a drift along X)."""
     nodes = {n.id: n for n in model.nodes}
     other = "y" if direction == "x" else "x"
-    return [float(getattr(nodes[_column_ends(model, cid)[0]], other)) for cid in story.column_ids]
+    return [float(getattr(nodes[column_ends(model, cid)[0]], other)) for cid in story.column_ids]
 
 
 def _story_edges(model: Any, res: AnalysisResult, story: FrameStory, direction: str,

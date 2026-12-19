@@ -117,10 +117,10 @@ def _drift_run(s1: float, monkeypatch):
 
     captured = {}
 
-    def capture(project, drifts, shears, px, defaults_applied, rows=None):
+    def capture(project, drifts, shears, px, defaults_applied, *, procedure):
         captured["drifts"] = dict(drifts)
         captured["shears"] = dict(shears)
-        return _drift_and_stability_checks(project, drifts, shears, px, defaults_applied, rows=rows)
+        return _drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure=procedure)
 
     monkeypatch.setattr(frame_stability, "drift_and_stability_checks", capture)
     proj = _frame_3d(num_stories=3)

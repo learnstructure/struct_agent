@@ -198,3 +198,96 @@ def test_c18_partial_elf_after_pair():
     assert project.seismic_analysis.lateral_case_ids == ["EQ_Y", "EQ_X"]
     assert project.elf_analysis == project.seismic_analysis
     assert project.elf_analysis.directions == ["y", "x"]
+
+
+@pytest.mark.parametrize("procedure,cracked", [("elf", True), ("elf", False), ("rsa", True), ("rsa", False)])
+def test_c19_persisted_checks(procedure, cracked, tmp_path):
+    from struct_agent import run_analysis
+
+    if procedure == "elf":
+        project = _elf_pair()
+        result = run_analysis(project, analysis_case_id="E", cracked_sections=cracked)
+        keys = ["E", "envelope"]
+        count = 6
+    else:
+        project = _frame_3d()
+        _pair(project, cracked)
+        result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+        keys = ["RSX", "RSY", "RSX_design", "dynamic_envelope"]
+        count = 4
+    assert result.ok, result.error
+    report = project.analysis_results[keys[0]].drift_stability
+    path = str(tmp_path / "report.json")
+    project.save_json(path)
+    results = Project.load_json(path).analysis_results
+    assert report.procedure == procedure and all(results[k].drift_stability == report for k in keys)
+    if not cracked:
+        assert report.unchecked_code == "gross_sections" and "§12.7.3 item 1" in report.unchecked_reason
+        assert report.status == "not_checked" and not report.rows
+        return
+    assert report.status == "checked" and report.structure_type == "all_other"
+    assert len(report.rows) == count
+    primary = results[keys[0]]
+    assert len(primary.code_checks) == 2 * count
+    for j, row in enumerate(report.rows):
+        drift, stability = primary.code_checks[2*j:2*j+2]
+        assert (drift.demand, drift.capacity, drift.passed) == (row.design_drift, row.allowable_drift, row.drift_passed)
+        assert (stability.demand, stability.capacity, stability.passed) == (
+            row.stability_coefficient, row.stability_coefficient_max, row.stability_passed)
+        assert row.allowable_drift_ratio == pytest.approx(.02)
+        assert row.p_delta_amplification == 1 and row.stability_coefficient_max == .1
+        if procedure == "rsa":
+            story = primary.rsa_summary.direction(row.direction).stories[row.story - 1]
+            assert story.elastic_drift == row.elastic_drift_max
+            for field in ("design_drift", "allowable_drift", "drift_ratio", "allowable_drift_ratio", "drift_passed",
+                          "stability_coefficient", "stability_coefficient_max", "stability_passed"):
+                assert getattr(story, field) == getattr(row, field)
+
+
+def test_c19_elastic_pair(tmp_path):
+    project = _frame_3d()
+    for axis, pair in (("X", None), ("Y", "RSX")):
+        assert define_response_spectrum_analysis(
+            project, "RS" + axis, axis, "user", modal_case_id="MODAL", paired_case_id=pair,
+            spectrum_points=[[0., .4], [1., .4], [4., .1]], cracked_sections=True).ok
+    result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+    assert result.ok, result.error
+    path = str(tmp_path / "elastic.json")
+    project.save_json(path)
+    results = Project.load_json(path).analysis_results
+    assert results["RSX_design"].drift_stability == results["RSX"].drift_stability
+    for key in ("RSX", "RSY"):
+        stored = results[key]
+        assert stored.drift_stability.unchecked_code == stored.rsa_summary.drift_check == "elastic_spectrum"
+        assert "§12.9.1.2" in stored.drift_stability.unchecked_reason
+
+
+def test_c19_missing_elf_basis():
+    from struct_agent import run_analysis
+
+    project = _frame_3d()
+    assert run_analysis(project, analysis_case_id="envelope", cracked_sections=True).ok
+    assert project.analysis_results["envelope"].drift_stability.unchecked_code == "no_elf_basis"
+
+
+def test_c19_static_no_criteria():
+    from struct_agent import run_analysis
+
+    project = _frame_3d()
+    project.seismic_criteria = None
+    run = run_analysis(project, analysis_case_id="E", cracked_sections=True)
+    assert run.ok, run.error
+    report = project.analysis_results["E"].drift_stability
+    assert report.unchecked_code == "no_criteria" and report.unchecked_reason and not report.rows
+
+
+def test_c19_no_rsa_stories(monkeypatch):
+    from struct_agent.tools import dynamics
+
+    project = _frame_3d()
+    _pair(project, True)
+    monkeypatch.setattr(dynamics, "_rsa_story_response", lambda *args: {})
+    run = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+    assert run.ok, run.error
+    for key in ("RSX", "RSY", "RSX_design"):
+        assert project.analysis_results[key].drift_stability.unchecked_code == "no_frame_stories"

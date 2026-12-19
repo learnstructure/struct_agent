@@ -2202,16 +2202,13 @@ def run_response_spectrum(
         project.analysis_results["dynamic_envelope"] = project.analysis_results[design_case_id or analysis_case_id]
 
     # 10. ASCE 7-22 story drift and stability (cracked stiffness, recorded seismic criteria)
-    drift_rows: Dict[Tuple[int, str], Dict[str, Any]] = {}
-    drift_checked = False
-    if (
-        eff_cracked
-        and criteria is not None
-        and is_design_level
-        and all(d in criteria.systems and criteria.systems[d].has_system for d in story_response)
-        and seismic_analysis_summary.get("recorded")
-        and story_response
-    ):
+    from struct_interpret.asce7_22.drift_stability import unchecked_report
+
+    drift_status = rsa_drift_check_status(
+        recorded=seismic_analysis_summary["recorded"], design_level=is_design_level,
+        cracked=eff_cracked, criteria=criteria, story_response=story_response,
+    )
+    if drift_status == "checked":
         if not gravity_results:
             return ToolResult.failure(
                 "run_response_spectrum",
@@ -2221,9 +2218,9 @@ def run_response_spectrum(
                 ),
             )
         try:
-            drift_checks = _rsa_drift_checks(
+            drift_report, drift_checks = _rsa_drift_checks(
                 project, story_response, gravity_results, elf_scaling.get("drift_factors", {}),
-                defaults_applied=applied_defaults, rows=drift_rows,
+                defaults_applied=applied_defaults,
             )
         except Exception as exc:
             return ToolResult.failure(
@@ -2231,9 +2228,16 @@ def run_response_spectrum(
                 AgentError(error_type="drift_check_failure", message=f"Story drift / stability evaluation failed: {exc}"),
             )
         analysis_result.code_checks = drift_checks
-        drift_checked = True
         if design_case_id is not None:
             project.analysis_results[design_case_id].code_checks.extend(drift_checks)
+    else:
+        drift_report = unchecked_report("rsa", drift_status)
+    analysis_result.drift_stability = drift_report
+    if design_case_id is not None:
+        project.analysis_results[design_case_id].drift_stability = drift_report
+    if stored_run is not None and stored_run["paired"] is not None:
+        project.analysis_results[paired_id_key].drift_stability = drift_report
+    drift_rows = {(row.story - 1, row.direction): row.model_dump() for row in drift_report.rows}
 
     validation = validate_analysis(analysis_result)
     if not validation.ok:
@@ -2275,8 +2279,7 @@ def run_response_spectrum(
         base_shear_by_direction=base_shear_by_direction,
         acceleration_factors={d: float(sf_by_dir[d]) for d in dirs_to_run},
         r_by_direction=dict(r_by_dir) if is_design_level else {}, modes=modes,
-        drift_check=rsa_drift_check_status(checked=drift_checked, design_level=is_design_level,
-                                           cracked=eff_cracked, criteria=criteria, story_response=story_response),
+        drift_check=drift_status,
         displacement_basis=RSA_DISPLACEMENT_BASIS,
     )
 
@@ -2372,7 +2375,7 @@ def _rsa_story_response(
     """
     from struct_core import frame_stories, node_elevation
 
-    from .frame_stability import _column_ends
+    from .frame_stability import column_ends
 
     rsa = rsa_out["rsa"]
     modal_u = np.asarray(rsa_out["modal_displacements"], dtype=float)  # (n_red, n_modes)
@@ -2424,7 +2427,7 @@ def _rsa_story_response(
 
     out: Dict[int, Tuple[float, float, float]] = {}
     for story in frame_stories(model):
-        col_ends = [_column_ends(model, eid) for eid in story.column_ids]
+        col_ends = [column_ends(model, eid) for eid in story.column_ids]
         line_drifts = [modal_u_comp(top) - modal_u_comp(bottom) for bottom, top in col_ends]
         if rsa_drift_fn is not None:
             combined = [float(rsa_drift_fn(structure, rsa_out, top, bottom, direction)) for bottom, top in col_ends]
@@ -2458,8 +2461,7 @@ def _rsa_drift_checks(
     drift_factors: Dict[str, float],
     *,
     defaults_applied: List[Any],
-    rows: Optional[Dict[Tuple[int, str], Dict[str, Any]]] = None,
-) -> List[Any]:
+) -> tuple:
     """
     ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response, reading R, I_e,
     and C_d from Project.seismic_criteria per direction (``drift_and_stability_checks``).
@@ -2480,7 +2482,7 @@ def _rsa_drift_checks(
             shears[(s_idx, direction)] = shear * factor
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     px = gravity_story_load(project, gravity_results, dead_ids, [c for c in live_ids if c in gravity_results])
-    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, rows=rows)
+    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure="rsa")
 
 
 def _rsa_story_results(

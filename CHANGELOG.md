@@ -7,6 +7,8 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- **C19, 18 December 2026.** Static envelopes, RSA cases and their design envelopes retain
+  `drift_stability`. Shared ASCE 7-22 checks now run in `struct_interpret`.
 - **Standard dead and live pattern ID constants in `defaults.py` (decision D18, 16 December 2026).**
   Added `DEAD_CASE_ID` (`"Dead"`) and `LIVE_CASE_ID` (`"Live"`) beside `SUPER_DEAD_CASE_ID` in `struct_agent/defaults.py`
   so the studio wizards reuse the ecosystem pattern IDs without duplicating literals. Test:

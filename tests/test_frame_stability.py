@@ -76,7 +76,7 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
 
     def story_loads():
         if procedure == "elf":
-            return _elf_drift_checks(project, results, [])
+            return _elf_drift_checks(project, results, [], True)
         return _rsa_drift_checks(project, {"x": {story.index: (.001, .001, 25)}}, results,
                                  {"x": 1.}, defaults_applied=[])
 

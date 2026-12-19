@@ -7,7 +7,6 @@ Frame-level stability checks evaluated with the analysis:
   moment by the member-curvature magnifier delta (Eq. 6.6.4.5.2) with M2 >= M2,min. The limits of
   Sections 6.6.4.6.2 (delta_s <= 1.5 for Eq. a), 6.6.4.5.2 (Pu < 0.75 Pc), and 6.2.5.3
   (second-order end moments <= 1.4 first-order) are reported as code checks.
-- ASCE 7-22 Section 12.12.1 story drift and Section 12.8.7 P-delta stability coefficient.
 
 Story shears are the lateral loads applied above each story cut (point loads and global
 distributed loads); the loads of lateral cases must therefore be applied as global forces.
@@ -22,8 +21,8 @@ from fem3d import ACI_CRACKED_INERTIA, aci_cracked_stiffness_modifiers
 from struct_core import (
     AnalysisResult,
     CodeCheckResult,
+    DriftStabilityReport,
     ElementResult,
-    FrameStory,
     classify_frame_members,
     conversion_factor,
     frame_stories,
@@ -32,6 +31,9 @@ from struct_core import (
     vertical_axis,
 )
 from struct_core.units import PRESETS
+from struct_interpret.asce7_22.drift_stability import (
+    column_ends, midheight_axial, gravity_story_load, story_axial_load, story_drifts, story_shear,
+)
 
 # Re-exported from fem3d (ACI 318-25 Table 6.6.3.1.1(a): ACI_CRACKED_INERTIA, aci_cracked_stiffness_modifiers)
 
@@ -63,125 +65,6 @@ def classify_lateral_cases(model: Any, case_results: Dict[str, AnalysisResult]) 
         if horizontal[direction] > vertical and horizontal[direction] > 0.0:
             lateral[cid] = direction
     return lateral
-
-
-# -----------------------------------------------------------------------------
-# Story quantities
-# -----------------------------------------------------------------------------
-def _column_ends(model: Any, eid: Any) -> Tuple[Any, Any]:
-    """(bottom node id, top node id) of a column."""
-    nodes = {n.id: n for n in model.nodes}
-    el = next(e for e in model.elements if e.id == eid)
-    zi = node_elevation(model, nodes[el.start_node])
-    zj = node_elevation(model, nodes[el.end_node])
-    return (el.start_node, el.end_node) if zi <= zj else (el.end_node, el.start_node)
-
-
-def _displacement(res: AnalysisResult, nid: Any, direction: str) -> float:
-    nr = res.node_results.get(nid)
-    if nr is None:
-        nr = res.node_results.get(str(nid))
-    if nr is None or nr.displacement is None:
-        raise ValueError(f"Node {nid!r} has no displacement in result {res.analysis_case_id!r}.")
-    return float(getattr(nr.displacement, f"u{direction}"))
-
-
-def story_drifts(model: Any, res: AnalysisResult, story: FrameStory, direction: str) -> List[float]:
-    """Relative lateral displacement (top minus bottom) of every column line in a story."""
-    drifts = []
-    for eid in story.column_ids:
-        bottom, top = _column_ends(model, eid)
-        drifts.append(_displacement(res, top, direction) - _displacement(res, bottom, direction))
-    return drifts
-
-
-def story_shear(model: Any, load_case: Any, story: FrameStory, direction: str) -> float:
-    """
-    Lateral shear in a story from the loads of ``load_case`` applied above the story mid-height.
-
-    Point loads at or above mid-height count fully; global distributed loads count by the part
-    of the member length above mid-height. Local-axis distributed loads are not supported.
-    """
-    nodes = {n.id: n for n in model.nodes}
-    elements = {e.id: e for e in model.elements}
-    cut = 0.5 * (story.bottom + story.top)
-    total = 0.0
-    for pl in load_case.point_loads:
-        if node_elevation(model, nodes[pl.node_id]) >= cut - 1e-9:
-            total += getattr(pl, f"f{direction}")
-    for dl in load_case.element_loads:
-        w_start = getattr(dl, f"w{direction}")
-        w_end = getattr(dl, f"w{direction}_end", w_start)
-        if w_start == 0.0 and w_end == 0.0:
-            continue
-        if dl.is_local:
-            raise ValueError(
-                f"Story shear of case {load_case.id!r} needs global lateral loads; element "
-                f"{dl.element_id!r} carries a local-axis distributed load."
-            )
-        el = elements[dl.element_id]
-        n_i, n_j = nodes[el.start_node], nodes[el.end_node]
-        z_i, z_j = node_elevation(model, n_i), node_elevation(model, n_j)
-        length = math.dist(
-            (n_i.x, n_i.y, getattr(n_i, "z", 0.0)), (n_j.x, n_j.y, getattr(n_j, "z", 0.0))
-        )
-        xi1 = getattr(dl, "start", 0.0)
-        xi2 = getattr(dl, "end", 1.0)
-        z1 = z_i + xi1 * (z_j - z_i)
-        z2 = z_i + xi2 * (z_j - z_i)
-        z_lo, z_hi = min(z1, z2), max(z1, z2)
-        load_len = length * (xi2 - xi1)
-        if z_hi - z_lo <= 1e-12:
-            fraction = 1.0 if z_lo >= cut - 1e-9 else 0.0
-            avg_w = 0.5 * (w_start + w_end)
-            total += avg_w * load_len * fraction
-        else:
-            z_a = max(cut, z_lo)
-            if z_a < z_hi:
-                t_a = (z_a - z_lo) / (z_hi - z_lo)
-                w_lo = w_start if z1 <= z2 else w_end
-                w_hi = w_end if z1 <= z2 else w_start
-                w_cut = w_lo + t_a * (w_hi - w_lo)
-                w_trap = 0.5 * (w_cut + w_hi)
-                total += w_trap * load_len * (1.0 - t_a)
-
-    for epl in getattr(load_case, "element_point_loads", []):
-        f = getattr(epl, f"f{direction}")
-        if f == 0.0:
-            continue
-        if getattr(epl, "is_local", False):
-            raise ValueError(
-                f"Story shear of case {load_case.id!r} needs global lateral loads; element point load on "
-                f"{epl.element_id!r} is local-axis."
-            )
-        el = elements[epl.element_id]
-        n_i, n_j = nodes[el.start_node], nodes[el.end_node]
-        z_i, z_j = node_elevation(model, n_i), node_elevation(model, n_j)
-        xi = getattr(epl, "position", 0.5)
-        z_pl = z_i + xi * (z_j - z_i)
-        if z_pl >= cut - 1e-9:
-            total += f
-    return abs(total)
-
-
-def _station_p(er: ElementResult, station: float = 0.5) -> float:
-    return min(er.forces, key=lambda s: abs(s.station - station)).P
-
-
-def story_axial_load(
-    stories_cols: Sequence[Any], case_results: Dict[str, AnalysisResult], factors: Dict[str, float]
-) -> float:
-    """Total factored compression sum(Pu) carried by the columns (mid-height axial force)."""
-    total = 0.0
-    for eid in stories_cols:
-        p = 0.0
-        for cid, fac in factors.items():
-            res = case_results.get(cid)
-            if res is None or eid not in res.element_results:
-                continue
-            p += fac * _station_p(res.element_results[eid])
-        total += -p  # solver axial force is tension positive
-    return total
 
 
 # -----------------------------------------------------------------------------
@@ -220,7 +103,7 @@ def _elastic_modulus(model: Any, eid: Any) -> float:
 
 def _clear_height(model: Any, eid: Any, beam_depths_at_node: Dict[Any, float]) -> float:
     """Column length minus the depth of the deepest beam framing into its top joint."""
-    bottom, top = _column_ends(model, eid)
+    bottom, top = column_ends(model, eid)
     nodes = {n.id: n for n in model.nodes}
     length = node_elevation(model, nodes[top]) - node_elevation(model, nodes[bottom])
     return max(length - beam_depths_at_node.get(top, 0.0), 0.5 * length)
@@ -397,9 +280,9 @@ def magnify_member_curvature(
             i3, i2, depth, width = _section_geometry(model, eid)
             ec = _elastic_modulus(model, eid)
             lu = _clear_height(model, eid, beam_depths)
-            pu = -_station_p(er)
+            pu = -midheight_axial(er)
             p_dead = -sum(
-                fac * _station_p(case_results[cid].element_results[eid])
+                fac * midheight_axial(case_results[cid].element_results[eid])
                 for cid, fac in factors.items()
                 if cid in dead_ids and cid in case_results
             )
@@ -499,7 +382,7 @@ def pattern_flexibility(
     for direction in directions:
         point_loads = []
         for story in stories:
-            tops = sorted({_column_ends(model, eid)[1] for eid in story.column_ids}, key=str)
+            tops = sorted({column_ends(model, eid)[1] for eid in story.column_ids}, key=str)
             for nid in tops:
                 point_loads.append(PointLoad(node_id=nid, **{f"f{direction}": story.top / len(tops)}))
         case = LoadCase(id=f"_stability_pattern_{direction}", point_loads=point_loads)
@@ -511,143 +394,23 @@ def pattern_flexibility(
     return flexibility
 
 
-# -----------------------------------------------------------------------------
-# ASCE 7-22 Sections 12.12.1 and 12.8.7
-# -----------------------------------------------------------------------------
-def gravity_story_load(
-    project: Any, case_results: Dict[str, AnalysisResult], dead_ids: Sequence[str], live_ids: Sequence[str]
-) -> Dict[int, float]:
-    """
-    Px per story: column compression under 1.0D + 0.4L. ASCE 7-22 §12.8.6.1 expected gravity is at
-    least 1.0D + 0.5L with L = 0.4 L0 (0.8 L0 above 100 psf); 0.5 x 0.8 = 0.4 covers both.
-    """
-    factors = {cid: 1.0 for cid in dead_ids}
-    factors.update({cid: 0.4 for cid in live_ids})
-    return {
-        s.index: story_axial_load(s.column_ids, case_results, factors) for s in frame_stories(project.model)
-    }
-
-
 def drift_and_stability_checks(
     project: Any,
     drifts: Dict[Tuple[int, str], Tuple[float, float]],
     shears: Dict[Tuple[int, str], float],
     px: Dict[int, float],
     defaults_applied: List[Any],
-    rows: Optional[Dict[Tuple[int, str], Dict[str, Any]]] = None,
-) -> List[CodeCheckResult]:
-    """
-    Story drift (ASCE 7-22 §12.12.1, Table 12.12-1, §12.12.1.1) and stability coefficient
-    (§12.8.7) checks.
-
-    ``drifts[(story, dir)]`` = (largest elastic story drift of the column lines, mean elastic story
-    drift) under the seismic design forces; ``shears[(story, dir)]`` = seismic design story shear Vx.
-    Where 0.10 < theta <= theta_max, the drift is multiplied by 1/(1 - theta). The row of Table 12.12-1
-    is ``defaults.DRIFT_LIMIT_STRUCTURE_TYPE`` (the model states no structure type); its record is
-    appended to ``defaults_applied``, which the calling tool reports. ``rows``, when given, receives the values of
-    each story and direction as data (``design_drift``, ``drift_ratio``, ``allowable_drift``,
-    ``allowable_drift_ratio``, ``drift_passed``, ``stability_coefficient``, ``stability_coefficient_max``,
-    ``stability_passed``, ``p_delta_amplification``), for result tables.
-    """
-    from struct_load import (
-        allowable_story_drift,
-        criteria_system,
-        max_stability_coefficient,
-        seismic_design_category,
-        stability_coefficient,
-    )
-    from struct_load.codes.asce7_seismic import MOMENT_FRAME_SYSTEMS
-
+    *,
+    procedure: str,
+) -> Tuple[DriftStabilityReport, List[CodeCheckResult]]:
+    """Supply and disclose the approved Table 12.12-1 row for agent runs."""
+    from struct_interpret.asce7_22.drift_stability import evaluate_drift_stability
     from .. import defaults
 
-    criteria = project.seismic_criteria
-    if criteria is None:
-        raise ValueError(
-            "Project.seismic_criteria is required for story drift and stability checks; call set_seismic_criteria first."
-        )
-    if criteria.risk_category is not None:
-        risk_category = criteria.risk_category
-    else:
-        ie_to_rc = [(1.0, "II"), (1.25, "III"), (1.5, "IV")]
-        risk_category = next(rc for val, rc in ie_to_rc if math.isclose(criteria.importance_factor, val, rel_tol=1e-9))
-
-    model = project.model
-    stories = {s.index: s for s in frame_stories(model)}
-    sdc = (
-        seismic_design_category(criteria)
-        if criteria.site is not None and criteria.site.s1 is not None
-        else None
+    report, checks = evaluate_drift_stability(
+        project, drifts, shears, px, procedure=procedure,
+        structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value),
     )
-    if drifts:
+    if report.rows:
         defaults_applied.append(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.record(applies_to="ASCE 7-22 §12.12.1 story drift"))
-    checks: List[CodeCheckResult] = []
-    for (s_idx, direction), (delta_max, delta_mean) in sorted(drifts.items()):
-        story = stories[s_idx]
-        sys_d = criteria_system(criteria, direction)
-        if not sys_d.has_system:
-            raise ValueError(
-                f"Direction '{direction}' on Project.seismic_criteria has no seismic force-resisting system "
-                f"(C_d is unset); story drift and stability checks (ASCE 7-22 §12.12.1, §12.8.7) require C_d."
-            )
-        if (
-            sdc is None
-            and sys_d.system_type is not None
-            and sys_d.system_type in MOMENT_FRAME_SYSTEMS
-            and sys_d.redundancy_factor > 1.0
-        ):
-            raise ValueError(
-                f"Direction '{direction}' is a moment frame with rho = {sys_d.redundancy_factor:g}, but the "
-                "Seismic Design Category is unknown (site.s1 is unset); ASCE 7-22 §12.12.1.1 (Delta_a / rho in "
-                "SDC D-F) cannot be evaluated without S_1."
-            )
-        theta_max = max_stability_coefficient(sys_d.cd)
-        vx = shears[(s_idx, direction)]
-        theta = stability_coefficient(px[s_idx], delta_mean, vx, story.height)
-        amplification = 1.0 / (1.0 - theta) if 0.10 < theta < 1.0 else 1.0
-        design_drift = sys_d.cd * abs(delta_max) / criteria.importance_factor * amplification
-        allowable = allowable_story_drift(
-            story.height,
-            risk_category=risk_category,
-            structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value),
-            system_type=sys_d.system_type,
-            seismic_design_category=sdc,
-            redundancy_factor=sys_d.redundancy_factor,
-        )
-        if rows is not None:
-            rows[(s_idx, direction)] = {
-                "design_drift": design_drift,
-                "drift_ratio": design_drift / story.height,
-                "allowable_drift": allowable,
-                "allowable_drift_ratio": allowable / story.height,
-                "drift_passed": bool(design_drift <= allowable),
-                "stability_coefficient": theta,
-                "stability_coefficient_max": theta_max,
-                "stability_passed": bool(theta <= theta_max),
-                "p_delta_amplification": amplification,
-            }
-        reduced_note = (
-            f", §12.12.1.1 Delta_a/rho applied (rho={sys_d.redundancy_factor:g})"
-            if sys_d.system_type in MOMENT_FRAME_SYSTEMS and sdc in ("D", "E", "F")
-            else ""
-        )
-        checks.append(
-            CodeCheckResult(
-                clause="ASCE 7-22 §12.12.1",
-                description=f"Story {s_idx + 1} ({direction}): design story drift Cd*delta_xe/Ie <= Delta_a",
-                demand=design_drift, capacity=allowable, dcr=design_drift / allowable,
-                passed=bool(design_drift <= allowable),
-                messages=[
-                    f"drift ratio {design_drift / story.height:.4f} (Cd={sys_d.cd:g}, "
-                    f"Ie={criteria.importance_factor:g}, rho={sys_d.redundancy_factor:g}{reduced_note})"
-                    + (f", P-delta amplification 1/(1-theta) = {amplification:.3f}" if amplification > 1.0 else "")
-                ],
-            )
-        )
-        checks.append(
-            CodeCheckResult(
-                clause="ASCE 7-22 §12.8.7",
-                description=f"Story {s_idx + 1} ({direction}): stability coefficient theta <= theta_max",
-                demand=theta, capacity=theta_max, dcr=theta / theta_max, passed=bool(theta <= theta_max),
-            )
-        )
-    return checks
+    return report, checks

@@ -375,6 +375,20 @@ def analyse_validated_model(
                         ),
                     )
 
+            if load_combinations or len(case_results) > 1:
+                try:
+                    drift_report, stability_checks = _elf_drift_checks(
+                        project, case_results, drift_defaults, cracked_sections
+                    )
+                except Exception as exc:
+                    return ToolResult.failure(
+                        "run_analysis",
+                        AgentError(
+                            error_type="drift_check_failure",
+                            message=f"Story drift / stability (ASCE 7-22 §12.12, §12.8.7) evaluation failed: {exc}",
+                        ),
+                    )
+
             # 2. Linear Superposition for Combinations
             if load_combinations:
                 def _superpose_all(results: dict) -> list:
@@ -405,23 +419,12 @@ def analyse_validated_model(
                         )
                 for comb_res in comb_results:
                     project.analysis_results[comb_res.analysis_case_id] = comb_res
-                if cracked_sections and project.elf_analysis is not None:
-                    try:
-                        stability_checks = _elf_drift_checks(project, case_results, drift_defaults)
-                    except Exception as exc:
-                        return ToolResult.failure(
-                            "run_analysis",
-                            AgentError(
-                                error_type="drift_check_failure",
-                                message=f"Story drift / stability (ASCE 7-22 §12.12, §12.8.7) evaluation failed: {exc}",
-                            ),
-                        )
-
                 # 3. Compile Governing Envelope across combinations
                 envelope_res = envelope_results(comb_results, output_case_id=analysis_case_id)
                 envelope_res.result_type = "envelope"
                 envelope_res.carries_factored_actions = True
                 envelope_res.stiffness_basis = stiffness_basis
+                envelope_res.drift_stability = drift_report
                 envelope_res.code_checks = (second_order_report.checks if second_order_report else []) + stability_checks
                 project.analysis_results[analysis_case_id] = envelope_res
                 project.analysis_results["envelope"] = envelope_res  # the latest static envelope
@@ -435,6 +438,8 @@ def analyse_validated_model(
                 else:
                     raw_res = envelope_results(list(case_results.values()), output_case_id=analysis_case_id)
                     raw_res.result_type = "envelope"
+                    raw_res.drift_stability = drift_report
+                    raw_res.code_checks = stability_checks
                 raw_res.stiffness_basis = stiffness_basis
                 raw_res.carries_factored_actions = False
                 project.analysis_results[analysis_case_id] = raw_res
@@ -844,22 +849,30 @@ def _apply_second_order(project: Any, case_results: dict, combinations: list, fi
     return combos, report
 
 
-def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list) -> list:
+def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, cracked: bool) -> tuple:
     """ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 checks from the retained ELF lateral cases."""
     from struct_core import frame_stories
+    from struct_interpret.asce7_22.drift_stability import unchecked_report
 
     from .frame_stability import drift_and_stability_checks, gravity_story_load, story_drifts, story_shear
 
     analysis = project.elf_analysis
-    if getattr(project, "seismic_criteria", None) is None:
-        raise ValueError("Project.seismic_criteria is required for ELF story drift and stability checks.")
+    if not cracked:
+        return unchecked_report("elf", "gross_sections"), []
+    if project.seismic_criteria is None:
+        return unchecked_report("elf", "no_criteria"), []
+    stories = frame_stories(project.model)
+    if not stories:
+        return unchecked_report("elf", "no_frame_stories"), []
+    if analysis is None or not analysis.lateral_case_ids:
+        return unchecked_report("elf", "no_elf_basis"), []
     model = project.model
     cases = {lc.id: lc for lc in model.load_cases}
     drifts, shears = {}, {}
     for cid, direction in zip(analysis.lateral_case_ids, analysis.directions):
         if cid not in case_results:
             raise ValueError(f"Seismic lateral case {cid!r} was not analysed.")
-        for story in frame_stories(model):
+        for story in stories:
             d = story_drifts(model, case_results[cid], story, direction)
             d_max = max(d, key=abs)
             d_mean = sum(d) / len(d)
@@ -869,7 +882,7 @@ def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list) 
                 shears[key] = story_shear(model, cases[cid], story, direction)
     dead_ids, live_ids = _dead_and_live_ids(model)
     px = gravity_story_load(project, case_results, dead_ids, live_ids)
-    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied)
+    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure="elf")
 
 
 def _reaction_summary(project: Any, result: Any, details: bool) -> dict:
