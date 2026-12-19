@@ -84,6 +84,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
     `tests/fixtures/project_saved_before_d17.json` was saved with the earlier code.
 
 ### Fixed
+- **Footing service coverage (C20, 18 December 2026).** Static design uses static patterns including ELF.
+  RSA design uses the selected envelope's gravity and spectral keys. A missing or stale source withholds
+  the entire footing check. The stored design and tool output identify the sources or the reason to rerun.
+  A previous RSA run no longer makes a static design require seismic criteria.
 - **Static checks after RSA (C18, 18 December 2026).** Cracked static runs read the retained ELF cases
   for drift and stability. Updating one ELF direction after RSA preserves the other direction.
 - **Combination coverage (C26, 18 December 2026).** Static analysis and combination generation

@@ -43,66 +43,97 @@ def _service_level_combinations(result: Any, project: Optional[Any] = None) -> l
         comb_map = {c.id: c for c in project.model.load_combinations}
     asd = []
     for i in ids:
-        if str(i).upper().startswith("ASD_") or str(i).upper().startswith("SERVICE"):
-            asd.append(i)
-        elif i in comb_map:
+        if i in comb_map:
             c = comb_map[i]
             if getattr(c, "kind", None) == "service" or getattr(c, "method", None) == "ASD":
                 asd.append(i)
     return sorted(asd)
 
 
-def service_result_keys(project: Any, result: Any) -> dict:
-    """The stored key of each load pattern's result for the footing check of the design of ``result``: a response
-    spectrum design envelope ``<id>_design`` reads the gravity patterns its run solved with its own stiffness
-    (``dynamics.rsa_gravity_case_id``: ``<id>_<pattern>``) and the other patterns under their own IDs; any other
-    result reads every pattern under its own ID (the static results of ``run_analysis``)."""
-    from .dynamics import rsa_gravity_case_id
+class _ServiceKeys(dict):
+    """Pattern to result keys, with the synthetic spectral patterns identified explicitly."""
 
-    keys = {lc.id: lc.id for lc in project.model.load_cases}
-    case_id = str(getattr(result, "analysis_case_id", ""))
-    raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
-    if raw_rsa is not None and raw_rsa.modal_result is not None:
-        from .analysis import _dead_and_live_ids, _fluid_ids
+    def __init__(self, model: Any, result: Any):
+        super().__init__()
+        self.model = model
+        self.result = result
+        self.spectral = set()
+        self.dynamic = set()
 
-        dead_ids, live_ids = _dead_and_live_ids(project.model)
-        keys.update({cid: rsa_gravity_case_id(case_id[:-7], cid) for cid in dead_ids + live_ids + _fluid_ids(project.model)})
+    def matches_run(self, pattern: Any, source: Any) -> bool:
+        """Paired directions have individual case stamps. Ad hoc runs share one input stamp."""
+        if self[pattern] not in self.dynamic:
+            return source.run_kind == "static" and source.result_type == "case"
+        expected = "rsa" if pattern in self.spectral else "case"
+        if source.run_kind != "dynamic" or source.result_type != expected:
+            return False
+        if self.result.paired_case_id is not None and pattern in self.spectral:
+            return source.stored_case_id in (self.result.rsa_parent_case_id, self.result.paired_case_id)
+        return source.case_fingerprint == self.result.case_fingerprint
+
+
+def service_result_keys(project: Any, result: Any) -> _ServiceKeys:
+    """Build the complete ASD model before looking at any stored reactions.
+
+    Static runs retain ELF. RSA substitutes its own spectra and D/L/F results.
+    Loaded W, S and Lr always need their static keys. Partition weight is mass only.
+    """
+    from struct_core import LoadCase
+    from struct_load import combination_term, pattern_carries_loads
+
+    rsa = result is not None and result.run_kind == "dynamic"
+    model = project.model.model_copy(deep=True)
+    model.load_combinations = []
+    model.load_cases = [lc for lc in model.load_cases if pattern_carries_loads(lc)
+                        and lc.load_type != "partition" and not (rsa and lc.load_type == "seismic")]
+    keys = _ServiceKeys(model, result)
+    for lc in model.load_cases:
+        if rsa and lc.load_type is not None and combination_term(lc) in ("D", "L", "F"):
+            if not result.rsa_gravity_keys or str(lc.id) not in result.rsa_gravity_keys:
+                raise ValueError(f"Missing RSA source for {lc.id}. Repeat {_repeat_analysis(result.analysis_case_id, result)}.")
+            keys[lc.id] = result.rsa_gravity_keys[str(lc.id)]
+            keys.dynamic.add(keys[lc.id])
+        else:
+            keys[lc.id] = lc.id
+    if rsa:
+        if not result.rsa_spectral_keys:
+            raise ValueError(f"Missing RSA directions. Repeat {_repeat_analysis(result.analysis_case_id, result)}.")
+        for direction, key in result.rsa_spectral_keys.items():
+            placeholder = f"EQ_{direction.upper()}_RSA"
+            if placeholder in keys:
+                raise ValueError(f"RSA direction {direction} conflicts with pattern {placeholder}.")
+            model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction.upper()))
+            keys[placeholder] = key
+            keys.spectral.add(placeholder)
+            keys.dynamic.add(key)
     return keys
 
 
-def _service_model(project: Any, keys: dict) -> Any:
-    """A copy of the model for the service combinations: no combinations, and only the load cases that carry loads
-    and have a current stored analysis result under their key (``service_result_keys``)."""
-    from struct_load import pattern_carries_loads
+def _missing_sources(project: Any, keys: _ServiceKeys) -> list[str]:
+    from .model_state import model_fingerprints
 
-    model = project.model.model_copy(deep=True)
-    model.load_combinations = []
-    model.load_cases = [
-        lc for lc in model.load_cases
-        if pattern_carries_loads(lc)
-        and keys[lc.id] in project.analysis_results
-        and is_current(project, project.analysis_results[keys[lc.id]])
-    ]
-    return model
+    fingerprints = model_fingerprints(project)
+    missing = set()
+    for pattern, key in keys.items():
+        source = project.analysis_results.get(key)
+        if (source is None or not keys.matches_run(pattern, source)
+                or not is_current(project, source, fingerprints)):
+            missing.add(str(key))
+    return sorted(missing)
 
 
-def _service_results(project: Any, keys: dict) -> tuple[list, set[str]]:
+def _service_results(project: Any, keys: _ServiceKeys) -> tuple[list, set[str]]:
     """Service-level results for the footing bearing check (ACI 318-25 R13.2.6.1): the ASCE 7-22 §2.4 (ASD)
     combinations superposed from the stored load-case results under ``keys`` (``service_result_keys``). A
     response-spectrum direction (sign-less, with its support reactions) enters as +-0.7|E| on each reaction component
     independently: one result adds it to every component, a second subtracts it from the vertical reaction (the least
-    axial load with the largest moment). Return the results and the keys actually superposed, both empty when a
-    load case of the combinations has no current stored result."""
-    from struct_core import LoadCase, vertical_axis
+    axial load with the largest moment). Return the results and the keys actually superposed
+    after _missing_sources has verified the full set."""
     from struct_core.analysis_result.superposition import superpose_results
-    from struct_load import LoadGenerator, check_combination_patterns
+    from struct_load import LoadGenerator
 
-    model = _service_model(project, keys)
-    sources = {lc.id: project.analysis_results.get(keys[lc.id]) for lc in model.load_cases}
-    source_keys = dict(keys)
-    spectral = {}
-    analysis = getattr(project, "seismic_analysis", None)
-    criteria = getattr(project, "seismic_criteria", None)
+    model = keys.model
+    criteria = project.seismic_criteria
     if criteria is not None:
         for d, sys_obj in criteria.systems.items():
             if sys_obj.redundancy_factor is None:
@@ -110,25 +141,7 @@ def _service_results(project: Any, keys: dict) -> tuple[list, set[str]]:
                     f"redundancy_factor (rho) for direction '{d}' on Project.seismic_criteria is missing "
                     "(ASCE 7-22 §12.3.4)."
                 )
-    rsa_cases: list[tuple[str, str]] = []
-    if analysis is not None and analysis.procedure == "rsa":
-        rsa_cases = list(zip(analysis.lateral_case_ids, analysis.directions))
-    else:
-        for cid, res_obj in project.analysis_results.items():
-            for d_tag in ("x", "y"):
-                if str(cid).endswith(f"_E{d_tag.upper()}") and is_current(project, res_obj):
-                    rsa_cases.append((cid, d_tag))
-    # Types and directions are read, never guessed from IDs (generate_combinations refuses the same patterns)
-    check_combination_patterns(model, need_directions=True)
-    if rsa_cases:
-        # The spectrum is the seismic effect: equivalent-lateral-force cases kept in the model do not enter
-        model.load_cases = [lc for lc in model.load_cases if lc.load_type != "seismic"]
-        for case_id, direction in rsa_cases:
-            placeholder = f"EQ_{direction.upper()}_RSA"
-            model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction.upper()))
-            sources[placeholder] = project.analysis_results.get(case_id)
-            source_keys[placeholder] = case_id
-            spectral[placeholder] = sources[placeholder]
+    sources = {cid: project.analysis_results[key] for cid, key in keys.items()}
     from .analysis import _dead_and_live_ids
     dead_ids, _ = _dead_and_live_ids(model)
     if not dead_ids:
@@ -145,12 +158,10 @@ def _service_results(project: Any, keys: dict) -> tuple[list, set[str]]:
     used = set()
     for combination in combinations:
         factors = {f.load_case_id: f.factor for f in combination.factors}
-        if any(sources.get(c) is None or not is_current(project, sources[c]) for c in factors):
-            return [], set()
-        spectral_ids = [c for c in factors if c in spectral]
+        spectral_ids = [c for c in factors if c in keys.spectral]
         if any(factors[c] < 0 for c in spectral_ids):
             continue
-        used.update(source_keys[c] for c in factors)
+        used.update(str(keys[c]) for c in factors)
         sup = superpose_results(case_results=sources, factors=factors, output_case_id=combination.id,
                                 spectral_case_ids=spectral_ids)
         results.append(sup)
@@ -188,10 +199,9 @@ def _repeat_analysis(case_id: str, result: Any) -> str:
         return f"run_time_history(analysis_case_id={case_id!r})"
     if result.run_kind != "dynamic":
         return f"run_analysis(analysis_case_id={case_id!r})"
-    run_id = result.stored_case_id
+    run_id = result.rsa_parent_case_id or result.stored_case_id
     if run_id is None:
-        # Ad hoc envelopes use the storage key assigned by _rsa_design_envelope, even through dynamic_envelope.
-        run_id = result.analysis_case_id.removesuffix("_design")
+        return "run_response_spectrum for the original RSA case"
     pair = "" if result.paired_case_id is None else f", paired_case_id={result.paired_case_id!r}"
     return f"run_response_spectrum(analysis_case_id={run_id!r}{pair})"
 
@@ -211,13 +221,11 @@ def design_case_refusal(project: Any, analysis_case_id: Optional[str],
             error_type="invalid_input",
             message=f"Analysis case '{case_id}' does not exist; available: {sorted(project.analysis_results)}.")
     res = project.analysis_results[case_id]
-    # A raw response-spectrum result is the sign-less seismic response alone; its gravity combination is
-    # stored as '<id>_design'
-    envelope = f"{case_id}_design"
-    is_raw_rsa = res.modal_result is not None and bool(res.element_results) and res.time_history_result is None
-    if envelope in project.analysis_results or is_raw_rsa:
+    if res.result_type == "rsa":
+        envelope = next((r.analysis_case_id for r in project.analysis_results.values()
+                         if r.rsa_parent_case_id == case_id), None)
         hint = (f"design '{envelope}', which combines it with the gravity loads (ASCE 7-22 load combinations)"
-                if envelope in project.analysis_results else
+                if envelope is not None else
                 "run run_response_spectrum with envelope_to_design=True after the gravity loads are applied")
         return AgentError(
             error_type="invalid_input",
@@ -241,14 +249,7 @@ def design_case_refusal(project: Any, analysis_case_id: Optional[str],
                     f"{', ...' if len(asd) > 3 else ''}); ACI 318 strength design needs the strength-level (LRFD) "
                     "combinations (ACI 318-25 §5.3, ASCE 7-22 §2.3). Run generate_load_combinations with "
                     "standard='ACI318_LRFD', then run_analysis, and design that analysis.")
-    analysis_rec = getattr(project, "seismic_analysis", None)
-    raw_rsa = project.analysis_results.get(case_id[:-7]) if case_id.endswith("_design") else None
-    is_rsa_design = (
-        (analysis_rec is not None and analysis_rec.procedure == "rsa")
-        or (raw_rsa is not None and getattr(raw_rsa, "modal_result", None) is not None)
-        or (getattr(res, "modal_result", None) is not None)
-    )
-    if is_rsa_design and getattr(project, "seismic_criteria", None) is None:
+    if res.run_kind == "dynamic" and project.seismic_criteria is None:
         return AgentError(
             error_type="missing_input",
             message=(
@@ -331,7 +332,6 @@ def run_design(
     units = project.metadata.units
     applied = []
     try:
-        service_keys = service_result_keys(project, res)
         check_realistic("allowable_bearing_pressure", allowable_bearing_pressure, units)
         check_realistic("footing_cover", footing_cover, units)
         check_realistic("soil_depth", soil_depth, units)
@@ -350,9 +350,7 @@ def run_design(
     if soil_unit_weight is None:
         soil_unit_weight = defaults.SOIL_UNIT_WEIGHT.in_units(units)
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
-    footings_not_checked = _footings_not_checked(project, service_keys)
-    service, used = (_service_results(project, service_keys)
-                     if project.model.supports and footings_not_checked is None else ([], set()))
+    service, used, missing, reason = _footing_service(project, res)
 
     try:
         project.active_analysis_case = case_id
@@ -402,23 +400,28 @@ def run_design(
                 seen_defaults.add(key)
                 merged_defaults.append(d)
         design_res.inputs.defaults_applied = merged_defaults
-    if footings_not_checked is not None:
-        design_res.notes.append(footings_not_checked)
+    from struct_core import FoundationCheckSummary
+
+    if reason is not None:
+        design_res.notes.append(reason)
+    stats = _footing_summary(design_res)
+    summary = FoundationCheckSummary(
+        status="checked" if service else "skipped" if reason else "not_applicable",
+        service_source_keys=sorted(used), missing_source_keys=missing, reason=reason,
+        n_footings=stats["n_footings"], governing_footing=stats.get("governing_footing"),
+        governing_footing_dcr=stats.get("governing_footing_dcr"),
+    )
+    design_res.foundations = summary
     project.design_results[design_case_id] = design_res
     project.detailing_results[design_case_id] = detail_res
-    foundations = (
-        {"designed": True, "allowable_bearing_pressure": allowable_bearing_pressure,
-         "pressure_unit": unit_label(units, "pressure"), "footing_cover": footing_cover,
-         "soil_depth": soil_depth, "soil_unit_weight": soil_unit_weight,
-         "weight_density_unit": unit_label(units, "weight_density"),
-         "defaults_applied": [d.model_dump() for d in applied],
-         **_footing_summary(design_res)}
-        if service else
-        {"designed": False, "not_checked": True, "reason": footings_not_checked}
-        if footings_not_checked is not None else
-        {"designed": False,
-         "reason": "No service-level reactions: run_analysis keeps the load-case results the bearing check needs."}
-    )
+    foundations = {"designed": bool(service), "not_checked": reason is not None, **summary.model_dump()}
+    if service:
+        foundations.update(
+            allowable_bearing_pressure=allowable_bearing_pressure, pressure_unit=unit_label(units, "pressure"),
+            footing_cover=footing_cover, soil_depth=soil_depth, soil_unit_weight=soil_unit_weight,
+            weight_density_unit=unit_label(units, "weight_density"),
+            defaults_applied=[d.model_dump() for d in applied], **stats,
+        )
 
     validation = validate_design(design_res, detail_res)
     if not validation.ok:
@@ -449,16 +452,36 @@ def run_design(
     )
 
 
-def _footings_not_checked(project: Any, keys: dict) -> Optional[str]:
-    """Why the footings cannot be checked, or None: the ASCE 7-22 §2.4 service combinations of the bearing check
-    (ACI 318-25 R13.2.6.1) need each load pattern's type and each wind or seismic pattern's direction, which are
-    never guessed from IDs; the reason names each untyped pattern and each pattern without a direction. The members
-    are designed in any case. ``keys``: ``service_result_keys``."""
+def _footing_service(project: Any, result: Any) -> tuple[list, set[str], list[str], Optional[str]]:
+    """Withhold the whole bearing check on any gap. ACI 318-25 R13.2.6.1 and §13.3.1.1
+    (pp. 208, 211–212), ASCE 7-22 §§2.4.1 and 2.4.5 (pp. 8–9)."""
     if not project.model.supports:
-        return None
+        return [], set(), [], None
+    try:
+        keys = service_result_keys(project, result)
+        reason = _footings_not_checked(keys.model)
+        missing = _missing_sources(project, keys)
+        if missing:
+            calls = []
+            if set(missing) - keys.dynamic:
+                calls.append("run_analysis")
+            if keys.dynamic.intersection(missing):
+                calls.append(_repeat_analysis(result.analysis_case_id, result))
+            gap = f"Missing or stale service results {', '.join(missing)}. Repeat {' and '.join(calls)}."
+            reason = f"{reason} {gap}" if reason else f"Footings not checked: {gap}"
+        if reason:
+            return [], set(), missing, reason
+        service, used = _service_results(project, keys)
+    except ValueError as exc:
+        return [], set(), [], f"Footings not checked: {exc}"
+    if not service:
+        return [], set(), [], "Footings not checked: ASCE 7-22 §2.4 requires a loaded dead pattern."
+    return service, used, [], None
+
+
+def _footings_not_checked(model: Any) -> Optional[str]:
     from struct_load import check_generated_combination_types, undirected_lateral_patterns, untyped_patterns
 
-    model = _service_model(project, keys)
     try:
         check_generated_combination_types(model)
     except ValueError as exc:

@@ -412,7 +412,13 @@ def _rsa_design_envelope(
         res.stiffness_basis = design.stiffness_basis
         res.analysis_case_id = rsa_gravity_case_id(analysis_case_id, cid)
         project.analysis_results[res.analysis_case_id] = res
-    project.analysis_results[design.analysis_case_id] = design
+    design = design.model_copy(update={
+        "run_kind": "dynamic",
+        "rsa_parent_case_id": analysis_case_id,
+        "rsa_gravity_keys": {str(cid): res.analysis_case_id for cid, res in gravity.items()},
+        "rsa_spectral_keys": {d: directional[d].analysis_case_id for d in active_dirs},
+    })
+    project.analysis_results[design.analysis_case_id] = AnalysisResult.model_validate(design)
     return design.analysis_case_id, gravity, report, env_messages
 
 

@@ -32,11 +32,12 @@ def _analysed():
 
 
 def _without_criteria(project):
-    """The project without its seismic criteria (its RSA record kept), analysed again as S2: a current result whose
-    design is a response spectrum design without criteria."""
+    """A fresh static S2 and an unstamped RSA envelope, with the last RSA record retained."""
     bare = project.model_copy(update={"seismic_criteria": None, "analysis_results": dict(project.analysis_results)})
     assert bare.seismic_analysis is not None and bare.seismic_analysis.procedure == "rsa"
     assert run_analysis(bare, analysis_case_id="S2").ok
+    bare.analysis_results["R_design"] = project.analysis_results["R_design"].model_copy(
+        update={"model_fingerprint": None})
     return bare
 
 
@@ -63,9 +64,10 @@ def test_run_design_returns_the_refusal_of_the_case_unchanged():
     # Every kind of refusal was met: missing case, seismic-only RSA, stale, unfactored, and RSA design without criteria
     refusals = {design_case_refusal(variants[v], c).error_type for v, c in
                 [("current", "missing"), ("current", "R"), ("stale", "S1"), ("current", "Dead"),
-                 ("no seismic criteria", "S2")]}
+                 ("no seismic criteria", "R_design")]}
     assert refusals == {"invalid_input", "missing_input"}
-    assert "seismic_criteria" in design_case_refusal(variants["no seismic criteria"], "S2").message
+    assert design_case_refusal(variants["no seismic criteria"], "S2") is None
+    assert "seismic_criteria" in design_case_refusal(variants["no seismic criteria"], "R_design").message
     assert "seismic-only" in design_case_refusal(project, "R").message
     assert "unfactored" in design_case_refusal(project, "Dead").message
     assert "before the latest change" in design_case_refusal(variants["stale"], "S1").message
