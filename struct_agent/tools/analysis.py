@@ -273,7 +273,21 @@ def analyse_validated_model(
 
         load_cases = list(getattr(project.model, "load_cases", []))
         load_combinations = list(getattr(project.model, "load_combinations", []))
+        rsa_case_ids = {
+            str(ac.id)
+            for ac in (getattr(project.model, "analysis_cases", None) or [])
+            if getattr(ac, "type", None) == "response_spectrum"
+        }
+        static_combinations = [
+            c for c in load_combinations
+            if not any(str(f.load_case_id) in rsa_case_ids for f in getattr(c, "factors", []))
+        ]
+        skipped_rsa_combinations = [
+            c for c in load_combinations
+            if any(str(f.load_case_id) in rsa_case_ids for f in getattr(c, "factors", []))
+        ]
         comb_map = {c.id: c for c in load_combinations}
+        skipped_rsa_map = {c.id: c for c in skipped_rsa_combinations}
         if not load_cases:
             return ToolResult.failure(
                 "run_analysis",
@@ -282,6 +296,22 @@ def analyse_validated_model(
                     message="The model has no load cases, so a static analysis has nothing to solve. Apply loads "
                             "(apply_gravity_loads, apply_seismic_loads) and generate load combinations first; "
                             "creating a model again starts it without loads.",
+                ),
+            )
+        if load_case_id in skipped_rsa_map:
+            rsa_refs = sorted({
+                str(f.load_case_id)
+                for f in getattr(skipped_rsa_map[load_case_id], "factors", [])
+                if str(f.load_case_id) in rsa_case_ids
+            })
+            return ToolResult.failure(
+                "run_analysis",
+                AgentError(
+                    error_type="invalid_input",
+                    message=(
+                        f"Combination {load_case_id!r} references response spectrum analysis case(s) {rsa_refs} "
+                        "and cannot be solved by static run_analysis; evaluate it with run_response_spectrum."
+                    ),
                 ),
             )
         is_single_comb = load_case_id in comb_map
@@ -365,7 +395,7 @@ def analyse_validated_model(
                         ),
                     )
 
-            if load_combinations or len(case_results) > 1:
+            if static_combinations or len(case_results) > 1:
                 try:
                     drift_report, stability_checks = _elf_drift_checks(
                         project, case_results, drift_defaults, status
@@ -379,11 +409,17 @@ def analyse_validated_model(
                         ),
                     )
 
-            # 2. Linear Superposition for Combinations
-            if load_combinations:
+            if skipped_rsa_combinations:
+                analysis_notes.append(
+                    f"Skipped {len(skipped_rsa_combinations)} combination(s) referencing response spectrum "
+                    "analysis case(s); evaluate them with run_response_spectrum."
+                )
+
+            # 2. Linear Superposition for Static Combinations
+            if static_combinations:
                 def _superpose_all(results: dict) -> list:
                     out = []
-                    for comb in load_combinations:
+                    for comb in static_combinations:
                         factors = {f.load_case_id: float(f.factor) for f in getattr(comb, "factors", [])}
                         comb_res = superpose_results(results, factors, output_case_id=comb.id)
                         comb_res.stiffness_basis = stiffness_basis
@@ -394,10 +430,11 @@ def analyse_validated_model(
                     return out
 
                 comb_results = _superpose_all(case_results)
+                story_flex_dict = None
                 if second_order:
                     try:
-                        comb_results, second_order_report = _apply_second_order(
-                            project, case_results, load_combinations, comb_results, _superpose_all
+                        comb_results, second_order_report, story_flex_dict = _apply_second_order(
+                            project, case_results, static_combinations, comb_results, _superpose_all
                         )
                     except Exception as exc:
                         return ToolResult.failure(
@@ -408,12 +445,15 @@ def analyse_validated_model(
                             ),
                         )
                 for comb_res in comb_results:
+                    if story_flex_dict is not None:
+                        comb_res.story_flexibility = story_flex_dict
                     project.analysis_results[comb_res.analysis_case_id] = comb_res
                 # 3. Compile Governing Envelope across combinations
                 envelope_res = envelope_results(comb_results, output_case_id=analysis_case_id)
                 envelope_res.result_type = "envelope"
                 envelope_res.carries_factored_actions = True
                 envelope_res.stiffness_basis = stiffness_basis
+                envelope_res.story_flexibility = story_flex_dict
                 envelope_res.drift_stability = drift_report
                 envelope_res.code_checks = (second_order_report.checks if second_order_report else []) + stability_checks
                 project.analysis_results[analysis_case_id] = envelope_res
@@ -682,6 +722,8 @@ def analyse_validated_model(
     }
     if analysis_notes:
         out_data["notes"] = list(analysis_notes)
+    if analysis_type == "static" and load_case_id not in comb_map and skipped_rsa_combinations:
+        out_data["skipped_rsa_combinations"] = [str(c.id) for c in skipped_rsa_combinations]
     if warnings:
         out_data["warnings"] = warnings
     if second_order_report is not None:
@@ -827,14 +869,17 @@ def _apply_second_order(project: Any, case_results: dict, combinations: list, fi
     report = SecondOrderReport()
     lateral = classify_lateral_cases(project.model, case_results)
     magnified_cases = case_results
+    flex_dict: dict = {}
     if lateral:
         flexibility = static_flexibility(project, case_results, lateral)
+        for (s_idx, d), val in flexibility.items():
+            flex_dict.setdefault(d, {})[int(s_idx)] = float(val)
         magnified_cases = magnify_sway_cases(project, case_results, combinations, lateral, flexibility, report)
     second = superpose_all(magnified_cases) if lateral else first_order
     dead_ids, _ = _dead_and_live_ids(project.model)
     first_by_id = {r.analysis_case_id: r for r in first_order}
     combos = magnify_member_curvature(project, second, first_by_id, case_results, combinations, dead_ids, report)
-    return combos, report
+    return combos, report, flex_dict
 
 
 def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, flexure: Any) -> tuple:

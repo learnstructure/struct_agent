@@ -6,7 +6,51 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- C29 (20 December 2026) — Reconstruct a single selected RSA direction using the full paired
+  run for second-order sway magnification. Track all contributing sources while retaining
+  only the selected combinations in the strength envelope.
+
 ### Added
+- **C29, 20 December 2026 (Decision D23 part 1; B1–B9 corrections complete).** Clarified reset comments on
+  20 December 2026. Added
+  `select_design_combinations(project, *, combination_ids)` (registered in `__init__.py`, `tools/__init__.py`,
+  `llm/runner.py`, `llm/schemas.py`, and `mcp_server/toolsets.py` as `CHANGES_PROJECT`; tool schema count
+  52 → 53) with required `combination_ids` (`None` resets with `mode="analysis_case_default"` so `run_design`
+  uses the combinations of the selected `analysis_case_id` — owner-approved B4 reset semantics; explicit lists
+  must be non-empty, unique, and existing `kind="strength"`, `method="LRFD"` combinations). Tracked
+  `Project.design_combinations` in `design_fingerprint` only (preserving pre-C29 stamps when `None`), so
+  changing the selection invalidates designs and detailing without staling analysis results. `run_analysis`
+  skips combinations referencing `ResponseSpectrumAnalysis` cases (reporting them in
+  `skipped_rsa_combinations`), refuses requesting one explicitly, and attaches `story_flexibility` when
+  `second_order=True`. `run_response_spectrum` superposes explicit LRFD combinations (gravity + RSA, including
+  `second_order=True` with `story_flexibility` stored on `<id>_design` and each stored RSA combination) into
+  `project.analysis_results[comb.id]`, expands accidental-torsion branches per D16 Item 6 (one eccentric
+  direction's `±|f_d| * static_torsion[d]` per branch, never summing X and Y simultaneously) with
+  collision-safe `reserved_ids` while keeping branch-keyed `combination_factors` intact and recording visible
+  model combination IDs separately in `source_combination_factors` (B5), refuses unavailable explicit RSA
+  combinations without falling back to internal combinations, and keeps the internal path unchanged when no
+  explicit RSA combinations exist (oracle unchanged byte-for-byte).
+  `tools/model_state.py` adds `same_dynamic_run`, `_rsa_combination_stamp_text`, `_flexibility_matches`, and
+  `_check_reconstruction_basis` (wired into `_design_status`) so factor edits, additions, removals, same-ID
+  replacements, and eligibility changes stale explicit RSA combinations and `<id>_design` with
+  `combinations_changed` while keeping raw directional RSA and gravity results current (B1), and rerunning
+  an originating envelope with a different analysis order, stiffness basis, flexibility, or case definition
+  (or deleting it) stales reconstructed designs and detailing (B9).
+  Split selection into `tools/design_sources.py` (561 lines) and `tools/design_selection.py` (444 lines),
+  every function ≤ 80 lines: validates stored combination identity/provenance/branch factors/collision safety
+  (B5), validates expanded torsion-branch dependencies during second-order zero-solve reconstruction (B6),
+  preserves the complete paired C20 footing service set regardless of strength selection and withholds
+  footings when any required service direction is missing or stale (B7), carries newly computed ACI 318-25
+  §6.6.4 checks plus structured ASCE 7-22 drift checks from `checks_from_drift_report` without obsolete or
+  duplicate checks (B8), records `ReconstructionBasisStamp` on both first-order and second-order
+  reconstructions (B9), and resolves directional sources independently of `active_analysis_case` (B3).
+  `tools/design.py` reads `source_combination_factors` first in `_recorded_combination_ids` (so `RSX_design`
+  records 26 visible IDs instead of 82 internal branches) and stamps `reconstruction_basis` on both
+  `DesignResult` and `DetailingResult`. `_ServiceKeys.matches_run` enforces directional provenance for C20
+  footing service checks and clears `model.analysis_cases` when generating ASD service combinations.
+  Tests: `tests/test_design_combinations_c29.py`, `tests/test_c29_corrections.py`, `tests/test_c29_b5_b9.py`.
 - **C19, 18 December 2026.** Static envelopes, RSA cases and their design envelopes retain
   `drift_stability`. Shared ASCE 7-22 checks now run in `struct_interpret`.
 - **Standard dead and live pattern ID constants in `defaults.py` (decision D18, 16 December 2026).**
@@ -16,6 +60,7 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   `struct_load.LoadGenerator.apply_gravity_loads`.
 
 ### Changed
+- **19 December 2026.** Updated the MCP plan for the C28 stiffness tool and C29 combination selection.
 - **C27 bidirectional recorded-motion RSA, 0.1% `GroundMotion` gravity tolerance, `migrate_mass_source`, and `analysis_case_statuses` fixes (19 December 2026).**
   - `tools/dynamics.py` (C27): 3D recorded-motion RSA now builds `spectrum_points` inside the directional loop from
     each direction's own resolved record (`resolved_gm_by_dir[d_dir]`, `sf_by_dir[d_dir]`) instead of reusing

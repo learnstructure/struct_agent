@@ -61,15 +61,20 @@ class _ServiceKeys(dict):
         self.dynamic = set()
 
     def matches_run(self, pattern: Any, source: Any) -> bool:
-        """Paired directions have individual case stamps. Ad hoc runs share one input stamp."""
+        """Paired directions have individual case stamps; ignore only 'combinations' (B1)."""
+        from .model_state import same_dynamic_run
+
         if self[pattern] not in self.dynamic:
             return source.run_kind == "static" and source.result_type == "case"
         expected = "rsa" if pattern in self.spectral else "case"
         if source.run_kind != "dynamic" or source.result_type != expected:
             return False
-        if self.result.paired_case_id is not None and pattern in self.spectral:
-            return source.stored_case_id in (self.result.rsa_parent_case_id, self.result.paired_case_id)
-        return source.case_fingerprint == self.result.case_fingerprint
+        if pattern in self.spectral:
+            if source.paired_case_id is not None:
+                return False
+            valid_ids = {str(cid) for cid in (self.result.rsa_parent_case_id, self.result.paired_case_id) if cid is not None}
+            return str(source.stored_case_id) in valid_ids or same_dynamic_run(source.case_fingerprint, self.result.case_fingerprint)
+        return same_dynamic_run(source.case_fingerprint, self.result.case_fingerprint)
 
 
 def service_result_keys(project: Any, result: Any) -> _ServiceKeys:
@@ -84,6 +89,7 @@ def service_result_keys(project: Any, result: Any) -> _ServiceKeys:
     rsa = result is not None and result.run_kind == "dynamic"
     model = project.model.model_copy(deep=True)
     model.load_combinations = []
+    model.analysis_cases = []
     model.load_cases = [lc for lc in model.load_cases if pattern_carries_loads(lc)
                         and lc.load_type != "partition" and not (rsa and lc.load_type == "seismic")]
     keys = _ServiceKeys(model, result)
@@ -260,12 +266,31 @@ def design_case_refusal(project: Any, analysis_case_id: Optional[str],
     return None
 
 
+def _recorded_combination_ids(res: Any) -> Optional[List[str]]:
+    """Return the visible combination IDs represented by ``res`` when known, else None."""
+    src_factors = getattr(res, "source_combination_factors", None)
+    if src_factors:
+        return [str(cid) for cid in src_factors]
+    gov = getattr(res, "governing_combinations", None)
+    if gov:
+        return [str(cid) for cid in gov]
+    if getattr(res, "result_type", None) == "combination" and getattr(res, "analysis_case_id", None):
+        return [str(res.analysis_case_id)]
+    combo_keys = sorted({
+        str(k)
+        for er in getattr(res, "element_results", {}).values()
+        for k in (getattr(er, "combination_forces", None) or {})
+    })
+    return combo_keys or None
+
+
 def run_design(
     project: Any,
     *,
     design_case_id: str,
     design_code: str = defaults.DESIGN_CODE,
     analysis_case_id: Optional[str] = None,
+    combination_ids: Optional[List[str]] = None,
     allowable_bearing_pressure: Optional[float] = None,
     footing_cover: Optional[float] = None,
     soil_depth: Optional[float] = None,
@@ -320,12 +345,29 @@ def run_design(
             ),
         )
 
-    # The analysis (the active one when none is named) must exist and carry factored design actions
-    case_id = analysis_case_id or getattr(project, "active_analysis_case", None)
-    refusal = design_case_refusal(project, case_id)
-    if refusal is not None:
-        return ToolResult.failure("run_design", refusal)
-    res = project.analysis_results[case_id]
+    # Selected combinations (explicit argument overrides Project.design_combinations)
+    selected_ids = combination_ids if combination_ids is not None else getattr(project, "design_combinations", None)
+    base_case_id = analysis_case_id or getattr(project, "active_analysis_case", None)
+    source_keys: set[str]
+    recorded_combo_ids: Optional[List[str]]
+    reconstruction_basis = None
+    if selected_ids is not None:
+        from .design_selection import resolve_selected_combinations
+
+        case_id, res, recorded_combo_ids, source_keys, reconstruction_basis, sel_err = resolve_selected_combinations(
+            project, selected_ids
+        )
+        if sel_err is not None:
+            return ToolResult.failure("run_design", sel_err)
+    else:
+        # The analysis (the active one when none is named) must exist and carry factored design actions
+        case_id = base_case_id
+        refusal = design_case_refusal(project, case_id)
+        if refusal is not None:
+            return ToolResult.failure("run_design", refusal)
+        res = project.analysis_results[case_id]
+        source_keys = {str(case_id)}
+        recorded_combo_ids = _recorded_combination_ids(res)
     analysis_basis, basis_warnings = design_analysis_basis(project, case_id, res)
 
     # Foundation inputs: the given values, else the defaults (recorded)
@@ -353,7 +395,8 @@ def run_design(
     service, used, missing, reason = _footing_service(project, res)
 
     try:
-        project.active_analysis_case = case_id
+        if selected_ids is None:
+            project.active_analysis_case = case_id
         design_res, detail_res = design_from_core(
             project,
             analysis_result=res,
@@ -381,12 +424,15 @@ def run_design(
     from struct_core import AnalysisStamp
     from .model_state import design_fingerprint
     fp = design_fingerprint(project)
+    design_res.design_combination_ids = recorded_combo_ids
+    all_stamp_keys = sorted(used | source_keys | {str(case_id)})
     for result in (design_res, detail_res):
         result.analysis_case_id = case_id
         result.model_fingerprint = fp
+        result.reconstruction_basis = reconstruction_basis
         result.source_analysis_stamps = {
             key: AnalysisStamp.model_validate(project.analysis_results[key], from_attributes=True)
-            for key in sorted(used | {case_id})
+            for key in all_stamp_keys
         }
 
     if design_res.inputs is not None:
@@ -441,6 +487,7 @@ def run_design(
             "design_case_id": design_case_id,
             "design_code": design_code,
             "analysis_case_id": case_id,
+            **({"design_combination_ids": recorded_combo_ids} if recorded_combo_ids is not None else {}),
             **governing_frame_summary(design_res),
             "n_element_results": len(design_res.element_results),
             "n_detailing_results": len(detail_res.element_results),

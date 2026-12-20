@@ -14,6 +14,34 @@ This package contains no engineering calculations of its own.
 
 ---
 
+## Selectable design combinations and explicit RSA combinations
+
+`select_design_combinations(project, *, combination_ids)` sets `Project.design_combinations` to an
+explicit non-empty unique subset of existing `kind="strength"`, `method="LRFD"` combinations, or
+resets it with `None` (`mode="analysis_case_default"`) so `run_design` uses the combinations of the
+selected `analysis_case_id`. `combination_ids` is required. The selection is tracked in
+`design_fingerprint` only, so changing it invalidates designs and detailing without staling analysis
+results.
+
+`run_analysis` skips combinations referencing `ResponseSpectrumAnalysis` cases (listing them in
+`skipped_rsa_combinations`), refuses requesting one explicitly, and records `story_flexibility` on
+`second_order=True` runs. `run_response_spectrum` superposes explicit LRFD combinations (gravity and
+RSA) into `project.analysis_results[comb.id]`, builds `<id>_design` with dependency-aware
+`combinations` stamps (keeping raw directional RSA and gravity results current when only combination
+definitions change), expands accidental-torsion branches per D16 Item 6 (one static torsion direction
+per branch) with collision-safe internal IDs while storing visible IDs separately in
+`source_combination_factors`, refuses unavailable explicit combinations without substituting internal
+combinations, and keeps internal generation when no explicit RSA combinations exist. `run_design`
+accepts optional `combination_ids` (overriding `Project.design_combinations` for that call), resolves
+directional RSA and complete paired C20 footing service sources through `tools/design_sources.py` and
+`tools/design_selection.py` using structured metadata independently of the active analysis case,
+reconstructs ACI 318-25 §6.6.4 second-order forces and checks from stored `story_flexibility` (plus
+structured ASCE 7-22 drift checks) with zero extra FEM solves (or refuses incompatible bases / missing
+flexibility), preserves concurrent column P–M pairs and branch factors, records visible
+`design_combination_ids`, `source_analysis_stamps`, and `reconstruction_basis` (invalidating designs and
+detailing if the originating envelope's analysis order, stiffness, flexibility, or case definition
+changes or is removed).
+
 ## Frame stiffness modifiers
 
 Before reinforced concrete design or drift analysis, call `apply_aci_stiffness_modifiers(project, mode="aci_cracked")`

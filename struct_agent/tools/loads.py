@@ -1125,6 +1125,102 @@ def apply_self_weight(
     )
 
 
+def validate_selected_combinations(project: Any, combination_ids: Any) -> list[Any]:
+    """Validate an explicit design-combination selection against ``project.model.load_combinations``.
+
+    Requires a non-empty sequence of unique IDs naming existing ``kind == 'strength'`` and
+    ``method == 'LRFD'`` combinations (ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7).
+    Returns the matching ``LoadCombination`` objects in selection order, or raises ``ValueError``.
+    """
+    if not isinstance(combination_ids, (list, tuple)) or len(combination_ids) == 0:
+        raise ValueError(
+            "combination_ids must be a non-empty list of LRFD strength combination IDs, "
+            "or None to use the combinations of the selected analysis_case_id in run_design."
+        )
+    ids: list[str] = []
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for item in combination_ids:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"combination_ids entries must be non-empty strings, got {item!r}.")
+        if item in seen:
+            duplicates.append(item)
+        else:
+            seen.add(item)
+            ids.append(item)
+    if duplicates:
+        raise ValueError(f"combination_ids contains duplicate combination ID(s): {duplicates}.")
+
+    comb_map = {str(c.id): c for c in (getattr(project.model, "load_combinations", None) or [])}
+    unknown = [cid for cid in ids if cid not in comb_map]
+    if unknown:
+        available = sorted(comb_map.keys())
+        raise ValueError(
+            f"Unknown combination ID(s) {unknown}; available load combinations: {available}."
+        )
+    ineligible = [
+        f"{cid} (kind={comb_map[cid].kind!r}, method={comb_map[cid].method!r})"
+        for cid in ids
+        if comb_map[cid].kind != "strength" or comb_map[cid].method != "LRFD"
+    ]
+    if ineligible:
+        raise ValueError(
+            "Selected design combinations must be strength-level LRFD combinations "
+            f"(ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7); refused: {', '.join(ineligible)}."
+        )
+    return [comb_map[cid] for cid in ids]
+
+
+def select_design_combinations(
+    project: Any,
+    *,
+    combination_ids: Optional[List[str]],
+) -> ToolResult:
+    """Set or reset ``Project.design_combinations`` (the subset of LRFD strength combinations designed by
+    ``run_design``).
+
+    ``combination_ids`` is required (no default): pass ``None`` to reset so ``run_design`` uses the
+    combinations of the selected ``analysis_case_id`` (mode ``'analysis_case_default'``), or a non-empty
+    list of unique existing ``kind='strength'``, ``method='LRFD'`` combination IDs. Changing this selection
+    updates ``design_fingerprint`` only so designs become stale while analysis results remain current.
+    """
+    if project is None or getattr(project, "model", None) is None:
+        return ToolResult.failure(
+            "select_design_combinations",
+            AgentError(
+                error_type="missing_input",
+                message="No valid Project provided to select_design_combinations.",
+            ),
+        )
+    if combination_ids is None:
+        project.design_combinations = None
+        return ToolResult.success(
+            "select_design_combinations",
+            data={
+                "design_combinations": None,
+                "mode": "analysis_case_default",
+                "n_selected": None,
+            },
+        )
+    try:
+        selected = validate_selected_combinations(project, combination_ids)
+    except ValueError as exc:
+        return ToolResult.failure(
+            "select_design_combinations",
+            AgentError(error_type="invalid_input", message=str(exc)),
+        )
+    selected_ids = [str(c.id) for c in selected]
+    project.design_combinations = selected_ids
+    return ToolResult.success(
+        "select_design_combinations",
+        data={
+            "design_combinations": list(selected_ids),
+            "mode": "selected",
+            "n_selected": len(selected_ids),
+        },
+    )
+
+
 def define_mass_source(
     project: Any,
     *,

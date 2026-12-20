@@ -257,6 +257,152 @@ def rsa_criteria_read(design_level: bool, envelope_to_design: bool) -> Optional[
     return CRITERIA_COMBINATIONS if envelope_to_design else None
 
 
+def flexibility_to_dict(flexibility: Dict[Tuple[int, str], float]) -> Dict[str, Dict[int, float]]:
+    """Convert ``{(story_idx, direction): val}`` to JSON-friendly ``{direction: {story_idx: val}}``."""
+    out: Dict[str, Dict[int, float]] = {}
+    for (s_idx, direction), val in sorted(flexibility.items()):
+        out.setdefault(str(direction), {})[int(s_idx)] = float(val)
+    return out
+
+
+def explicit_rsa_envelope_combinations(
+    model: Any,
+    rsa_case_id_by_dir: Optional[Dict[str, str]],
+    solved_gravity_ids: Optional[Any] = None,
+) -> Tuple[List[Any], List[Any], List[Any], List[Any]]:
+    """Classify explicit LRFD strength combinations for an RSA run.
+
+    Returns ``(explicit_candidates, eligible_gravity, eligible_rsa, unavailable_rsa)`` in model order.
+    """
+    if not rsa_case_id_by_dir:
+        return [], [], [], []
+    rsa_ids = {str(cid) for cid in rsa_case_id_by_dir.values()}
+    load_case_ids = {str(lc.id) for lc in (getattr(model, "load_cases", None) or [])}
+    gravity_scope = load_case_ids if solved_gravity_ids is None else {str(k) for k in solved_gravity_ids}
+    avail_ids = load_case_ids | rsa_ids
+
+    explicit_candidates: List[Any] = []
+    eligible_rsa: List[Any] = []
+    unavailable_rsa: List[Any] = []
+    for comb in getattr(model, "load_combinations", None) or []:
+        if getattr(comb, "kind", None) != "strength" or getattr(comb, "method", None) != "LRFD":
+            continue
+        nz = [str(f.load_case_id) for f in getattr(comb, "factors", []) if abs(float(f.factor)) > 1e-12]
+        if not nz or not (set(nz) & rsa_ids):
+            continue
+        explicit_candidates.append(comb)
+        if all(fid in avail_ids for fid in nz):
+            eligible_rsa.append(comb)
+        else:
+            unavailable_rsa.append(comb)
+
+    explicit_ids = {str(c.id) for c in explicit_candidates}
+    eligible_gravity = [
+        comb for comb in (getattr(model, "load_combinations", None) or [])
+        if str(comb.id) not in explicit_ids
+        and getattr(comb, "kind", None) == "strength"
+        and getattr(comb, "method", None) == "LRFD"
+        and any(abs(float(f.factor)) > 1e-12 for f in getattr(comb, "factors", []))
+        and all(
+            str(f.load_case_id) in gravity_scope
+            for f in getattr(comb, "factors", [])
+            if abs(float(f.factor)) > 1e-12
+        )
+    ]
+    return explicit_candidates, eligible_gravity, eligible_rsa, unavailable_rsa
+
+
+def expand_explicit_rsa_torsion_branches(
+    combos: List[Any],
+    rsa_case_id_by_dir: Dict[str, str],
+    centered_by_dir: Dict[str, AnalysisResult],
+    static_torsion_by_dir: Dict[str, AnalysisResult],
+    reserved_ids: Optional[set] = None,
+) -> Tuple[List[Any], Dict[str, List[str]], Dict[str, Dict[str, float]]]:
+    """Expand explicit RSA combinations into centered spectral + signed static torsion branches.
+
+    Matches the ASCE 7-22 §12.9.1.5 / D16 Item 6 rule (``struct_load.codes.asce7_combinations``):
+    replaces each eccentric RSA case ID ``d`` (factor ``f_d``) with ``centered_by_dir[d]`` (factor
+    ``f_d``), and emits one pair of signed static-torsion branches ``±|f_d| * static_torsion_by_dir[d]``
+    for each eccentric direction ``d`` present in the combination (one torsion case per branch, never
+    summing X and Y static torsion simultaneously). Internal branch IDs avoid collisions with
+    ``reserved_ids`` and all IDs in ``combos``.
+    """
+    from struct_core import LoadCaseFactor, LoadCombination
+
+    dir_of_rsa_id = {
+        str(cid): d for d, cid in rsa_case_id_by_dir.items()
+        if d in centered_by_dir and d in static_torsion_by_dir
+    }
+    used_ids = set(reserved_ids or ()) | {str(c.id) for c in combos}
+    expanded: List[Any] = []
+    branch_ids_by_orig: Dict[str, List[str]] = {}
+    orig_factors_by_id: Dict[str, Dict[str, float]] = {}
+    for comb in combos:
+        cid = str(comb.id)
+        orig_factors = {
+            str(f.load_case_id): float(f.factor)
+            for f in getattr(comb, "factors", [])
+            if abs(float(f.factor)) > 1e-12
+        }
+        orig_factors_by_id[cid] = orig_factors
+        ecc_terms = [(fid, fac, dir_of_rsa_id[fid]) for fid, fac in orig_factors.items() if fid in dir_of_rsa_id]
+        if not ecc_terms:
+            expanded.append(comb)
+            branch_ids_by_orig[cid] = [cid]
+            continue
+        base_factors = [
+            LoadCaseFactor(
+                load_case_id=(
+                    centered_by_dir[dir_of_rsa_id[fid]].analysis_case_id if fid in dir_of_rsa_id else fid
+                ),
+                factor=fac,
+            )
+            for fid, fac in orig_factors.items()
+        ]
+        branch_ids: List[str] = []
+        b_idx = 0
+        for _fid, fac, d in ecc_terms:
+            for sgn in (1.0, -1.0):
+                tors_factor = LoadCaseFactor(
+                    load_case_id=static_torsion_by_dir[d].analysis_case_id,
+                    factor=sgn * abs(fac),
+                )
+                bid = f"{cid}__t{b_idx}"
+                while bid in used_ids:
+                    b_idx += 1
+                    bid = f"{cid}__t{b_idx}"
+                b_idx += 1
+                used_ids.add(bid)
+                branch_ids.append(bid)
+                expanded.append(
+                    LoadCombination(
+                        id=bid,
+                        name=comb.name,
+                        factors=base_factors + [tors_factor],
+                        kind=comb.kind,
+                        method=comb.method,
+                    )
+                )
+        branch_ids_by_orig[cid] = branch_ids
+    return expanded, branch_ids_by_orig, orig_factors_by_id
+
+
+def _explicit_rsa_unavailable_error(
+    unavailable: List[Any],
+    available_ids: set,
+) -> str:
+    details = []
+    for comb in unavailable:
+        missing = sorted({
+            str(f.load_case_id)
+            for f in getattr(comb, "factors", [])
+            if abs(float(f.factor)) > 1e-12 and str(f.load_case_id) not in available_ids
+        })
+        details.append(f"{comb.id} (missing: {', '.join(missing)})")
+    return "; ".join(details)
+
+
 def _rsa_design_envelope(
     project: Any,
     analysis_case_id: str,
@@ -267,15 +413,14 @@ def _rsa_design_envelope(
     second_order: bool = False,
     centered_by_dir: Optional[Dict[str, AnalysisResult]] = None,
     static_torsion_by_dir: Optional[Dict[str, AnalysisResult]] = None,
+    rsa_case_id_by_dir: Optional[Dict[str, str]] = None,
 ) -> Tuple[Optional[str], Dict[str, AnalysisResult], Any, List[str]]:
     """Envelope ASCE 7-22 LRFD combinations of the gravity cases with sign-less RSA responses.
 
-    The RSA results act as the seismic cases E_X / E_Y of ``generate_asce7_combinations``, reading
-    S_DS, per-direction rho, SDC, and vertical_seismic_effect from ``Project.seismic_criteria``.
-    When ``criteria is None`` (elastic RSA without set_seismic_criteria), returns no design envelope
-    and a reporting message. With ``second_order`` the spectral (sway) responses are magnified by the
-    story delta_s from an auxiliary lateral pattern on the cracked model, and column moments by the
-    member delta (ACI 318-25 §6.6.4).
+    When ``model.load_combinations`` holds explicit LRFD strength combinations referencing the solved RSA
+    case ID(s) in ``rsa_case_id_by_dir``, superposes those exact combinations into
+    ``project.analysis_results[comb.id]`` and builds ``<id>_design`` from them. Otherwise keeps the internal
+    ``generate_asce7_combinations`` path unchanged (preserving the v2.1-paper oracle).
 
     Returns (design envelope case ID or None, gravity case results, SecondOrderReport or None, messages).
     """
@@ -307,13 +452,26 @@ def _rsa_design_envelope(
     if not dead_ids:
         return None, {}, None, []
 
+    explicit_candidates, _, _, _ = explicit_rsa_envelope_combinations(project.model, rsa_case_id_by_dir)
+    load_case_id_set = {str(lc.id) for lc in getattr(project.model, "load_cases", None) or []}
+    fluid_ids = _fluid_ids(project.model)
+    base_static_ids = list(dead_ids) + list(live_ids) + list(fluid_ids)
+    extra_static_ids: List[str] = []
+    if explicit_candidates:
+        seen_static = {str(cid) for cid in base_static_ids}
+        for comb in explicit_candidates:
+            for f in getattr(comb, "factors", []):
+                fid = str(f.load_case_id)
+                if abs(float(f.factor)) > 1e-12 and fid in load_case_id_set and fid not in seen_static:
+                    seen_static.add(fid)
+                    extra_static_ids.append(fid)
+
     # The gravity cases are solved on a working copy with its own result store: the static results stored under the
     # pattern IDs belong to run_analysis and are not replaced (C12). Keyed here by pattern ID, as the combinations name
     # them; stored below under rsa_gravity_case_id.
     work = project.model_copy(update={"analysis_results": {}})
     gravity: Dict[str, AnalysisResult] = {}
-    fluid_ids = _fluid_ids(project.model)
-    for cid in dead_ids + live_ids + fluid_ids:
+    for cid in base_static_ids + extra_static_ids:
         res = analyse_validated_model(
             work, analysis_case_id=cid, analysis_type="static", load_case_id=cid, solver=solver, warnings=[],
             num_modes=None, include_self_weight=True, include_shear_deformation=include_shear_deformation,
@@ -345,13 +503,67 @@ def _rsa_design_envelope(
     elif sds_val is None and vse == "omit":
         env_messages.append(EV_OMITTED_MESSAGE)
 
-    if centered_by_dir is not None and static_torsion_by_dir is not None:
+    explicit_candidates, eligible_gravity, eligible_explicit_rsa, unavailable_rsa = explicit_rsa_envelope_combinations(
+        project.model, rsa_case_id_by_dir, solved_gravity_ids=list(gravity.keys())
+    )
+    explicit_avail_keys = {str(k) for k in gravity} | {
+        str(cid) for d, cid in (rsa_case_id_by_dir or {}).items() if d in directional
+    }
+    if explicit_candidates and not eligible_explicit_rsa:
+        raise ValueError(
+            "Explicit RSA load combination(s) in model.load_combinations require case(s) not solved in this run; "
+            f"refusing to substitute internal combinations: {_explicit_rsa_unavailable_error(unavailable_rsa, explicit_avail_keys)}."
+        )
+    if unavailable_rsa:
+        env_messages.append(
+            "Skipped explicit RSA combination(s) requiring case(s) not solved in this run: "
+            f"{_explicit_rsa_unavailable_error(unavailable_rsa, explicit_avail_keys)}."
+        )
+
+    explicit_rsa_ids = {str(c.id) for c in eligible_explicit_rsa}
+    using_explicit_combos = bool(eligible_explicit_rsa)
+    branch_ids_by_orig: Optional[Dict[str, List[str]]] = None
+    orig_factors_by_id: Optional[Dict[str, Dict[str, float]]] = None
+
+    if using_explicit_combos:
+        base_combos = eligible_gravity + eligible_explicit_rsa
+        if centered_by_dir is not None and static_torsion_by_dir is not None:
+            spectral_ids = [centered_by_dir[d].analysis_case_id for d in ("x", "y") if d in centered_by_dir]
+            case_results = {
+                **gravity,
+                **{r.analysis_case_id: r for r in centered_by_dir.values()},
+                **{r.analysis_case_id: r for r in static_torsion_by_dir.values()},
+            }
+            reserved = {str(c.id) for c in (getattr(project.model, "load_combinations", None) or [])}
+            combos, branch_ids_by_orig, orig_factors_by_id = expand_explicit_rsa_torsion_branches(
+                base_combos, rsa_case_id_by_dir or {}, centered_by_dir, static_torsion_by_dir,
+                reserved_ids=reserved,
+            )
+            directions = {}
+            for d in centered_by_dir:
+                directions[centered_by_dir[d].analysis_case_id] = d
+                directions[static_torsion_by_dir[d].analysis_case_id] = d
+        else:
+            explicit_rsa_map = {
+                str(cid): directional[d]
+                for d, cid in (rsa_case_id_by_dir or {}).items()
+                if d in directional
+            }
+            spectral_ids = list(explicit_rsa_map.keys())
+            case_results = {**gravity, **explicit_rsa_map}
+            combos = base_combos
+            directions = {
+                str(cid): d
+                for d, cid in (rsa_case_id_by_dir or {}).items()
+                if d in directional
+            }
+    elif centered_by_dir is not None and static_torsion_by_dir is not None:
         has_x = "x" in centered_by_dir
         has_y = "y" in centered_by_dir
         spectral_ids = [
             centered_by_dir[d].analysis_case_id for d in ("x", "y") if d in centered_by_dir
         ]
-        case_results: Dict[str, AnalysisResult] = {
+        case_results = {
             **gravity,
             **{r.analysis_case_id: r for r in centered_by_dir.values()},
             **{r.analysis_case_id: r for r in static_torsion_by_dir.values()},
@@ -370,7 +582,7 @@ def _rsa_design_envelope(
             seismic_design_category=sdc_val,
             vertical_seismic_effect=vse,
         )
-        directions: Dict[str, str] = {}
+        directions = {}
         for d in centered_by_dir:
             directions[centered_by_dir[d].analysis_case_id] = d
             directions[static_torsion_by_dir[d].analysis_case_id] = d
@@ -402,6 +614,7 @@ def _rsa_design_envelope(
 
     comb_results = _superpose_all(case_results)
     report = None
+    story_flex_dict: Optional[Dict[str, Dict[int, float]]] = None
     if second_order:
         report = SecondOrderReport()
         flexibility = pattern_flexibility(
@@ -409,6 +622,7 @@ def _rsa_design_envelope(
             lambda case: _solve_static_case(project, case, solver, include_shear_deformation),
             sorted(set(directions.values())),
         )
+        story_flex_dict = flexibility_to_dict(flexibility)
         magnified = magnify_sway_cases(
             project, case_results, combos, directions, flexibility, report, sign_less_cases=spectral_ids
         )
@@ -428,11 +642,46 @@ def _rsa_design_envelope(
         res.stiffness_basis = design.stiffness_basis
         res.analysis_case_id = rsa_gravity_case_id(analysis_case_id, cid)
         project.analysis_results[res.analysis_case_id] = res
+    rsa_gravity_keys = {str(cid): res.analysis_case_id for cid, res in gravity.items()}
+    rsa_spectral_keys = {d: directional[d].analysis_case_id for d in active_dirs}
+    if using_explicit_combos:
+        by_branch_id = {str(r.analysis_case_id): r for r in comb_results}
+        for orig_id in [str(c.id) for c in eligible_explicit_rsa]:
+            if branch_ids_by_orig is not None and orig_factors_by_id is not None:
+                branches = [by_branch_id[bid] for bid in branch_ids_by_orig[orig_id]]
+                comb_res = branches[0] if len(branches) == 1 else envelope_results(branches, output_case_id=orig_id)
+                comb_factors = comb_res.combination_factors
+                src_factors: Optional[Dict[str, Dict[str, float]]] = {orig_id: dict(orig_factors_by_id[orig_id])}
+            else:
+                comb_res = by_branch_id[orig_id]
+                comb_factors = comb_res.combination_factors
+                src_factors = None
+            stored_comb = comb_res.model_copy(update={
+                "analysis_case_id": orig_id,
+                "result_type": "combination",
+                "carries_factored_actions": True,
+                "combination_factors": comb_factors,
+                "source_combination_factors": src_factors,
+                "stiffness_basis": design.stiffness_basis,
+                "story_flexibility": story_flex_dict,
+                "run_kind": "dynamic",
+                "rsa_parent_case_id": analysis_case_id,
+                "rsa_gravity_keys": dict(rsa_gravity_keys),
+                "rsa_spectral_keys": dict(rsa_spectral_keys),
+            })
+            project.analysis_results[orig_id] = AnalysisResult.model_validate(stored_comb)
+    design_src_factors = (
+        {str(c.id): dict(orig_factors_by_id[str(c.id)]) for c in base_combos}
+        if using_explicit_combos and branch_ids_by_orig is not None and orig_factors_by_id is not None
+        else None
+    )
     design = design.model_copy(update={
         "run_kind": "dynamic",
+        "story_flexibility": story_flex_dict,
+        "source_combination_factors": design_src_factors,
         "rsa_parent_case_id": analysis_case_id,
-        "rsa_gravity_keys": {str(cid): res.analysis_case_id for cid, res in gravity.items()},
-        "rsa_spectral_keys": {d: directional[d].analysis_case_id for d in active_dirs},
+        "rsa_gravity_keys": rsa_gravity_keys,
+        "rsa_spectral_keys": rsa_spectral_keys,
     })
     project.analysis_results[design.analysis_case_id] = AnalysisResult.model_validate(design)
     return design.analysis_case_id, gravity, report, env_messages
@@ -2213,6 +2462,13 @@ def run_response_spectrum(
     gravity_results: Dict[str, AnalysisResult] = {}
     report = None
     if envelope_to_design:
+        rsa_case_id_by_dir: Optional[Dict[str, str]] = None
+        if stored_run is not None:
+            rsa_case_id_by_dir = {
+                str(stored_run["primary"].direction).lower(): str(stored_run["primary"].id),
+            }
+            if stored_run["paired"] is not None:
+                rsa_case_id_by_dir[str(stored_run["paired"].direction).lower()] = str(stored_run["paired"].id)
         try:
             design_case_id, gravity_results, report, env_messages = _rsa_design_envelope(
                 project,
@@ -2224,6 +2480,7 @@ def run_response_spectrum(
                 second_order=second_order,
                 centered_by_dir=centered_by_dir,
                 static_torsion_by_dir=static_torsion_by_dir,
+                rsa_case_id_by_dir=rsa_case_id_by_dir,
             )
             for m in env_messages:
                 if m not in rsa_messages:

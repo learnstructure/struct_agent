@@ -34,6 +34,7 @@ from .loads import (
     define_mass_source,
     distribute_area_loads,
     generate_load_combinations,
+    select_design_combinations,
 )
 from .analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
 from .modifiers import apply_aci_stiffness_modifiers
@@ -96,6 +97,7 @@ __all__ = [
     "delete_analysis_case",
     "set_load_pattern_types",
     "generate_load_combinations",
+    "select_design_combinations",
     "run_analysis",
     "inspect_analysis_results",
     "run_time_history",

@@ -874,6 +874,24 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "select_design_combinations",
+            "description": "Select the explicit subset of LRFD strength load combinations used by run_design (ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7), or pass null to reset so run_design uses the combinations of the selected analysis_case_id. Only existing strength-level LRFD combinations are accepted (empty, duplicate, unknown, ASD, or service IDs are refused). Changing the selection invalidates designs only; analysis results remain current.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "combination_ids": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string"},
+                        "description": "Non-empty list of unique LRFD strength load combination IDs to design for, or null to reset so run_design uses the combinations of the selected analysis_case_id.",
+                    },
+                },
+                "required": ["combination_ids"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "validate_model",
             "description": "Run strict engineering validation on the structural model (referential integrity, supports, zero-length elements, boundary mechanisms). Returns the errors and, per error, its structured issue (kind, objects, message). run_analysis runs it itself.",
             "parameters": {
@@ -1024,6 +1042,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "design_case_id": {"type": "string", "description": "Identifier for the design check results"},
                     "design_code": {"type": "string", "description": "Design code edition", "default": DESIGN_CODE},
                     "analysis_case_id": {"type": "string", "description": "Which analysis case internal forces to design for"},
+                    "combination_ids": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string"},
+                        "description": "Optional per-call explicit subset of LRFD strength load combination IDs to envelope and design for (overrides Project.design_combinations for this run; when both are null/omitted, run_design uses the combinations of analysis_case_id).",
+                    },
                     "allowable_bearing_pressure": {"type": "number", "description": f"Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default {value_text(D.ALLOWABLE_BEARING_PRESSURE)}, reported as a preliminary assumption."},
                     "footing_cover": {"type": "number", "description": f"Clear cover of the footing reinforcement in the model length unit (default {value_text(D.FOOTING_COVER, 'kN, m')}, concrete cast against earth)"},
                     "soil_depth": {"type": "number", "description": f"Depth of soil above the top of the footings in the model length unit (default {value_text(D.SOIL_DEPTH)}, reported as an assumption). With the footing's own weight it loads the soil and resists uplift and overturning."},
