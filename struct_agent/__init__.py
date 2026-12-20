@@ -52,6 +52,7 @@ from .tools.design import (
     inspect_detailing_results,
 )
 from .tools.load_patterns import set_load_pattern_types
+from .tools.design_selection import check_selected_design, describe_design_combinations
 from .tools.loads import (
     apply_gravity_loads,
     apply_roof_loads,
@@ -162,6 +163,8 @@ __all__ = [
     "set_load_pattern_types",
     "generate_load_combinations",
     "select_design_combinations",
+    "describe_design_combinations",
+    "check_selected_design",
     "validate_model",
     "run_analysis",
     "inspect_analysis_results",

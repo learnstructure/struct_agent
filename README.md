@@ -42,6 +42,11 @@ flexibility), preserves concurrent column P–M pairs and branch factors, record
 detailing if the originating envelope's analysis order, stiffness, flexibility, or case definition
 changes or is removed).
 
+`describe_design_combinations(project)` and `check_selected_design(project)` (exported from
+`struct_agent.tools.design_selection` and `struct_agent`) expose structured combination eligibility,
+categories (`static`, `rsa`, `mixed`, `empty`), unresolved saved IDs, and zero-solve source validation
+for desktop callers.
+
 ## Frame stiffness modifiers
 
 Before reinforced concrete design or drift analysis, call `apply_aci_stiffness_modifiers(project, mode="aci_cracked")`

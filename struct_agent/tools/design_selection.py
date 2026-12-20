@@ -6,7 +6,8 @@ names, labels, or suffixes, and never depends on ``active_analysis_case``.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from .base import AgentError
 from .design_sources import (
@@ -22,10 +23,173 @@ from .design_sources import (
 from .model_state import model_fingerprints
 
 __all__ = [
+    "DesignCombinationCatalog",
+    "DesignCombinationOption",
+    "SelectedDesignCheck",
+    "UnresolvedDesignSelection",
+    "check_selected_design",
+    "describe_design_combinations",
     "discover_directional_rsa_sources",
     "is_valid_stored_combination",
     "resolve_selected_combinations",
 ]
+
+
+@dataclass(frozen=True)
+class DesignCombinationOption:
+    combination_id: str
+    eligible: bool
+    ineligible_reason: Optional[str]
+    category: Literal["static", "rsa", "mixed", "empty"]
+    kind: str
+    method: str
+    generated_by: Optional[str]
+    factors: Tuple[Tuple[str, float], ...]
+    static_pattern_ids: Tuple[str, ...]
+    rsa_case_ids: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class UnresolvedDesignSelection:
+    combination_id: str
+    status: Literal["missing", "ineligible", "duplicate"]
+    reason: str
+
+
+@dataclass(frozen=True)
+class DesignCombinationCatalog:
+    mode: Literal["analysis_case_default", "selected"]
+    selected_ids: Optional[Tuple[str, ...]]
+    options: Tuple[DesignCombinationOption, ...]
+    unresolved: Tuple[UnresolvedDesignSelection, ...]
+    eligible_ids: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SelectedDesignCheck:
+    combination_ids: Tuple[str, ...]
+    primary_case_id: Optional[str]
+    stiffness_basis: Optional[str]
+    stiffness_warnings: Tuple[str, ...]
+    error: Optional[AgentError]
+
+
+def _classify_combination_option(
+    comb: Any,
+    pattern_ids: Set[str],
+    rsa_ids: Set[str],
+) -> DesignCombinationOption:
+    cid = str(comb.id)
+    kind = str(comb.kind)
+    method = str(comb.method)
+    eligible = kind == "strength" and method == "LRFD"
+    reason = (
+        None
+        if eligible
+        else f"Not eligible for ACI 318 strength design (kind={kind!r}, method={method!r}; ACI 318-25 §5.3)."
+    )
+    factors = tuple((str(f.load_case_id), float(f.factor)) for f in comb.factors)
+    static_ids = tuple(fid for fid, val in factors if abs(val) > 1e-12 and fid in pattern_ids)
+    comb_rsa_ids = tuple(fid for fid, val in factors if abs(val) > 1e-12 and fid in rsa_ids)
+    if static_ids and comb_rsa_ids:
+        category: Literal["static", "rsa", "mixed", "empty"] = "mixed"
+    elif comb_rsa_ids:
+        category = "rsa"
+    elif static_ids:
+        category = "static"
+    else:
+        category = "empty"
+    return DesignCombinationOption(
+        combination_id=cid,
+        eligible=eligible,
+        ineligible_reason=reason,
+        category=category,
+        kind=kind,
+        method=method,
+        generated_by=comb.generated_by,
+        factors=factors,
+        static_pattern_ids=static_ids,
+        rsa_case_ids=comb_rsa_ids,
+    )
+
+
+def describe_design_combinations(project: Any) -> DesignCombinationCatalog:
+    """Return structured eligibility, category, and unresolved-selection data for ``project``."""
+    if project is None or project.model is None:
+        raise ValueError("No Project with a structural model supplied to describe_design_combinations.")
+    model = project.model
+    pattern_ids = {str(lc.id) for lc in model.load_cases}
+    rsa_ids = {str(ac.id) for ac in model.analysis_cases if ac.type == "response_spectrum"}
+    options = tuple(_classify_combination_option(c, pattern_ids, rsa_ids) for c in model.load_combinations)
+    by_id = {opt.combination_id: opt for opt in options}
+    eligible_ids = tuple(opt.combination_id for opt in options if opt.eligible)
+
+    raw_selected = project.design_combinations
+    if raw_selected is None:
+        return DesignCombinationCatalog(
+            mode="analysis_case_default",
+            selected_ids=None,
+            options=options,
+            unresolved=(),
+            eligible_ids=eligible_ids,
+        )
+
+    selected_ids = tuple(str(cid) for cid in raw_selected)
+    seen: Set[str] = set()
+    unresolved: List[UnresolvedDesignSelection] = []
+    for cid in selected_ids:
+        if cid in seen:
+            unresolved.append(UnresolvedDesignSelection(cid, "duplicate", f"Duplicate saved combination ID {cid!r}."))
+            continue
+        seen.add(cid)
+        opt = by_id.get(cid)
+        if opt is None:
+            unresolved.append(
+                UnresolvedDesignSelection(
+                    cid,
+                    "missing",
+                    f"Saved combination {cid!r} no longer exists (deleted or regenerated).",
+                )
+            )
+        elif not opt.eligible:
+            unresolved.append(UnresolvedDesignSelection(cid, "ineligible", opt.ineligible_reason or "Ineligible."))
+    return DesignCombinationCatalog(
+        mode="selected",
+        selected_ids=selected_ids,
+        options=options,
+        unresolved=tuple(unresolved),
+        eligible_ids=eligible_ids,
+    )
+
+
+def check_selected_design(project: Any) -> SelectedDesignCheck:
+    """Validate and dry-run resolve ``project.design_combinations`` with zero FEM solves."""
+    if project is None or project.model is None:
+        raise ValueError("No Project with a structural model supplied to check_selected_design.")
+    raw_selected = project.design_combinations
+    if raw_selected is None:
+        raise ValueError("Project.design_combinations is None; check_selected_design requires an explicit selection.")
+    from .design import design_analysis_basis
+    from .loads import validate_selected_combinations
+
+    combo_ids = tuple(str(cid) for cid in raw_selected)
+    try:
+        validate_selected_combinations(project, list(raw_selected))
+    except ValueError as exc:
+        return SelectedDesignCheck(combo_ids, None, None, (), AgentError("invalid_input", str(exc)))
+    if not project.analysis_results:
+        return SelectedDesignCheck(
+            combo_ids,
+            None,
+            None,
+            (),
+            AgentError("workflow_error", "Cannot run design before a valid analysis exists."),
+        )
+    primary_key, env, _, _, _, sel_err = resolve_selected_combinations(project, list(raw_selected))
+    if sel_err is not None or primary_key is None or env is None:
+        return SelectedDesignCheck(combo_ids, None, None, (), sel_err)
+    _, warnings = design_analysis_basis(project, primary_key, env)
+    return SelectedDesignCheck(combo_ids, primary_key, env.stiffness_basis, tuple(warnings), None)
 
 
 def _build_second_order_flexibility(
@@ -401,6 +565,7 @@ def resolve_selected_combinations(
     has_dynamic = bool(rsa_combos)
 
     rsa_run: Optional[ResolvedRsaRun] = None
+    needed_rsa_ids = sorted({fid for c in rsa_combos for fid in nonzero_factors(c) if fid in model_rsa_ids})
     if has_dynamic:
         if project.seismic_criteria is None:
             return None, None, [], set(), None, AgentError(
@@ -410,7 +575,6 @@ def resolve_selected_combinations(
                     "set_seismic_criteria first (ASCE 7-22 §12.2.1, ACI 318-25 Chapter 18)."
                 ),
             )
-        needed_rsa_ids = sorted({fid for c in rsa_combos for fid in nonzero_factors(c) if fid in model_rsa_ids})
         rsa_run, rerr = discover_directional_rsa_sources(project, needed_rsa_ids, fps)
         if rerr is not None:
             return None, None, [], set(), None, rerr

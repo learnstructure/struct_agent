@@ -13,6 +13,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   only the selected combinations in the strength envelope.
 
 ### Added
+- **M8 public design-selection inspection helpers (20 December 2026, Decision D23 part 2).** Added
+  `DesignCombinationOption`, `UnresolvedDesignSelection`, `DesignCombinationCatalog`, `SelectedDesignCheck`,
+  `describe_design_combinations(project)`, and `check_selected_design(project)` to
+  `struct_agent/tools/design_selection.py` (exported in `struct_agent/__init__.py`). They classify combinations
+  from structured `model.load_cases` and `model.analysis_cases` (`static`, `rsa`, `mixed`, `empty`), report
+  eligibility and unresolved saved IDs (`missing`, `ineligible`, `duplicate`) without mutating the project, and
+  dry-run resolve `Project.design_combinations` with zero FEM solves. No new LLM/MCP tool schema or default was
+  added. Tests: `tests/test_m8_design_selection_helpers.py`.
 - **C29, 20 December 2026 (Decision D23 part 1; B1–B9 corrections complete).** Clarified reset comments on
   20 December 2026. Added
   `select_design_combinations(project, *, combination_ids)` (registered in `__init__.py`, `tools/__init__.py`,
