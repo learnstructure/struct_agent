@@ -16,6 +16,26 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
   `struct_load.LoadGenerator.apply_gravity_loads`.
 
 ### Changed
+- **C27 bidirectional recorded-motion RSA, 0.1% `GroundMotion` gravity tolerance, `migrate_mass_source`, and `analysis_case_statuses` fixes (19 December 2026).**
+  - `tools/dynamics.py` (C27): 3D recorded-motion RSA now builds `spectrum_points` inside the directional loop from
+    each direction's own resolved record (`resolved_gm_by_dir[d_dir]`, `sf_by_dir[d_dir]`) instead of reusing
+    `dirs_to_run[0]`. On `_frame_3d()` with `ground_motion="elcentro"` and `direction="both"`, Y base shear matches
+    separate `direction="y"` (`240.0384`, not `297.2624`). Bidirectional calls refuse single-component inputs
+    (record file, array, `GroundMotion`, explicit `component`, `:component`/`/component` suffix) and events lacking
+    a second horizontal component (such as `elcentro_chopra`).
+  - `tools/dynamics.py` (approved 18 December 2026): `_resolve_ground_motion` accepts `GroundMotion.scale_factor`
+    within `0.1%` relative tolerance of model gravity (`math.isclose(..., rel_tol=1e-3, abs_tol=0.0)`) or `1.0`
+    (`abs_tol=1e-12`), scaling with the model's exact gravity conversion while still refusing unit slips (e.g.
+    `9.7` or `386.4` in `kN, m`, `9.81` in `kip, in`).
+  - `tools/mass_sources.py`: `migrate_mass_source` returns immediately without rewriting `None` `mass_source_id`
+    on `ModalAnalysis` or `LoadCase.elf_record.inputs` when `model.mass_source` is already active and registered in
+    `model.mass_sources` (generated `MS_ASCE7` or user-edited). Genuine pre-D17 projects still migrate as before.
+  - `tools/analysis_cases.py`: `analysis_case_statuses` deduplicates alias keys (e.g. `dynamic_envelope` pointing
+    to `RSX_design`) by matching `analysis_case_id` and result value/stamps instead of Python object identity
+    `id(res)`, so JSON round-trips produce identical rows with no extra ad hoc row. Distinct-content results sharing
+    an `analysis_case_id` (such as pre-C8/pre-C14 stamp fixtures) remain separate rows.
+  - Tests: `tests/test_core_cleanup_c27.py` (8 tests: 7 failed and 1 pre-D17 preservation test passed against
+    archived `HEAD`; all 8 pass).
 - **C28, 19 December 2026.** Added `apply_aci_stiffness_modifiers` to Python, the runner and the MCP design toolset.
   Analysis, RSA, generated modal periods, time history, MC09, design and CSI verification use explicit model
   properties. Removed `cracked_sections` from analysis and RSA definitions, schemas and prompts.

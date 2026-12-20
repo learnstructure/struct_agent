@@ -441,16 +441,32 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
     results = dict(getattr(project, "analysis_results", None) or {})
     if fingerprints is None:
         fingerprints = model_fingerprints(project)
-    keys_of: Dict[int, List[str]] = {}
+    def _canonical_key(key: Any, res: Any) -> str:
+        target = str(res.analysis_case_id)
+        if target != str(key) and target in results:
+            target_res = results[target]
+            if res is target_res or (
+                res.model_fingerprint == target_res.model_fingerprint
+                and res.case_fingerprint == target_res.case_fingerprint
+                and res.result_type == target_res.result_type
+                and res.stored_case_id == target_res.stored_case_id
+                and res.run_kind == target_res.run_kind
+                and res == target_res
+            ):
+                return target
+        return str(key)
+
+    keys_of: Dict[str, List[str]] = {}
     for key, res in results.items():
-        keys_of.setdefault(id(res), []).append(str(key))
+        keys_of.setdefault(_canonical_key(key, res), []).append(str(key))
     claimed: set = set()
     rows: List[Dict[str, Any]] = []
 
     def row(case_id: str, row_type: str, source: str, result: Any, **status: Any) -> None:
-        keys = [] if result is None else keys_of[id(result)]
-        if result is not None:
-            claimed.add(id(result))
+        canon = None if result is None else _canonical_key(case_id, result)
+        keys = [] if canon is None else keys_of[canon]
+        if canon is not None:
+            claimed.add(canon)
         if result is None:
             status = {"status": "not_run"}
         elif not status:
@@ -474,8 +490,11 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
         else:
             row(cid, row_type, "analysis_case", res)
     for key, res in results.items():
-        if id(res) in claimed or any(k in combination_ids for k in keys_of[id(res)]):
+        canon = _canonical_key(key, res)
+        if canon in claimed or any(k in combination_ids for k in keys_of[canon]):
             continue  # a combination result (under any of its keys) belongs to the static group
+        if canon != str(key):
+            continue
         row_type = _RESULT_ROW_TYPES.get(res.result_type, "modal" if res.modal_result is not None else "static")
         row(str(key), row_type, "ad_hoc", res)
 

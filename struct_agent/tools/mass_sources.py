@@ -254,6 +254,9 @@ def migrate_mass_source(project: Any) -> List[str]:
     if not relying:
         return []
     active = getattr(model, "mass_source", None)
+    registered_ids = {str(ms.id) for ms in _registered(model)}
+    if active is not None and str(active.id) in registered_ids:
+        return []
     taken = next((ms for ms in _registered(model) if str(ms.id) == GENERATED_MASS_SOURCE_ID), None)
     if active is None:
         if taken is not None:

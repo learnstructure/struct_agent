@@ -70,7 +70,10 @@ def _resolve_ground_motion(
     if isinstance(ground_motion, GroundMotion):
         # Check the input conversion before applying amplitude or a directional design reduction.
         conversion = units.gravity_acceleration
-        if ground_motion.scale_factor not in (1.0, conversion):
+        if not (
+            math.isclose(ground_motion.scale_factor, 1.0, rel_tol=0.0, abs_tol=1e-12)
+            or math.isclose(ground_motion.scale_factor, conversion, rel_tol=1e-3, abs_tol=0.0)
+        ):
             raise ValueError(
                 f"GroundMotion.scale_factor is {ground_motion.scale_factor}. The model requires "
                 f"{conversion} {units.length}/{units.time}² per g. "
@@ -91,7 +94,23 @@ def _resolve_ground_motion(
         if is_record_file(text):
             return GroundMotion.from_file(text, scale_factor=scale_factor)
         comp = component or {"x": "hor1", "y": "hor2", "z": "up"}.get(str(direction).lower(), "hor1")
-        return GroundMotion.from_event(text, component=comp, scale_factor=scale_factor)
+        gm = GroundMotion.from_event(text, component=comp, scale_factor=scale_factor)
+        if component is None and ":" not in text and "/" not in text:
+            comp_aliases = {
+                "hor1": "hor1", "h1": "hor1", "x": "hor1",
+                "hor2": "hor2", "h2": "hor2", "y": "hor2",
+                "up": "up", "v": "up", "z": "up",
+            }
+            req_key = str(comp).strip().lower()
+            expected = comp_aliases[req_key] if req_key in comp_aliases else req_key
+            act_key = None if gm.component is None else str(gm.component).strip().lower()
+            actual = None if act_key is None else (comp_aliases[act_key] if act_key in comp_aliases else act_key)
+            if actual != expected:
+                raise ValueError(
+                    f"Ground motion event {text!r} does not provide component {expected!r} "
+                    f"for direction {str(direction).upper()!r} (got {gm.component!r})."
+                )
+        return gm
     raise TypeError(f"Unsupported ground_motion type: {type(ground_motion).__name__}")
 
 
@@ -1720,6 +1739,33 @@ def run_response_spectrum(
 
     resolved_gm_by_dir: Dict[str, Any] = {}
     if ground_motion is not None:
+        if len(dirs_to_run) > 1:
+            is_event = isinstance(ground_motion, (str, Path)) and not is_record_file(ground_motion)
+            if not is_event:
+                return ToolResult.failure(
+                    "run_response_spectrum",
+                    AgentError(
+                        error_type="invalid_input",
+                        message=(
+                            f"Bidirectional recorded-motion RSA (direction={eff_direction!r}) requires separate "
+                            "components for X and Y. A single record file, array, or GroundMotion provides only one "
+                            "component; pass a multi-component event (e.g. 'elcentro') or run 'x' and 'y' separately."
+                        ),
+                    ),
+                )
+            text = str(ground_motion)
+            if component is not None or ":" in text or "/" in text:
+                return ToolResult.failure(
+                    "run_response_spectrum",
+                    AgentError(
+                        error_type="invalid_input",
+                        message=(
+                            f"Bidirectional recorded-motion RSA (direction={eff_direction!r}) cannot use a single "
+                            "explicit component for both X and Y. Omit component and any ':component' / '/component' "
+                            "suffix for a multi-component event, or run 'x' and 'y' separately."
+                        ),
+                    ),
+                )
         for d_dir in dirs_to_run:
             try:
                 resolved_gm_by_dir[d_dir] = _resolve_ground_motion(
@@ -1846,19 +1892,17 @@ def run_response_spectrum(
             else:
                 solve_target = project
 
-            spectrum_points: Optional[List[Tuple[float, float]]] = None
-            if Sa is None and Sd is None and not is_design_spectrum:
+            shared_spectrum_points: Optional[List[Tuple[float, float]]] = None
+            if Sa is None and Sd is None and not is_design_spectrum and not resolved_gm_by_dir:
                 if stored_run is not None:
-                    spectrum_points = list(eff_spectrum_curve)
+                    shared_spectrum_points = list(eff_spectrum_curve)
                 else:
-                    first_dir = dirs_to_run[0]
-                    gm_ref = resolved_gm_by_dir[first_dir] if first_dir in resolved_gm_by_dir else None
-                    spectrum_points = _build_3d_spectrum_points(
+                    shared_spectrum_points = _build_3d_spectrum_points(
                         project,
-                        resolved_gm=gm_ref,
+                        resolved_gm=None,
                         spectrum_curve=eff_spectrum_curve,
                         effective_damping=effective_damping,
-                        gm_scale_factor=sf_by_dir[first_dir],
+                        gm_scale_factor=sf_by_dir[dirs_to_run[0]],
                         n_modes=effective_n_modes,
                         mass_source=resolved_ms,
                         include_shear_deformation=include_shear_deformation,
@@ -1897,6 +1941,22 @@ def run_response_spectrum(
                         stiffness_basis=rsa_stiffness_basis,
                     )
                 else:
+                    if Sa is None and Sd is None and not is_design_spectrum:
+                        if resolved_gm_by_dir:
+                            dir_spectrum_points = _build_3d_spectrum_points(
+                                project,
+                                resolved_gm=resolved_gm_by_dir[d_dir],
+                                spectrum_curve=eff_spectrum_curve,
+                                effective_damping=effective_damping,
+                                gm_scale_factor=sf_by_dir[d_dir],
+                                n_modes=effective_n_modes,
+                                mass_source=resolved_ms,
+                                include_shear_deformation=include_shear_deformation,
+                            )
+                        else:
+                            dir_spectrum_points = shared_spectrum_points
+                    else:
+                        dir_spectrum_points = None
                     rsa_case = ScResponseSpectrumAnalysis(
                         id=dir_case_id,
                         direction=d_dir.upper(),
@@ -1907,7 +1967,7 @@ def run_response_spectrum(
                         spectrum="design" if is_design_spectrum else "user",
                         design_level=is_design_level,
                         function_name=eff_function_name,
-                        spectrum_points=None if is_design_spectrum else spectrum_points,
+                        spectrum_points=dir_spectrum_points,
                         spectrum_scale=eff_spectrum_scale,
                         eccentricity_ratio=eff_ecc,
                         diaphragm_ax=diaph_ax,
