@@ -38,7 +38,7 @@ def _analysed():
     assert define_mass_source(project, name="MS_UNUSED", factors={"Dead": 0.5}).ok
     assert define_modal_analysis(project, "M1", num_modes=2, mass_source_id="MS1").ok
     assert define_modal_analysis(project, "M2", num_modes=2, mass_source_id="MS2").ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     for case in ("M1", "M2"):
         assert run_analysis(project, analysis_case_id=case, analysis_type="modal").ok
     assert all(is_current(project, project.analysis_results[k]) for k in (*STATIC_KEYS, "M1", "M2"))
@@ -85,7 +85,7 @@ def test_the_mass_source_and_period_modal_case_an_elf_pattern_names_stale_static
     assert apply_seismic_loads(project, direction="x", distribution="uniform", mass_source_id="MSE",
                                period_modal_case_id="MT").ok
     assert generate_load_combinations(project).ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     assert all(_current(project, *STATIC_KEYS).values())
 
     assert define_mass_source(project, name="MSE", factors={"Dead": 0.9}).ok
@@ -121,7 +121,7 @@ def _as_saved_before_c8(result):
 
 def test_a_result_stamped_before_c8_is_stale_and_does_not_block_current_combinations():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     old = _as_saved_before_c8(project.analysis_results["Dead"])
     assert old.model_fingerprint is not None and old.case_fingerprint is None
     project.analysis_results["OLD"] = old
@@ -135,7 +135,7 @@ def test_a_result_stamped_before_c8_is_stale_and_does_not_block_current_combinat
 
 def test_an_unstamped_result_behaves_as_before():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     bare = project.analysis_results["Dead"].model_copy(update={"model_fingerprint": None})
     project.analysis_results["BARE"] = bare
     assert is_current(project, bare)

@@ -96,8 +96,11 @@ def test_t1_each_toolset_lists_its_tools_with_the_registry_schemas_and_the_hints
     registry = {t["function"]["name"]: t["function"] for t in get_tool_schemas()}
     assert sorted(t.name for t in tools) == sorted(TOOLSETS[toolset])
     for tool in tools:
+        if tool.name == "run_analysis":
+            assert "analysis_case_id" not in tool.input_schema["required"]
         if tool.name == "run_time_history":
             properties = tool.input_schema["properties"]
+            assert properties["envelope_member_forces"]["default"] is True
             assert "scale_factor" not in properties
             assert "acceleration_scale_factor" in properties["record_scale"]["description"]
         if tool.name in PATH_TOOLS:  # MCP_PLAN.md §2.5: one required string parameter, path
@@ -334,7 +337,7 @@ DESIGNED_FRAME = (
     ("apply_gravity_loads", {"occupancy": "office", "superimposed_dead": 1.5}),
     ("generate_load_combinations", {}),
     ("apply_aci_stiffness_modifiers", {"mode": "aci_cracked"}),
-    ("run_analysis", {"analysis_case_id": "Static"}),
+    ("run_analysis", {}),
     ("run_design", {"design_case_id": "D"}),
 )
 RESULT_FILE = re.compile(r"(?P<tool>[a-z_]+)_\d{8}-\d{6}-\d{6}\.json")

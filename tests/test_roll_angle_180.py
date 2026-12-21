@@ -88,9 +88,9 @@ def test_agent_second_order_analysis_and_design_invariant_for_180_degree_columns
     p180 = _portal_project(180.0)
 
     assert apply_aci_stiffness_modifiers(p0, mode="aci_cracked").ok
-    a0 = run_analysis(p0, analysis_case_id="ENV")
+    a0 = run_analysis(p0)
     assert apply_aci_stiffness_modifiers(p180, mode="aci_cracked").ok
-    a180 = run_analysis(p180, analysis_case_id="ENV")
+    a180 = run_analysis(p180)
     assert a0.ok and a180.ok
     p0.second_order_method = "aci_moment_magnification"
     p180.second_order_method = "aci_moment_magnification"

@@ -9,7 +9,7 @@ model.
 - ``AnalysisResult.model_fingerprint`` (``model_fingerprint``): what every analysis shares. The model without its
   metadata, analysis cases, mass sources (active and defined), and load combinations; the units.
 - ``AnalysisResult.case_fingerprint``: what this run depends on beyond that, as named parts (``part=hash;...``), so
-  that a stale result can say why. A static run (``run_kind="static"``): ``combinations`` (the load combinations),
+  that a stale result can say why. A static run (``run_kind="static"``):
   ``mass_source`` (the mass sources the ELF patterns use, and the mass sources of the modal cases they name), and
   ``case`` (the modal cases the ELF patterns name for their period, ``ElfInputs.period_modal_case_id``); the ELF
   story forces that every static run recomputes depend on these. A dynamic run (``run_kind="dynamic"``: modal,
@@ -20,10 +20,8 @@ model.
   all of the criteria, read by a static run of a model with struct_load ELF patterns (``recompute_generated_loads``
   recomputes their story forces from the criteria; the ELF drift checks of a cracked run read C_d and I_e) and by a
   design-level response spectrum run (D14: R and I_e at run time; the design spectrum; the §12.9.1.4 V; the drift
-  checks). ``combination_criteria``: the values the ASCE 7-22 combinations of a response spectrum design envelope
-  read (``dynamics.envelope_criteria``: S_DS, the SDC, the E_v policy, and rho), for an elastic response spectrum
-  run that builds the envelope. ``criteria=-``: the run read none of them (a modal or time history run, a static
-  run without ELF patterns, an elastic response spectrum run without a design envelope).
+  checks). ``criteria=-``: the run read none of them (a modal or time history run, a static
+  run without ELF patterns, an elastic response spectrum run).
 
 Ad hoc runs also record run_inputs (C23), a digest of the resolved inputs outside the model and C21
 fields. Stored cases keep their case definitions instead. A pre-C23 ad hoc stamp needs one rerun.
@@ -49,7 +47,6 @@ STATIC, DYNAMIC = "static", "dynamic"
 
 # The reasons a result is stale (stale_reasons), with the text reported for each
 MODEL_CHANGED = "model_changed"
-COMBINATIONS_CHANGED = "combinations_changed"
 CASE_CHANGED = "case_definition_changed"
 MASS_SOURCE_CHANGED = "mass_source_changed"
 CASE_DELETED = "stored_case_deleted"
@@ -71,7 +68,6 @@ STALE_REASONS: Dict[str, str] = {
     SOURCE_REMOVED: "the source analysis result was removed",
     BEFORE_DESIGN_SOURCE: "made before designs recorded their analysis; run the design again",
     MODEL_CHANGED: "the model changed",
-    COMBINATIONS_CHANGED: "the load combinations changed",
     CASE_CHANGED: "the case definition changed",
     MASS_SOURCE_CHANGED: "the mass source changed",
     CASE_DELETED: "the stored case was deleted",
@@ -85,7 +81,7 @@ CRITERIA_ALL = "criteria"
 _CRITERIA_PARTS = (CRITERIA_ALL,)
 _NOT_READ = "-"  # the value of the criteria part of a run that read none of them
 
-_REASON_OF_PART = {"combinations": COMBINATIONS_CHANGED, "case": CASE_CHANGED, "mass_source": MASS_SOURCE_CHANGED,
+_REASON_OF_PART = {"case": CASE_CHANGED, "mass_source": MASS_SOURCE_CHANGED,
                    CRITERIA_ALL: CRITERIA_CHANGED}
 
 _SHARED_EXCLUDE = {"metadata", "analysis_cases", "mass_source", "mass_sources", "load_combinations"}
@@ -355,7 +351,7 @@ class ModelFingerprints:
 
     def case_fingerprint(self, result: Any) -> str:
         """The ``case_fingerprint`` that ``result`` would carry if its run were repeated on the project now. What a
-        dynamic run read of the criteria is a property of the run (design level, design envelope), recorded by the
+        dynamic run read of the criteria is a property of the run (design level), recorded by the
         name and value of its criteria part; a static run's follows from the model."""
         if _run_kind(result) == DYNAMIC:
             parts = dict(self.dynamic_parts(
@@ -519,7 +515,7 @@ def stamp_results(
     ``paired_case_id``, the orthogonal stored RSA case of a paired run; ``modal_case_id``, the modal case a
     response spectrum used; ``mass_source``, the source it was given (an ID or a ``MassSource``; recorded only when
     no modal case or stored modal case decides the source); ``criteria_read``, what the run read of
-    ``Project.seismic_criteria`` (``CRITERIA_ALL``, ``CRITERIA_COMBINATIONS``, or None for none of them). A static
+    ``Project.seismic_criteria`` (``CRITERIA_ALL``, or None for none of them). A static
     run's criteria part follows from the model (its struct_load ELF patterns): None.
     For an ad hoc run, ``run_inputs`` contains the resolved options outside the existing stamp parts."""
     from struct_core import ModalAnalysis

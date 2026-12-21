@@ -26,7 +26,7 @@ def _analysed():
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert run_response_spectrum(project, analysis_case_id="R", spectrum="design").ok
-    assert run_analysis(project, analysis_case_id="S1").ok
+    assert run_analysis(project).ok
     return project
 
 

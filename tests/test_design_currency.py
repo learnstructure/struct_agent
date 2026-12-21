@@ -12,7 +12,7 @@ from tests.test_rsa_case import _frame_3d
 
 def _static():
     p = _portal()
-    assert run_analysis(p, analysis_case_id="S").ok
+    assert run_analysis(p).ok
     assert run_design(p, design_case_id="D").ok
     return p
 
@@ -25,7 +25,7 @@ def test_rerun_and_restore(collection):
     assert is_current(p, result)
     reopened = Project.model_validate_json(p.model_dump_json())
     assert is_current(reopened, getattr(reopened, collection)["D"])
-    assert run_analysis(p, analysis_case_id="S", include_shear_deformation=True).ok
+    assert run_analysis(p, include_shear_deformation=True).ok
     assert is_current(p, p.analysis_results["Dead"])
     assert stale_reasons(p, result) == ["source_analysis_rerun"]
     restored = Project.model_validate_json(p.model_dump_json())
@@ -66,7 +66,7 @@ def _edited_pair():
         if not edited:
             from struct_agent import generate_load_combinations
             assert generate_load_combinations(p, orthogonal_seismic=True).ok
-            assert run_analysis(p, analysis_case_id="S").ok
+            assert run_analysis(p).ok
             assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
             assert run_design(p, design_case_id="D").ok
     assert stale_reasons(p, p.analysis_results["RSX"]) == ["case_definition_changed"]
@@ -96,7 +96,7 @@ def test_drawing_refusal(tmp_path):
 
 def test_independently_stale_detailing(tmp_path):
     p = _static()
-    assert run_analysis(p, analysis_case_id="S", include_shear_deformation=True).ok
+    assert run_analysis(p, include_shear_deformation=True).ok
     assert run_design(p, design_case_id="new").ok
     out = generate_drawings(p, design_case_id="new", detailing_case_id="D", output_path=str(tmp_path / "old.dxf"))
     assert not out.ok and "the source analysis was rerun with other options" in out.error.message

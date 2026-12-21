@@ -151,7 +151,7 @@ class TestVisionCompiler(unittest.TestCase):
         )
 
         proj = build_project_from_draft(draft)
-        res = run_analysis(proj, analysis_case_id="envelope", solver="fem3d")
+        res = run_analysis(proj, solver="fem3d")
 
         self.assertTrue(res.ok)
         from struct_agent import evaluate_combination

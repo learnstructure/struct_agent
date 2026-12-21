@@ -14,7 +14,7 @@ ELF = {"EQ_X", "EQ_Y", "EQ_X_ECC_POSY", "EQ_X_ECC_NEGY", "EQ_Y_ECC_POSX", "EQ_Y_
 @pytest.fixture(scope="module")
 def both():
     p = _elf_pair()
-    assert run_analysis(p, analysis_case_id="Static").ok
+    assert run_analysis(p).ok
     assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
     return p
 
@@ -79,7 +79,7 @@ def test_static_after_pair(both, tmp_path):
 def test_pair_after_static_rerun(tmp_path):
     p = _elf_pair()
     assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
-    assert run_analysis(p, analysis_case_id="Static").ok
+    assert run_analysis(p).ok
     for directions in ({"RSX"}, {"RSX", "RSY"}):
         s = _check(p, _ids(p, directions), tmp_path)
         assert s.service_source_keys == sorted(GRAVITY | {"RSX", "RSY"})
@@ -101,7 +101,7 @@ def test_independent_pairs(tmp_path):
             id=x + "_strength", kind="strength", method="LRFD",
             factors=[LoadCaseFactor(load_case_id=cid, factor=factor)
                      for cid, factor in [("Dead", 1.2), ("Superimposed Dead", 1.2), (x, 1.), (y, .3)]]))
-    assert run_analysis(p, analysis_case_id="Static").ok
+    assert run_analysis(p).ok
     for x, y in [("RS1", "RS2"), ("RS3", "RS4")]:
         res = run_response_spectrum(p, analysis_case_id=x, paired_case_id=y)
         assert res.ok, res.error
@@ -129,7 +129,7 @@ def test_rsa_requires_static_weather_and_roof_patterns():
     assert define_mass_source(p, factors={"Dead": 1.0}).ok
     from struct_agent import generate_load_combinations
     assert generate_load_combinations(p).ok
-    assert run_analysis(p, analysis_case_id="static").ok
+    assert run_analysis(p).ok
     spectrum(p, USER_SPECTRUM)
     for key in ("Roof", "Snow", "Wind"):
         del p.analysis_results[key]
@@ -139,6 +139,6 @@ def test_rsa_requires_static_weather_and_roof_patterns():
     summary = p.design_results["D"].foundations
     assert summary.missing_source_keys == ["Roof", "Snow", "Wind"]
     assert "run_analysis" in summary.reason
-    assert run_analysis(p, analysis_case_id="static").ok
+    assert run_analysis(p).ok
     assert run_design(p, design_case_id="D", combination_ids=["COMB_1.4D"]).ok
     assert {"Roof", "Snow", "Wind"} <= set(p.design_results["D"].foundations.service_source_keys)

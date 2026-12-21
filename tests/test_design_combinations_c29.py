@@ -59,13 +59,13 @@ def test_run_analysis_skips_rsa_combinations_cleanly():
     ]
     assert len(rsa_combo_ids) == 24
 
-    ares = run_analysis(proj, analysis_case_id="Static_1")
+    ares = run_analysis(proj)
     assert ares.ok, ares.error
     assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_cases}
     assert "COMB_1.4D" not in proj.analysis_results
     assert rsa_combo_ids[0] not in proj.analysis_results
 
-    bad = run_analysis(proj, analysis_case_id="Bad_RSA", load_case_id=rsa_combo_ids[0])
+    bad = run_analysis(proj, load_case_id=rsa_combo_ids[0])
     assert not bad.ok
     assert bad.error.error_type == "invalid_input"
 
@@ -74,7 +74,7 @@ def test_run_analysis_skips_rsa_combinations_cleanly():
 def test_run_response_spectrum_visible_combinations_only(second_order):
     proj = _build_3d_rsa_project(with_diaphragm=False)
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
         proj.second_order_method = "aci_moment_magnification"
@@ -99,7 +99,7 @@ def test_select_design_combinations_validation_and_staleness():
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
 
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     assert run_design(proj, design_case_id="D1").ok
     assert is_current(proj, proj.analysis_results["Dead"])
@@ -134,7 +134,7 @@ def test_select_design_combinations_validation_and_staleness():
 def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stamps(monkeypatch):
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")

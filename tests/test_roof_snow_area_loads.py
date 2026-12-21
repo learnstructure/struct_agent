@@ -196,7 +196,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     # Resize columns to 0.6 x 0.6: new half-columns 2*(0.6*0.6*1.75*24) = 30.24 kN; W still includes 12.6 kN snow
     col_sec_id = next(s.id for s in heavy.model.sections if s.b == 0.4 and s.h == 0.4)
     assert modify_project(heavy, sections=[{"id": col_sec_id, "b": 0.6, "h": 0.6}]).ok
-    run = run_analysis(heavy, analysis_case_id="A", load_case_id="EQ_X")
+    run = run_analysis(heavy, load_case_id="EQ_X")
     assert run.ok, run.error
     assert run.data["generated_loads"]["elf"]["EQ_X"]["seismic_weight"] == pytest.approx(
         21.6 + 30.24 + 12.6, abs=0.02

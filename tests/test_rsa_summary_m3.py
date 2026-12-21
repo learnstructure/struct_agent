@@ -49,7 +49,7 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
     _pair(proj, cracked)
     assert generate_load_combinations(proj, orthogonal_seismic=True).ok
     from struct_agent import run_analysis
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     res = run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY")
     assert res.ok, res.error
     data = res.data
@@ -175,7 +175,7 @@ def _static_checks(project):
     from struct_agent.tools.analysis import run_analysis
 
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    result = run_analysis(project, analysis_case_id="Static", solver="fem3d")
+    result = run_analysis(project, solver="fem3d")
     assert result.ok, result.error
     checks = list(project.analysis_results["EQ_X"].code_checks) + list(project.analysis_results["EQ_Y"].code_checks)
     for clause in ("ASCE 7-22 §12.12.1", "ASCE 7-22 §12.8.7"):
@@ -215,7 +215,7 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
     if procedure == "elf":
         project = _elf_pair()
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked" if cracked else "gross").ok
-        result = run_analysis(project, analysis_case_id="E")
+        result = run_analysis(project)
         keys = ["EQ_X", "EQ_Y"]
         count = 6
     else:
@@ -223,7 +223,7 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
         _pair(project, cracked)
         assert generate_load_combinations(project, orthogonal_seismic=True).ok
         from struct_agent import run_analysis
-        assert run_analysis(project, analysis_case_id="Static").ok
+        assert run_analysis(project).ok
         result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
         keys = ["RSX", "RSY"]
         count = 4
@@ -284,7 +284,7 @@ def test_c19_missing_elf_basis():
 
     project = _frame_3d()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="Static").ok
+    assert run_analysis(project).ok
     assert "envelope" not in project.analysis_results
     assert project.analysis_results["Dead"].drift_stability is None
 
@@ -295,7 +295,7 @@ def test_c19_static_no_criteria():
     project = _frame_3d()
     project.seismic_criteria = None
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    run = run_analysis(project, analysis_case_id="E")
+    run = run_analysis(project)
     assert run.ok, run.error
     assert "E" not in project.analysis_results
     assert project.analysis_results["Dead"].drift_stability is None

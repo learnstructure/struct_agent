@@ -38,7 +38,7 @@ def runner() -> AgentRunner:
     for name, args in (("apply_gravity_loads", {"occupancy": "office", "superimposed_dead": 1.5}),
                        ("generate_load_combinations", {}),
                        ("apply_aci_stiffness_modifiers", {"mode": "aci_cracked"}),
-                       ("run_analysis", {"analysis_case_id": "Static"}),
+                       ("run_analysis", {}),
                        ("run_design", {"design_case_id": "D"})):
         assert r.apply_tool_call(name, args).ok, name
     return r

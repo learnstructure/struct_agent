@@ -200,7 +200,7 @@ def _analyzed_post_d17_project(*, user_edited_active: bool = False):
     idx = next(i for i, ac in enumerate(p.model.analysis_cases) if ac.id == "MODAL")
     p.model.analysis_cases[idx] = p.model.analysis_cases[idx].model_copy(update={"mass_source_id": None})
     assert apply_seismic_loads(p, direction="both", distribution="face").ok
-    assert run_analysis(p, analysis_case_id="envelope", solver="fem3d", analysis_type="static").ok
+    assert run_analysis(p, solver="fem3d", analysis_type="static").ok
     assert run_analysis(p, analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok
     return p
 
@@ -268,7 +268,7 @@ def test_analysis_case_statuses_dedups_dynamic_envelope_after_json_roundtrip():
 def test_run_design_refuses_unrecognized_design_code_and_stores_nothing():
     p = _frame_2d()
     assert generate_load_combinations(p).ok
-    assert run_analysis(p, analysis_case_id="S").ok
+    assert run_analysis(p).ok
     res = run_design(p, design_case_id="D_BAD", design_code="unrecognized")
     assert not res.ok
     assert "ACI 318-19" in res.error.message and "ACI 318-25" in res.error.message

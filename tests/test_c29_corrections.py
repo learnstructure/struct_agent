@@ -124,7 +124,7 @@ def test_b1_factor_edit_stales_combo_and_rsa_envelope_keeps_raw_rsa_current(
     target_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
         proj.second_order_method = "aci_moment_magnification"
@@ -157,7 +157,7 @@ def test_b1_add_remove_replace_and_eligibility_change_stale_rsa_envelope():
     target_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     assert run_design(proj, design_case_id="D1").ok
 
@@ -213,7 +213,7 @@ def test_b1_stored_result_identity_and_provenance_validated():
     target_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     orig = _eval(proj, target_id)
@@ -236,7 +236,7 @@ def test_b2_unsolved_duplicate_rsa_combo_preserves_second_order_zero_solves(monk
 
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     proj.second_order_method = "aci_moment_magnification"
     ev_orig = _eval(proj, orig_id)
@@ -286,7 +286,7 @@ def test_b2_unsolved_static_combo_preserves_second_order_zero_solves(monkeypatch
     proj = _build_3d_rsa_project()
     assert apply_seismic_loads(proj, direction="both", mass_source_id="MS1").ok
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     proj.second_order_method = "aci_moment_magnification"
 
@@ -330,7 +330,7 @@ def test_b2_refuses_incompatible_second_order_or_missing_flexibility():
     orig_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     proj2 = _build_3d_rsa_project()
     assert generate_load_combinations(proj2, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj2, analysis_case_id="Static_1").ok
+    assert run_analysis(proj2).ok
     assert run_response_spectrum(proj2, analysis_case_id="RSX", paired_case_id="RSY").ok
     proj2.second_order_method = "aci_moment_magnification"
     # Simulate RSA result lacking rsa_pattern_flexibility / story_flexibility
@@ -353,7 +353,7 @@ def test_b3_selected_rsa_combo_independent_of_active_case_and_preserves_footings
 
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     orig_comb = next(c for c in proj.model.load_combinations if c.id == orig_id)
     proj.model.load_combinations.append(
@@ -396,7 +396,7 @@ def test_b3_selected_rsa_combo_independent_of_active_case_and_preserves_footings
 def test_b3_mixed_static_rsa_and_error_guards():
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     r_mix = run_design(
         proj,
@@ -426,7 +426,7 @@ def test_b3_accidental_torsion_explicit_rsa_combos_preserve_centered_plus_torsio
 
     proj_exp = _build_3d_rsa_project(with_diaphragm=True)
     assert generate_load_combinations(proj_exp, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj_exp, analysis_case_id="Static_1").ok
+    assert run_analysis(proj_exp).ok
     assert run_response_spectrum(proj_exp, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     tors_x = abs(proj_exp.analysis_results["RSX"].rsa_static_torsion_result.element_results["C_1_1_1"].forces[0].T)
@@ -475,7 +475,7 @@ def test_b3_unavailable_direction_refused_never_falls_back_to_internal():
             method="LRFD",
         )
     ]
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX").ok
     # Evaluating ORTH_ONLY must refuse because RSY has not been run
     ev_res, needs = evaluate_combination(proj, proj.model.load_combinations[0])
@@ -489,7 +489,7 @@ def test_b4_reset_semantics_mode_and_scope_distinction():
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert len(proj.model.load_combinations) == 27  # 26 linear_add + ENV_STRENGTH
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     r_rst = select_design_combinations(proj, combination_ids=None)

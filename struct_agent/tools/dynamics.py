@@ -591,7 +591,7 @@ def run_time_history(
     solver: str = "auto",
     mass_source: Optional[Any] = None,
     include_shear_deformation: Optional[bool] = None,
-    envelope_to_design: bool = True,
+    envelope_member_forces: bool = True,
 ) -> ToolResult:
     """
     Run dynamic earthquake time-history analysis using structdyn on a 2D or 3D model.
@@ -639,7 +639,7 @@ def run_time_history(
         None (default) uses each frame element's own ``include_shear_deformation`` flag, as ``run_analysis``;
         True or False overrides every element. ``data["shear_deformation"]`` states which elements had it (all,
         none, or mixed); the result's ``stiffness_basis`` records an override, and no qualifier for the element flags.
-    envelope_to_design
+    envelope_member_forces
         If True, calculates peak dynamic force envelopes (axial P, shear V, moment M)
         across all time steps for member inspection. These peaks cannot be designed.
     """
@@ -848,7 +848,7 @@ def run_time_history(
     max_structure_shear = 0.0
     max_structure_axial = 0.0
 
-    if envelope_to_design:
+    if envelope_member_forces:
         for eid, el in structure.elements.items():
             dofs = el.node_i.dofs + el.node_j.dofs
             u_elem_g = u_global_all[:, dofs].T  # (n_elem_dofs, n_t)
@@ -969,7 +969,7 @@ def run_time_history(
 
     stamp_results(project, [analysis_result], DYNAMIC, criteria_read=None, mass_source=mass_source,
                   solver=resolved_solver, ground_motion=gm, direction=direction, damping_ratio=eff_damping,
-                  n_modes_damping=n_modes_damping, method=method, envelope_to_design=envelope_to_design)
+                  n_modes_damping=n_modes_damping, method=method, envelope_member_forces=envelope_member_forces)
     return ToolResult.success(
         "run_time_history",
         data=out_data,
@@ -1528,7 +1528,7 @@ def run_response_spectrum(
     status = cracked_flexural_status(project.model)
     eff_cracked = status.status == "cracked"
 
-    # D9: the design envelope solves the dead and live patterns of the current model (their self-weight); the
+    # D9: recompute generated loads for the current model. The
     # spectral cases read no load pattern, and the §12.9.1.4 base shear is computed here from the current mass
     from .analysis import _dead_and_live_ids, _fluid_ids
     from .generated_loads import GeneratedLoadsRefused, recompute_generated_loads, refused_result
@@ -1906,7 +1906,7 @@ def run_response_spectrum(
             if m not in rsa_messages:
                 rsa_messages.append(m)
         # Each factor is applied once: forces (§12.9.1.4.1) and displacements (§12.9.1.4.2) of the directional
-        # results, from which the summary result and the design envelope are built
+        # results used in the summary and subsequent combination evaluation.
         for d_dir, factor in elf_scaling["factors"].items():
             drift_factor = elf_scaling["drift_factors"][d_dir]
             base_shear_by_direction[d_dir] *= factor
@@ -2082,6 +2082,7 @@ def run_response_spectrum(
 
     # 9. ASCE 7-22 story drift and stability: ensure current static gravity results for Px (§12.8.7)
     from struct_interpret.asce7_22.drift_stability import unchecked_report
+    static_defaults = []
     from .analysis import run_analysis as _run_static_analysis
     from .model_state import is_current as _is_current, model_fingerprints as _model_fps
 
@@ -2122,7 +2123,6 @@ def run_response_spectrum(
         if not all(gid in gravity_results for gid in required_gravity):
             static_res = _run_static_analysis(
                 project,
-                analysis_case_id="Static",
                 analysis_type="static",
                 solver=resolved_solver,
                 load_case_id=None,
@@ -2131,6 +2131,8 @@ def run_response_spectrum(
             )
             if not static_res.ok:
                 return static_res
+            warnings.extend(static_res.data.get("warnings", []))
+            static_defaults = static_res.data.get("defaults_applied", [])
             static_analysis_run_first = [str(lc.id) for lc in project.model.load_cases]
             rsa_messages.append(
                 "Static analysis ran first for all load patterns "
@@ -2291,7 +2293,7 @@ def run_response_spectrum(
         "n_element_results": len(element_results),
         "flexibility_solves": flexibility_solves,
         "static_analysis_run_first": static_analysis_run_first,
-        "defaults_applied": [d.model_dump() for d in applied_defaults],
+        "defaults_applied": static_defaults + [d.model_dump() for d in applied_defaults],
         "generated_loads": generated,
     }
     if is_design_level:

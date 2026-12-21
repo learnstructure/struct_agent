@@ -122,7 +122,7 @@ class MockMultiTurnAgent(BaseLLMProvider):
                     ToolCallRequest(
                         id="c5",
                         name="run_analysis",
-                        arguments={"analysis_case_id": "CASE_STATIC", "solver": "auto"},
+                        arguments={"solver": "auto"},
                     )
                 ],
             )

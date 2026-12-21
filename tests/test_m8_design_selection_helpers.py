@@ -24,7 +24,7 @@ STATIC_D = "COMB_1.4D"
 def _paired_project(*, diaphragm: bool = False, second_order: bool = True):
     proj = fixture._build_3d_rsa_project(with_diaphragm=diaphragm)
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
         proj.second_order_method = "aci_moment_magnification"

@@ -298,7 +298,7 @@ def test_the_m6_chain_frame_gives_the_numbers_of_the_code_before_c15a():
     assert apply_seismic_loads(p, direction="both", distribution="face").ok
     assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MODAL").ok
     assert define_response_spectrum_analysis(p, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
-    static = run_analysis(p, analysis_case_id="envelope", solver="fem3d", analysis_type="static")
+    static = run_analysis(p, solver="fem3d", analysis_type="static")
     assert static.ok, static.error
     assert run_analysis(p, analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok
     rsa = run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")

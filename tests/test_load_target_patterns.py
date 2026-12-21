@@ -226,7 +226,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     from rsa_fixture import visible_rsa
     from struct_agent import evaluate_combination, run_analysis
     visible_rsa(proj, "RSA", modes=6)
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
     assert {"Finishes", "Occupancy", "RSA"} <= set(proj.analysis_results)

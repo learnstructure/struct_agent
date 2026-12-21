@@ -24,13 +24,13 @@ def test_c26_static_warning_until_regeneration():
     live = next(c for c in p.model.load_cases if c.load_type == "live")
     p.model.load_cases.append(live.model_copy(deep=True, update={"id": "Late"}))
     before = p.model.model_dump()["load_combinations"]
-    result = run_analysis(p, analysis_case_id="S")
+    result = run_analysis(p)
     assert result.ok, result.error
     warning = "Loaded patterns outside all combinations: Late. Please generate the combinations again: generated combinations are built by load type."
     assert warning in result.data["warnings"]
     assert p.model.model_dump()["load_combinations"] == before
     assert generate_load_combinations(p).ok
-    after = run_analysis(p, analysis_case_id="S")
+    after = run_analysis(p)
     assert after.ok and ("warnings" not in after.data or warning not in after.data["warnings"])
 
 
@@ -54,7 +54,7 @@ def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
     assert define_mass_source(p, factors={"Dead": 1.0}).ok
     from rsa_fixture import visible_rsa
     visible_rsa(p, "RS")
-    assert run_analysis(p, analysis_case_id="Static").ok
+    assert run_analysis(p).ok
     assert "Tank" in p.analysis_results
     rsa = run_response_spectrum(p, analysis_case_id="RS")
     assert rsa.ok, rsa.error
@@ -71,7 +71,7 @@ def test_c26_service_refusal_is_reported():
 
     p = _portal_project(0.)
     next(lc for lc in p.model.load_cases if lc.id == "LIVE").load_type = "temperature"
-    assert run_analysis(p, analysis_case_id="ENV").ok
+    assert run_analysis(p).ok
     result = run_design(p, design_case_id="DES")
     assert result.ok, result.error
     assert result.data["foundations"]["not_checked"]
@@ -127,7 +127,7 @@ def test_run_design_without_pattern_data_designs_the_members_and_reports_footing
 
     project = _portal_project(0.0)
     setattr(next(lc for lc in project.model.load_cases if lc.id == pattern), field, None)
-    assert run_analysis(project, analysis_case_id="ENV").ok
+    assert run_analysis(project).ok
     res = run_design(project, design_case_id="DES")
     assert res.ok, res.error
     design = project.design_results["DES"]
@@ -142,8 +142,8 @@ def test_run_design_without_pattern_data_designs_the_members_and_reports_footing
     assert res.data["governing_member_type"] in ("beam", "column")
 
 
-def test_rsa_design_envelope_refuses_an_untyped_gravity_pattern():
-    """The response spectrum design envelope (ASCE 7-22 §2.3.6 with the spectral E) reads the gravity patterns by
+def test_rsa_refuses_an_untyped_gravity_pattern():
+    """The response spectrum run reads the gravity patterns by
     their stated load type; an untyped pattern named 'Live' is refused, not taken for a live pattern by its ID."""
     from struct_agent.tools.dynamics import run_response_spectrum
     from struct_agent.tools.loads import apply_gravity_loads, define_mass_source

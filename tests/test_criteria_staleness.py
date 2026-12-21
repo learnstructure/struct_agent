@@ -60,7 +60,7 @@ def _frame_3d_with_elf_modal_and_rsa():
     assert define_modal_analysis(project, "MODAL", num_modes=6).ok
     assert define_response_spectrum_analysis(project, "RSX", "x", "design", modal_case_id="MODAL").ok
     assert generate_load_combinations(project).ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     assert run_analysis(project, analysis_case_id="MODAL", analysis_type="modal").ok
     rsx = run_response_spectrum(project, analysis_case_id="RSX")
     assert rsx.ok and rsx.data["design_level"] is True and rsx.data["elf_scaling"]["applied"] is True
@@ -106,7 +106,7 @@ def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_result
     project = _frame_2d()
     assert set_seismic_criteria(project, **CRITERIA_2D).ok
     assert generate_load_combinations(project).ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     assert run_time_history(project, analysis_case_id="TH", ground_motion=ACC, dt=DT, direction="x").ok
     keys = ("Dead", "Live", "TH")
     assert all(is_current(project, project.analysis_results[k]) for k in keys)
@@ -150,11 +150,11 @@ def test_a_result_stamped_before_c14_is_stale_until_it_is_run_again():
     project = _frame_2d()
     assert set_seismic_criteria(project, **CRITERIA_2D).ok
     assert generate_load_combinations(project).ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     project.analysis_results["OLD"] = _as_saved_before_c14(project, project.analysis_results["Dead"])
     assert stale_reasons(project, project.analysis_results["OLD"]) == ["computed_before_criteria_staleness"]
     row = _statuses(project)["OLD"]
     assert (row["status"], row["reason"]) == ("stale", "computed before the seismic criteria had their own stamp; re-run")
     assert run_design(project, design_case_id="D").ok
-    assert run_analysis(project, analysis_case_id="OLD", load_case_id="Dead").ok
+    assert run_analysis(project, load_case_id="Dead").ok
     assert is_current(project, project.analysis_results["Dead"])

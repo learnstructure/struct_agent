@@ -52,7 +52,7 @@ def _run(proj: Any, *, static: bool = True) -> None:
     from struct_agent import run_analysis
 
     if static:
-        r = run_analysis(proj, analysis_case_id="STATIC", analysis_type="static")
+        r = run_analysis(proj, analysis_type="static")
         assert r.ok, r.error
     r = run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal")
     assert r.ok, r.error

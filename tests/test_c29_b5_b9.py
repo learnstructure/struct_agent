@@ -28,7 +28,7 @@ STATIC_D = "COMB_1.4D"
 def _project(*, diaphragm: bool, second_order: bool):
     proj = fixture._build_3d_rsa_project(with_diaphragm=diaphragm)
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
         proj.second_order_method = "aci_moment_magnification"
@@ -110,7 +110,7 @@ def test_b5_branch_id_collision_with_existing_model_combination_is_avoided():
             method="LRFD",
         )
     )
-    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     proj.second_order_method = "aci_moment_magnification"
     assert collider_id not in _eval(proj, XY).combination_factors
@@ -226,7 +226,7 @@ def test_single_direction_reconstruction_uses_paired_sway_basis(single):
     for f in governing.factors:
         if f.load_case_id in ("Dead", "Superimposed Dead"):
             f.factor = 1.6
-    _, result, ids, _, _, error = resolve_selected_combinations(proj, [single])
+    result, ids, _, _, error = resolve_selected_combinations(proj, [single])
     assert error is None and ids == [single]
     sway = [c.demand for c in result.code_checks if c.clause == "ACI 318-25 §6.6.4.6.2"]
     assert sway == pytest.approx([1.0047400903560044] * 2, rel=1e-9)
@@ -252,7 +252,7 @@ def test_b8_reconstructed_second_order_checks_match_hand_calc_and_fresh_run():
     assert [c.demand for c in sway_checks] == pytest.approx([expected_delta_s, expected_delta_s], rel=1e-9)
 
     from struct_agent.tools.design_selection import resolve_selected_combinations
-    _, recon_env, _, _, _, rerr = resolve_selected_combinations(proj, [XY])
+    recon_env, _, _, _, rerr = resolve_selected_combinations(proj, [XY])
     assert rerr is None
     assert _max_abs_mz(recon_env) == pytest.approx(expected_mz, rel=1e-9)
 

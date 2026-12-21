@@ -39,7 +39,7 @@ def test_c22_free_pattern_ids():
     def checks(ids, lateral):
         project = _elf_frame(gravity_ids=ids, seismic_id=lateral)
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-        analysis = run_analysis(project, analysis_case_id="env")
+        analysis = run_analysis(project)
         assert analysis.ok, analysis.error
         project.second_order_method = "aci_moment_magnification"
         design = run_design(project, design_case_id="d")
@@ -143,7 +143,7 @@ def test_second_order_requires_cracked_flexure():
 def test_drift_check_matches_hand_calculation():
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    res = run_analysis(proj, analysis_case_id="env")
+    res = run_analysis(proj)
     assert res.ok, res.error
     eq = proj.analysis_results["EQ_X"]
     assert eq.stiffness_basis == "cracked"
@@ -162,20 +162,20 @@ def test_drift_check_reports_the_table_12_12_1_row_default():
     defaults (RESULTS_QUESTIONS_PLAN.md R2b, A4)."""
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    res = run_analysis(proj, analysis_case_id="env")
+    res = run_analysis(proj)
     assert res.ok, res.error
     assert [(d["name"], d["value"], d["applies_to"]) for d in res.data["defaults_applied"]] == [
         ("drift_limit_structure_type", "all_other", "ASCE 7-22 §12.12.1 story drift")]
     # without the drift checks (gross sections) nothing is applied, so nothing is reported
-    assert "defaults_applied" not in run_analysis(_elf_frame(), analysis_case_id="env").data
+    assert "defaults_applied" not in run_analysis(_elf_frame()).data
 
 
 def test_cracked_stiffness_increases_drift():
     gross = _elf_frame()
-    run_analysis(gross, analysis_case_id="env")
+    run_analysis(gross)
     cracked = _elf_frame()
     assert apply_aci_stiffness_modifiers(cracked, mode="aci_cracked").ok
-    run_analysis(cracked, analysis_case_id="env")
+    run_analysis(cracked)
     story = frame_stories(gross.model)[0]
     d_gross = max(map(abs, story_drifts(gross.model, gross.analysis_results["EQ_X"], story, "x")))
     d_cracked = max(map(abs, story_drifts(cracked.model, cracked.analysis_results["EQ_X"], story, "x")))
@@ -186,7 +186,7 @@ def test_second_order_magnifies_lateral_combinations():
     from struct_agent import evaluate_combination
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    res = run_analysis(proj, analysis_case_id="env")
+    res = run_analysis(proj)
     assert res.ok, res.error
     proj.second_order_method = "aci_moment_magnification"
     env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
@@ -208,7 +208,7 @@ def test_second_order_magnifies_lateral_combinations():
 def test_design_reports_joint_and_chapter_18_checks():
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    run_analysis(proj, analysis_case_id="env")
+    run_analysis(proj)
     proj.second_order_method = "aci_moment_magnification"
     des = run_design(proj, design_case_id="d")
     assert des.ok, des.error
@@ -232,7 +232,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     apply_seismic_loads(proj, direction="x", distribution="uniform")
     generate_load_combinations(proj)
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    run_analysis(proj, analysis_case_id="env")
+    run_analysis(proj)
     proj.second_order_method = "aci_moment_magnification"
     assert run_design(proj, design_case_id="d").ok
     design = proj.design_results["d"]
@@ -250,7 +250,7 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     from rsa_fixture import visible_rsa
     visible_rsa(proj, "RSA")
     res = run_response_spectrum(proj, analysis_case_id="RSA")
@@ -277,7 +277,7 @@ def test_resizing_changes_elf_story_forces_at_the_next_analysis():
     assert res.ok and "seismic_loads" not in res.data and "next analysis" in res.data["generated_loads"]
     eq_x = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X")
     assert sum(abs(pl.fx) for pl in eq_x.point_loads) == pytest.approx(v_before)
-    run = run_analysis(proj, analysis_case_id="after", load_case_id="EQ_X")
+    run = run_analysis(proj, load_case_id="EQ_X")
     assert run.ok, run.error
     v_after = sum(abs(pl.fx) for pl in eq_x.point_loads)
     assert v_after > v_before
@@ -310,7 +310,7 @@ def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
         assert apply_seismic_loads(proj, direction="y", distribution=dist_y).ok
         assert proj.seismic_analysis.lateral_case_ids == ["EQ_X", "EQ_Y"]
         assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
-        run = run_analysis(proj, analysis_case_id="env")
+        run = run_analysis(proj)
         assert run.ok, run.error
         assert sorted(run.data["generated_loads"]["elf"]) == ["EQ_X", "EQ_Y"]
 
@@ -330,12 +330,12 @@ def test_design_needs_factored_load_combinations():
     proj = create_frame_model(fc=27580.0, num_bays=1, bay_widths_x=[6.0], num_stories=1, story_height=3.5, dimension="2d",
                               col_b=0.40, col_h=0.40, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    assert run_analysis(proj, analysis_case_id="raw").ok
+    assert run_analysis(proj).ok
     refused = run_design(proj, design_case_id="d")
     assert not refused.ok and "generate_load_combinations" in refused.error.message
     assert not run_design(proj, design_case_id="d").ok  # the active analysis is the same unfactored one
     generate_load_combinations(proj)
-    assert run_analysis(proj, analysis_case_id="env").ok
+    assert run_analysis(proj).ok
     assert run_design(proj, design_case_id="d").ok
 
 
@@ -364,7 +364,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
         assert res.ok, res.error
         generate_load_combinations(proj, orthogonal_seismic=True)
         assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-        ana = run_analysis(proj, analysis_case_id="env")
+        ana = run_analysis(proj)
         assert ana.ok, ana.error
         return proj
 

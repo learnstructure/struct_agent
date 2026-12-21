@@ -235,7 +235,7 @@ def test_modal_modes_independent_of_rsa():
 def test_static_weight_and_pattern():
     p = frame()
     def run(pattern, weight):
-        assert run_analysis(p, analysis_case_id="S", load_case_id=pattern, include_self_weight=weight).ok
+        assert run_analysis(p, load_case_id=pattern, include_self_weight=weight).ok
         return p.analysis_results[pattern].case_fingerprint
     assert len({run("Dead", True), run("Dead", False), run("Live", True)}) == 3
 
@@ -276,7 +276,7 @@ def test_saved_stamps():
             # C28 removed a field from the stored RSA definition. Its old stamp requires a rerun.
             old = result.model_copy(update={"case_fingerprint": saved[k]})
             assert stale_reasons(p, old) == ["case_definition_changed"]
-    assert run_analysis(p, analysis_case_id="S").ok
+    assert run_analysis(p).ok
     assert run_analysis(p, analysis_case_id="M", analysis_type="modal", num_modes=2).ok
     assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok
     spectrum(p, USER_SPECTRUM)

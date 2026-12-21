@@ -131,7 +131,7 @@ def _drift_run(s1: float, monkeypatch):
     from rsa_fixture import visible_rsa
     from struct_agent import run_analysis
     visible_rsa(proj, "RSA")
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
     return res, proj, captured
@@ -230,13 +230,13 @@ def test_rsa_and_time_history_follow_the_element_shear_flags():
     assert periods[True] > periods[None] > periods[False]
 
     th = run_time_history(proj, analysis_case_id="TH", ground_motion="elcentro", direction="x",
-                          envelope_to_design=False)
+                          envelope_member_forces=False)
     assert th.ok, th.error
     assert th.data["fundamental_period"] == pytest.approx(t_flags, rel=1e-9)
     assert th.data["shear_deformation"]["elements"] == "mixed"
     assert proj.analysis_results["TH"].stiffness_basis == "gross" == th.data["stiffness_basis"]
     th_off = run_time_history(proj, analysis_case_id="TH0", ground_motion="elcentro", direction="x",
-                              include_shear_deformation=False, envelope_to_design=False)
+                              include_shear_deformation=False, envelope_member_forces=False)
     assert th_off.ok, th_off.error
     assert proj.analysis_results["TH0"].stiffness_basis == "gross, no_shear"
     assert th_off.data["fundamental_period"] < th.data["fundamental_period"]
@@ -254,7 +254,7 @@ def test_rsa_story_results_table():
                                 redundancy_factor=1.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     from struct_agent import run_analysis
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="both")
     assert res.ok, res.error
     checks = proj.analysis_results["RSA"].code_checks

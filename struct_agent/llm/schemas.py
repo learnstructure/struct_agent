@@ -795,7 +795,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "Read-only: one row per load pattern (the static group), per stored modal, response spectrum, and "
                 "time history case, and per other stored result (an ad hoc run), each with status not_run, "
                 "current, stale, or unknown (no stamp), its stored result keys, and for a stale row the reason: "
-                "the model changed, the load combinations changed, the case definition changed, the mass source "
+                "the model changed, the case definition changed, the mass source "
                 "changed, the stored case was deleted, the seismic criteria changed (only for the runs that read "
                 "them), or computed by an earlier stamp recipe (re-run). run_design refuses a stale result."
             ),
@@ -926,11 +926,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "analysis_case_id": {"type": "string", "description": "Unique ID for storing results (e.g. 'Static_1' or 'Modal_1'). For analysis_type='modal', passing a stored ModalAnalysis case ID runs it with its stored num_modes and mass source."},
+                    "analysis_case_id": {"type": "string", "description": "Required for modal analysis. Omit for static analysis. For analysis_type='modal', passing a stored ModalAnalysis case ID runs it with its stored num_modes and mass source."},
                     "analysis_type": {
                         "type": "string",
                         "enum": ["static", "modal"],
-                        "description": "'static' for linear static / envelope, or 'modal' for natural periods, mode shapes and modal mass participation ratios (per mode and cumulative)",
+                        "description": "'static' for linear static load patterns, or 'modal' for natural periods, mode shapes and modal mass participation ratios (per mode and cumulative)",
                         "default": "static",
                     },
                     "solver": {
@@ -947,7 +947,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "default": True,
                     },
                 },
-                "required": ["analysis_case_id"],
+                "required": [],
             },
         },
     },
@@ -986,7 +986,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "n_modes_damping": {"type": "integer", "description": "Number of lowest modes that receive the damping ratio; the remaining modes are left undamped. Omit it to damp every mode (default), which is what a stated modal damping ratio means."},
                     "method": {"type": "string", "enum": ["newmark_beta", "central_difference"], "description": "Numerical time integration method", "default": "newmark_beta"},
                     "solver": {"type": "string", "enum": ["auto", "fem2d", "fem3d"], "description": "Solver selection", "default": "auto"},
-                    "envelope_to_design": {"type": "boolean", "description": "Whether to envelope peak dynamic forces across all time steps for inspection", "default": True},
+                    "envelope_member_forces": {"type": "boolean", "description": "Whether to envelope peak dynamic forces across all time steps for inspection", "default": True},
                 },
                 "required": ["analysis_case_id", "ground_motion"],
             },

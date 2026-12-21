@@ -138,7 +138,7 @@ def test_generate_drawings_auto_with_design_includes_framing_and_detailing(tmp_p
     # Design the factored load combinations
     assert apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert generate_load_combinations(project).ok
-    res_ana = run_analysis(project, analysis_case_id="case1", analysis_type="static")
+    res_ana = run_analysis(project, analysis_type="static")
     assert res_ana.status == "success"
 
     res_des = run_design(project, design_case_id="case1", design_code="ACI 318-19")

@@ -251,7 +251,7 @@ def test_resizing_updates_stored_self_weight_at_the_next_analysis():
     from struct_agent.tools.analysis import run_analysis
     from struct_agent.tools.loads import _case_total
     assert _case_total(project, dead.id) == pytest.approx(sw_total, rel=1e-4)
-    run = run_analysis(project, analysis_case_id="D", load_case_id=dead.id)
+    run = run_analysis(project, load_case_id=dead.id)
     assert run.ok, run.error
     assert run.data["generated_loads"]["self_weight"] == {"case_ids": [dead.id], "changed": [dead.id]}
     sw = [dl for dl in dead.element_loads if dl.is_self_weight]

@@ -51,7 +51,7 @@ def test_create_frame_model_needs_fc():
 def test_run_design_reports_the_default_foundation_inputs():
     project = _frame()
     generate_load_combinations(project)
-    assert run_analysis(project, analysis_case_id="ENV").ok
+    assert run_analysis(project).ok
     res = run_design(project, design_case_id="D")
     assert res.ok, res.error
     foundations = res.data["foundations"]
@@ -71,7 +71,7 @@ def test_run_design_reports_the_default_foundation_inputs():
 def test_run_design_takes_a_given_bearing_pressure():
     project = _frame()
     generate_load_combinations(project)
-    assert run_analysis(project, analysis_case_id="ENV").ok
+    assert run_analysis(project).ok
     res = run_design(project, design_case_id="D", allowable_bearing_pressure=200.0,
                      footing_cover=0.075, soil_depth=0.6, soil_unit_weight=19.0)
     assert res.ok, res.error
@@ -96,7 +96,7 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     ).ok
     from rsa_fixture import visible_rsa
     visible_rsa(project, "RSA")
-    assert run_analysis(project, analysis_case_id="static").ok
+    assert run_analysis(project).ok
     res = run_response_spectrum(project, analysis_case_id="RSA")
     assert res.ok, res.error
     e = project.analysis_results["RSA"]
@@ -214,7 +214,7 @@ def test_inputs_outside_their_realistic_range_are_refused_as_unit_slips(kwargs, 
 def test_bearing_pressure_and_section_cover_are_range_checked():
     project = _frame()
     generate_load_combinations(project)
-    run_analysis(project, analysis_case_id="ENV")
+    run_analysis(project)
     res = run_design(project, design_case_id="D", allowable_bearing_pressure=150000.0)
     assert not res.ok and "bearing pressure" in res.error.message
     before = project.model.model_dump()

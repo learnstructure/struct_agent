@@ -152,7 +152,7 @@ def test_preliminary_sizing_and_loading_flow():
     assert val_res.ok is True
 
     # 7. Run FEM2D static pattern analysis
-    ana_res = run_analysis(project, analysis_case_id="Env")
+    ana_res = run_analysis(project)
     assert ana_res.ok is True
     assert set(project.analysis_results) == {lc.id for lc in project.model.load_cases}
 

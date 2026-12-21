@@ -13,8 +13,8 @@ def test_partial(procedure):
         member.stiffness_modifiers = {"I3": .5}
     missing = str(project.model.elements[0].id)
     solve = run_analysis if procedure == "static" else run_response_spectrum
-    kwargs = {} if procedure == "static" else {"spectrum": "design", "direction": "x"}
-    result = solve(project, analysis_case_id="E", **kwargs)
+    kwargs = {} if procedure == "static" else {"analysis_case_id": "E", "spectrum": "design", "direction": "x"}
+    result = solve(project, **kwargs)
     assert result.ok, result.error
     target_key = "EQ_X" if procedure == "static" else "E"
     report = project.analysis_results[target_key].drift_stability
@@ -63,7 +63,7 @@ def test_explicit_elf_matches_archived_analysis_and_design():
 
     project = _elf_frame()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="env").ok
+    assert run_analysis(project).ok
     project.second_order_method = "aci_moment_magnification"
     env_combo = next(c for c in project.model.load_combinations if c.id == "ENV_STRENGTH")
     env, needs = evaluate_combination(project, env_combo)
@@ -107,7 +107,7 @@ def test_unchecked_guidance(concrete):
         model.materials.append(ElasticMaterial(id="steel", E=2e8, unit_weight=77))
         for section in model.sections:
             section.material_id = "steel"
-    result = run_analysis(project, analysis_case_id="S")
+    result = run_analysis(project)
     assert result.ok, result.error
     report = project.analysis_results["EQ_X"].drift_stability
     remedy = 'apply_aci_stiffness_modifiers(mode="aci_cracked")' if concrete else "no concrete frames"

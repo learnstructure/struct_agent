@@ -6,6 +6,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### C33, 21 December 2026
+
+- Static runs reject `analysis_case_id` and modal runs require it. Removed the demo’s static ID, `SelectedDesignCheck.primary_case_id` and the first return item of `resolve_selected_combinations`. Removed `COMBINATIONS_CHANGED` from analysis currency. Spectrum runs forward prerequisite warnings and defaults. Footing rerun advice follows stored pairs. Renamed `run_time_history(envelope_to_design)` to `envelope_member_forces` and `dynamic_design_pipeline.py` to `time_history_pipeline.py`.
+
 ### Changed — C32, 20 December 2026 (D25 stage 2)
 
 - **Case-only analysis storage:** `run_analysis` (and `analyse_validated_model`) stores only load pattern results with per-pattern ASCE 7-22 drift/stability checks (`_attach_elf_drift_checks`, invoked only when solving all patterns); no combinations, `envelope`, `Total`, or summary key. `run_response_spectrum` stores one result per stored case ID (`RSX`, `RSY`, or ad hoc ID) with embedded `rsa_centered_result` / `rsa_static_torsion_result`, per-direction `rsa_summary`, drift/stability checks, and **always** `rsa_pattern_flexibility` (2 added solves per 3D paired run) so switching `second_order_method` never requires a rerun. `run_time_history` stores only its own result.
@@ -21,6 +25,8 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 - Added `evaluate_combination` for static and RSA results, including envelopes, structured rerun requests and selection-independent sway. The design fingerprint includes the project method. RSA directions retain existing auxiliary flexibility for solve-free evaluation.
 
 ### Changed — C30, 20 December 2026
+
+- Removed `design_case_refusal`, `design_analysis_basis`, `run_design(analysis_case_id)`, `analysis_case_default` and `run_response_spectrum(envelope_to_design)`. C30 still solved gravity for stability even without eligible visible RSA combinations. C32 reads current pattern results and runs static analysis first when needed.
 
 - Design resolves all eligible visible strength combinations unless selected. The shared check reports required analyses, pairs, currency and order. Removed per-case design and internal RSA combination generation. Updated tools, prompts, examples and provenance checks.
 

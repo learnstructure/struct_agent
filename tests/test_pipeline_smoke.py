@@ -27,7 +27,6 @@ def test_demo_pipeline_runs_to_completion(tmp_path: Path):
     state = agent.run_demo_pipeline(
         output_dxf=str(dxf),
         save_json_path=str(json_path),
-        analysis_case_id="Static_1",
         design_case_id="ACI318_19",
     )
 

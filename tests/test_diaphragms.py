@@ -376,7 +376,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     proj = _build_3d_diaphragm_project(asymmetric_mass=True)
 
     # 1. Static analysis (gross and cracked + 2nd-order) + inspect_analysis_results
-    st_gross = run_analysis(proj, analysis_case_id="STATIC_GROSS", analysis_type="static", load_case_id="EQ_X")
+    st_gross = run_analysis(proj, analysis_type="static", load_case_id="EQ_X")
     assert st_gross.ok, st_gross.error
     assert st_gross.data["solver_used"] == "fem3d"
     assert st_gross.data["reactions"]["base_shear_x"] > 0.0
@@ -384,7 +384,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     _assert_floor_rigid_kinematics(proj.model, {nr.node_id: nr.displacement for nr in eqx_res.node_results.values()})
 
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    st_pdelta = run_analysis(proj, analysis_case_id="STATIC_PD", analysis_type="static")
+    st_pdelta = run_analysis(proj, analysis_type="static")
     assert st_pdelta.ok, st_pdelta.error
     proj.second_order_method = "aci_moment_magnification"
     assert st_pdelta.data.get("frame_checks", {}).get("n_checks", 0) > 0
@@ -464,7 +464,6 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     assert apply_aci_stiffness_modifiers(proj_csi, mode="aci_cracked").ok
     assert run_analysis(
         proj_csi,
-        analysis_case_id="STATIC_CSI",
         analysis_type="static",
         load_case_id="EQ_X",
     ).ok
@@ -554,7 +553,7 @@ def test_verify_with_csi_live_sap2000_with_rigid_diaphragms():
     assert apply_seismic_loads(proj, direction="x").ok
     assert generate_load_combinations(proj).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    assert run_analysis(proj, analysis_case_id="STATIC", analysis_type="static").ok
+    assert run_analysis(proj, analysis_type="static").ok
     assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=3).ok
 
     vres = verify_with_csi(proj, program="sap2000", include_modal=True)

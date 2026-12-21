@@ -135,7 +135,7 @@ def test_mocked_autonomous_agent_pipeline(fixtures_dir, tmp_path):
             ToolCallRequest(
                 id="call_3",
                 name="run_analysis",
-                arguments={"analysis_case_id": "Static_1", "solver": "auto"},
+                arguments={"solver": "auto"},
             )
         ],
     )
@@ -398,9 +398,9 @@ def test_ablated_runner_blocks_resizing_by_preliminary_sizing_after_a_design_che
     runner.apply_tool_call("create_frame_model", {"num_bays": 1, "bay_width": 5.0, "num_stories": 1, "story_height": 3.0, "fc": 27580.0})
     apply_gravity_loads(runner.project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     generate_load_combinations(runner.project)
-    run_analysis(runner.project, analysis_case_id="env")
+    run_analysis(runner.project)
     assert runner.apply_tool_call("preliminary_sizing", {}).ok  # before any design check: allowed
-    run_analysis(runner.project, analysis_case_id="env")  # the resized model (run_design refuses the old analysis)
+    run_analysis(runner.project)  # the resized model (run_design refuses the old analysis)
     assert runner.apply_tool_call("run_design", {"design_case_id": "d"}).ok
     blocked = runner.apply_tool_call("preliminary_sizing", {"min_col_dim": 0.6})
     assert not blocked.ok and blocked.error.error_type == "ablation_guard"

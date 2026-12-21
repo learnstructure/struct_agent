@@ -20,21 +20,21 @@ def _portal():
 
 def test_design_refuses_an_analysis_of_resized_sections():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="S1").ok
+    assert run_analysis(project).ok
     assert run_design(project, design_case_id="D1").ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.5, "h": 0.5}]).ok
     stale = run_design(project, design_case_id="D2")
     assert not stale.ok and "stale" in stale.error.message
     assert not run_design(project, design_case_id="D3").ok  # the active case is S1 too
-    assert run_analysis(project, analysis_case_id="S2").ok
+    assert run_analysis(project).ok
     assert run_design(project, design_case_id="D4").ok
 
 
 def test_case_only_static_has_no_envelope_alias():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="S1").ok
+    assert run_analysis(project).ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.5, "h": 0.5}]).ok
-    assert run_analysis(project, analysis_case_id="S2").ok
+    assert run_analysis(project).ok
     assert "envelope" not in project.analysis_results and "S2" not in project.analysis_results
     assert set(project.analysis_results) == {lc.id for lc in project.model.load_cases}
     assert run_design(project, design_case_id="D").ok
@@ -42,7 +42,7 @@ def test_case_only_static_has_no_envelope_alias():
 
 def test_unchanged_model_and_unrelated_combinations_keep_results_current():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="S1").ok
+    assert run_analysis(project).ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.3, "h": 0.3}]).ok  # same dimensions
     assert run_design(project, design_case_id="D").ok
     # A spectrum envelope builds its own combinations: regenerating the model's combinations leaves it current
@@ -57,7 +57,7 @@ def test_unchanged_model_and_unrelated_combinations_keep_results_current():
 def test_static_analysis_of_a_model_without_loads_is_refused():
     """qwen3.5:9b re-created a C06 model (which drops its loads) and analysed it: zero reactions, reported as success."""
     project = create_frame_model(fc=27580.0, num_bays=1, num_stories=1, bay_width=6.0, story_height=3.5).data["project"]
-    res = run_analysis(project, analysis_case_id="S1")
+    res = run_analysis(project)
     assert not res.ok and "no load cases" in res.error.message
 
 
@@ -67,7 +67,7 @@ def test_reaction_summaries_are_totals_only_for_one_combination():
     from struct_agent.tools.analysis import inspect_analysis_results
 
     project = _portal()
-    assert run_analysis(project, analysis_case_id="S1").ok
+    assert run_analysis(project).ok
     comb = next(c.id for c in project.model.load_combinations if "1.6L" in c.id)
     one = inspect_analysis_results(project, comb).data["reactions_summary"]
     assert one["max_support_vertical_reaction"]["value"] == pytest.approx(one["total_vertical_reaction"] / 2, rel=1e-3)
@@ -76,7 +76,7 @@ def test_reaction_summaries_are_totals_only_for_one_combination():
     us = create_frame_model(fc=576.0, num_bays=1, num_stories=1, bay_width=20.0, story_height=12.0, units="kip, ft",
                             col_b=1.0, col_h=1.0, beam_b=1.0, beam_h=1.5).data["project"]
     assert apply_gravity_loads(us, superimposed_dead=0.1, custom_live_load=0.05, tributary_width=15.0, occupancy="office").ok
-    assert run_analysis(us, analysis_case_id="S1").ok
+    assert run_analysis(us).ok
     assert inspect_analysis_results(us, "Dead").data["reactions_summary"]["force_unit"] == "kip"
 
 
@@ -90,7 +90,7 @@ def test_a_spectrum_analysis_leaves_a_static_analysis_current():
     assert set_seismic_criteria(project, redundancy_factor=1.0, **kw).ok
     assert apply_seismic_loads(project, direction="x", distribution="uniform").ok
     assert generate_load_combinations(project).ok
-    assert run_analysis(project, analysis_case_id="S1").ok
+    assert run_analysis(project).ok
     assert run_response_spectrum(project, analysis_case_id="R", spectrum="design", direction="x").ok
     assert project.seismic_analysis.procedure == "rsa"
     assert run_design(project, design_case_id="D").ok
@@ -104,7 +104,7 @@ def test_aci_design_uses_strength_level_combinations():
     assert apply_gravity_loads(project, superimposed_dead=5.1, custom_live_load=3.12, tributary_width=4.0, occupancy="office").ok
     assert generate_load_combinations(project, standard="ACI 318-25").data["method"] == "LRFD"
     assert generate_load_combinations(project, standard="ASCE7_ASD").data["method"] == "ASD"
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     refused = run_design(project, design_case_id="D")
     assert not refused.ok and "generate_load_combinations" in refused.error.message
 
@@ -154,7 +154,7 @@ def test_create_project_3d_horizontal_grid_has_3d_supports():
     proj.model.load_cases = [
         LoadCase(id="LIVE", point_loads=[PointLoad(node_id=2, fz=-50.0)])
     ]
-    ans = run_analysis(proj, analysis_case_id="LIVE")
+    ans = run_analysis(proj)
     assert ans.ok
     # Sum of vertical reactions equals applied load (50 kN)
     tot_rz = sum(nr.reaction.fz for nr in proj.analysis_results["LIVE"].node_results.values() if nr.reaction)

@@ -197,7 +197,6 @@ def _build_analyzed_frame_project(
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked" if cracked else "gross").ok
     assert run_analysis(
         proj,
-        analysis_case_id="STATIC",
         analysis_type="static",
         include_shear_deformation=include_shear_deformation,
     ).ok
@@ -239,7 +238,6 @@ def _build_analyzed_3d_frame_project():
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     r_stat = run_analysis(
         proj,
-        analysis_case_id="STATIC",
         analysis_type="static",
     )
     assert r_stat.ok, r_stat.error
@@ -836,7 +834,7 @@ def _build_unequal_3d_frame_project(*, lateral_only: bool = False):
     proj.model.analysis_cases = [ModalAnalysis(id="MODAL", num_modes=6)]
 
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, two_way=True).ok
-    assert run_analysis(proj, analysis_case_id="STATIC", analysis_type="static").ok
+    assert run_analysis(proj, analysis_type="static").ok
     assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=6).ok
     return proj
 

@@ -79,7 +79,7 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert {"Dead": 0.7, "Superimposed Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets
 
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    ana = run_analysis(proj, analysis_case_id="ENV")
+    ana = run_analysis(proj)
     assert ana.ok, ana.error
     proj.second_order_method = "aci_moment_magnification"
     drift_x = [c for c in proj.analysis_results["EQ_X"].code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(x)" in c.description]
@@ -127,7 +127,7 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
     assert {"Dead": 0.9, "Superimposed Dead": 0.9, "EQ_X": 0.3, "EQ_Y": 1.0} in sets
 
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    assert run_analysis(proj, analysis_case_id="ENV").ok
+    assert run_analysis(proj).ok
     des = run_design(proj, design_case_id="DES")
     assert des.ok, des.error
     assert not any("12.2.1" in f["clause"] for f in des.data["failing_system_checks"])
@@ -178,7 +178,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
     assert not apply_seismic_loads(proj, direction="x").ok
 
     # Non-second-order static analysis + ACI 318 design skips Chapter 18 and records note
-    assert run_analysis(proj, analysis_case_id="ENV").ok
+    assert run_analysis(proj).ok
     des = run_design(proj, design_case_id="DES")
     assert des.ok, des.error
     assert any("Chapter 18 not checked" in n for n in des.data["notes"])

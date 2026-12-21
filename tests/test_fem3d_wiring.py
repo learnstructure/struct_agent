@@ -122,7 +122,7 @@ def test_solver_auto_detection():
 
 def test_fem3d_static_analysis_auto():
     project = _create_3d_frame()
-    res = run_analysis(project, analysis_case_id="Static_3D", solver="auto", load_case_id="Dead")
+    res = run_analysis(project, solver="auto", load_case_id="Dead")
     assert res.ok, f"Analysis failed: {res.error}"
     assert res.data["solver_used"] == "fem3d"
     assert res.data["n_element_results"] == 8
@@ -156,7 +156,7 @@ def test_fem3d_modal_analysis():
 
 def test_fem3d_combination_envelope():
     project = _create_3d_frame()
-    res = run_analysis(project, analysis_case_id="Envelope_3D", solver="fem3d")
+    res = run_analysis(project, solver="fem3d")
     assert res.ok, f"Static pattern run failed: {res.error}"
     assert set(project.analysis_results) == {"Dead", "Lateral_X"}
     assert res.data["n_element_results"] == 8

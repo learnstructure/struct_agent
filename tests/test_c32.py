@@ -59,7 +59,7 @@ def test_stored_keys_are_case_ids_only_across_all_analyses():
     proj = _rsa_3d_project(with_diaphragm=True, cracked=True)
     expected_static = {lc.id for lc in proj.model.load_cases}
 
-    ra = run_analysis(proj, analysis_case_id="Static")
+    ra = run_analysis(proj)
     assert ra.ok, ra.error
     assert set(proj.analysis_results) == expected_static
     assert "envelope" not in proj.analysis_results
@@ -97,7 +97,7 @@ def test_set_second_order_method_refuses_uncracked_and_preserves_analysis_curren
     assert gross.second_order_method is None
 
     proj = _rsa_3d_project(with_diaphragm=True, cracked=True)
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     assert run_design(proj, design_case_id="D1").ok
     assert is_current(proj, proj.design_results["D1"])
@@ -110,7 +110,7 @@ def test_set_second_order_method_refuses_uncracked_and_preserves_analysis_curren
 
 def test_inspect_analysis_results_evaluates_combinations_and_statuses_track_deps():
     proj = _rsa_3d_project(with_diaphragm=False, cracked=True)
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     ins = inspect_analysis_results(proj, "ENV_STRENGTH")
@@ -127,7 +127,7 @@ def test_inspect_analysis_results_evaluates_combinations_and_statuses_track_deps
 
 def test_run_design_refuses_env_strength_and_does_zero_fem_solves():
     proj = _rsa_3d_project(with_diaphragm=True, cracked=True)
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     ref = run_design(proj, design_case_id="BAD", combination_ids=["ENV_STRENGTH"])
@@ -143,7 +143,6 @@ def test_run_design_refuses_env_strength_and_does_zero_fem_solves():
     stamps = proj.design_results["D1"].source_analysis_stamps
     assert set(stamps) <= set(proj.analysis_results)
     assert "ENV_STRENGTH" not in stamps
-    assert proj.design_results["D1"].reconstruction_basis is None
 
 
 # ── C32 correction round (B1, B2) ────────────────────────────────────────────
@@ -187,7 +186,7 @@ def _b1_reviewer_probe_frame():
 def test_b1_fresh_project_rsa_runs_static_first_and_computes_full_px():
     fresh = _b1_reviewer_probe_frame()
     ref = fresh.model_copy(deep=True)
-    assert run_analysis(ref, analysis_case_id="Static").ok
+    assert run_analysis(ref).ok
     rs_ref = run_response_spectrum(ref, analysis_case_id="RSX", paired_case_id="RSY")
     assert rs_ref.ok, rs_ref.error
 
@@ -218,8 +217,8 @@ def test_b1_fresh_project_rsa_runs_static_first_and_computes_full_px():
 
 def test_b1_partial_dead_only_triggers_full_static_rerun_including_live():
     proj = _b1_reviewer_probe_frame()
-    assert run_analysis(proj, analysis_case_id="Dead", load_case_id="Dead").ok
-    assert run_analysis(proj, analysis_case_id="Superimposed Dead", load_case_id="Superimposed Dead").ok
+    assert run_analysis(proj, load_case_id="Dead").ok
+    assert run_analysis(proj, load_case_id="Superimposed Dead").ok
     assert "Live" not in proj.analysis_results
 
     rs = run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY")
@@ -240,7 +239,7 @@ def test_b1_current_static_skips_static_solve_inside_rsa():
     import struct_agent.tools.analysis as analysis_mod
 
     proj = _b1_reviewer_probe_frame()
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
 
     orig_solve = f3_struct.Structure.solve
     solve_count = [0]
@@ -288,8 +287,8 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
 
     # (ii) Missing Live result raises ValueError in gravity_story_load, _rsa_drift_checks, and _attach_elf_drift_checks
     proj = _b1_reviewer_probe_frame()
-    assert run_analysis(proj, analysis_case_id="Dead", load_case_id="Dead").ok
-    assert run_analysis(proj, analysis_case_id="Superimposed Dead", load_case_id="Superimposed Dead").ok
+    assert run_analysis(proj, load_case_id="Dead").ok
+    assert run_analysis(proj, load_case_id="Superimposed Dead").ok
     partial = {k: v for k, v in proj.analysis_results.items() if k != "Live"}
     with pytest.raises(ValueError, match="Live"):
         gravity_story_load(proj, partial, ["Dead", "Superimposed Dead"], ["Live"])
@@ -306,8 +305,8 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
         elf_proj, sds=0.8, sd1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
     ).ok
     assert apply_seismic_loads(elf_proj, direction="x", distribution="uniform").ok
-    assert run_analysis(elf_proj, analysis_case_id="Dead", load_case_id="Dead").ok
-    assert run_analysis(elf_proj, analysis_case_id="EQ_X", load_case_id="EQ_X").ok
+    assert run_analysis(elf_proj, load_case_id="Dead").ok
+    assert run_analysis(elf_proj, load_case_id="EQ_X").ok
     elf_partial = {k: v for k, v in elf_proj.analysis_results.items() if k != "Live"}
     with pytest.raises(ValueError, match="Live"):
         _attach_elf_drift_checks(elf_proj, elf_partial, [], cracked_flexural_status(elf_proj.model))
@@ -326,7 +325,7 @@ def test_b2_verify_with_csi_catches_evaluator_value_error(monkeypatch):
     assert generate_load_combinations(proj).ok
     assert set_second_order_method(proj, "aci_moment_magnification").ok
     assert apply_aci_stiffness_modifiers(proj, mode="gross").ok
-    assert run_analysis(proj, analysis_case_id="Static").ok
+    assert run_analysis(proj).ok
 
     selected, not_compared, basis, source, _reason, _notes = _select_verification_inputs(proj, include_modal=False)
     assert selected is not None
@@ -370,3 +369,41 @@ def test_b2_verify_with_csi_catches_evaluator_value_error(monkeypatch):
     assert vres.ok, vres.error
     for cid in linear_lrfd:
         assert cid in vres.data["not_compared_cases"]
+
+
+def test_c33_static_rejects_case_id():
+    result = run_analysis(_rsa_3d_project(), analysis_case_id="Static")
+    assert not result.ok and "analysis_case_id" in result.error.message
+
+
+def test_c33_modal_requires_case_id():
+    result = run_analysis(_rsa_3d_project(), analysis_type="modal")
+    assert not result.ok and "analysis_case_id" in result.error.message
+
+
+def test_c33_static_diagnostics(monkeypatch):
+    from struct_agent.tools import analysis
+
+    def static(project, **kwargs):
+        result = run_analysis(project, **kwargs)
+        result.data["warnings"] = ["static warning"]
+        result.data["defaults_applied"] = [{"name": "static default"}]
+        return result
+
+    monkeypatch.setattr(analysis, "run_analysis", static)
+    result = run_response_spectrum(_b1_reviewer_probe_frame(), analysis_case_id="RSX", paired_case_id="RSY")
+    assert result.ok
+    assert "static warning" in result.data.get("warnings", [])
+    assert {"name": "static default"} in result.data["defaults_applied"]
+
+
+def test_c33_repeat_spectrum_uses_stored_pair():
+    from struct_agent.tools.design import _repeat_spectrum
+
+    model = _b1_reviewer_probe_frame().model
+    assert _repeat_spectrum(model, ("RSY",)) == "run_response_spectrum(analysis_case_id='RSX', paired_case_id='RSY')"
+    for case in model.analysis_cases:
+        if case.id in ("RSX", "RSY"):
+            case.paired_case_id = None
+    calls = _repeat_spectrum(model, ("RSX", "RSY"))
+    assert "paired_case_id" not in calls and calls.count("run_response_spectrum") == 2

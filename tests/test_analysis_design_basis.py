@@ -55,7 +55,7 @@ def _count_validations(monkeypatch) -> list:
 def test_an_error_in_what_the_analysis_reads_refuses_it_with_the_validation_messages():
     project = _frame()
     project.model.load_cases[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
-    result = run_analysis(project, analysis_case_id="S")
+    result = run_analysis(project)
     assert not result.ok and result.error.error_type == "invalid_model"
     expected = f"Distributed load in Load Case '{project.model.load_cases[0].id}' references missing element_id 'NOPE'"
     assert expected in result.error.possible_causes
@@ -69,10 +69,10 @@ def test_an_error_the_analysis_does_not_read_is_a_warning(dimension):
     """A group naming a missing joint does not change an analysis: it is reported and the model is analysed (fem2d
     refused it before, through its own validation; fem3d ignored it silently)."""
     project = _frame(dimension)
-    valid = run_analysis(project, analysis_case_id="VALID")
+    valid = run_analysis(project)
     assert valid.ok and "warnings" not in valid.data
     project.model.groups.append(ObjectGroup(id="G1", node_ids=["NOPE"]))
-    result = run_analysis(project, analysis_case_id="S")
+    result = run_analysis(project)
     assert result.ok, result.error
     assert result.data["warnings"] == [
         "validate_model: Group 'G1' references missing node(s) 'NOPE' (not read by a static analysis)"]
@@ -84,12 +84,12 @@ def test_a_missing_reinforcement_material_warns_and_a_missing_material_refuses()
     project = _frame()
     section = project.model.sections[0]
     section.rebar_material_id = "NO_BARS"
-    result = run_analysis(project, analysis_case_id="S")
+    result = run_analysis(project)
     assert result.ok and result.data["warnings"] == [
         f"validate_model: Section '{section.id}' references missing rebar_material_id 'NO_BARS' (not read by a "
         "static analysis)"]
     section.material_id = "NO_CONCRETE"
-    refused = run_analysis(project, analysis_case_id="S2")
+    refused = run_analysis(project)
     assert not refused.ok and refused.error.error_type == "invalid_model"
     assert f"Section '{section.id}' references missing material_id 'NO_CONCRETE'" in refused.error.possible_causes
 
@@ -228,7 +228,7 @@ def test_issues_are_read_by_analysis_type_and_unknown_issues_refuse():
 # ---------------------------------------------------------------------------------------------------------------- P12
 def test_design_from_gross_sections_warns_with_the_clause():
     project = _frame()
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     result = run_design(project, design_case_id="D")
     assert result.ok
     assert result.data["analysis_basis"] == {"stiffness_basis": "gross",
@@ -241,7 +241,7 @@ def test_design_from_gross_sections_warns_with_the_clause():
 def test_design_from_cracked_model_has_no_warning():
     project = _frame()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     result = run_design(project, design_case_id="D")
     assert result.ok and "warnings" not in result.data
     assert result.data["analysis_basis"]["stiffness_basis"] == "cracked"
@@ -253,7 +253,7 @@ def test_design_states_moment_magnification_of_a_second_order_envelope():
     delta x M2,min (§6.6.4.5.4) and differs from the first-order one: the combinations are magnified."""
     project = _frame(bays=2)
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="S").ok
+    assert run_analysis(project).ok
     project.second_order_method = "aci_moment_magnification"
     result = run_design(project, design_case_id="D")
     assert result.ok and result.data["analysis_basis"]["moment_magnified"] is True

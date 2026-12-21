@@ -21,7 +21,7 @@ def _frame(dimension, second):
         assert apply_gravity_loads(project, occupancy="office", tributary_width=5., superimposed_dead=1.5).ok
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
     assert generate_load_combinations(project, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    run = run_analysis(project, analysis_case_id="Static")
+    run = run_analysis(project)
     assert run.ok, run.error
     if dimension == 3:
         from struct_agent.tools.dynamics import run_response_spectrum
@@ -101,7 +101,7 @@ def test_scaled_single_case_and_nested_envelope():
     inner = _envelope("Live")
     inner.factors[0].factor = -2
     p.model.load_combinations.append(inner)
-    assert run_analysis(p, analysis_case_id="S", load_case_id="Live").ok
+    assert run_analysis(p, load_case_id="Live").ok
     outer = _envelope("E")
     outer.id = "Outer"
     result, needs = evaluate_combination(p, outer)
@@ -129,7 +129,7 @@ def test_sway_uses_all_strength_combinations():
 
     p = _elf_frame()
     assert apply_aci_stiffness_modifiers(p, mode="aci_cracked").ok
-    assert run_analysis(p, analysis_case_id="All").ok
+    assert run_analysis(p).ok
     assert all(r.result_type in ("case", "rsa") for r in p.analysis_results.values())
     p.second_order_method = "aci_moment_magnification"
     with patch("fem2d.structure.Structure.solve") as two:

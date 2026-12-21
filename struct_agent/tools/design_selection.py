@@ -71,7 +71,6 @@ class RequiredAnalysis:
 class SelectedDesignCheck:
     selection_source: Literal["all_eligible", "selected"]
     combination_ids: Tuple[str, ...]
-    primary_case_id: Optional[str]
     stiffness_basis: Optional[str]
     stiffness_warnings: Tuple[str, ...]
     error: Optional[AgentError]
@@ -250,7 +249,7 @@ def _merge_drift_and_checks(project: Any, evaluated: Any, source_keys: Tuple[str
 def resolve_selected_combinations(
     project: Any,
     selected_ids: List[str],
-) -> Tuple[Optional[str], Any, List[str], Set[str], Tuple[RequiredAnalysis, ...], Optional[AgentError]]:
+) -> Tuple[Any, List[str], Set[str], Tuple[RequiredAnalysis, ...], Optional[AgentError]]:
     """Evaluate ``selected_ids`` from stored case results using ``evaluate_combination_with_sources``."""
     from struct_core import LoadCaseFactor, LoadCombination
     from .combination_evaluation import evaluate_combination_with_sources, nonzero_factors
@@ -259,7 +258,7 @@ def resolve_selected_combinations(
     try:
         selected_combos = validate_selected_combinations(project, selected_ids)
     except ValueError as exc:
-        return None, None, [], set(), (), AgentError(error_type="invalid_input", message=str(exc))
+        return None, [], set(), (), AgentError(error_type="invalid_input", message=str(exc))
 
     model_rsa_ids = {
         str(ac.id)
@@ -268,7 +267,7 @@ def resolve_selected_combinations(
     }
     has_dynamic = any(set(nonzero_factors(c)) & model_rsa_ids for c in selected_combos)
     if has_dynamic and project.seismic_criteria is None:
-        return None, None, [], set(), (), AgentError(
+        return None, [], set(), (), AgentError(
             error_type="missing_input",
             message=(
                 "Designing response spectrum results requires Project.seismic_criteria; call "
@@ -286,17 +285,16 @@ def resolve_selected_combinations(
     try:
         env, required, source_keys = evaluate_combination_with_sources(project, transient_env)
     except ValueError as exc:
-        return None, None, [], set(), (), AgentError(error_type="invalid_input", message=str(exc))
+        return None, [], set(), (), AgentError(error_type="invalid_input", message=str(exc))
     if required:
         msg = "Cannot evaluate selected design combinations. Required analyses: " + "; ".join(
             r.instruction() for r in required
         )
-        return None, None, [], set(), tuple(required), AgentError(error_type="invalid_input", message=msg)
+        return None, [], set(), tuple(required), AgentError(error_type="invalid_input", message=msg)
 
     env = _merge_drift_and_checks(project, env, source_keys)
     clean_ids = [str(c.id) for c in selected_combos]
-    primary_key = source_keys[0] if source_keys else None
-    return primary_key, env, clean_ids, set(source_keys), (), None
+    return env, clean_ids, set(source_keys), (), None
 
 
 def check_selected_design(project: Any, combination_ids: Optional[List[str]] = None) -> SelectedDesignCheck:
@@ -308,18 +306,18 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
     mode = "all_eligible" if raw is None else "selected"
     if raw is not None and (not isinstance(raw, (list, tuple)) or any(not isinstance(i, str) for i in raw)):
         error = AgentError("invalid_input", "combination_ids must be a list of strength combination IDs.")
-        return SelectedDesignCheck(mode, (), None, None, (), error)
+        return SelectedDesignCheck(mode, (), None, (), error)
     ids = catalog.eligible_ids if raw is None else tuple(raw)
     if raw is None and not ids:
         error = AgentError(
             "workflow_error",
             "No eligible LRFD strength combinations. Call generate_load_combinations before analysis and design.",
         )
-        return SelectedDesignCheck(mode, ids, None, None, (), error)
+        return SelectedDesignCheck(mode, ids, None, (), error)
 
-    primary, env, clean, keys, required, error = resolve_selected_combinations(project, list(ids))
+    env, clean, keys, required, error = resolve_selected_combinations(project, list(ids))
     if error is not None:
-        return SelectedDesignCheck(mode, ids, None, None, (), error, required)
+        return SelectedDesignCheck(mode, ids, None, (), error, required)
 
     selected = set(ids)
     options = [o for o in catalog.options if o.combination_id in selected]
@@ -336,6 +334,6 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
     )
     warnings = _stiffness_warnings(project)
     return SelectedDesignCheck(
-        mode, tuple(clean), primary, env.stiffness_basis, tuple(warnings), None,
+        mode, tuple(clean), env.stiffness_basis, tuple(warnings), None,
         (), omitted, referenced, env, tuple(sorted(keys)),
     )

@@ -88,7 +88,7 @@ def run_dynamic_pipeline():
         n_modes_damping=None,  # every mode damped
         method="newmark_beta",
         solver="auto",
-        envelope_to_design=True,
+        envelope_member_forces=True,
     )
     assert th_res.ok, f"Time-history analysis failed: {th_res.error}"
     print(f"  -> Duration: {th_res.data['duration']:.2f} s ({th_res.data['n_steps']} time steps)")

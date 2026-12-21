@@ -174,12 +174,22 @@ def _reaction(result: Any, node_id: Any) -> Any:
     return getattr(nr, "reaction", None)
 
 
-def _repeat_spectrum(rsa_ids: tuple[str, ...]) -> str:
-    if not rsa_ids:
-        return "run_response_spectrum for the original RSA case"
-    if len(rsa_ids) == 1:
-        return f"run_response_spectrum(analysis_case_id={rsa_ids[0]!r})"
-    return f"run_response_spectrum(analysis_case_id={rsa_ids[0]!r}, paired_case_id={rsa_ids[1]!r})"
+def _repeat_spectrum(model: Any, rsa_ids: tuple[str, ...]) -> str:
+    cases = {str(case.id): case for case in model.analysis_cases if case.type == "response_spectrum"}
+    calls = []
+    covered = set()
+    for cid in rsa_ids:
+        if cid in covered:
+            continue
+        case = cases[cid]
+        if case.paired_case_id is None:
+            calls.append(f"run_response_spectrum(analysis_case_id={cid!r})")
+            continue
+        pair = str(case.paired_case_id)
+        x, y = (cid, pair) if case.direction.lower() == "x" else (pair, cid)
+        calls.append(f"run_response_spectrum(analysis_case_id={x!r}, paired_case_id={y!r})")
+        covered.update((x, y))
+    return " and ".join(calls)
 
 
 def run_design(
@@ -301,11 +311,9 @@ def run_design(
     design_res.design_combination_ids = recorded_combo_ids
     design_res.selection_source = check.selection_source
     design_res.unreferenced_rsa_case_ids = list(check.unreferenced_rsa_case_ids)
-    detail_res.analysis_case_id = check.primary_case_id
     all_stamp_keys = sorted(used.union(check.source_keys))
     for result in (design_res, detail_res):
         result.model_fingerprint = fp
-        result.reconstruction_basis = None
         result.source_analysis_stamps = {
             key: AnalysisStamp.model_validate(project.analysis_results[key], from_attributes=True)
             for key in all_stamp_keys
@@ -391,7 +399,7 @@ def _footing_service(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) -> 
                 calls.append("run_analysis")
             dyn_missing = tuple(sorted(keys.dynamic.intersection(missing)))
             if dyn_missing:
-                calls.append(_repeat_spectrum(dyn_missing))
+                calls.append(_repeat_spectrum(project.model, dyn_missing))
             gap = f"Missing or stale service results {', '.join(missing)}. Repeat {' and '.join(calls)}."
             reason = f"{reason} {gap}" if reason else f"Footings not checked: {gap}"
         if reason:

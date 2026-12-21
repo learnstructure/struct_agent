@@ -202,7 +202,7 @@ def test_2d_time_history_elcentro():
         direction="x",
         damping_ratio=0.05,
         solver="auto",
-        envelope_to_design=True,
+        envelope_member_forces=True,
     )
     assert res.ok, f"Time-history failed: {res.error}"
     assert res.data["solver_used"] == "fem2d"
@@ -236,7 +236,7 @@ def test_3d_time_history_elcentro():
         direction="x",
         damping_ratio=0.05,
         solver="auto",
-        envelope_to_design=True,
+        envelope_member_forces=True,
     )
     assert res.ok, f"3D Time-history failed: {res.error}"
     assert res.data["solver_used"] == "fem3d"
@@ -262,9 +262,9 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     rsa = run_response_spectrum(proj, analysis_case_id="RSA_file", ground_motion=str(record), direction="x")
     assert rsa.ok, rsa.error
 
-    run_analysis(proj, analysis_case_id="D", load_case_id="Dead")
-    run_analysis(proj, analysis_case_id="SD", load_case_id="Superimposed Dead")
-    run_analysis(proj, analysis_case_id="P", load_case_id="PartitionWeight")
+    run_analysis(proj, load_case_id="Dead")
+    run_analysis(proj, load_case_id="Superimposed Dead")
+    run_analysis(proj, load_case_id="PartitionWeight")
     w_dead = sum(r.fy for r in proj.analysis_results["Dead"].node_reactions)
     w_sdl = sum(r.fy for r in proj.analysis_results["Superimposed Dead"].node_reactions)
     w_partition = sum(r.fy for r in proj.analysis_results["PartitionWeight"].node_reactions)
@@ -310,17 +310,17 @@ def test_inspect_dynamic_results():
     assert data["elements"]["C1"]["max_moment"] > 0.0
 
 
-def test_dynamic_design_pipeline():
+def test_time_history_pipeline():
     """Verify that downstream RC member design against a raw dynamic time-history result is refused (not factored combinations)."""
     proj = _build_2d_frame_project()
 
-    # 1. Run transient time-history with envelope_to_design=True
+    # 1. Run transient time-history with envelope_member_forces=True
     th_res = run_time_history(
         proj,
         analysis_case_id="Earthquake_Envelope",
         ground_motion="elcentro",
         direction="x",
-        envelope_to_design=True,
+        envelope_member_forces=True,
     )
     assert th_res.ok
 
@@ -535,7 +535,7 @@ def test_response_spectrum_design_envelope_combines_gravity():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     from rsa_fixture import visible_rsa
     visible_rsa(proj, "RSA")
-    assert run_analysis(proj, analysis_case_id="static").ok
+    assert run_analysis(proj).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
 

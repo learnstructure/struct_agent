@@ -88,7 +88,6 @@ class StructAgent:
         self,
         *,
         output_dxf: Optional[str] = None,
-        analysis_case_id: str = "Static_1",
         design_case_id: str = "ACI318_19",
         save_json_path: Optional[str] = None,
     ) -> ProjectState:
@@ -135,7 +134,6 @@ class StructAgent:
 
         analyzed = run_analysis(
             state.project,
-            analysis_case_id=analysis_case_id,
             analysis_type="static",
         )
         self._require(analyzed, "run_analysis")

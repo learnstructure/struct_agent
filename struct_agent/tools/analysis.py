@@ -128,7 +128,7 @@ def set_second_order_method(project: Any, method: Optional[str]) -> ToolResult:
 def run_analysis(
     project: Any,
     *,
-    analysis_case_id: str,
+    analysis_case_id: Optional[str] = None,
     analysis_type: str = "static",
     solver: str = "auto",
     load_case_id: Optional[str] = None,
@@ -145,10 +145,10 @@ def run_analysis(
     project
         A ``struct_core.Project`` containing the model.
     analysis_case_id
-        For ``analysis_type="modal"``, the identifier used to store the modal
+        Required only for modal analysis. The identifier used to store the modal
         ``AnalysisResult`` (passing the ID of a stored ``ModalAnalysis`` case runs
         that case with its stored ``num_modes`` and mass source). For
-        ``analysis_type="static"``, each solved load pattern is stored strictly
+        ``analysis_type="static"``, omit this argument. Each solved load pattern is stored
         under its own pattern ID (no combinations, envelope, or summary key).
     analysis_type
         ``"static"`` (linear static) or ``"modal"`` (eigenvalue modal analysis).
@@ -207,6 +207,14 @@ def run_analysis(
                 possible_causes=["Unsupported analysis type"],
             ),
         )
+    if analysis_type == "static" and analysis_case_id is not None:
+        return ToolResult.failure("run_analysis", AgentError(
+            error_type="invalid_input", message="Omit analysis_case_id for static analysis. Use load_case_id to select a pattern."
+        ))
+    if analysis_type == "modal" and not (analysis_case_id and analysis_case_id.strip()):
+        return ToolResult.failure("run_analysis", AgentError(
+            error_type="missing_input", message="Modal analysis requires analysis_case_id."
+        ))
     # D9: a static analysis solves the generated loads (self-weight, ELF story forces) of the current model; a modal
     # analysis reads no load pattern
     generated = None
@@ -243,7 +251,7 @@ def run_analysis(
 def analyse_validated_model(
     project: Any,
     *,
-    analysis_case_id: str,
+    analysis_case_id: Optional[str],
     analysis_type: str,
     solver: str,
     warnings: List[str],
@@ -640,7 +648,7 @@ def analyse_validated_model(
                       stored_case_id=None if stored_case is None else str(stored_case.id),
                       solver=resolved_solver, num_modes=requested_modes)
     out_data: dict[str, Any] = {
-        "analysis_case_id": analysis_case_id,
+        **({"analysis_case_id": analysis_case_id} if analysis_type == "modal" else {}),
         "solver_used": resolved_solver,
         "analysis_type": analysis_type,
         "n_element_results": len(analysis_result.element_results),

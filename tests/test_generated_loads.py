@@ -79,7 +79,7 @@ def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     assert _fx(proj, "EQ_X") == pytest.approx(0.125 * GAMMA * 1.31, abs=0.002)  # unchanged until the analysis
 
-    run = run_analysis(proj, analysis_case_id="A", load_case_id="EQ_X")
+    run = run_analysis(proj, load_case_id="EQ_X")
     assert run.ok, run.error
     elf = run.data["generated_loads"]["elf"]["EQ_X"]
     assert elf["seismic_weight"] == pytest.approx(GAMMA * 2.01, abs=0.01)  # 47.362 kN
@@ -102,7 +102,7 @@ def test_separate_x_and_y_calls_with_different_inputs_both_follow_a_resize():
     assert apply_seismic_loads(proj, direction="y", distribution="face", seismic_case_id="EY").ok
     before = {cid: _case(proj, cid).elf_record.base_shear for cid in ("EX", "EY")}
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
-    run = run_analysis(proj, analysis_case_id="env")
+    run = run_analysis(proj)
     assert run.ok, run.error
     elf = run.data["generated_loads"]["elf"]
     assert sorted(elf) == ["EX", "EY"]
@@ -135,7 +135,7 @@ def test_a_mass_source_by_id_follows_its_redefinition_and_its_removal_refuses_by
     assert gen.data["mass_source"] == ms_id
 
     assert define_mass_source(proj, name="MS1", factors={"SDL": 0.5}).ok  # redefined under the same ID
-    run = run_analysis(proj, analysis_case_id="A", load_case_id="EQ_X")
+    run = run_analysis(proj, load_case_id="EQ_X")
     assert run.ok, run.error
     elf = run.data["generated_loads"]["elf"]["EQ_X"]
     # W = 30.868 + 0.5 x 20 kN = 40.868 kN; V = 5.1085 kN
@@ -146,7 +146,7 @@ def test_a_mass_source_by_id_follows_its_redefinition_and_its_removal_refuses_by
     proj.model.mass_sources = []
     proj.model.mass_source = None  # no tool removes a mass source yet (ROADMAP §2, P3)
     eq_before = _case(proj, "EQ_X").model_dump()
-    refused = run_analysis(proj, analysis_case_id="B", load_case_id="EQ_X")
+    refused = run_analysis(proj, load_case_id="EQ_X")
     assert not refused.ok and refused.error.error_type == "generated_loads_refused"
     assert f"uses mass source {ms_id!r}, which the model no longer defines" in refused.error.message
     assert _case(proj, "EQ_X").model_dump() == eq_before and "B" not in proj.analysis_results
@@ -165,7 +165,7 @@ def test_imported_elf_patterns_are_not_recomputed_and_are_listed():
     ]
     imported = {cid: _case(proj, cid).model_dump() for cid in ("EQX", "EQX_ECC")}
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
-    run = run_analysis(proj, analysis_case_id="A")
+    run = run_analysis(proj)
     assert run.ok, run.error
     report = run.data["generated_loads"]
     assert sorted(report["elf"]) == ["EQ_X"] and report["elf"]["EQ_X"]["changed"] is True
@@ -227,9 +227,9 @@ def test_an_unchanged_model_keeps_results_current_and_adds_no_default_twice():
     for _ in range(2):
         assert apply_seismic_loads(proj, direction="both").ok  # the 5% eccentricity default each time
     assert generate_load_combinations(proj).ok
-    first = run_analysis(proj, analysis_case_id="A1")
+    first = run_analysis(proj)
     assert first.ok, first.error
-    second = run_analysis(proj, analysis_case_id="A2")
+    second = run_analysis(proj)
     assert second.ok, second.error
     assert is_current(proj, proj.analysis_results["Dead"])
     assert not any(entry["changed"] for entry in second.data["generated_loads"]["elf"].values())
@@ -295,7 +295,7 @@ def test_stated_period_is_limited_to_cu_ta_by_hand_and_the_modal_period_follows_
     assert modal.data["period"]["X"]["period_used"] == pytest.approx(min(t_ref, 0.7014), abs=1e-4)
 
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.70, "h": 0.70}]).ok
-    run = run_analysis(proj, analysis_case_id="A", load_case_id="EQ_X")
+    run = run_analysis(proj, load_case_id="EQ_X")
     assert run.ok, run.error
     t_new = modal_reference(proj)
     assert t_new < t_ref  # stiffer columns
@@ -314,7 +314,7 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
 
     removed = all_ids[-1]
     proj.model.diaphragms = [d for d in proj.model.diaphragms if d.id != removed]
-    run = run_analysis(proj, analysis_case_id="A")
+    run = run_analysis(proj)
     assert run.ok, run.error
     assert sorted(run.data["generated_loads"]["elf"]["EQ_X"]["eccentric_patterns"]) == ["EQ_X_ECC_NEGY",
                                                                                        "EQ_X_ECC_POSY"]
@@ -323,7 +323,7 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
     assert sorted(lc.id for lc in proj.model.load_cases if lc.elf_record) == sorted(["EQ_X", "EQ_Y", *eccentric])
 
     proj.model.diaphragms = []
-    refused = run_analysis(proj, analysis_case_id="B")
+    refused = run_analysis(proj)
     assert not refused.ok and "need a horizontal rigid diaphragm (ASCE 7-22 §12.8.4.2)" in refused.error.message
 
     from struct_agent.tools.diaphragms import define_rigid_diaphragms
@@ -331,11 +331,11 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
     plain = _3d_frame(slab=False)
     assert apply_seismic_loads(plain, direction="both").ok  # no rigid diaphragm: no accidental torsion
     assert define_rigid_diaphragms(plain, "all").ok
-    refused = run_analysis(plain, analysis_case_id="B")
+    refused = run_analysis(plain)
     assert not refused.ok and "accidental torsion is required (ASCE 7-22 §12.8.4.2)" in refused.error.message
     declined = _3d_frame(slab=True)
     assert apply_seismic_loads(declined, direction="both", eccentricity_ratio=0.0).ok  # the engineer's 0.0
-    assert run_analysis(declined, analysis_case_id="A").ok
+    assert run_analysis(declined).ok
 
 
 # 9 -------------------------------------------------------------------------------------------------------------------
@@ -349,7 +349,7 @@ def test_the_elf_inputs_survive_a_response_spectrum_run():
     assert proj.seismic_analysis.procedure == "rsa"
     assert _case(proj, "EQ_X").elf_record.inputs is not None
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
-    run = run_analysis(proj, analysis_case_id="A", load_case_id="EQ_X")
+    run = run_analysis(proj, load_case_id="EQ_X")
     assert run.ok, run.error
     assert _fx(proj, "EQ_X") == pytest.approx(0.125 * GAMMA * 2.01, abs=0.002)
 
@@ -365,7 +365,7 @@ def test_an_elf_pattern_from_an_older_file_is_refused_at_analysis():
         if lc.get("elf_record"):
             lc["elf_record"].pop("inputs", None)
     old = Project.model_validate(data)
-    refused = run_analysis(old, analysis_case_id="A", load_case_id="EQ_X")
+    refused = run_analysis(old, load_case_id="EQ_X")
     assert not refused.ok and refused.error.error_type == "generated_loads_refused"
     assert "ELF pattern 'EQ_X' has no stored generation inputs" in refused.error.message
     assert "Call apply_seismic_loads again" in refused.error.message
@@ -381,7 +381,7 @@ def test_unit_conversion_keeps_the_elf_inputs_and_the_base_shear():
     v_kn = gen.data["seismic_base_shear"]["X"]
     assert set_project_units(proj, "kip, ft").ok
     assert _case(proj, "EQ_X").elf_record.inputs.flat_roof_snow_pressure == pytest.approx(2.5 / 47.880259, rel=1e-6)
-    run = run_analysis(proj, analysis_case_id="A", load_case_id="EQ_X")
+    run = run_analysis(proj, load_case_id="EQ_X")
     assert run.ok, run.error
     assert run.data["generated_loads"]["elf"]["EQ_X"]["base_shear"] == pytest.approx(v_kn / 4.4482216, rel=2e-3)
 

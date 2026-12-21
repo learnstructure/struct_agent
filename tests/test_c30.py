@@ -16,7 +16,7 @@ def _frame(diaphragm, second, visible):
         p.model.load_combinations = [c for c in p.model.load_combinations
                                      if all(f.load_case_id not in {"RSX", "RSY"} for f in c.factors)
                                      and c.combination_type == "linear_add"]
-    assert frame.run_analysis(p, analysis_case_id="Static").ok
+    assert frame.run_analysis(p).ok
     if second:
         p.second_order_method = "aci_moment_magnification"
     return p
@@ -84,7 +84,6 @@ def test_static_default_and_refusals():
 def test_schema():
     tools = {t["function"]["name"]: t["function"] for t in get_tool_schemas()}
     assert "analysis_case_id" not in tools["run_design"]["parameters"]["properties"]
-    assert "envelope_to_design" not in tools["run_response_spectrum"]["parameters"]["properties"]
     assert "second_order" not in tools["run_analysis"]["parameters"]["properties"]
     assert "second_order" not in tools["run_response_spectrum"]["parameters"]["properties"]
     assert "set_second_order_method" in tools

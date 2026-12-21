@@ -148,7 +148,7 @@ def test_redundancy_factor_q4_and_update_staleness():
     assert to_d.ok, to_d.error
     assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
     assert generate_load_combinations(proj).ok
-    assert run_analysis(proj, analysis_case_id="S1").ok
+    assert run_analysis(proj).ok
 
     # Updating criteria reports changed fields and stale_results; the ELF patterns are not listed (the next
     # analysis recomputes them against the current criteria)
@@ -157,7 +157,7 @@ def test_redundancy_factor_q4_and_update_staleness():
     assert any(c.startswith("site.sds:") for c in upd.data["changed"])
     assert "Dead" in upd.data["stale_results"]
     assert "stale_elf_cases" not in upd.data
-    rerun = run_analysis(proj, analysis_case_id="S2")
+    rerun = run_analysis(proj)
     assert rerun.ok and rerun.data["generated_loads"]["elf"]["EQ_X"]["changed"] is True
 
 
@@ -182,7 +182,7 @@ def test_resize_and_criteria_change_recompute_elf_at_the_next_analysis():
     resized = modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}])
     assert resized.ok
     assert next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record.base_shear == v_before
-    assert run_analysis(proj, analysis_case_id="S").ok
+    assert run_analysis(proj).ok
     eq_after = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record
     assert eq_after.r_factor == 5.0
     assert eq_after.base_shear > v_before

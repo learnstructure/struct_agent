@@ -56,7 +56,7 @@ def test_analysis_tools_refuse_a_model_with_shells_clearly():
     assert generate_load_combinations(project).ok
     _add_roof_slab(project)
     for res in (
-        run_analysis(project, analysis_case_id="S1"),
+        run_analysis(project),
         run_response_spectrum(project, analysis_case_id="RS1", spectrum="design"),
         run_time_history(project, analysis_case_id="TH1", ground_motion="elcentro"),
     ):
