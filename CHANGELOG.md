@@ -6,6 +6,13 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added — C34, 21 December 2026
+
+- Regression test `tests/test_c34_no_made_up_pass.py`: a design made from detailing alone lists no member in
+  `inspect_design_results` and does not pass (`aci318` no longer makes up a pass for detailing-only members). No
+  code change: `governing_frame_summary`, `inspect_design_results`, `inspect_detailing_results` and
+  `validate_design` already treat a member without an element design result as not designed.
+
 ### C33, 21 December 2026
 
 - Static runs reject `analysis_case_id` and modal runs require it. Removed the demo’s static ID, `SelectedDesignCheck.primary_case_id` and the first return item of `resolve_selected_combinations`. Removed `COMBINATIONS_CHANGED` from analysis currency. Spectrum runs forward prerequisite warnings and defaults. Footing rerun advice follows stored pairs. Renamed `run_time_history(envelope_to_design)` to `envelope_member_forces` and `dynamic_design_pipeline.py` to `time_history_pipeline.py`.
