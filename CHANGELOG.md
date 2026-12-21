@@ -6,6 +6,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added — C31, 20 December 2026
+
+- Added `evaluate_combination` for static and RSA results, including envelopes, structured rerun requests and selection-independent sway. The design fingerprint includes the project method. RSA directions retain existing auxiliary flexibility for solve-free evaluation.
+
 ### Changed — C30, 20 December 2026
 
 - Design resolves all eligible visible strength combinations unless selected. The shared check reports required analyses, pairs, currency and order. Removed per-case design and internal RSA combination generation. Updated tools, prompts, examples and provenance checks.

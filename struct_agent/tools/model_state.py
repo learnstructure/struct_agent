@@ -109,6 +109,9 @@ def _fingerprint(project: Any, exclude: set, *, with_criteria: bool, with_design
         texts.append("" if criteria is None else criteria.model_dump_json())
     # The model already captures all eligible combinations. Only explicit selections need an additional stamp.
     if with_design_combos:
+        method = getattr(project, "second_order_method", None)
+        if method is not None:
+            texts.append("second_order_method=" + method)
         design_combos = getattr(project, "design_combinations", None)
         if design_combos is not None:
             texts.append("design_combinations=" + json.dumps(sorted(design_combos)))

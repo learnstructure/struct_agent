@@ -573,6 +573,10 @@ def _rsa_design_envelope(
             sorted(set(directions.values())),
         )
         story_flex_dict = flexibility_to_dict(flexibility)
+        # Preserve the auxiliary solve on each raw direction. story_flexibility itself
+        # marks a second-order result for legacy rerun and design readers.
+        for direction, values in story_flex_dict.items():
+            directional[direction].rsa_pattern_flexibility = {direction: dict(values)}
         magnified = magnify_sway_cases(
             project, case_results, combos, directions, flexibility, report, sign_less_cases=spectral_ids
         )

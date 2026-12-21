@@ -14,6 +14,33 @@ This package contains no engineering calculations of its own.
 
 ---
 
+## Evaluate a load combination
+
+After a static run, evaluate a definition without storing anything or calling a solver.
+
+```python
+from struct_agent import evaluate_combination
+
+combination = project.model.load_combinations[0]
+result, required = evaluate_combination(project, combination)
+for run in required:
+    print(run.case_id, run.instruction())
+```
+
+The return is an `AnalysisResult` and an empty list on success, or `None` and a list of
+`RequiredAnalysis` records for missing or stale cases. Invalid definitions and incompatible
+bases raise `ValueError`. An envelope can also be supplied directly with references to model
+combinations. Supply current static pattern results for gravity and current directional
+results from stored spectrum cases for RSA. The evaluator preserves the constructive
+spectral moment and shear rule, signed axial branches and separate ± torsion alternatives.
+
+Set `project.second_order_method = "aci_moment_magnification"` to apply ACI 318-25 §6.6.4
+on cracked frames. Use `None` for first order. Story sway uses the model's LRFD strength
+combinations regardless of design selection. Member curvature uses each combination.
+In C31 a spectrum run with `second_order=True` supplies the auxiliary pattern flexibility
+needed for sway. Missing flexibility requests another run. The case stays current when
+the project setting changes. Existing analysis, display and design paths switch in C32.
+
 ## Selectable design combinations and explicit RSA combinations
 
 `select_design_combinations(project, *, combination_ids)` sets `Project.design_combinations` to an
