@@ -1159,14 +1159,18 @@ def validate_selected_combinations(project: Any, combination_ids: Any) -> list[A
             f"Unknown combination ID(s) {unknown}; available load combinations: {available}."
         )
     ineligible = [
-        f"{cid} (kind={comb_map[cid].kind!r}, method={comb_map[cid].method!r})"
+        f"{cid} (kind={comb_map[cid].kind!r}, method={comb_map[cid].method!r}, "
+        f"combination_type={comb_map[cid].combination_type!r})"
         for cid in ids
-        if comb_map[cid].kind != "strength" or comb_map[cid].method != "LRFD"
+        if comb_map[cid].kind != "strength"
+        or comb_map[cid].method != "LRFD"
+        or comb_map[cid].combination_type != "linear_add"
     ]
     if ineligible:
         raise ValueError(
-            "Selected design combinations must be strength-level LRFD combinations "
-            f"(ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7); refused: {', '.join(ineligible)}."
+            "Selected design combinations must be linear-add strength-level LRFD combinations "
+            f"(ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7); envelopes are never designed directly. "
+            f"Refused: {', '.join(ineligible)}."
         )
     return [comb_map[cid] for cid in ids]
 

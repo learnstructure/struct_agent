@@ -82,12 +82,11 @@ STALE_REASONS: Dict[str, str] = {
 
 # What a run read of Project.seismic_criteria: the name of its criteria part (C14)
 CRITERIA_ALL = "criteria"
-CRITERIA_COMBINATIONS = "combination_criteria"
-_CRITERIA_PARTS = (CRITERIA_ALL, CRITERIA_COMBINATIONS)
+_CRITERIA_PARTS = (CRITERIA_ALL,)
 _NOT_READ = "-"  # the value of the criteria part of a run that read none of them
 
 _REASON_OF_PART = {"combinations": COMBINATIONS_CHANGED, "case": CASE_CHANGED, "mass_source": MASS_SOURCE_CHANGED,
-                   CRITERIA_ALL: CRITERIA_CHANGED, CRITERIA_COMBINATIONS: CRITERIA_CHANGED}
+                   CRITERIA_ALL: CRITERIA_CHANGED}
 
 _SHARED_EXCLUDE = {"metadata", "analysis_cases", "mass_source", "mass_sources", "load_combinations"}
 _DESIGN_EXCLUDE = {"metadata", "analysis_cases", "mass_source"}
@@ -182,98 +181,22 @@ def _split(stamp: str) -> Dict[str, str]:
     return parts
 
 
-def same_dynamic_run(stamp_a: Optional[str], stamp_b: Optional[str]) -> bool:
-    """True when two dynamic ``case_fingerprint`` strings match on every part except ``combinations``.
-
-    Allows RSA gravity results (no ``combinations`` part) to match their RSA design envelope and stored
-    explicit RSA combinations (which carry ``combinations`` for B1 currency)."""
-    if stamp_a is None or stamp_b is None:
-        return stamp_a == stamp_b
-    a = {k: v for k, v in _split(stamp_a).items() if k != "combinations"}
-    b = {k: v for k, v in _split(stamp_b).items() if k != "combinations"}
-    return a == b
-
-
-def _rsa_combination_stamp_text(project: Any, result: Any) -> Optional[str]:
-    """Dependency text for the ``combinations`` part of a stored dynamic RSA envelope or combination.
-
-    Returns ``None`` for raw directional RSA results, gravity cases, modal/time-history runs, ad hoc runs,
-    and internal-generation RSA envelopes with no explicit RSA combinations in ``model.load_combinations``.
-    """
-    if _run_kind(result) != DYNAMIC or result.stored_case_id is None:
-        return None
-    rtype = getattr(result, "result_type", None)
-    if rtype not in ("combination", "envelope"):
-        return None
-
-    from .dynamics import explicit_rsa_envelope_combinations
-
-    model = project.model
-    case_by_id = {str(ac.id): ac for ac in (getattr(model, "analysis_cases", None) or [])}
-    rsa_case_id_by_dir: Dict[str, str] = {}
-    for cid in (result.stored_case_id, getattr(result, "paired_case_id", None)):
-        if cid is None:
-            continue
-        ac = case_by_id.get(str(cid))
-        if ac is not None and getattr(ac, "type", None) == "response_spectrum":
-            d_key = str(ac.direction).strip().lower()
-            if d_key in ("x", "y"):
-                rsa_case_id_by_dir[d_key] = str(ac.id)
-    if not rsa_case_id_by_dir:
-        return None
-
-    explicit_candidates, eligible_gravity, eligible_rsa, _ = explicit_rsa_envelope_combinations(
-        model, rsa_case_id_by_dir
-    )
-    if rtype == "envelope":
-        if not explicit_candidates:
-            return None
-        included = eligible_gravity + eligible_rsa
-        if not included:
-            return "<explicit_none_eligible>"
-        return "\x1e".join(c.model_dump_json(exclude={"generated_by"}) for c in included)
-
-    # rtype == "combination"
-    comb = next(
-        (c for c in (getattr(model, "load_combinations", None) or []) if str(c.id) == str(result.analysis_case_id)),
-        None,
-    )
-    rsa_ids = set(rsa_case_id_by_dir.values())
-    if comb is None or getattr(comb, "kind", None) != "strength" or getattr(comb, "method", None) != "LRFD":
-        return _MISSING
-    if not any(str(f.load_case_id) in rsa_ids and abs(float(f.factor)) > 1e-12 for f in getattr(comb, "factors", [])):
-        return _MISSING
-    base_text = comb.model_dump_json(exclude={"generated_by"})
-    if getattr(result, "moment_magnified", False) or getattr(result, "story_flexibility", None) is not None:
-        env_text = "\x1e".join(c.model_dump_json(exclude={"generated_by"}) for c in (eligible_gravity + eligible_rsa))
-        return base_text + "\x1d" + env_text
-    return base_text
-
-
 def _criteria_part(project: Any, read: Optional[str]) -> Dict[str, Optional[str]]:
-    """The criteria part of a run that read ``read`` of ``Project.seismic_criteria`` (``CRITERIA_ALL``,
-    ``CRITERIA_COMBINATIONS``, or None for none of them). A run that found no criteria read their absence: setting
-    them later stales it. ``SeismicCriteria.sources`` (where each value came from) is not hashed: no analysis reads
-    it, so restating a value as the user's leaves the results current."""
+    """The criteria part of a run that read ``read`` of ``Project.seismic_criteria`` (``CRITERIA_ALL`` or None).
+    A run that found no criteria read their absence: setting them later stales it. ``SeismicCriteria.sources``
+    (where each value came from) is not hashed: no analysis reads it, so restating a value as the user's leaves
+    the results current."""
     if read is None:
         return {CRITERIA_ALL: None}
     criteria = getattr(project, "seismic_criteria", None)
     if read == CRITERIA_ALL:
         return {CRITERIA_ALL: _MISSING if criteria is None else criteria.model_dump_json(exclude={"sources"})}
-    if read != CRITERIA_COMBINATIONS:
-        raise ValueError(f"criteria_read must be {CRITERIA_ALL!r}, {CRITERIA_COMBINATIONS!r}, or None, got {read!r}.")
-    if criteria is None:
-        return {CRITERIA_COMBINATIONS: _MISSING}
-    from .dynamics import envelope_criteria
-
-    return {CRITERIA_COMBINATIONS: json.dumps(envelope_criteria(criteria), sort_keys=True, default=str)}
+    raise ValueError(f"criteria_read must be {CRITERIA_ALL!r} or None, got {read!r}.")
 
 
 def _criteria_read_of(case_stamp: str) -> Optional[str]:
     """What of the criteria the run of ``case_stamp`` read, from the name and value of its criteria part."""
     parts = _split(case_stamp)
-    if CRITERIA_COMBINATIONS in parts:
-        return CRITERIA_COMBINATIONS
     return None if parts.get(CRITERIA_ALL, _NOT_READ) == _NOT_READ else CRITERIA_ALL
 
 
@@ -285,13 +208,13 @@ def _static_parts(project: Any) -> Dict[str, Optional[str]]:
     the modal case that gives its period (``ElfInputs.period_modal_case_id``) with that case's mass source, and the
     seismic criteria (site values, I_e, the system of each direction; ``criteria``). A model without such patterns
     reads none of the criteria (``criteria=-``): an imported ELF pattern keeps its loads, and the ELF drift checks of
-    a cracked run need the patterns that ``apply_seismic_loads`` made."""
+    a cracked run need the patterns that ``apply_seismic_loads`` made. Load combinations are not hashed here (C32):
+    editing combinations stales designs only, not load pattern results."""
     from struct_core import ModalAnalysis
 
     from .generated_loads import _ELF_LISTS, _elf_groups
 
     model = project.model
-    combinations = [c.model_dump_json() for c in getattr(model, "load_combinations", None) or []]
     sources: List[str] = []
     cases: List[str] = []
     roots, _, _, _ = _elf_groups(model)
@@ -310,8 +233,8 @@ def _static_parts(project: Any) -> Dict[str, Optional[str]]:
                 sources.append(f"{case.id}:{case.mass_source_id}:{_named_mass_source(model, case.mass_source_id)}")
             elif isinstance(case, ModalAnalysis):
                 sources.append(f"{case.id}:active:{_active_mass_source(model)}")
-    return {"combinations": "\x1e".join(combinations), "mass_source": "\x1e".join(sources),
-            "case": "\x1e".join(cases), **_criteria_part(project, CRITERIA_ALL if roots else None)}
+    return {"mass_source": "\x1e".join(sources), "case": "\x1e".join(cases),
+            **_criteria_part(project, CRITERIA_ALL if roots else None)}
 
 
 def _dynamic_parts(
@@ -442,9 +365,6 @@ class ModelFingerprints:
                 paired_case_id=getattr(result, "paired_case_id", None),
                 criteria_read=_criteria_read_of(result.case_fingerprint or ""),
             ))
-            comb_text = _rsa_combination_stamp_text(self.project, result)
-            if comb_text is not None:
-                parts["combinations"] = comb_text
         else:
             parts = self.static_parts
         expected = _join(parts)
@@ -482,55 +402,8 @@ def _is_analysis_result(result: Any) -> bool:
     return isinstance(result, AnalysisResult)
 
 
-def _flexibility_matches(
-    actual: Optional[Dict[str, Dict[int, float]]],
-    expected: Optional[Dict[str, Dict[int, float]]],
-) -> bool:
-    """Compare stored ``story_flexibility`` maps (None vs dict, directions, story indices, float values)."""
-    if actual is None or expected is None:
-        return actual is expected
-    if set(actual) != set(expected):
-        return False
-    for direction, exp_stories in expected.items():
-        act_stories = actual[direction]
-        if set(act_stories) != set(exp_stories):
-            return False
-        for s_idx, exp_val in exp_stories.items():
-            if not math.isclose(float(act_stories[s_idx]), float(exp_val), rel_tol=1e-12, abs_tol=1e-15):
-                return False
-    return True
-
-
-def _check_reconstruction_basis(result: Any, fps: ModelFingerprints) -> Tuple[List[str], str]:
-    """Verify every originating envelope basis recorded for zero-solve reconstruction (B9)."""
-    bases = getattr(result, "reconstruction_basis", None)
-    if not bases:
-        return [], ""
-    for basis in bases:
-        env = fps.project.analysis_results.get(basis.envelope_key)
-        if env is None:
-            return [SOURCE_REMOVED], ""
-        # Ignore COMBINATIONS_CHANGED on the envelope so factor edits can keep reusing raw results.
-        reasons = [r for r in stale_reasons(fps.project, env, fps) if r != COMBINATIONS_CHANGED]
-        if reasons:
-            return [SOURCE_STALE], "; ".join(STALE_REASONS[r] for r in reasons)
-        env_second = (env.story_flexibility is not None or bool(env.moment_magnified))
-        if (
-            env.run_kind != basis.run_kind
-            or env.stiffness_basis != basis.stiffness_basis
-            or env_second != basis.second_order
-            or not _flexibility_matches(env.story_flexibility, basis.story_flexibility)
-            or env.stored_case_id != basis.stored_case_id
-            or env.paired_case_id != basis.paired_case_id
-            or env.modal_case_id != basis.modal_case_id
-            or env.requested_mass_source_id != basis.requested_mass_source_id
-        ):
-            return [SOURCE_RERUN], ""
-    return [], ""
-
-
 def _design_status(result: Any, fps: ModelFingerprints) -> Tuple[List[str], str]:
-    """Check every combination and service result the footing check used."""
+    """Check every case result the design and footing check used."""
     from struct_core import AnalysisStamp
 
     stamps = result.source_analysis_stamps
@@ -547,7 +420,7 @@ def _design_status(result: Any, fps: ModelFingerprints) -> Tuple[List[str], str]
             return [SOURCE_STALE], "; ".join(STALE_REASONS[r] for r in reasons)
         if AnalysisStamp.model_validate(source, from_attributes=True) != stamps[key]:
             return [SOURCE_RERUN], ""
-    return _check_reconstruction_basis(result, fps)
+    return [], ""
 
 
 def stale_reason_text(project: Any, result: Any, fingerprints: Optional[ModelFingerprints] = None) -> str:
@@ -677,12 +550,7 @@ def stamp_results(
         res.paired_case_id = paired_case_id
         res.modal_case_id = modal_case_id
         res.requested_mass_source_id = requested
-        res_case = case
-        if run_kind == DYNAMIC and stored_case_id is not None:
-            comb_text = _rsa_combination_stamp_text(project, res)
-            if comb_text is not None:
-                res_case = f"{case};{_join({'combinations': comb_text})}"
-        res.case_fingerprint = res_case
+        res.case_fingerprint = case
 
 
 def stamp_stored_rsa_results(
@@ -693,49 +561,22 @@ def stamp_stored_rsa_results(
     mass_source: Any,
     criteria_read: Optional[str],
 ) -> None:
-    """Stamp results created or replaced by a stored or paired RSA run with per-case provenance. ``criteria_read``:
-    what the run read of ``Project.seismic_criteria`` (``stamp_results``)."""
+    """Stamp each stored case result created or replaced by a stored or paired RSA run (C32: case IDs only)."""
     results = project.analysis_results
     primary_id = str(stored_run["primary"].id)
     paired_obj = stored_run["paired"]
     modal_id = stored_run["eff_modal_id"]
 
     new_items = {k: v for k, v in results.items() if before.get(k) is not v}
-    if paired_obj is None:
-        unique = list({id(v): v for v in new_items.values()}.values())
+    if primary_id in new_items:
         stamp_results(
-            project, unique, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source,
-            criteria_read=criteria_read,
+            project, [new_items[primary_id]], DYNAMIC, stored_case_id=primary_id,
+            modal_case_id=modal_id, mass_source=mass_source, criteria_read=criteria_read,
         )
-        return
-
-    paired_id = str(paired_obj.id)
-    p_dir = stored_run["primary"].direction.upper()
-    q_dir = paired_obj.direction.upper()
-    primary_keys = {f"{primary_id}_E{p_dir}", f"{primary_id}_E{p_dir}_CENTERED", f"{primary_id}_E{p_dir}_TORS"}
-    paired_keys = {paired_id, f"{primary_id}_E{q_dir}", f"{primary_id}_E{q_dir}_CENTERED", f"{primary_id}_E{q_dir}_TORS"}
-
-    primary_objs = list({id(v): v for k, v in new_items.items() if k in primary_keys}.values())
-    paired_objs = list({id(v): v for k, v in new_items.items() if k in paired_keys}.values())
-    combined_objs = list({id(v): v for k, v in new_items.items() if k not in primary_keys and k not in paired_keys}.values())
-    if primary_objs:
-        stamp_results(
-            project, primary_objs, DYNAMIC, stored_case_id=primary_id, modal_case_id=modal_id, mass_source=mass_source,
-            criteria_read=criteria_read,
-        )
-    if paired_objs:
-        stamp_results(
-            project, paired_objs, DYNAMIC, stored_case_id=paired_id, modal_case_id=modal_id, mass_source=mass_source,
-            criteria_read=criteria_read,
-        )
-    if combined_objs:
-        stamp_results(
-            project,
-            combined_objs,
-            DYNAMIC,
-            stored_case_id=primary_id,
-            paired_case_id=paired_id,
-            modal_case_id=modal_id,
-            mass_source=mass_source,
-            criteria_read=criteria_read,
-        )
+    if paired_obj is not None:
+        paired_id = str(paired_obj.id)
+        if paired_id in new_items:
+            stamp_results(
+                project, [new_items[paired_id]], DYNAMIC, stored_case_id=paired_id,
+                modal_case_id=modal_id, mass_source=mass_source, criteria_read=criteria_read,
+            )

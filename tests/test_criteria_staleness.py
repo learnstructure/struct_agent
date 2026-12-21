@@ -73,7 +73,7 @@ def _frame_3d_with_elf_modal_and_rsa():
 
 def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leaves_modal_current():
     project = _frame_3d_with_elf_modal_and_rsa()
-    static_keys = ("S", "Dead", "EQ_X", "EQ_Y")
+    static_keys = ("Dead", "EQ_X", "EQ_Y")
     assert set_seismic_criteria(project, r_factor_x=7.0).ok
 
     rows = _statuses(project)
@@ -82,7 +82,6 @@ def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leav
     for key in (*static_keys, "RSX"):
         assert (rows[key]["status"], rows[key]["reason_codes"], rows[key]["reason"]) == (
             "stale", [CRITERIA_REASON], "the seismic criteria changed"), key
-    assert stale_reasons(project, project.analysis_results["RSX_design"]) == [CRITERIA_REASON]
 
     # The design keeps the criteria in its stamp (Chapter 18 reads them): stale, and run_design refuses S
     assert stale_reasons(project, project.design_results["D"]) == ["model_changed"]
@@ -99,9 +98,8 @@ def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leav
 def test_a_changed_rho_stales_an_elastic_rsa_with_a_design_envelope_and_leaves_modal_current():
     project = _frame_3d_with_elf_modal_and_rsa()
     assert set_seismic_criteria(project, redundancy_factor_x=1.3).ok
-    assert _reasons(project, "MODAL", "RU", "RSX", "S") == {
-        "MODAL": [], "RU": [], "RSX": [CRITERIA_REASON],
-        "S": [CRITERIA_REASON]}
+    assert _reasons(project, "MODAL", "RU", "RSX", "Dead") == {
+        "MODAL": [], "RU": [], "RSX": [CRITERIA_REASON], "Dead": [CRITERIA_REASON]}
 
 
 def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_results_current():
@@ -110,17 +108,15 @@ def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_result
     assert generate_load_combinations(project).ok
     assert run_analysis(project, analysis_case_id="S").ok
     assert run_time_history(project, analysis_case_id="TH", ground_motion=ACC, dt=DT, direction="x").ok
-    keys = ("S", "Dead", "Live", "TH")
+    keys = ("Dead", "Live", "TH")
     assert all(is_current(project, project.analysis_results[k]) for k in keys)
 
     assert set_seismic_criteria(project, r_factor=5.0, sds=0.8, redundancy_factor=1.3).ok
     assert _reasons(project, *keys) == dict.fromkeys(keys, [])
     assert {_statuses(project)[k]["status"] for k in keys} == {"current"}
 
-    # ELF patterns added later: the static run now reads the criteria, but the reason is the changed model, and for
-    # the static run the mass source its new ELF pattern reads (the active one, D17); not the criteria
     assert apply_seismic_loads(project, direction="x").ok
-    assert _reasons(project, "S", "TH") == {"S": ["model_changed", "mass_source_changed"], "TH": ["model_changed"]}
+    assert _reasons(project, "Dead", "TH") == {"Dead": ["model_changed", "mass_source_changed"], "TH": ["model_changed"]}
 
 
 def test_ad_hoc_elastic_rsa_does_not_read_criteria():
@@ -155,10 +151,10 @@ def test_a_result_stamped_before_c14_is_stale_until_it_is_run_again():
     assert set_seismic_criteria(project, **CRITERIA_2D).ok
     assert generate_load_combinations(project).ok
     assert run_analysis(project, analysis_case_id="S").ok
-    project.analysis_results["OLD"] = _as_saved_before_c14(project, project.analysis_results["S"])
+    project.analysis_results["OLD"] = _as_saved_before_c14(project, project.analysis_results["Dead"])
     assert stale_reasons(project, project.analysis_results["OLD"]) == ["computed_before_criteria_staleness"]
     row = _statuses(project)["OLD"]
     assert (row["status"], row["reason"]) == ("stale", "computed before the seismic criteria had their own stamp; re-run")
     assert run_design(project, design_case_id="D").ok
-    assert run_analysis(project, analysis_case_id="OLD").ok
-    assert is_current(project, project.analysis_results["OLD"])
+    assert run_analysis(project, analysis_case_id="OLD", load_case_id="Dead").ok
+    assert is_current(project, project.analysis_results["Dead"])

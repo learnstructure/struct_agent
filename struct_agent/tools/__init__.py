@@ -40,7 +40,7 @@ from .analysis_cases import analysis_case_statuses, define_modal_analysis, delet
 from .modifiers import apply_aci_stiffness_modifiers
 from .rsa_cases import define_response_spectrum_analysis
 from .generated_loads import recompute_generated_loads
-from .analysis import run_analysis, inspect_analysis_results
+from .analysis import run_analysis, inspect_analysis_results, set_second_order_method
 from .dynamics import run_time_history, run_response_spectrum, inspect_dynamic_results
 from .design import run_design, inspect_design_results, inspect_detailing_results
 from .drawing import generate_drawings, generate_framing_drawings
@@ -99,6 +99,7 @@ __all__ = [
     "generate_load_combinations",
     "select_design_combinations",
     "run_analysis",
+    "set_second_order_method",
     "inspect_analysis_results",
     "run_time_history",
     "run_response_spectrum",

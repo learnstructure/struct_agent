@@ -91,7 +91,7 @@ def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
     rec = _case(proj, "EQ_X").elf_record
     assert rec.seismic_weight == pytest.approx(GAMMA * 2.01, abs=0.01) and rec.inputs is not None
     # The analysis solved the new forces: the base reaction balances V
-    reaction = sum(r.fx for r in proj.analysis_results["A"].node_reactions)
+    reaction = sum(r.fx for r in proj.analysis_results["EQ_X"].node_reactions)
     assert reaction == pytest.approx(-0.125 * GAMMA * 2.01, abs=0.002)
 
 
@@ -231,7 +231,7 @@ def test_an_unchanged_model_keeps_results_current_and_adds_no_default_twice():
     assert first.ok, first.error
     second = run_analysis(proj, analysis_case_id="A2")
     assert second.ok, second.error
-    assert is_current(proj, proj.analysis_results["A1"])
+    assert is_current(proj, proj.analysis_results["Dead"])
     assert not any(entry["changed"] for entry in second.data["generated_loads"]["elf"].values())
     assert second.data["generated_loads"]["self_weight"]["changed"] == []
     names = [d.name for d in proj.defaults_applied]

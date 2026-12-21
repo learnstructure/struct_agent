@@ -51,7 +51,7 @@ def _call(runner: AgentRunner, name: str, **args):
 
 
 def test_default_results_fit_the_size_limit_and_count_what_they_leave_out(runner):
-    for name, args, n_members in (("inspect_analysis_results", {"analysis_case_id": "Static"}, 520),
+    for name, args, n_members in (("inspect_analysis_results", {"analysis_case_id": "ENV_STRENGTH"}, 520),
                                   ("inspect_design_results", {"design_case_id": "D"}, 545),
                                   ("inspect_detailing_results", {"design_case_id": "D"}, 545)):
         result, data, size = _call(runner, name, **args)
@@ -73,7 +73,7 @@ def test_element_ids_filter(runner):
 
 def test_stories_filter_follows_the_story_of_the_top_end(runner):
     # Story1: the 25 columns from the base to level 1 and the 40 beams at level 1
-    _r, data, _s = _call(runner, "inspect_analysis_results", analysis_case_id="Static", stories=["Story1"],
+    _r, data, _s = _call(runner, "inspect_analysis_results", analysis_case_id="ENV_STRENGTH", stories=["Story1"],
                          max_items=100)
     assert data["filter"]["n_matching"] == 65
     by_type = {}
@@ -105,7 +105,7 @@ def test_governing_members_come_first(runner):
     assert [e["governing_dcr"] for e in design["elements"].values()] == pytest.approx(dcrs[:5])
     # Under gravity alone the most loaded columns are interior first-story columns (largest tributary area, all
     # eight floors above): grid lines 2 to 4 in both directions
-    _r, axial, _s = _call(runner, "inspect_analysis_results", analysis_case_id="Static", sort_by="axial",
+    _r, axial, _s = _call(runner, "inspect_analysis_results", analysis_case_id="ENV_STRENGTH", sort_by="axial",
                           max_items=9)
     assert set(axial["elements"]) == {f"C_{i}_{j}_1" for i in range(2, 5) for j in range(2, 5)}
     values = [abs(e["max_axial"]) for e in axial["elements"].values()]
@@ -145,11 +145,11 @@ def test_filters_the_result_cannot_apply_are_refused(runner, args, words):
 
 
 def test_unknown_sort_quantity_is_refused(runner):
-    result, _d, _s = _call(runner, "inspect_analysis_results", analysis_case_id="Static", sort_by="torsion")
+    result, _d, _s = _call(runner, "inspect_analysis_results", analysis_case_id="ENV_STRENGTH", sort_by="torsion")
     assert not result.ok and result.error.error_type == "invalid_input"
 
 
 def test_filter_record_is_valid_json(runner):
-    _r, data, _s = _call(runner, "inspect_analysis_results", analysis_case_id="Static", member_types=["column"])
+    _r, data, _s = _call(runner, "inspect_analysis_results", analysis_case_id="ENV_STRENGTH", member_types=["column"])
     json.dumps(data["filter"])
     assert data["filter"]["n_matching"] == 200

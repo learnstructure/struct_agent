@@ -1,16 +1,9 @@
-"""Regression tests for C29 (struct_agent): explicit visible RSA combinations,
-run_analysis skipping RSA combos, run_response_spectrum explicit superposition (including
-second_order=True), select_design_combinations, and run_design subset enveloping."""
+"""Regression tests for C29/C32: explicit RSA combinations, case-only storage, and selection."""
 
 import inspect
 import pytest
 
-from struct_core import (
-    LoadCaseFactor,
-    LoadCombination,
-    ResponseSpectrumAnalysis,
-)
-from struct_load import LoadGenerator
+from struct_core import LoadCaseFactor, LoadCombination
 from struct_agent import (
     apply_aci_stiffness_modifiers,
     apply_gravity_loads,
@@ -18,7 +11,7 @@ from struct_agent import (
     define_mass_source,
     define_modal_analysis,
     define_response_spectrum_analysis,
-    define_rigid_diaphragms,
+    evaluate_combination,
     generate_load_combinations,
     run_analysis,
     run_design,
@@ -43,142 +36,95 @@ def _build_3d_rsa_project(*, with_diaphragm: bool = False):
     )
     assert res.ok, res.error
     proj = res.data["project"]
-    gres = apply_gravity_loads(proj, occupancy="office", superimposed_dead=4.0)
-    assert gres.ok, gres.error
-    mres = apply_aci_stiffness_modifiers(proj, mode="aci_cracked")
-    assert mres.ok, mres.error
-    sres = set_seismic_criteria(
-        proj,
-        sds=0.6,
-        sd1=0.4,
-        risk_category="II",
-        system_type="rc_smf",
-        redundancy_factor=1.0,
-    )
-    assert sres.ok, sres.error
-    msres = define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0})
-    assert msres.ok, msres.error
-    modres = define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1")
-    assert modres.ok, modres.error
-    rx = define_response_spectrum_analysis(
-        proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0
-    )
-    assert rx.ok, rx.error
-    ry = define_response_spectrum_analysis(
-        proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0,
-        paired_case_id="RSX",
-    )
-    assert ry.ok, ry.error
+    assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=4.0).ok
+    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    assert set_seismic_criteria(
+        proj, sds=0.6, sd1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
+    ).ok
+    assert define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0}).ok
+    assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
+    assert define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(
+        proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0, paired_case_id="RSX",
+    ).ok
     return proj
 
 
 def test_run_analysis_skips_rsa_combinations_cleanly():
     proj = _build_3d_rsa_project()
-    cres = generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True)
-    assert cres.ok, cres.error
+    assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     rsa_combo_ids = [
         c.id for c in proj.model.load_combinations
-        if any(f.load_case_id in ("RSX", "RSY") for f in c.factors)
+        if c.combination_type == "linear_add" and any(f.load_case_id in ("RSX", "RSY") for f in c.factors)
     ]
     assert len(rsa_combo_ids) == 24
 
-    # Static run succeeds and skips RSA combos cleanly
     ares = run_analysis(proj, analysis_case_id="Static_1")
     assert ares.ok, ares.error
-    assert sorted(ares.data["skipped_rsa_combinations"]) == sorted(rsa_combo_ids)
-    assert "COMB_1.4D" in proj.analysis_results
+    assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_cases}
+    assert "COMB_1.4D" not in proj.analysis_results
     assert rsa_combo_ids[0] not in proj.analysis_results
 
-    # Requesting an RSA combo explicitly in run_analysis is refused clearly
     bad = run_analysis(proj, analysis_case_id="Bad_RSA", load_case_id=rsa_combo_ids[0])
     assert not bad.ok
     assert bad.error.error_type == "invalid_input"
-    assert "run_response_spectrum" in bad.error.message
 
 
 @pytest.mark.parametrize("second_order", [False, True])
 def test_run_response_spectrum_visible_combinations_only(second_order):
-
-    # Project B: explicit visible RSA combos generated in model.load_combinations
-    proj_explicit = _build_3d_rsa_project(with_diaphragm=False)
-    cres = generate_load_combinations(proj_explicit, standard="ACI318_LRFD", orthogonal_seismic=True)
-    assert cres.ok, cres.error
-    rsa_combo_ids = [
-        c.id for c in proj_explicit.model.load_combinations
-        if any(f.load_case_id in ("RSX", "RSY") for f in c.factors)
-    ]
-    assert len(rsa_combo_ids) == 24
-
-    r_exp = run_response_spectrum(
-        proj_explicit, analysis_case_id="RSX", paired_case_id="RSY",
-        second_order=second_order,
-    )
-    assert r_exp.ok, r_exp.error
-    env_exp = proj_explicit.analysis_results["RSX_design"]
-
-    # Every explicit RSA combination is stored directly in project.analysis_results
-    for cid in rsa_combo_ids:
-        assert cid in proj_explicit.analysis_results
-        assert proj_explicit.analysis_results[cid].result_type == "combination"
-
-    assert len(env_exp.combination_factors) == 26
-    assert bool(env_exp.story_flexibility) == second_order
+    proj = _build_3d_rsa_project(with_diaphragm=False)
+    assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
+    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
+    if second_order:
+        proj.second_order_method = "aci_moment_magnification"
+    # Stored keys are case IDs only
+    assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_cases} | {"RSX", "RSY"}
+    # Flexibility is always stored regardless of second_order_method
+    assert proj.analysis_results["RSX"].rsa_pattern_flexibility
+    assert proj.analysis_results["RSY"].rsa_pattern_flexibility
+    # ENV_STRENGTH evaluates all 26 linear_add combinations on demand
+    env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
+    env, needs = evaluate_combination(proj, env_combo)
+    assert not needs
+    assert len(env.combination_factors) == 26
+    assert env.moment_magnified == second_order
 
 
 def test_select_design_combinations_validation_and_staleness():
-    # combination_ids must be required (no default)
     sig = inspect.signature(select_design_combinations)
     assert sig.parameters["combination_ids"].default is inspect.Parameter.empty
 
     proj = _build_3d_rsa_project()
-    cres = generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True)
-    assert cres.ok, cres.error
+    assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
 
-    ares = run_analysis(proj, analysis_case_id="Static_1")
-    assert ares.ok, ares.error
+    assert run_analysis(proj, analysis_case_id="Static_1").ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
-    dres = run_design(proj, design_case_id="D1")
-    assert dres.ok, dres.error
-    assert is_current(proj, proj.analysis_results["Static_1"])
+    assert run_design(proj, design_case_id="D1").ok
+    assert is_current(proj, proj.analysis_results["Dead"])
     assert is_current(proj, proj.design_results["D1"])
 
-    # Add an ASD combo and a service LRFD combo to test refusals
     proj.model.load_combinations.append(
-        LoadCombination(
-            id="ASD_TEST",
-            factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.0)],
-            kind="service",
-            method="ASD",
-        )
+        LoadCombination(id="ASD_TEST", factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.0)], kind="service", method="ASD")
     )
     proj.model.load_combinations.append(
-        LoadCombination(
-            id="SVC_LRFD",
-            factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.0)],
-            kind="service",
-            method="LRFD",
-        )
+        LoadCombination(id="SVC_LRFD", factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.0)], kind="service", method="LRFD")
     )
 
-    # Refusals
-    for bad in ([], ["COMB_1.4D", "COMB_1.4D"], ["MISSING"], ["ASD_TEST"], ["SVC_LRFD"]):
+    for bad in ([], ["COMB_1.4D", "COMB_1.4D"], ["MISSING"], ["ASD_TEST"], ["SVC_LRFD"], ["ENV_STRENGTH"]):
         r_bad = select_design_combinations(proj, combination_ids=bad)
         assert not r_bad.ok, f"Expected refusal for {bad!r}"
         assert r_bad.error.error_type == "invalid_input"
 
-    # Remove the extra combos so Static_1's combination stamp stays unchanged for the reset check
     proj.model.load_combinations = [c for c in proj.model.load_combinations if c.id not in ("ASD_TEST", "SVC_LRFD")]
 
-    # Valid selection invalidates design ONLY; analysis results remain current
     r_sel = select_design_combinations(proj, combination_ids=["COMB_1.4D", "COMB_1.2D+1.6L"])
     assert r_sel.ok, r_sel.error
     assert proj.design_combinations == ["COMB_1.4D", "COMB_1.2D+1.6L"]
-    assert is_current(proj, proj.analysis_results["Static_1"])
-    assert is_current(proj, proj.analysis_results["COMB_1.4D"])
+    assert is_current(proj, proj.analysis_results["Dead"])
     assert not is_current(proj, proj.design_results["D1"])
 
-    # Reset with None restores all eligible combinations.
     r_rst = select_design_combinations(proj, combination_ids=None)
     assert r_rst.ok, r_rst.error
     assert proj.design_combinations is None
@@ -187,13 +133,10 @@ def test_select_design_combinations_validation_and_staleness():
 
 def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stamps(monkeypatch):
     proj = _build_3d_rsa_project()
-    cres = generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True)
-    assert cres.ok, cres.error
-    # Run static and RSA analyses
+    assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_analysis(proj, analysis_case_id="Static_1").ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
-    # Add an UNSOLVED custom LRFD RSA combination referencing dead, live, RSX
     dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
     live_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "live")
     proj.model.load_combinations.append(
@@ -211,12 +154,11 @@ def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stam
     selected = ["COMB_1.32D+1.0L+1.0RSX+0.3RSY", "CUSTOM_RSA"]
     assert select_design_combinations(proj, combination_ids=selected).ok
 
-    # Guard: ZERO FEM solves permitted during run_design
     import fem3d
     orig_solve = fem3d.Structure.solve
 
     def _forbid_solve(self, *args, **kwargs):
-        raise AssertionError("run_design must perform zero extra FEM solves when superposing selected combinations")
+        raise AssertionError("run_design must perform zero extra FEM solves")
 
     monkeypatch.setattr(fem3d.Structure, "solve", _forbid_solve)
     try:
@@ -227,10 +169,8 @@ def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stam
     assert dres.ok, dres.error
     dr = proj.design_results["D_SUB"]
     assert dr.design_combination_ids == selected
-    assert "COMB_1.32D+1.0L+1.0RSX+0.3RSY" in dr.source_analysis_stamps
-    assert dr.foundations is not None
-    assert dr.foundations.status == "checked"
-    # Every service source key used by footings is stamped
+    assert {"Dead", "Live", "RSX", "RSY"} <= set(dr.source_analysis_stamps)
+    assert dr.foundations is not None and dr.foundations.status == "checked"
     for sk in dr.foundations.service_source_keys:
         assert sk in dr.source_analysis_stamps
     assert is_current(proj, dr)

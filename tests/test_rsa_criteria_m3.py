@@ -56,8 +56,6 @@ def test_design_vs_user_spectrum_equal_results_and_exception_2_notes():
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in res_d.data["messages"]
     assert res_d.data["seismic_analysis"]["spectrum_note"] == TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D"].notes
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D_EX"].notes
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D"].notes
 
     ts, sas = asce7_design_spectrum_points(sds=1.0, sd1=0.6, tl=8.0)
     res_u = run_response_spectrum(
@@ -93,9 +91,6 @@ def test_design_vs_user_3d_exact_points_equal_results():
     res_d = run_response_spectrum(proj_d, analysis_case_id="RSA3_D", spectrum="design", direction="both")
     assert res_d.ok, res_d.error
     assert res_d.data["spectrum_note"] == TWO_PERIOD_DESIGN_SPECTRUM_NOTE
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D"].notes
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D_EX"].notes
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D_EY"].notes
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D"].notes
 
     ts, sas = asce7_design_spectrum_points(sds=1.0, sd1=0.6, tl=8.0)

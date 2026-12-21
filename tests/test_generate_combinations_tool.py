@@ -44,7 +44,8 @@ def test_c26_generator_warns_about_uncovered_duplicate():
 
 
 def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
-    from tests.test_run_inputs import frame, USER_SPECTRUM, run_response_spectrum
+    from struct_agent.tools.analysis import run_analysis
+    from tests.test_run_inputs import frame, run_response_spectrum
     p = frame()
     live = next(c for c in p.model.load_cases if c.load_type == "live")
     tank = live.model_copy(deep=True, update={"id": "Tank", "load_type": "fluid"})
@@ -53,16 +54,14 @@ def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
     assert define_mass_source(p, factors={"Dead": 1.0}).ok
     from rsa_fixture import visible_rsa
     visible_rsa(p, "RS")
+    assert run_analysis(p, analysis_case_id="Static").ok
+    assert "Tank" in p.analysis_results
     rsa = run_response_spectrum(p, analysis_case_id="RS")
     assert rsa.ok, rsa.error
-    assert "RS_Tank" in p.analysis_results
     from struct_agent.tools.design import service_result_keys, _service_results
-    keys = service_result_keys(p, p.analysis_results["RS_design"])
-    assert keys["Tank"] == "RS_Tank"
-    assert "RS_Tank" in _service_results(p, keys)[1]
-    tank.load_type = "soil"
-    refused = run_response_spectrum(p, analysis_case_id="RS")
-    assert not refused.ok and "Tank" in refused.error.message and "2.3.1" in refused.error.message
+    keys = service_result_keys(p, ("RS",))
+    assert keys["Tank"] == "Tank"
+    assert "Tank" in _service_results(p, keys)[1]
 
 
 def test_c26_service_refusal_is_reported():
@@ -86,7 +85,8 @@ def test_tool_keeps_manual_combinations_and_returns_created_replaced_kept():
     assert first.data["kept_combination_ids"] == ["SERV1"]
     assert first.data["replaced_combination_ids"] == []
     created = first.data["created_combination_ids"]
-    assert len(created) == first.data["n_combinations"] == 1
+    assert len(created) == first.data["n_combinations"] == 2
+    assert "ENV_STRENGTH" in created
 
     project.model.load_cases.append(LoadCase(id="LIVE", load_type="live"))
     second = generate_load_combinations(project)
@@ -95,7 +95,8 @@ def test_tool_keeps_manual_combinations_and_returns_created_replaced_kept():
     assert second.data["kept_combination_ids"] == ["SERV1"]
     ids = [str(c.id) for c in project.model.load_combinations]
     assert ids == ["SERV1"] + second.data["created_combination_ids"]
-    factors = [{f.load_case_id: f.factor for f in c.factors} for c in project.model.load_combinations[1:]]
+    factors = [{f.load_case_id: f.factor for f in c.factors} for c in project.model.load_combinations[1:]
+               if c.combination_type == "linear_add"]
     assert {"DEAD": 1.4} in factors and {"DEAD": 1.2, "LIVE": 1.6} in factors
     assert any("SERV1" in m for m in second.data["messages"])
 

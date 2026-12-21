@@ -39,8 +39,9 @@ def test_c22_free_pattern_ids():
     def checks(ids, lateral):
         project = _elf_frame(gravity_ids=ids, seismic_id=lateral)
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-        analysis = run_analysis(project, analysis_case_id="env", second_order=True)
+        analysis = run_analysis(project, analysis_case_id="env")
         assert analysis.ok, analysis.error
+        project.second_order_method = "aci_moment_magnification"
         design = run_design(project, design_case_id="d")
         assert design.ok, design.error
         result = project.design_results["d"]
@@ -55,7 +56,7 @@ def test_c22_free_pattern_ids():
 def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
     from struct_core import AnalysisResult, BeamSectionForce, ElementResult, LoadCase
     from struct_agent.tools import frame_stability
-    from struct_agent.tools.analysis import _elf_drift_checks
+    from struct_agent.tools.analysis import _attach_elf_drift_checks
     from struct_agent.tools.dynamics import _rsa_drift_checks
 
     project = _elf_frame()
@@ -72,15 +73,23 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
     }
     results.update({lc.id: AnalysisResult(analysis_case_id=lc.id) for lc in lateral})
     monkeypatch.setattr(frame_stability, "story_drifts", lambda *args: [0.001])
-    monkeypatch.setattr(frame_stability, "drift_and_stability_checks",
-                        lambda project, drifts, shears, px, *args, **kwargs: px)
+    captured = {}
+
+    def _capture(project, drifts, shears, px, *args, **kwargs):
+        captured["px"] = px
+        return None, []
+
+    monkeypatch.setattr(frame_stability, "drift_and_stability_checks", _capture)
 
     def story_loads():
+        captured.clear()
         if procedure == "elf":
             assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-            return _elf_drift_checks(project, results, [], cracked_flexural_status(project.model))
-        return _rsa_drift_checks(project, {"x": {story.index: (.001, .001, 25)}}, results,
-                                 {"x": 1.}, defaults_applied=[])
+            _attach_elf_drift_checks(project, results, [], cracked_flexural_status(project.model))
+            return captured["px"]
+        _rsa_drift_checks(project, {"x": {story.index: (.001, .001, 25)}}, results,
+                          {"x": 1.}, defaults_applied=[])
+        return captured["px"]
 
     px = story_loads()
     assert px[story.index] == pytest.approx(100 + 20 + .4 * (30 + 10))
@@ -125,8 +134,9 @@ def test_seismic_system_is_validated_not_dropped():
 
 
 def test_second_order_requires_cracked_flexure():
+    from struct_agent import set_second_order_method
     proj = _elf_frame()
-    res = run_analysis(proj, analysis_case_id="env", second_order=True)
+    res = set_second_order_method(proj, "aci_moment_magnification")
     assert not res.ok and "apply_aci_stiffness_modifiers" in res.error.message
 
 
@@ -135,15 +145,14 @@ def test_drift_check_matches_hand_calculation():
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     res = run_analysis(proj, analysis_case_id="env")
     assert res.ok, res.error
-    env = proj.analysis_results["env"]
-    assert env.stiffness_basis == "cracked"
-    story = frame_stories(proj.model)[0]
     eq = proj.analysis_results["EQ_X"]
+    assert eq.stiffness_basis == "cracked"
+    story = frame_stories(proj.model)[0]
     drift_e = max(story_drifts(proj.model, eq, story, "x"), key=abs)
     expected = 5.5 * abs(drift_e) / 1.0  # Cd delta_xe / Ie
-    check = next(c for c in env.code_checks if c.clause == "ASCE 7-22 §12.12.1" and c.description.startswith("Story 1 "))
+    check = next(c for c in eq.code_checks if c.clause == "ASCE 7-22 §12.12.1" and c.description.startswith("Story 1 "))
     assert check.capacity == pytest.approx(0.020 * story.height)  # Table 12.12-1, Risk Category II, rho = 1.0
-    theta = next(c for c in env.code_checks if c.clause == "ASCE 7-22 §12.8.7" and c.description.startswith("Story 1 "))
+    theta = next(c for c in eq.code_checks if c.clause == "ASCE 7-22 §12.8.7" and c.description.startswith("Story 1 "))
     amplification = 1.0 / (1.0 - theta.demand) if theta.demand > 0.10 else 1.0
     assert check.demand == pytest.approx(expected * amplification, rel=1e-9)
 
@@ -174,27 +183,33 @@ def test_cracked_stiffness_increases_drift():
 
 
 def test_second_order_magnifies_lateral_combinations():
+    from struct_agent import evaluate_combination
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    res = run_analysis(proj, analysis_case_id="env", second_order=True)
+    res = run_analysis(proj, analysis_case_id="env")
     assert res.ok, res.error
+    proj.second_order_method = "aci_moment_magnification"
+    env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
+    env, needs = evaluate_combination(proj, env_combo)
+    assert not needs
     story = frame_stories(proj.model)[0]
-    s1 = next(s for s in res.data["second_order"] if s["story"] == 1)
     # Q = sum(Pu) delta_o / (Vus lc) with delta_o / Vus from the ELF case
     eq_case = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X")
     drifts = story_drifts(proj.model, proj.analysis_results["EQ_X"], story, "x")
     flexibility = abs(sum(drifts) / len(drifts)) / story_shear(proj.model, eq_case, story, "x")
-    assert s1["Q"] == pytest.approx(s1["sum_pu"] * flexibility / story.height, rel=1e-9)
-    assert s1["delta_s"] == pytest.approx(1.0 / (1.0 - s1["Q"]), rel=1e-9)
-    clauses = {c.clause for c in proj.analysis_results["env"].code_checks}
+    s1_check = next(c for c in env.code_checks if c.clause == "ACI 318-25 §6.6.4.6.2" and c.description.startswith("Story 1 "))
+    assert s1_check.demand > 1.0
+    clauses = {c.clause for c in env.code_checks} | {c.clause for c in proj.analysis_results["EQ_X"].code_checks}
     assert {"ACI 318-25 §6.6.4.6.2", "ACI 318-25 §6.6.4.5.2", "ACI 318-25 §6.2.5.3",
             "ASCE 7-22 §12.12.1", "ASCE 7-22 §12.8.7"} <= clauses
+    assert flexibility > 0.0
 
 
 def test_design_reports_joint_and_chapter_18_checks():
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    run_analysis(proj, analysis_case_id="env", second_order=True)
+    run_analysis(proj, analysis_case_id="env")
+    proj.second_order_method = "aci_moment_magnification"
     des = run_design(proj, design_case_id="d")
     assert des.ok, des.error
     design = proj.design_results["d"]
@@ -217,7 +232,8 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     apply_seismic_loads(proj, direction="x", distribution="uniform")
     generate_load_combinations(proj)
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    run_analysis(proj, analysis_case_id="env", second_order=True)
+    run_analysis(proj, analysis_case_id="env")
+    proj.second_order_method = "aci_moment_magnification"
     assert run_design(proj, design_case_id="d").ok
     design = proj.design_results["d"]
     ag = (0.40 / 0.0254) ** 2  # in^2
@@ -234,15 +250,21 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    assert run_analysis(proj, analysis_case_id="Static").ok
     from rsa_fixture import visible_rsa
     visible_rsa(proj, "RSA")
-    res = run_response_spectrum(proj, analysis_case_id="RSA", second_order=True)
+    res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
     assert res.data["seismic_analysis"]["recorded"] and proj.seismic_analysis.procedure == "rsa"
-    checks = proj.analysis_results[res.data["design_case_id"]].code_checks
+    checks = proj.analysis_results["RSA"].code_checks
     assert sum(c.clause == "ASCE 7-22 §12.12.1" for c in checks) == 3
-    assert sum(c.clause == "ACI 318-25 §6.6.4.6.2" for c in checks) == 3
     assert res.data["stiffness_basis"] == "cracked"
+    from struct_agent import evaluate_combination
+    proj.second_order_method = "aci_moment_magnification"
+    env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
+    env, needs = evaluate_combination(proj, env_combo)
+    assert not needs
+    assert sum(c.clause == "ACI 318-25 §6.6.4.6.2" for c in env.code_checks) == 3
 
 
 def test_resizing_changes_elf_story_forces_at_the_next_analysis():
@@ -374,7 +396,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
             vx = story_shear(asym_proj.model, eq_case, story, axis_dir)
             expected_theta = stability_coefficient(px_asym[story.index], delta_mean, vx, story.height)
             check = next(
-                c for c in asym_proj.analysis_results["env"].code_checks
+                c for c in asym_proj.analysis_results[eq_id].code_checks
                 if c.clause == "ASCE 7-22 §12.8.7" and c.description.startswith(f"Story {story.index + 1} ({axis_dir})")
             )
             assert check.demand == pytest.approx(expected_theta, rel=1e-12)

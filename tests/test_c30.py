@@ -1,3 +1,5 @@
+"""C30/C32 full strength design and selection tests."""
+
 from unittest.mock import patch
 
 import fem3d
@@ -12,8 +14,11 @@ def _frame(diaphragm, second, visible):
     assert frame.generate_load_combinations(p, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     if not visible:
         p.model.load_combinations = [c for c in p.model.load_combinations
-                                     if all(f.load_case_id not in {"RSX", "RSY"} for f in c.factors)]
-    assert frame.run_analysis(p, analysis_case_id="envelope", second_order=second).ok
+                                     if all(f.load_case_id not in {"RSX", "RSY"} for f in c.factors)
+                                     and c.combination_type == "linear_add"]
+    assert frame.run_analysis(p, analysis_case_id="Static").ok
+    if second:
+        p.second_order_method = "aci_moment_magnification"
     return p
 
 
@@ -21,8 +26,9 @@ def _frame(diaphragm, second, visible):
 @pytest.mark.parametrize("second", [True, False])
 def test_full_strength_design(diaphragm, second):
     p = _frame(diaphragm, second, True)
-    assert frame.run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY", second_order=second).ok
-    ids = [c.id for c in p.model.load_combinations if c.method == "LRFD" and c.kind == "strength"]
+    assert frame.run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
+    ids = [c.id for c in p.model.load_combinations
+           if c.combination_type == "linear_add" and c.method == "LRFD" and c.kind == "strength"]
     assert len(ids) == 26
     p.active_analysis_case = "Dead"
     with patch.object(fem3d.Structure, "solve", side_effect=AssertionError("extra solve")) as solve:
@@ -46,12 +52,12 @@ def test_missing_then_stale(second):
     assert refusal.error == check.error
     run, = check.analyses_to_run
     assert (run.kind, run.case_id, run.paired_case_id, run.status) == ("response_spectrum", "RSX", "RSY", "missing")
-    assert frame.run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY", second_order=second).ok
+    assert frame.run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
     p.model.nodes[0].x += 0.01
-    static, pair = check_selected_design(p).analyses_to_run
-    assert (static.kind, pair.kind) == ("static", "response_spectrum")
-    assert static.status == pair.status == "stale"
-    assert static.second_order == pair.second_order == second
+    static_runs = [r for r in check_selected_design(p).analyses_to_run if r.kind == "static"]
+    pair_runs = [r for r in check_selected_design(p).analyses_to_run if r.kind == "response_spectrum"]
+    assert static_runs and all(r.status == "stale" for r in static_runs)
+    assert len(pair_runs) == 1 and pair_runs[0].status == "stale"
     assert not frame.run_design(p, design_case_id="D").ok and not p.design_results
 
 
@@ -59,7 +65,6 @@ def test_no_visible_spectrum():
     p = _frame(False, False, False)
     result = frame.run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY")
     assert result.ok and "RSX_design" not in p.analysis_results
-    assert "generate_load_combinations" in str(result.data["messages"])
     design = frame.run_design(p, design_case_id="D")
     assert design.ok and design.data["unreferenced_rsa_case_ids"] == ["RSX", "RSY"]
     assert p.design_results["D"].unreferenced_rsa_case_ids == ["RSX", "RSY"]
@@ -80,3 +85,6 @@ def test_schema():
     tools = {t["function"]["name"]: t["function"] for t in get_tool_schemas()}
     assert "analysis_case_id" not in tools["run_design"]["parameters"]["properties"]
     assert "envelope_to_design" not in tools["run_response_spectrum"]["parameters"]["properties"]
+    assert "second_order" not in tools["run_analysis"]["parameters"]["properties"]
+    assert "second_order" not in tools["run_response_spectrum"]["parameters"]["properties"]
+    assert "set_second_order_method" in tools

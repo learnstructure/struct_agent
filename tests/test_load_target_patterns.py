@@ -224,13 +224,16 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     from rsa_fixture import visible_rsa
+    from struct_agent import evaluate_combination, run_analysis
     visible_rsa(proj, "RSA", modes=6)
+    assert run_analysis(proj, analysis_case_id="Static").ok
     res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
-    assert res.data["design_case_id"] == "RSA_design"
-    # The envelope solved both patterns, stored under the run's own keys (C12); the pattern IDs are run_analysis's
-    assert {"RSA_Finishes", "RSA_Occupancy"} <= set(proj.analysis_results)
-    assert not {"Finishes", "Occupancy"} & set(proj.analysis_results)
+    assert {"Finishes", "Occupancy", "RSA"} <= set(proj.analysis_results)
+    assert not {"RSA_Finishes", "RSA_Occupancy", "RSA_design"} & set(proj.analysis_results)
+    env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
+    env, needs = evaluate_combination(proj, env_combo)
+    assert not needs and env is not None
 
 
 # ── Existing patterns and self-weight (rules of struct_load.engine.target_patterns) ──

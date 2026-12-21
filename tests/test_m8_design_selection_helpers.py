@@ -24,11 +24,10 @@ STATIC_D = "COMB_1.4D"
 def _paired_project(*, diaphragm: bool = False, second_order: bool = True):
     proj = fixture._build_3d_rsa_project(with_diaphragm=diaphragm)
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_analysis(proj, analysis_case_id="Static_1", second_order=second_order).ok
-    assert run_response_spectrum(
-        proj, analysis_case_id="RSX", paired_case_id="RSY",
-        second_order=second_order,
-    ).ok
+    assert run_analysis(proj, analysis_case_id="Static_1").ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
+    if second_order:
+        proj.second_order_method = "aci_moment_magnification"
     return proj
 
 
@@ -116,29 +115,18 @@ def test_check_selected_design_accepts_default_refuses_missing_and_incompatible_
     assert ok_check.stiffness_basis == "cracked"
     assert ok_check.combination_ids == (XY, STATIC_D)
 
-    # Incompatible stiffness basis between stored static combo and RSA run
+    # Incompatible stiffness basis between stored static case and RSA case
     p_bad_stiff = copy.deepcopy(proj)
-    p_bad_stiff.analysis_results[STATIC_D] = p_bad_stiff.analysis_results[STATIC_D].model_copy(
+    p_bad_stiff.analysis_results["Dead"] = p_bad_stiff.analysis_results["Dead"].model_copy(
         update={"stiffness_basis": "gross"}
     )
     bad_check = check_selected_design(p_bad_stiff)
     assert bad_check.error is not None
     assert "incompatible" in bad_check.error.message.lower()
 
-    # Incompatible first-order vs second-order basis
-    p_bad_order = copy.deepcopy(proj)
-    p_bad_order.analysis_results[STATIC_D] = p_bad_order.analysis_results[STATIC_D].model_copy(
-        update={"story_flexibility": None, "moment_magnified": False}
-    )
-    bad_order = check_selected_design(p_bad_order)
-    assert bad_order.error is not None
-    assert "first-order" in bad_order.error.message.lower()
-
-    # Missing RSA source (also remove pre-solved stored combo so reconstruction must run)
+    # Missing RSA source
     p_miss = copy.deepcopy(proj)
-    del p_miss.analysis_results["RSX_EX"]
     del p_miss.analysis_results["RSX"]
-    del p_miss.analysis_results[XY]
     miss_check = check_selected_design(p_miss)
     assert miss_check.error is not None
     assert "missing" in miss_check.error.message.lower()

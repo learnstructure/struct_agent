@@ -128,7 +128,7 @@ def test_fem3d_static_analysis_auto():
     assert res.data["n_element_results"] == 8
 
     # Inspect results
-    inspect = inspect_analysis_results(project, "Static_3D")
+    inspect = inspect_analysis_results(project, "Dead")
     assert inspect.ok
     assert "C1" in inspect.data["elements"]
     # Axial force is tension positive (as in fem2d): a gravity-loaded column is in compression
@@ -156,8 +156,9 @@ def test_fem3d_modal_analysis():
 
 def test_fem3d_combination_envelope():
     project = _create_3d_frame()
-    res = run_analysis(project, analysis_case_id="Envelope_3D", solver="fem3d", load_case_id="envelope")
-    assert res.ok, f"Envelope failed: {res.error}"
+    res = run_analysis(project, analysis_case_id="Envelope_3D", solver="fem3d")
+    assert res.ok, f"Static pattern run failed: {res.error}"
+    assert set(project.analysis_results) == {"Dead", "Lateral_X"}
     assert res.data["n_element_results"] == 8
 
 

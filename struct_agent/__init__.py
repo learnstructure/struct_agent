@@ -40,6 +40,7 @@ from .tools.model import (
 )
 from .tools.analysis import (
     run_analysis,
+    set_second_order_method,
     inspect_analysis_results,
 )
 from .tools.dynamics import (
@@ -169,6 +170,7 @@ __all__ = [
     "evaluate_combination",
     "validate_model",
     "run_analysis",
+    "set_second_order_method",
     "inspect_analysis_results",
     "run_time_history",
     "inspect_dynamic_results",

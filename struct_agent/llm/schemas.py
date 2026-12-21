@@ -892,6 +892,24 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "set_second_order_method",
+            "description": "Set Project.second_order_method for ACI 318-25 §6.6.4 moment magnification during combination evaluation and design ('aci_moment_magnification' or null for first-order). Invalidates designs only; existing analysis results remain current. Refuses 'aci_moment_magnification' unless concrete frames have effective cracked flexural modifiers (Table 6.6.3.1.1(a)).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "method": {
+                        "type": ["string", "null"],
+                        "enum": ["aci_moment_magnification", None],
+                        "description": "'aci_moment_magnification' to include ACI 318-25 §6.6.4 sway and member moment magnification, or null for first-order analysis.",
+                    },
+                },
+                "required": ["method"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "validate_model",
             "description": "Run strict engineering validation on the structural model (referential integrity, supports, zero-length elements, boundary mechanisms). Returns the errors and, per error, its structured issue (kind, objects, message). run_analysis runs it itself.",
             "parameters": {
@@ -921,9 +939,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "description": "Solver selection. 'auto' selects fem2d for planar models and fem3d for 3D/modal.",
                         "default": "auto",
                     },
-                    "load_case_id": {"type": "string", "description": "Specific load case or 'envelope' over all combinations"},
+                    "load_case_id": {"type": "string", "description": "Specific load pattern ID to solve, or omit/'ALL' to solve all load patterns (combinations are evaluated on demand by evaluate_combination / inspect_analysis_results)"},
                     "num_modes": {"type": "integer", "description": f"Number of modes for modal analysis (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs; omit when running a stored ModalAnalysis case to use its stored count)"},
-                    "second_order": {"type": "boolean", "description": "Include column slenderness by ACI 318-25 §6.6.4 moment magnification (sway delta_s and member delta, with §6.2.5.3 and §6.6.4.6.2 limits). Requires effective cracked flexural modifiers on every concrete frame.", "default": False},
                     "include_self_weight": {
                         "type": "boolean",
                         "description": "Whether to automatically compute and include element self-weight for cases with self_weight_multiplier > 0 (default: True)",
@@ -983,8 +1000,10 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 f"Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models "
                 f"with the ASCE 7-22 two-period design spectrum (§11.4.5 Exception 2) from Project.seismic_criteria "
                 f"(spectrum='design', always at design level divided by R/Ie) or a user spectrum / ground motion record "
-                f"(spectrum='user', elastic by default or design_level=True to divide by R/Ie from criteria), with "
-                f"design available only for stored cases with visible LRFD combinations. Call set_seismic_criteria first for spectrum='design' "
+                f"(spectrum='user', elastic by default or design_level=True to divide by R/Ie from criteria). "
+                f"Stores each response spectrum case result under its own case ID with embedded torsion parts and "
+                f"auxiliary pattern flexibility (switching second_order_method needs no rerun). "
+                f"Call set_seismic_criteria first for spectrum='design' "
                 f"or design_level=True; elf_scaling reports {_SEISMIC_WEIGHT_DESC} {_VALIDATION_DESC}"
             ),
             "parameters": {
@@ -1002,9 +1021,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                     "dt": {"type": "number", "exclusiveMinimum": 0, "description": "Time step in seconds, required only for ground_motion arrays. Omit for other inputs."},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files; ad hoc runs only)"},
-                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and combines them in the design envelope with the 100%-30% rule (ASCE 7-22 §12.5.1.2(a), p. 122, 1.0Ex ± 0.3Ey and 0.3Ex ± 1.0Ey); 'x', 'y', or 'z' gives a one-direction envelope (ad hoc default 'x'; omit when running a stored case)"},
+                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and stores each direction under its stored case ID (or combined under analysis_case_id for ad hoc runs); 'x', 'y', or 'z' runs one direction (ad hoc default 'x'; omit when running a stored case)"},
                     "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (ad hoc default {value_text(D.MODAL_COMBINATION)}; omit when running a stored case)"},
-                    "second_order": {"type": "boolean", "description": "Include ACI 318-25 §6.6.4 moment magnification in the design envelope. Requires effective cracked flexural modifiers on every concrete frame.", "default": False},
                     "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused. Omit when running a stored case."},
                     "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default {value_text(D.MODAL_DAMPING_RATIO)}); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5). Omit when running a stored case."},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%; omit when running a stored case)."},

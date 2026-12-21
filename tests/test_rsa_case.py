@@ -307,19 +307,12 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
     assert res_both.ok, res_both.error
 
     # Identical stored keys, base shears, scaling, and forces
-    expected_keys = {
-        "RSA_X",
-        "RSA_X_EX",
-        "RSA_X_EX_CENTERED",
-        "RSA_X_EX_TORS",
-        "RSA_X_EY",
-        "RSA_X_EY_CENTERED",
-        "RSA_X_EY_TORS",
-        "dynamic_envelope",
-    }
-    assert expected_keys <= set(proj_ref.analysis_results)
-    assert (expected_keys | {"RSA_Y"}) <= set(proj_pair.analysis_results)
-    assert proj_pair.analysis_results["RSA_X"].paired_case_id == "RSA_Y"
+    assert set(proj_ref.analysis_results) == {"RSA_X"}
+    assert set(proj_pair.analysis_results) == {"RSA_X", "RSA_Y"}
+    assert proj_pair.analysis_results["RSA_X"].rsa_centered_result is not None
+    assert proj_pair.analysis_results["RSA_X"].rsa_static_torsion_result is not None
+    assert proj_pair.analysis_results["RSA_Y"].rsa_centered_result is not None
+    assert proj_pair.analysis_results["RSA_Y"].rsa_static_torsion_result is not None
     assert "RSA_X_design" not in proj_pair.analysis_results
     assert res_pair.data["base_shear_by_direction"] == pytest.approx(res_both.data["base_shear_by_direction"], rel=1e-12)
     assert res_pair.data["elf_scaling"]["factors"] == pytest.approx(res_both.data["elf_scaling"]["factors"], rel=1e-12)
@@ -490,4 +483,3 @@ def test_2d_rsa_result_type_and_spectrum_curve_through_llm_schema():
     assert res.ok, res.error
     assert res.data["solver_used"] == "fem2d"
     assert proj.analysis_results["RSA_2D"].result_type == "rsa"
-    assert proj.analysis_results["RSA_2D_EX"].result_type == "rsa"

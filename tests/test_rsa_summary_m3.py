@@ -48,20 +48,25 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
     proj = _frame_3d()
     _pair(proj, cracked)
     assert generate_load_combinations(proj, orthogonal_seismic=True).ok
+    from struct_agent import run_analysis
+    assert run_analysis(proj, analysis_case_id="Static").ok
     res = run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY")
     assert res.ok, res.error
     data = res.data
-    summary = proj.analysis_results["RSX"].rsa_summary
-    assert summary is not None and proj.analysis_results["RSY"].rsa_summary == summary
-    assert proj.analysis_results["RSX_design"].rsa_summary is None  # an envelope result: not result_type 'rsa'
+    summary_x = proj.analysis_results["RSX"].rsa_summary
+    summary_y = proj.analysis_results["RSY"].rsa_summary
+    assert summary_x is not None and summary_y is not None
+    assert "RSX_design" not in proj.analysis_results
+    assert [d.direction for d in summary_x.directions] == ["x"]
+    assert [d.direction for d in summary_y.directions] == ["y"]
+    summary = summary_x
     assert (summary.spectrum, summary.design_level, summary.combination) == ("design", True, "CQC")
     assert summary.importance_factor == data["importance_factor"] and summary.mass_source_id == "MS_ASCE7"  # D17
     assert summary.scaling_applied and summary.scaling_reason == data["elf_scaling"]["reason"]
     assert summary.hn == pytest.approx(7.0) and summary.notes == data["elf_scaling"]["messages"]
     assert summary.drift_check == ("checked" if cracked else "gross_sections")
     assert summary.displacement_basis == data["displacement_basis"]
-    assert [d.direction for d in summary.directions] == ["x", "y"]
-    for entry in summary.directions:
+    for entry in (summary_x.direction("x"), summary_y.direction("y")):
         d = entry.direction
         info = data["elf_scaling"]["directions"][d]
         sc = entry.scaling
@@ -170,9 +175,9 @@ def _static_checks(project):
     from struct_agent.tools.analysis import run_analysis
 
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    result = run_analysis(project, analysis_case_id="envelope", solver="fem3d")
+    result = run_analysis(project, analysis_case_id="Static", solver="fem3d")
     assert result.ok, result.error
-    checks = project.analysis_results["envelope"].code_checks
+    checks = list(project.analysis_results["EQ_X"].code_checks) + list(project.analysis_results["EQ_Y"].code_checks)
     for clause in ("ASCE 7-22 §12.12.1", "ASCE 7-22 §12.8.7"):
         assert sum(c.clause == clause for c in checks) == 6  # three stories in X and Y
     return checks
@@ -211,38 +216,43 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
         project = _elf_pair()
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked" if cracked else "gross").ok
         result = run_analysis(project, analysis_case_id="E")
-        keys = ["E", "envelope"]
+        keys = ["EQ_X", "EQ_Y"]
         count = 6
     else:
         project = _frame_3d()
         _pair(project, cracked)
         assert generate_load_combinations(project, orthogonal_seismic=True).ok
+        from struct_agent import run_analysis
+        assert run_analysis(project, analysis_case_id="Static").ok
         result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
-        keys = ["RSX", "RSY", "RSX_design", "dynamic_envelope"]
+        keys = ["RSX", "RSY"]
         count = 4
     assert result.ok, result.error
-    report = project.analysis_results[keys[0]].drift_stability
     path = str(tmp_path / "report.json")
     project.save_json(path)
     results = Project.load_json(path).analysis_results
-    assert report.procedure == procedure and all(results[k].drift_stability == report for k in keys)
+    reports = [results[k].drift_stability for k in keys]
+    assert all(r is not None and r.procedure == procedure for r in reports)
     if not cracked:
-        assert report.unchecked_code == "gross_sections" and "§12.7.3 item 1" in report.unchecked_reason
-        assert report.status == "not_checked" and not report.rows
+        for report in reports:
+            assert report.unchecked_code == "gross_sections" and "§12.7.3 item 1" in report.unchecked_reason
+            assert report.status == "not_checked" and not report.rows
         return
-    assert report.status == "checked" and report.structure_type == "all_other"
-    assert len(report.rows) == count
-    primary = results[keys[0]]
-    assert len(primary.code_checks) == 2 * count
-    for j, row in enumerate(report.rows):
-        drift, stability = primary.code_checks[2*j:2*j+2]
+    all_rows = [row for r in reports for row in r.rows]
+    assert all(r.status == "checked" and r.structure_type == "all_other" for r in reports)
+    assert len(all_rows) == count
+    all_checks = [c for k in keys for c in results[k].code_checks]
+    assert len(all_checks) == 2 * count
+    for j, row in enumerate(all_rows):
+        drift, stability = all_checks[2*j:2*j+2]
         assert (drift.demand, drift.capacity, drift.passed) == (row.design_drift, row.allowable_drift, row.drift_passed)
         assert (stability.demand, stability.capacity, stability.passed) == (
             row.stability_coefficient, row.stability_coefficient_max, row.stability_passed)
         assert row.allowable_drift_ratio == pytest.approx(.02)
         assert row.p_delta_amplification == 1 and row.stability_coefficient_max == .1
         if procedure == "rsa":
-            story = primary.rsa_summary.direction(row.direction).stories[row.story - 1]
+            owner = results["RSX" if row.direction == "x" else "RSY"]
+            story = owner.rsa_summary.direction(row.direction).stories[row.story - 1]
             assert story.elastic_drift == row.elastic_drift_max
             for field in ("design_drift", "allowable_drift", "drift_ratio", "allowable_drift_ratio", "drift_passed",
                           "stability_coefficient", "stability_coefficient_max", "stability_passed"):
@@ -274,8 +284,9 @@ def test_c19_missing_elf_basis():
 
     project = _frame_3d()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="envelope").ok
-    assert project.analysis_results["envelope"].drift_stability.unchecked_code == "no_elf_basis"
+    assert run_analysis(project, analysis_case_id="Static").ok
+    assert "envelope" not in project.analysis_results
+    assert project.analysis_results["Dead"].drift_stability is None
 
 
 def test_c19_static_no_criteria():
@@ -286,8 +297,8 @@ def test_c19_static_no_criteria():
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
     run = run_analysis(project, analysis_case_id="E")
     assert run.ok, run.error
-    report = project.analysis_results["E"].drift_stability
-    assert report.unchecked_code == "no_criteria" and report.unchecked_reason and not report.rows
+    assert "E" not in project.analysis_results
+    assert project.analysis_results["Dead"].drift_stability is None
 
 
 def test_c19_no_rsa_stories(monkeypatch):
@@ -299,5 +310,5 @@ def test_c19_no_rsa_stories(monkeypatch):
     monkeypatch.setattr(dynamics, "_rsa_story_response", lambda *args: {})
     run = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
     assert run.ok, run.error
-    for key in ("RSX", "RSY", "RSX_design"):
+    for key in ("RSX", "RSY"):
         assert project.analysis_results[key].drift_stability.unchecked_code == "no_frame_stories"

@@ -164,7 +164,7 @@ def test_a_response_spectrum_checks_the_model_once(monkeypatch):
     calls = _count_validations(monkeypatch)
     result = run_response_spectrum(project, analysis_case_id="R", spectrum="design")
     assert result.ok, result.error
-    assert result.data["design_case_id"] is None and len(calls) == 1
+    assert len(calls) == 1
 
 
 def test_verify_with_csi_checks_the_model_before_it_reruns_the_analysis(monkeypatch):
@@ -253,8 +253,7 @@ def test_design_states_moment_magnification_of_a_second_order_envelope():
     delta x M2,min (§6.6.4.5.4) and differs from the first-order one: the combinations are magnified."""
     project = _frame(bays=2)
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="S", second_order=True).ok
-    combos = [c.id for c in project.model.load_combinations]
-    assert any(project.analysis_results[c].moment_magnified for c in combos)
+    assert run_analysis(project, analysis_case_id="S").ok
+    project.second_order_method = "aci_moment_magnification"
     result = run_design(project, design_case_id="D")
     assert result.ok and result.data["analysis_basis"]["moment_magnified"] is True

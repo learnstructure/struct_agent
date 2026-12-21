@@ -1,12 +1,4 @@
-"""Per-case staleness (studio plan C8, decision D2).
-
-Before C8 the stamp of a dynamic result hashed the whole model except the load combinations: the active mass source,
-every entry of ``model.mass_sources``, and none of the analysis case definitions. Editing a mass source that no case
-used made every modal and static result stale, and editing a modal case's ``num_modes`` made nothing stale. A result
-now carries the inputs all analyses share (``model_fingerprint``) and the inputs of its own case
-(``case_fingerprint``), and ``analysis_case_statuses`` reports each case as not run, current, stale (with the reason),
-or unknown.
-"""
+"""Per-case staleness (C8/C32: case-only static results, no S or envelope keys)."""
 
 from __future__ import annotations
 
@@ -25,7 +17,7 @@ from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.model_state import is_current, stale_reasons
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
-STATIC_KEYS = ("S", "envelope", "Dead")
+STATIC_KEYS = ("Dead", "Superimposed Dead", "Live")
 
 
 def _portal():
@@ -40,8 +32,6 @@ def _portal():
 
 
 def _analysed():
-    """Mass sources MS1, MS2 (each named by one modal case) and MS_UNUSED (named by none, and the active source as
-    the last defined); stored modal cases M1 (MS1) and M2 (MS2), each run; a static analysis S."""
     project = _portal()
     assert define_mass_source(project, name="MS1", factors={"Dead": 1.0}).ok
     assert define_mass_source(project, name="MS2", factors={"Dead": 1.0}, include_added_mass=False).ok
@@ -81,17 +71,14 @@ def test_changing_num_modes_of_one_stored_modal_case_stales_that_case_only():
     assert is_current(project, project.analysis_results["M1"])
 
 
-def test_editing_a_load_combination_stales_static_results_and_keeps_modal_results_current():
-    """The staleness pattern held before C8 as well; the reason is new."""
+def test_editing_a_load_combination_keeps_case_results_current():
+    """In C32 analyses store only cases, so editing a load combination does not stale case results."""
     project = _analysed()
     project.model.load_combinations[0].factors[0].factor *= 1.1
-    assert _current(project, *STATIC_KEYS, "M1", "M2") == {**dict.fromkeys(STATIC_KEYS, False), "M1": True, "M2": True}
-    assert stale_reasons(project, project.analysis_results["S"]) == ["combinations_changed"]
+    assert _current(project, *STATIC_KEYS, "M1", "M2") == dict.fromkeys((*STATIC_KEYS, "M1", "M2"), True)
 
 
 def test_the_mass_source_and_period_modal_case_an_elf_pattern_names_stale_static_results():
-    """The ELF story forces every static run recomputes read the mass source and the period modal case of the ELF
-    pattern: editing either stales the static results (the mass source part held before C8; the case part is new)."""
     project = _analysed()
     assert define_mass_source(project, name="MSE", factors={"Dead": 1.0}).ok
     assert define_modal_analysis(project, "MT", num_modes=2, mass_source_id="MS2").ok
@@ -103,31 +90,30 @@ def test_the_mass_source_and_period_modal_case_an_elf_pattern_names_stale_static
 
     assert define_mass_source(project, name="MSE", factors={"Dead": 0.9}).ok
     assert not any(_current(project, *STATIC_KEYS).values())
-    assert stale_reasons(project, project.analysis_results["S"]) == ["mass_source_changed"]
-    assert define_mass_source(project, name="MSE", factors={"Dead": 1.0}).ok  # back: current again
+    assert stale_reasons(project, project.analysis_results["Dead"]) == ["mass_source_changed"]
+    assert define_mass_source(project, name="MSE", factors={"Dead": 1.0}).ok
     assert all(_current(project, *STATIC_KEYS).values())
 
     assert define_modal_analysis(project, "MT", num_modes=3, mass_source_id="MS2").ok
     assert not any(_current(project, *STATIC_KEYS).values())
-    assert stale_reasons(project, project.analysis_results["S"]) == ["case_definition_changed"]
+    assert stale_reasons(project, project.analysis_results["Dead"]) == ["case_definition_changed"]
 
 
 def test_changing_the_active_mass_source_stales_an_ad_hoc_run_that_used_it():
     project = _analysed()
-    assert run_analysis(project, analysis_case_id="AH", analysis_type="modal", num_modes=2).ok  # active MS_UNUSED
+    assert run_analysis(project, analysis_case_id="AH", analysis_type="modal", num_modes=2).ok
     assert run_analysis(project, analysis_case_id="AH1", analysis_type="modal", num_modes=2, mass_source="MS1").ok
     ah = project.analysis_results["AH"]
     assert (ah.stored_case_id, ah.modal_case_id, ah.requested_mass_source_id) == (None, None, None)
     assert project.analysis_results["AH1"].requested_mass_source_id == "MS1"
     assert project.analysis_results["M1"].stored_case_id == "M1"
 
-    assert define_mass_source(project, name="MS3", factors={"Dead": 0.7}).ok  # the active source is now MS3
+    assert define_mass_source(project, name="MS3", factors={"Dead": 0.7}).ok
     assert _current(project, "AH", "AH1", "M1", "M2") == {"AH": False, "AH1": True, "M1": True, "M2": True}
     assert stale_reasons(project, project.analysis_results["AH"]) == ["mass_source_changed"]
 
 
 def _as_saved_before_c8(result):
-    """``result`` as a file saved before C8 holds it: the same model_fingerprint, none of the C8 fields."""
     data = result.model_dump(exclude={"case_fingerprint", "run_kind", "stored_case_id", "modal_case_id",
                                       "requested_mass_source_id"})
     return AnalysisResult.model_validate(data)
@@ -136,7 +122,7 @@ def _as_saved_before_c8(result):
 def test_a_result_stamped_before_c8_is_stale_and_does_not_block_current_combinations():
     project = _portal()
     assert run_analysis(project, analysis_case_id="S").ok
-    old = _as_saved_before_c8(project.analysis_results["S"])
+    old = _as_saved_before_c8(project.analysis_results["Dead"])
     assert old.model_fingerprint is not None and old.case_fingerprint is None
     project.analysis_results["OLD"] = old
     assert not is_current(project, old)
@@ -148,10 +134,9 @@ def test_a_result_stamped_before_c8_is_stale_and_does_not_block_current_combinat
 
 
 def test_an_unstamped_result_behaves_as_before():
-    """Passes before and after C8: a result with no stamp at all is current for is_current and run_design."""
     project = _portal()
     assert run_analysis(project, analysis_case_id="S").ok
-    bare = project.analysis_results["S"].model_copy(update={"model_fingerprint": None})
+    bare = project.analysis_results["Dead"].model_copy(update={"model_fingerprint": None})
     project.analysis_results["BARE"] = bare
     assert is_current(project, bare)
     assert run_design(project, design_case_id="D").ok
@@ -159,20 +144,20 @@ def test_an_unstamped_result_behaves_as_before():
 
 def test_analysis_case_statuses_reports_not_run_current_stale_ad_hoc_and_unknown_rows():
     project = _analysed()
-    assert define_modal_analysis(project, "M3", num_modes=2, mass_source_id="MS2").ok  # never run
-    assert run_analysis(project, analysis_case_id="AH", analysis_type="modal", num_modes=2).ok  # ad hoc, active
+    assert define_modal_analysis(project, "M3", num_modes=2, mass_source_id="MS2").ok
+    assert run_analysis(project, analysis_case_id="AH", analysis_type="modal", num_modes=2).ok
     assert run_analysis(project, analysis_case_id="M2", analysis_type="modal").ok
-    project.analysis_results["IMPORTED"] = AnalysisResult(analysis_case_id="IMPORTED")  # no stamp
-    assert define_mass_source(project, name="MS1", factors={"Dead": 0.8}).ok  # stales M1 and AH (active changed)
-    assert delete_analysis_case(project, "M2").ok  # M2's result is left without its stored case
-    project.model.load_combinations[0].factors[0].factor *= 1.1  # stales the static results
+    project.analysis_results["IMPORTED"] = AnalysisResult(analysis_case_id="IMPORTED")
+    assert define_mass_source(project, name="MS1", factors={"Dead": 0.8}).ok
+    assert delete_analysis_case(project, "M2").ok
+    project.model.load_combinations[0].factors[0].factor *= 1.1
 
     out = analysis_case_statuses(project)
     assert out.ok, out.error
     rows = {r["case_id"]: r for r in out.data["rows"]}
     assert [rows[c]["source"] for c in ("Dead", "Live")] == ["load_pattern", "load_pattern"]
-    assert rows["Dead"]["type"] == "static" and rows["Dead"]["status"] == "stale"
-    assert rows["Dead"]["reason_codes"] == ["combinations_changed"] and rows["Dead"]["result_keys"] == ["Dead"]
+    assert rows["Dead"]["type"] == "static" and rows["Dead"]["status"] == "current"
+    assert rows["Dead"]["result_keys"] == ["Dead"]
     assert (rows["M1"]["source"], rows["M1"]["type"], rows["M1"]["status"]) == ("analysis_case", "modal", "stale")
     assert rows["M1"]["reason"] == "the mass source changed"
     assert (rows["M3"]["status"], rows["M3"]["result_keys"]) == ("not_run", [])
@@ -181,11 +166,11 @@ def test_analysis_case_statuses_reports_not_run_current_stale_ad_hoc_and_unknown
     assert (rows["AH"]["source"], rows["AH"]["status"], rows["AH"]["reason_codes"]) == (
         "ad_hoc", "stale", ["mass_source_changed"])
     assert (rows["IMPORTED"]["source"], rows["IMPORTED"]["status"]) == ("ad_hoc", "unknown")
-    assert sorted(rows["S"]["result_keys"]) == ["S", "envelope"] and "envelope" not in rows  # one row per result
-    assert not set(rows) & {c.id for c in project.model.load_combinations}  # combinations: the static group
+    assert "S" not in rows and "envelope" not in rows
+    assert not set(rows) & {c.id for c in project.model.load_combinations}
     assert out.data["counts"] == {s: sum(r["status"] == s for r in out.data["rows"]) for s in out.data["counts"]}
+    assert "combinations" in out.data
 
-    # Rerunning M1 makes its row current; the model's state is not changed by the tool
     assert run_analysis(project, analysis_case_id="M1", analysis_type="modal").ok
     rows = {r["case_id"]: r for r in analysis_case_statuses(project).data["rows"]}
     assert rows["M1"]["status"] == "current" and "reason" not in rows["M1"]
@@ -193,7 +178,7 @@ def test_analysis_case_statuses_reports_not_run_current_stale_ad_hoc_and_unknown
 
 def test_a_result_under_a_stored_case_id_from_an_ad_hoc_run_is_unknown_for_that_case():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="MODAL", analysis_type="modal", num_modes=2).ok  # ad hoc
+    assert run_analysis(project, analysis_case_id="MODAL", analysis_type="modal", num_modes=2).ok
     assert define_modal_analysis(project, "MODAL", num_modes=2).ok
     rows = {r["case_id"]: r for r in analysis_case_statuses(project).data["rows"]}
     assert rows["MODAL"]["source"] == "analysis_case" and rows["MODAL"]["status"] == "unknown"
@@ -201,8 +186,6 @@ def test_a_result_under_a_stored_case_id_from_an_ad_hoc_run_is_unknown_for_that_
 
 
 def test_statuses_use_the_fingerprints_a_caller_computed(monkeypatch):
-    """A caller that already has ``model_fingerprints(project)`` (the studio, once per document change) passes them:
-    the rows are the same, and the fingerprints are not computed again."""
     import struct_agent.tools.model_state as model_state
 
     project = _analysed()

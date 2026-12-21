@@ -108,7 +108,7 @@ def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]
     res = analyse_validated_model(
         work, analysis_case_id=key, analysis_type="modal", solver=_detect_solver(work, "modal"), warnings=[],
         load_case_id=None, num_modes=None, include_self_weight=True, include_shear_deformation=None,
-        mass_source=None, second_order=False,
+        mass_source=None,
     )
     if not res.ok:
         raise GeneratedLoadsRefused(

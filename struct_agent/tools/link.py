@@ -395,8 +395,11 @@ def _select_verification_inputs(
     model = project.model
     results = getattr(project, "analysis_results", None) or {}
     lc_ids = {str(lc.id) for lc in getattr(model, "load_cases", None) or []}
-    combo_ids = {str(c.id) for c in getattr(model, "load_combinations", None) or []}
-    static_ids = lc_ids | combo_ids
+    rsa_ids = {
+        str(ac.id)
+        for ac in (getattr(model, "analysis_cases", None) or [])
+        if getattr(ac, "type", None) == "response_spectrum"
+    }
 
     stored_static: Dict[str, Any] = {}
     stored_modal: Dict[str, Any] = {}
@@ -407,9 +410,9 @@ def _select_verification_inputs(
             if include_modal:
                 stored_modal[skey] = res
             continue
-        if rtype in ("envelope", "rsa", "time_history") or skey == "envelope":
+        if rtype in ("envelope", "rsa", "time_history", "combination"):
             continue
-        if skey in static_ids:
+        if skey in lc_ids:
             stored_static[skey] = res
 
     current_static = {k: r for k, r in stored_static.items() if is_current(project, r)}
@@ -419,7 +422,6 @@ def _select_verification_inputs(
 
     active_key = getattr(project, "active_analysis_case", None)
     active_res = results.get(active_key) if active_key is not None else None
-    env_res = results.get("envelope")
 
     def _basis_of(res: Any) -> Optional[str]:
         val = getattr(res, "stiffness_basis", None)
@@ -427,13 +429,11 @@ def _select_verification_inputs(
             return str(val)
         return None
 
-    # Infer stiffness basis from the agent's analysis (prefer current active/envelope/static/modal,
+    # Infer stiffness basis from the agent's analysis (prefer current active/static/modal,
     # using a stale result only to recover the shear override for a rerun).
     stiffness_basis = "gross"
-    for candidate in (active_res, env_res):
-        if candidate is not None and is_current(project, candidate) and _basis_of(candidate):
-            stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
-            break
+    if active_res is not None and is_current(project, active_res) and _basis_of(active_res):
+        stiffness_basis = _basis_of(active_res)  # type: ignore[assignment]
     else:
         for group in (current_static, current_modal):
             chosen = next((_basis_of(r) for r in group.values() if _basis_of(r)), None)
@@ -441,7 +441,7 @@ def _select_verification_inputs(
                 stiffness_basis = chosen
                 break
         else:
-            for candidate in (active_res, env_res, *stale_static.values(), *stale_modal.values()):
+            for candidate in (active_res, *stale_static.values(), *stale_modal.values()):
                 if candidate is not None and _basis_of(candidate):
                     stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
                     break
@@ -481,10 +481,34 @@ def _select_verification_inputs(
                 f"Skipped stored static case {k!r} (stiffness_basis={rb!r} differs from {stiffness_basis!r})."
             )
             continue
-        if k in combo_ids and bool(getattr(r, "moment_magnified", False)):
-            not_compared[k] = MOMENT_MAGNIFICATION_REASON
-        else:
-            selected[k] = r
+        selected[k] = r
+
+    # Evaluate static linear_add combinations from current pattern results (C32)
+    from .combination_evaluation import evaluate_combination, nonzero_factors
+
+    for comb in getattr(model, "load_combinations", None) or []:
+        cid = str(comb.id)
+        if comb.combination_type != "linear_add":
+            continue
+        if set(nonzero_factors(comb)) & rsa_ids:
+            continue
+        try:
+            eval_res, required = evaluate_combination(project, comb)
+        except ValueError as exc:
+            not_compared[cid] = str(exc)
+            continue
+        if required or eval_res is None:
+            continue
+        if bool(getattr(eval_res, "moment_magnified", False)):
+            not_compared[cid] = MOMENT_MAGNIFICATION_REASON
+            continue
+        rb = _basis_of(eval_res) or "gross"
+        if rb != stiffness_basis:
+            notes.append(
+                f"Skipped evaluated combination {cid!r} (stiffness_basis={rb!r} differs from {stiffness_basis!r})."
+            )
+            continue
+        selected[cid] = eval_res
 
     if include_modal:
         for k, r in current_modal.items():

@@ -426,6 +426,6 @@ def test_schemas_toolset_and_counts():
         assert name in tool_map
         assert TOOL_CLASSES[name] == CHANGES_PROJECT
         assert name in TOOLSETS["design"]
-    assert len(TOOL_CLASSES) == 56  # C28 adds the ACI overwrite tool; C29 adds select_design_combinations.
+    assert len(TOOL_CLASSES) == 57  # C28 adds ACI overwrite; C29 select_design_combinations; C32 set_second_order_method.
     assert "define_modal_analysis" in DEFAULT_SYSTEM_PROMPT
     assert "delete_analysis_case" in DEFAULT_SYSTEM_PROMPT

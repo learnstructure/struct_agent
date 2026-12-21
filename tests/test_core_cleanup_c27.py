@@ -74,14 +74,14 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
     assert vy_single != pytest.approx(vx_single, rel=1e-3)
     assert rb.data["base_shear_by_direction"]["y"] == pytest.approx(240.0384, abs=1e-2)
 
-    _compare_element_results(
-        p_both.analysis_results["RSA_EX"].element_results,
-        p_x.analysis_results["RSA_EX"].element_results,
-    )
-    _compare_element_results(
-        p_both.analysis_results["RSA_EY"].element_results,
-        p_y.analysis_results["RSA_EY"].element_results,
-    )
+    both_er = p_both.analysis_results["RSA"].element_results
+    x_er = p_x.analysis_results["RSA"].element_results
+    y_er = p_y.analysis_results["RSA"].element_results
+    assert set(both_er) == set(x_er) == set(y_er)
+    for eid in both_er:
+        for attr in ("max_moment", "max_shear", "max_axial"):
+            expected = max(abs(getattr(x_er[eid], attr)), abs(getattr(y_er[eid], attr)))
+            assert abs(getattr(both_er[eid], attr)) == pytest.approx(expected, rel=1e-9, abs=1e-9)
 
     # C23 ad hoc run-input stamp captures both directional components deterministically
     p_both_2 = _frame_3d()
@@ -258,29 +258,11 @@ def test_analysis_case_statuses_dedups_dynamic_envelope_after_json_roundtrip():
     assert generate_load_combinations(p, orthogonal_seismic=True).ok
     rsa = run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")
     assert rsa.ok, rsa.error
-    assert "RSX_design" in p.analysis_results and "dynamic_envelope" in p.analysis_results
-
+    assert set(p.analysis_results) == {"RSX", "RSY"}
+    assert "RSX_design" not in p.analysis_results and "dynamic_envelope" not in p.analysis_results
     before_rows = analysis_case_statuses(p).data["rows"]
-    assert all(r["case_id"] != "dynamic_envelope" for r in before_rows)
-    design_before = next(r for r in before_rows if r["case_id"] == "RSX_design")
-    assert "dynamic_envelope" in design_before["result_keys"]
-
     reloaded = Project.model_validate_json(p.model_dump_json())
-    assert reloaded.analysis_results["dynamic_envelope"] is not reloaded.analysis_results["RSX_design"]
-    after_rows = analysis_case_statuses(reloaded).data["rows"]
-    assert after_rows == before_rows
-
-    # Order independence: dynamic_envelope appearing before RSX_design in analysis_results
-    reordered = {}
-    reordered["dynamic_envelope"] = reloaded.analysis_results["dynamic_envelope"]
-    for k, v in reloaded.analysis_results.items():
-        if k != "dynamic_envelope":
-            reordered[k] = v
-    reloaded.analysis_results = reordered
-    reordered_rows = analysis_case_statuses(reloaded).data["rows"]
-    assert all(r["case_id"] != "dynamic_envelope" for r in reordered_rows)
-    design_reordered = next(r for r in reordered_rows if r["case_id"] == "RSX_design")
-    assert set(design_reordered["result_keys"]) == set(design_before["result_keys"])
+    assert analysis_case_statuses(reloaded).data["rows"] == before_rows
 
 
 def test_run_design_refuses_unrecognized_design_code_and_stores_nothing():

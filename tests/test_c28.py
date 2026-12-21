@@ -4,6 +4,7 @@ from test_frame_stability import _elf_frame
 
 @pytest.mark.parametrize("procedure", ["static", "rsa"])
 def test_partial(procedure):
+    from struct_agent import set_second_order_method
     from struct_agent.tools.analysis import run_analysis
     from struct_agent.tools.dynamics import run_response_spectrum
 
@@ -15,9 +16,10 @@ def test_partial(procedure):
     kwargs = {} if procedure == "static" else {"spectrum": "design", "direction": "x"}
     result = solve(project, analysis_case_id="E", **kwargs)
     assert result.ok, result.error
-    report = project.analysis_results["E"].drift_stability
+    target_key = "EQ_X" if procedure == "static" else "E"
+    report = project.analysis_results[target_key].drift_stability
     assert report.status == "not_checked" and missing in report.unchecked_reason
-    refused = solve(project, analysis_case_id="E", second_order=True, **kwargs)
+    refused = set_second_order_method(project, "aci_moment_magnification")
     assert not refused.ok and missing in refused.error.message
 
 
@@ -56,19 +58,22 @@ def test_shared_section_and_reset():
 
 
 def test_explicit_elf_matches_archived_analysis_and_design():
-    """Static second-order baseline from struct_agent c567cdd with its ACI solve-time option."""
-    from struct_agent import apply_aci_stiffness_modifiers, run_analysis, run_design
+    """Static second-order baseline from struct_agent c567cdd evaluated via second_order_method."""
+    from struct_agent import apply_aci_stiffness_modifiers, evaluate_combination, run_analysis, run_design
 
     project = _elf_frame()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
-    assert run_analysis(project, analysis_case_id="env", second_order=True).ok
-    env = project.analysis_results["env"]
+    assert run_analysis(project, analysis_case_id="env").ok
+    project.second_order_method = "aci_moment_magnification"
+    env_combo = next(c for c in project.model.load_combinations if c.id == "ENV_STRENGTH")
+    env, needs = evaluate_combination(project, env_combo)
+    assert not needs
     beam = env.element_results["B_1_1"]
     assert (beam.max_moment, beam.max_shear, beam.max_axial) == pytest.approx(
         (-113.76707325282256, 101.01875782592458, 8.232176344897196), rel=1e-9)
     roof = project.analysis_results["EQ_X"].node_results[16].displacement
     assert roof.ux == pytest.approx(.010187257472860336, rel=1e-9)
-    rows = env.drift_stability.rows
+    rows = project.analysis_results["EQ_X"].drift_stability.rows
     assert [row.design_drift for row in rows] == pytest.approx(
         [.017128392469679808, .02337063730432025, .015577054193180232], rel=1e-9)
     assert [row.stability_coefficient for row in rows] == pytest.approx(
@@ -93,7 +98,7 @@ def test_current_model_controls_verification_and_reset():
 
 @pytest.mark.parametrize("concrete", [True, False])
 def test_unchecked_guidance(concrete):
-    from struct_agent import run_analysis
+    from struct_agent import run_analysis, set_second_order_method
     from struct_core import ElasticMaterial
 
     project = _elf_frame()
@@ -104,8 +109,8 @@ def test_unchecked_guidance(concrete):
             section.material_id = "steel"
     result = run_analysis(project, analysis_case_id="S")
     assert result.ok, result.error
-    report = project.analysis_results["S"].drift_stability
+    report = project.analysis_results["EQ_X"].drift_stability
     remedy = 'apply_aci_stiffness_modifiers(mode="aci_cracked")' if concrete else "no concrete frames"
     assert report.status == "not_checked" and remedy in report.unchecked_reason
-    refusal = run_analysis(project, analysis_case_id="P", second_order=True)
+    refusal = set_second_order_method(project, "aci_moment_magnification")
     assert not refusal.ok and remedy in refusal.error.message

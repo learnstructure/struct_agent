@@ -265,9 +265,9 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     run_analysis(proj, analysis_case_id="D", load_case_id="Dead")
     run_analysis(proj, analysis_case_id="SD", load_case_id="Superimposed Dead")
     run_analysis(proj, analysis_case_id="P", load_case_id="PartitionWeight")
-    w_dead = sum(r.fy for r in proj.analysis_results["D"].node_reactions)
-    w_sdl = sum(r.fy for r in proj.analysis_results["SD"].node_reactions)
-    w_partition = sum(r.fy for r in proj.analysis_results["P"].node_reactions)
+    w_dead = sum(r.fy for r in proj.analysis_results["Dead"].node_reactions)
+    w_sdl = sum(r.fy for r in proj.analysis_results["Superimposed Dead"].node_reactions)
+    w_partition = sum(r.fy for r in proj.analysis_results["PartitionWeight"].node_reactions)
     # office floors: 10 psf (0.48 kPa) minimum partition weight, ASCE 7-22 §12.7.2 item 2
     assert w_partition == pytest.approx(0.48 * 10.0 * 5.0 * 2, rel=1e-6)
     # Both runs use the active generated source MS_ASCE7 (D17): the self-weight pattern Dead is not listed, its mass is
@@ -391,7 +391,6 @@ def test_run_response_spectrum_2d_and_design():
     assert rsa_res.data["combined_base_shear"] > 0.0
     assert "cumulative_mass_participation" in rsa_res.data
 
-    assert rsa_res.data["design_case_id"] is None
     raw = run_design(proj, design_case_id="ACI318_RSA")
     assert not raw.ok and "generate_load_combinations" in raw.error.message
 
@@ -525,38 +524,37 @@ def test_run_response_spectrum_multi_dir_and_r_factor():
 
 
 def test_response_spectrum_design_envelope_combines_gravity():
-    """RSA design demand is the ASCE 7 envelope of gravity cases with the sign-less spectral response."""
+    """RSA design demand is evaluated from gravity case results and the sign-less spectral response."""
     from struct_agent.tools.loads import apply_gravity_loads
     from struct_agent.tools.model import create_frame_model
     from struct_agent.tools.seismic_criteria import set_seismic_criteria
+    from struct_agent import evaluate_combination
 
     proj = create_frame_model(fc=27580.0, num_bays=2, bay_width=5.0, num_stories=2, story_height=3.2, dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     from rsa_fixture import visible_rsa
     visible_rsa(proj, "RSA")
+    assert run_analysis(proj, analysis_case_id="static").ok
     res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
 
-    design_id = res.data["design_case_id"]
-    assert design_id == "RSA_design"
-    assert proj.active_analysis_case == design_id
-
+    assert "RSA_design" not in proj.analysis_results
+    assert "RSA_Dead" not in proj.analysis_results
     eid = next(iter(proj.analysis_results["RSA"].element_results))
     e_only = proj.analysis_results["RSA"].element_results[eid]
-    dead = proj.analysis_results["RSA_Dead"].element_results[eid]  # the run's own gravity result (C12)
-    assert "Dead" not in proj.analysis_results  # the pattern ID is run_analysis's
-    design = proj.analysis_results[design_id].element_results[eid]
-    # (1.2 + 0.2 SDS) D + L + E governs over E alone and over 1.4 D at the member ends
+    dead = proj.analysis_results["Dead"].element_results[eid]
+    env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
+    env_res, needs = evaluate_combination(proj, env_combo)
+    assert not needs, needs
+    design = env_res.element_results[eid]
     assert abs(design.max_moment) >= abs(e_only.max_moment)
     assert abs(design.max_moment) >= 1.4 * max(abs(s.M3) for s in dead.forces) - 1e-9
 
-    assert run_analysis(proj, analysis_case_id="static").ok
     des = run_design(proj, design_case_id="aci")
     assert des.ok, des.error
     assert des.data["governing_member_type"] in ("beam", "column", "frame")
     assert des.data["governing_limit_state"]
-    # Governing DCR covers flexure, shear, and the additional code checks (ductility, torsion)
     assert des.data["governing_dcr"] >= max(des.data["dcr_flexure"], des.data["dcr_shear"])
     assert des.data["foundation_governing_dcr"] is not None
 
@@ -579,7 +577,6 @@ def test_response_spectrum_bidirectional_reports_both_base_shears():
     vb = res.data["base_shear_by_direction"]
     assert set(vb) == {"x", "y"} and vb["x"] > 0.0 and vb["y"] > 0.0
     assert res.data["combined_base_shear"] == max(vb.values())
-    assert res.data["design_case_id"] is None
 
 
 def test_response_spectrum_scaled_to_elf_base_shear():

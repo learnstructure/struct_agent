@@ -74,6 +74,7 @@ from ..tools import (
     run_design,
     set_load_pattern_types,
     set_project_units,
+    set_second_order_method,
     set_seismic_criteria,
     verify_with_csi,
 )
@@ -280,6 +281,7 @@ class AgentRunner:
             "set_load_pattern_types": set_load_pattern_types,
             "generate_load_combinations": generate_load_combinations,
             "select_design_combinations": select_design_combinations,
+            "set_second_order_method": set_second_order_method,
             "validate_model": validate_model,
             "run_analysis": run_analysis,
             "inspect_analysis_results": inspect_analysis_results,

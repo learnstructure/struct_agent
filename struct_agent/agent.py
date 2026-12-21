@@ -34,6 +34,8 @@ from struct_core import (
     Support,
 )
 
+from struct_load import STRENGTH_ENVELOPE_ID
+
 from .state.project_state import (
     ProjectState,
     StageTransitionError,
@@ -140,7 +142,7 @@ class StructAgent:
         state.advance_to(WorkflowStage.ANALYSIS_COMPLETE)
         state.log_tool("run_analysis", analyzed.status, analyzed.data)
 
-        inspected = inspect_analysis_results(state.project, analysis_case_id)
+        inspected = inspect_analysis_results(state.project, STRENGTH_ENVELOPE_ID)
         self._require(inspected, "inspect_analysis_results")
         state.log_tool("inspect_analysis_results", inspected.status, inspected.data)
 

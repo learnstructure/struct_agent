@@ -151,10 +151,10 @@ def test_preliminary_sizing_and_loading_flow():
     val_res = validate_model(project)
     assert val_res.ok is True
 
-    # 7. Run FEM2D analysis on the governing envelope of combinations
-    ana_res = run_analysis(project, analysis_case_id="Env", load_case_id="Envelope")
+    # 7. Run FEM2D static pattern analysis
+    ana_res = run_analysis(project, analysis_case_id="Env")
     assert ana_res.ok is True
-    assert "Env" in project.analysis_results
+    assert set(project.analysis_results) == {lc.id for lc in project.model.load_cases}
 
     # 8. Run RC design against the governing envelope
     des_res = run_design(project, design_case_id="ACI318_19")

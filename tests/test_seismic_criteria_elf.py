@@ -155,7 +155,7 @@ def test_redundancy_factor_q4_and_update_staleness():
     upd = set_seismic_criteria(proj, sds=0.8)
     assert upd.ok, upd.error
     assert any(c.startswith("site.sds:") for c in upd.data["changed"])
-    assert "S1" in upd.data["stale_results"]
+    assert "Dead" in upd.data["stale_results"]
     assert "stale_elf_cases" not in upd.data
     rerun = run_analysis(proj, analysis_case_id="S2")
     assert rerun.ok and rerun.data["generated_loads"]["elf"]["EQ_X"]["changed"] is True
@@ -225,7 +225,7 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
         proj, analysis_case_id="RSA_REC_NO_EV", ground_motion="elcentro",
         design_level=True, direction="x",
     )
-    assert rec_no_ev.ok and rec_no_ev.data["design_case_id"] is None
+    assert rec_no_ev.ok
     assert proj.seismic_criteria == criteria_before
 
     assert set_seismic_criteria(proj, vertical_seismic_effect="omit").ok
@@ -234,7 +234,6 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
         design_level=True, direction="x",
     )
     assert rec_rsa.ok, rec_rsa.error
-    assert rec_rsa.data["design_case_id"] is None
     assert proj.seismic_analysis.procedure == "rsa"
     des_res = run_design(proj, design_case_id="D")
     assert not des_res.ok
@@ -287,8 +286,6 @@ def test_elastic_recorded_rsa_without_criteria_runs_and_design_is_refused():
         proj, analysis_case_id="RSA_ELASTIC", ground_motion="elcentro", direction="x",
     )
     assert elastic_res.ok, elastic_res.error
-    assert elastic_res.data["design_case_id"] is None
-    assert any("generate_load_combinations" in m for m in elastic_res.data["messages"])
     assert proj.seismic_criteria is None
     assert proj.seismic_analysis is not None and proj.seismic_analysis.procedure == "rsa"
     assert proj.seismic_analysis.note == "elastic: no R/I_e reduction, no design spectrum"

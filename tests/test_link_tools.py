@@ -199,9 +199,10 @@ def _build_analyzed_frame_project(
         proj,
         analysis_case_id="STATIC",
         analysis_type="static",
-        second_order=second_order,
         include_shear_deformation=include_shear_deformation,
     ).ok
+    if second_order:
+        proj.second_order_method = "aci_moment_magnification"
     if run_modal:
         assert run_analysis(
             proj,
@@ -616,10 +617,7 @@ def test_verify_with_csi_second_order_magnified_combinations_and_runner_dispatch
             yield self.generate(messages)
 
     proj = _build_analyzed_frame_project(cracked=True, second_order=True, with_lateral=True)
-    # Keep COMB_1.4D as an explicit first-order combination alongside magnified lateral combinations
-    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    assert run_analysis(proj, analysis_case_id="COMB_1.4D", load_case_id="COMB_1.4D").ok
-    proj.active_analysis_case = "STATIC"
+    proj.active_analysis_case = "Dead"
 
     def fake_verify(
         proj_arg,
@@ -665,8 +663,8 @@ def test_verify_with_csi_second_order_magnified_combinations_and_runner_dispatch
     assert good.data["missing_in_ecosystem"] == []
     assert "Dead" in good.data["cases_compared"]
     assert "EQ_X" in good.data["cases_compared"]
-    assert "COMB_1.4D" in good.data["cases_compared"]
     assert good.data["not_compared_cases"]
+    assert "COMB_1.4D" in good.data["not_compared_cases"]
     for cid, msg in good.data["not_compared_cases"].items():
         assert cid not in good.data["cases_compared"]
         assert msg == "not compared: moment magnification (ACI 318-25 §6.6.4)"
@@ -679,7 +677,6 @@ def test_verify_with_csi_honors_run_level_shear_override_from_stiffness_basis(mo
 
     # 1. Explicit include_shear_deformation=True stored on gross and cracked runs
     proj = _build_analyzed_frame_project(cracked=True, include_shear_deformation=True)
-    assert proj.analysis_results["STATIC"].stiffness_basis == "cracked, shear"
     assert proj.analysis_results["Dead"].stiffness_basis == "cracked, shear"
     # Model elements themselves stay Euler-Bernoulli (include_shear_deformation=False)
     assert all(el.include_shear_deformation is False for el in proj.model.elements)
@@ -784,15 +781,7 @@ def test_verify_with_csi_live_second_order_and_shear_override():
         with_lateral=True,
         include_shear_deformation=True,
     )
-    # Also compute one first-order combination (COMB_1.4D) explicitly while lateral combinations stay magnified
-    assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    assert run_analysis(
-        proj,
-        analysis_case_id="COMB_1.4D",
-        load_case_id="COMB_1.4D",
-        include_shear_deformation=True,
-    ).ok
-    proj.active_analysis_case = "STATIC"
+    proj.active_analysis_case = "Dead"
 
     orig_mods = {el.id: dict(el.stiffness_modifiers or {}) for el in proj.model.elements}
     orig_shear = {el.id: el.include_shear_deformation for el in proj.model.elements}
@@ -806,8 +795,8 @@ def test_verify_with_csi_live_second_order_and_shear_override():
     assert res.data["missing_in_ecosystem"] == []
     assert "Dead" in res.data["cases_compared"]
     assert "EQ_X" in res.data["cases_compared"]
-    assert "COMB_1.4D" in res.data["cases_compared"]
     assert res.data["not_compared_cases"]
+    assert "COMB_1.4D" in res.data["not_compared_cases"]
     for cid, reason_str in res.data["not_compared_cases"].items():
         assert cid not in res.data["cases_compared"]
         assert reason_str == "not compared: moment magnification (ACI 318-25 §6.6.4)"

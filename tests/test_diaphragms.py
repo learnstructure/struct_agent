@@ -384,13 +384,11 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     _assert_floor_rigid_kinematics(proj.model, {nr.node_id: nr.displacement for nr in eqx_res.node_results.values()})
 
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    st_pdelta = run_analysis(
-        proj, analysis_case_id="STATIC_PD", analysis_type="static", second_order=True
-    )
+    st_pdelta = run_analysis(proj, analysis_case_id="STATIC_PD", analysis_type="static")
     assert st_pdelta.ok, st_pdelta.error
-    assert st_pdelta.data.get("second_order")
+    proj.second_order_method = "aci_moment_magnification"
     assert st_pdelta.data.get("frame_checks", {}).get("n_checks", 0) > 0
-    insp_st = inspect_analysis_results(proj, "STATIC_PD")
+    insp_st = inspect_analysis_results(proj, "ENV_STRENGTH")
     assert insp_st.ok
 
     # 2. Modal analysis (uses structure.influence_vector & expand_displacements)
@@ -415,7 +413,6 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     vb = rsa_res.data["base_shear_by_direction"]
     assert vb["x"] > 0.0 and vb["y"] > 0.0
     assert rsa_res.data.get("frame_checks", {}).get("n_checks", 0) > 0
-    assert rsa_res.data["design_case_id"] is None
 
     # Independent check: _rsa_story_response Story 1 shear equals structure combined_base_shear
     from fem3d.adapters import model_from_core as fem3d_model_from_core

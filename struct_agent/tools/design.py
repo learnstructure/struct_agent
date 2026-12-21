@@ -20,65 +20,75 @@ from .units_input import check_realistic
 class _ServiceKeys(dict):
     """Pattern to result keys, with the synthetic spectral patterns identified explicitly."""
 
-    def __init__(self, model: Any, result: Any):
+    def __init__(self, model: Any, referenced_rsa_ids: tuple[str, ...]):
         super().__init__()
         self.model = model
-        self.result = result
-        self.spectral = set()
-        self.dynamic = set()
+        self.referenced_rsa_ids = tuple(referenced_rsa_ids)
+        self.spectral: set[str] = set()
+        self.dynamic: set[str] = set()
 
     def matches_run(self, pattern: Any, source: Any) -> bool:
-        """Paired directions have individual case stamps; ignore only 'combinations' (B1)."""
-        from .model_state import same_dynamic_run
-
         if self[pattern] not in self.dynamic:
             return source.run_kind == "static" and source.result_type == "case"
-        expected = "rsa" if pattern in self.spectral else "case"
-        if source.run_kind != "dynamic" or source.result_type != expected:
-            return False
-        if pattern in self.spectral:
-            if source.paired_case_id is not None:
-                return False
-            valid_ids = {str(cid) for cid in (self.result.rsa_parent_case_id, self.result.paired_case_id) if cid is not None}
-            return str(source.stored_case_id) in valid_ids or same_dynamic_run(source.case_fingerprint, self.result.case_fingerprint)
-        return same_dynamic_run(source.case_fingerprint, self.result.case_fingerprint)
+        return (
+            source.run_kind == "dynamic"
+            and source.result_type == "rsa"
+            and source.paired_case_id is None
+            and str(source.stored_case_id) == str(self[pattern])
+        )
 
 
-def service_result_keys(project: Any, result: Any) -> _ServiceKeys:
-    """Build the complete ASD model before looking at any stored reactions.
+def service_result_keys(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) -> _ServiceKeys:
+    """Build the complete ASD model from static pattern results and stored RSA case results (C32).
 
-    Static runs retain ELF. RSA substitutes its own spectra and D/L/F results.
-    Loaded W, S and Lr always need their static keys. Partition weight is mass only.
+    Static patterns (D, L, F, W, S, Lr) always read their own static pattern results. Partition weight is mass
+    only. When ``referenced_rsa_ids`` is non-empty, static ELF seismic patterns are excluded and the named
+    stored ``ResponseSpectrumAnalysis`` cases supply the spectral directions.
     """
     from struct_core import LoadCase
-    from struct_load import combination_term, pattern_carries_loads
+    from struct_load import pattern_carries_loads
 
-    rsa = result is not None and result.run_kind == "dynamic"
+    rsa_ids = tuple(dict.fromkeys(str(cid) for cid in referenced_rsa_ids))
+    rsa = bool(rsa_ids)
     model = project.model.model_copy(deep=True)
     model.load_combinations = []
     model.analysis_cases = []
     model.load_cases = [lc for lc in model.load_cases if pattern_carries_loads(lc)
                         and lc.load_type != "partition" and not (rsa and lc.load_type == "seismic")]
-    keys = _ServiceKeys(model, result)
+    keys = _ServiceKeys(model, rsa_ids)
     for lc in model.load_cases:
-        if rsa and lc.load_type is not None and combination_term(lc) in ("D", "L", "F"):
-            if not result.rsa_gravity_keys or str(lc.id) not in result.rsa_gravity_keys:
-                raise ValueError(f"Missing RSA source for {lc.id}. Repeat {_repeat_spectrum(result)}.")
-            keys[lc.id] = result.rsa_gravity_keys[str(lc.id)]
-            keys.dynamic.add(keys[lc.id])
-        else:
-            keys[lc.id] = lc.id
+        keys[lc.id] = lc.id
     if rsa:
-        if not result.rsa_spectral_keys:
-            raise ValueError(f"Missing RSA directions. Repeat {_repeat_spectrum(result)}.")
-        for direction, key in result.rsa_spectral_keys.items():
-            placeholder = f"EQ_{direction.upper()}_RSA"
+        ac_by_id = {
+            str(ac.id): ac for ac in (getattr(project.model, "analysis_cases", None) or [])
+            if getattr(ac, "type", None) == "response_spectrum"
+        }
+        expanded: list[str] = []
+        for cid in rsa_ids:
+            if cid not in expanded:
+                expanded.append(cid)
+            ac = ac_by_id.get(cid)
+            if ac is None:
+                raise ValueError(f"Referenced response spectrum case {cid!r} is not defined in model.analysis_cases.")
+            pair_id = getattr(ac, "paired_case_id", None)
+            if pair_id is not None and str(pair_id) not in expanded:
+                expanded.append(str(pair_id))
+        seen_dirs: set[str] = set()
+        for cid in expanded:
+            ac = ac_by_id.get(cid)
+            if ac is None:
+                raise ValueError(f"Referenced response spectrum case {cid!r} is not defined in model.analysis_cases.")
+            direction = str(ac.direction).strip().upper()
+            if direction in seen_dirs:
+                continue
+            seen_dirs.add(direction)
+            placeholder = f"EQ_{direction}_RSA"
             if placeholder in keys:
                 raise ValueError(f"RSA direction {direction} conflicts with pattern {placeholder}.")
-            model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction.upper()))
-            keys[placeholder] = key
+            model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction))
+            keys[placeholder] = cid
             keys.spectral.add(placeholder)
-            keys.dynamic.add(key)
+            keys.dynamic.add(cid)
     return keys
 
 
@@ -164,12 +174,12 @@ def _reaction(result: Any, node_id: Any) -> Any:
     return getattr(nr, "reaction", None)
 
 
-def _repeat_spectrum(result: Any) -> str:
-    run_id = result.rsa_parent_case_id or result.stored_case_id
-    if run_id is None:
+def _repeat_spectrum(rsa_ids: tuple[str, ...]) -> str:
+    if not rsa_ids:
         return "run_response_spectrum for the original RSA case"
-    pair = "" if result.paired_case_id is None else f", paired_case_id={result.paired_case_id!r}"
-    return f"run_response_spectrum(analysis_case_id={run_id!r}{pair})"
+    if len(rsa_ids) == 1:
+        return f"run_response_spectrum(analysis_case_id={rsa_ids[0]!r})"
+    return f"run_response_spectrum(analysis_case_id={rsa_ids[0]!r}, paired_case_id={rsa_ids[1]!r})"
 
 
 def run_design(
@@ -258,7 +268,7 @@ def run_design(
     if soil_unit_weight is None:
         soil_unit_weight = defaults.SOIL_UNIT_WEIGHT.in_units(units)
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
-    service, used, missing, reason = _footing_service(project, res)
+    service, used, missing, reason = _footing_service(project, check.referenced_rsa_case_ids)
 
     try:
         design_res, detail_res = design_from_core(
@@ -295,7 +305,7 @@ def run_design(
     all_stamp_keys = sorted(used.union(check.source_keys))
     for result in (design_res, detail_res):
         result.model_fingerprint = fp
-        result.reconstruction_basis = check.reconstruction_basis
+        result.reconstruction_basis = None
         result.source_analysis_stamps = {
             key: AnalysisStamp.model_validate(project.analysis_results[key], from_attributes=True)
             for key in all_stamp_keys
@@ -366,21 +376,22 @@ def run_design(
     )
 
 
-def _footing_service(project: Any, result: Any) -> tuple[list, set[str], list[str], Optional[str]]:
+def _footing_service(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) -> tuple[list, set[str], list[str], Optional[str]]:
     """Withhold the whole bearing check on any gap. ACI 318-25 R13.2.6.1 and §13.3.1.1
     (pp. 208, 211–212), ASCE 7-22 §§2.4.1 and 2.4.5 (pp. 8–9)."""
     if not project.model.supports:
         return [], set(), [], None
     try:
-        keys = service_result_keys(project, result)
+        keys = service_result_keys(project, referenced_rsa_ids)
         reason = _footings_not_checked(keys.model)
         missing = _missing_sources(project, keys)
         if missing:
             calls = []
             if set(missing) - keys.dynamic:
                 calls.append("run_analysis")
-            if keys.dynamic.intersection(missing):
-                calls.append(_repeat_spectrum(result))
+            dyn_missing = tuple(sorted(keys.dynamic.intersection(missing)))
+            if dyn_missing:
+                calls.append(_repeat_spectrum(dyn_missing))
             gap = f"Missing or stale service results {', '.join(missing)}. Repeat {' and '.join(calls)}."
             reason = f"{reason} {gap}" if reason else f"Footings not checked: {gap}"
         if reason:

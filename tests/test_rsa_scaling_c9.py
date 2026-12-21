@@ -129,7 +129,9 @@ def _drift_run(s1: float, monkeypatch):
                                 redundancy_factor=1.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     from rsa_fixture import visible_rsa
+    from struct_agent import run_analysis
     visible_rsa(proj, "RSA")
+    assert run_analysis(proj, analysis_case_id="Static").ok
     res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
     return res, proj, captured
@@ -168,20 +170,22 @@ def test_rsa_scales_every_displacement_where_eq_12_8_7_applies(monkeypatch):
         return {nid: nr.displacement.ux for nid, nr in proj.analysis_results[case_id].node_results.items()
                 if nr.displacement is not None}
 
-    for case_id in ("RSA", "RSA_EX"):
-        u_s, u_p = ux(proj_s, case_id), ux(proj_p, case_id)
-        moving = [nid for nid in u_p if abs(u_p[nid]) > 1e-9]
-        assert moving
-        for nid in moving:
-            assert u_s[nid] == pytest.approx(factor * u_p[nid], rel=1e-9)
+    from struct_agent import evaluate_combination
+    u_s, u_p = ux(proj_s, "RSA"), ux(proj_p, "RSA")
+    moving = [nid for nid in u_p if abs(u_p[nid]) > 1e-9]
+    assert moving
+    for nid in moving:
+        assert u_s[nid] == pytest.approx(factor * u_p[nid], rel=1e-9)
     assert scaled.data["peak_lateral_displacement"] == pytest.approx(
         factor * plain.data["peak_lateral_displacement"], rel=1e-9)
 
-    # <id>_design: |gravity| plus 1.0 E (rho = 1.0) of the scaled spectral displacement; gravity is not scaled
-    d_s, d_p, rsa_p = ux(proj_s, "RSA_design"), ux(proj_p, "RSA_design"), ux(proj_p, "RSA_EX")
-    for nid in rsa_p:
-        if abs(rsa_p[nid]) > 1e-9:
-            assert abs(d_s[nid]) - abs(d_p[nid]) == pytest.approx((factor - 1.0) * abs(rsa_p[nid]), rel=1e-6)
+    env_s, _ = evaluate_combination(proj_s, next(c for c in proj_s.model.load_combinations if c.id == "ENV_STRENGTH"))
+    env_p, _ = evaluate_combination(proj_p, next(c for c in proj_p.model.load_combinations if c.id == "ENV_STRENGTH"))
+    d_s = {nid: nr.displacement.ux for nid, nr in env_s.node_results.items() if nr.displacement is not None}
+    d_p = {nid: nr.displacement.ux for nid, nr in env_p.node_results.items() if nr.displacement is not None}
+    for nid in u_p:
+        if abs(u_p[nid]) > 1e-9:
+            assert abs(d_s[nid]) - abs(d_p[nid]) == pytest.approx((factor - 1.0) * abs(u_p[nid]), rel=1e-6)
     assert "C_d/I_e" in scaled.data["displacement_basis"]
 
 
@@ -249,6 +253,8 @@ def test_rsa_story_results_table():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
+    from struct_agent import run_analysis
+    assert run_analysis(proj, analysis_case_id="Static").ok
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="both")
     assert res.ok, res.error
     checks = proj.analysis_results["RSA"].code_checks

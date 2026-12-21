@@ -1,4 +1,4 @@
-"""C21. Currency follows the results read by the design, including the selected storage key."""
+"""C21/C32. Currency follows the case results read by the design."""
 
 import pytest
 from struct_core import Project
@@ -26,7 +26,7 @@ def test_rerun_and_restore(collection):
     reopened = Project.model_validate_json(p.model_dump_json())
     assert is_current(reopened, getattr(reopened, collection)["D"])
     assert run_analysis(p, analysis_case_id="S", include_shear_deformation=True).ok
-    assert is_current(p, p.analysis_results["envelope"])
+    assert is_current(p, p.analysis_results["Dead"])
     assert stale_reasons(p, result) == ["source_analysis_rerun"]
     restored = Project.model_validate_json(p.model_dump_json())
     assert not is_current(restored, getattr(restored, collection)["D"])
@@ -34,20 +34,18 @@ def test_rerun_and_restore(collection):
     assert is_current(p, result)
 
 
-@pytest.mark.parametrize("key", ["COMB_1.4D", "Live"])
+@pytest.mark.parametrize("key", ["Dead", "Live"])
 def test_removed_source(key):
     p = _static()
     del p.analysis_results[key]
-    assert "S" in p.analysis_results
     for result in (p.design_results["D"], p.detailing_results["D"]):
         assert stale_reasons(p, result) == ["source_analysis_removed"]
 
 
 def test_run_options_are_snapshots():
     p = _static()
-    p.analysis_results["COMB_1.4D"].moment_magnified = True
+    p.analysis_results["Dead"].moment_magnified = True
     assert not is_current(p, p.design_results["D"])
-
 
 
 def test_static_refusal():
@@ -71,7 +69,7 @@ def _edited_pair():
             assert run_analysis(p, analysis_case_id="S").ok
             assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
             assert run_design(p, design_case_id="D").ok
-    assert stale_reasons(p, p.analysis_results["RSX_design"]) == ["case_definition_changed"]
+    assert stale_reasons(p, p.analysis_results["RSX"]) == ["case_definition_changed"]
     return p
 
 

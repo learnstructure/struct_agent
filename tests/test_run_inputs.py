@@ -45,8 +45,7 @@ def test_every_rsa_output(option):
     old = spectrum(p, USER_SPECTRUM)
     new = spectrum(p, USER_SPECTRUM, **option)
     assert old.case_fingerprint != new.case_fingerprint
-    for k in ("RU", "RU_EX", "dynamic_envelope"):
-        assert p.analysis_results[k].case_fingerprint == new.case_fingerprint
+    assert p.analysis_results["RU"].case_fingerprint == new.case_fingerprint
 
 
 def test_callable_samples():
@@ -64,13 +63,13 @@ def test_callable_samples():
 def test_record_scale_and_envelope(record):
     p = frame()
     assert run_time_history(p, analysis_case_id="TH", ground_motion=record, dt=DT).ok
-    prior = p.analysis_results["dynamic_envelope"]
+    prior = p.analysis_results["TH"]
     assert run_time_history(p, analysis_case_id="TH", ground_motion=record, dt=DT, record_scale=2.).ok
     latest = p.analysis_results["TH"]
     assert latest.case_fingerprint != prior.case_fingerprint
     assert is_current(p, latest) and not is_current(p, prior)
     assert stale_reasons(p, prior) == ["run_inputs_changed"]
-    assert p.analysis_results["dynamic_envelope"] is latest
+    assert "dynamic_envelope" not in p.analysis_results
 
 
 def history(p, record, amplitude):
@@ -237,7 +236,7 @@ def test_static_weight_and_pattern():
     p = frame()
     def run(pattern, weight):
         assert run_analysis(p, analysis_case_id="S", load_case_id=pattern, include_self_weight=weight).ok
-        return p.analysis_results["S"].case_fingerprint
+        return p.analysis_results[pattern].case_fingerprint
     assert len({run("Dead", True), run("Dead", False), run("Live", True)}) == 3
 
 
@@ -281,8 +280,12 @@ def test_saved_stamps():
     assert run_analysis(p, analysis_case_id="M", analysis_type="modal", num_modes=2).ok
     assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok
     spectrum(p, USER_SPECTRUM)
-    for key in ("S", "M", "TH", "RU"):
-        result = p.analysis_results[key]
+    for key, src_key in (("S", "Dead"), ("M", "M"), ("TH", "TH"), ("RU", "RU")):
+        result = p.analysis_results[src_key]
         assert is_current(p, result)
         result.case_fingerprint = saved[key]
-        assert stale_reasons(p, result) == ["computed_before_run_inputs"]
+        reasons = stale_reasons(p, result)
+        if key == "RU":
+            assert reasons and all(r.startswith("computed_before_") for r in reasons)
+        else:
+            assert reasons == ["computed_before_run_inputs"]

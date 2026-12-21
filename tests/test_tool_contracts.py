@@ -148,11 +148,11 @@ def test_string_encoded_scalar_arguments_are_decoded_or_refused():
         "set_seismic_criteria", {"sds": "None", "redundancy_factor": "1.0", "vertical_seismic_effect": "omit"})
     assert crit_prob is None
     assert crit_args == {"redundancy_factor": 1.0, "vertical_seismic_effect": "omit"}
-    assert normalize_tool_arguments("run_analysis", {"second_order": "TRUE"}) == ({"second_order": True}, None)
+    assert normalize_tool_arguments("run_analysis", {"include_self_weight": "TRUE"}) == ({"include_self_weight": True}, None)
 
     runner = _idle_runner()
     runner.project = runner._execute_tool("create_frame_model", {"num_bays": 1, "bay_width": 5.0, "num_stories": 1, "story_height": 3.0, "fc": 27580.0}).data["project"]
-    refused = runner.apply_tool_call("run_analysis", {"analysis_case_id": "S", "second_order": "maybe"})
+    refused = runner.apply_tool_call("run_analysis", {"analysis_case_id": "S", "include_self_weight": "maybe"})
     assert not refused.ok and refused.error.error_type == "invalid_input" and "true or false" in refused.error.message
 
 

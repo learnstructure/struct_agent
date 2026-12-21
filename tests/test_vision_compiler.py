@@ -154,7 +154,10 @@ class TestVisionCompiler(unittest.TestCase):
         res = run_analysis(proj, analysis_case_id="envelope", solver="fem3d")
 
         self.assertTrue(res.ok)
-        ana = proj.analysis_result
+        from struct_agent import evaluate_combination
+        comb = next(c for c in proj.model.load_combinations if "1.2D" in c.name and "1.6L" in c.name)
+        ana, needs = evaluate_combination(proj, comb)
+        self.assertFalse(needs)
         self.assertIsNotNone(ana)
 
         # Check total vertical reaction equals total load

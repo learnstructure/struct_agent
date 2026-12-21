@@ -30,12 +30,13 @@ def test_design_refuses_an_analysis_of_resized_sections():
     assert run_design(project, design_case_id="D4").ok
 
 
-def test_envelope_alias_is_the_latest_static_envelope():
+def test_case_only_static_has_no_envelope_alias():
     project = _portal()
     assert run_analysis(project, analysis_case_id="S1").ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.5, "h": 0.5}]).ok
     assert run_analysis(project, analysis_case_id="S2").ok
-    assert project.analysis_results["envelope"] is project.analysis_results["S2"]
+    assert "envelope" not in project.analysis_results and "S2" not in project.analysis_results
+    assert set(project.analysis_results) == {lc.id for lc in project.model.load_cases}
     assert run_design(project, design_case_id="D").ok
 
 
@@ -66,8 +67,7 @@ def test_reaction_summaries_are_totals_only_for_one_combination():
     from struct_agent.tools.analysis import inspect_analysis_results
 
     project = _portal()
-    env = run_analysis(project, analysis_case_id="S1").data["reactions"]
-    assert "total_vertical_reaction" not in env and "not totals" in env["note"] and env["force_unit"] == "kN"
+    assert run_analysis(project, analysis_case_id="S1").ok
     comb = next(c.id for c in project.model.load_combinations if "1.6L" in c.id)
     one = inspect_analysis_results(project, comb).data["reactions_summary"]
     assert one["max_support_vertical_reaction"]["value"] == pytest.approx(one["total_vertical_reaction"] / 2, rel=1e-3)
@@ -76,7 +76,8 @@ def test_reaction_summaries_are_totals_only_for_one_combination():
     us = create_frame_model(fc=576.0, num_bays=1, num_stories=1, bay_width=20.0, story_height=12.0, units="kip, ft",
                             col_b=1.0, col_h=1.0, beam_b=1.0, beam_h=1.5).data["project"]
     assert apply_gravity_loads(us, superimposed_dead=0.1, custom_live_load=0.05, tributary_width=15.0, occupancy="office").ok
-    assert run_analysis(us, analysis_case_id="S1").data["reactions"]["force_unit"] == "kip"
+    assert run_analysis(us, analysis_case_id="S1").ok
+    assert inspect_analysis_results(us, "Dead").data["reactions_summary"]["force_unit"] == "kip"
 
 
 def test_a_spectrum_analysis_leaves_a_static_analysis_current():

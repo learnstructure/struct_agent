@@ -79,11 +79,11 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert {"Dead": 0.7, "Superimposed Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets
 
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    ana = run_analysis(proj, analysis_case_id="ENV", second_order=True)
+    ana = run_analysis(proj, analysis_case_id="ENV")
     assert ana.ok, ana.error
-    res = proj.analysis_results["ENV"]
-    drift_x = [c for c in res.code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(x)" in c.description]
-    drift_y = [c for c in res.code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(y)" in c.description]
+    proj.second_order_method = "aci_moment_magnification"
+    drift_x = [c for c in proj.analysis_results["EQ_X"].code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(x)" in c.description]
+    drift_y = [c for c in proj.analysis_results["EQ_Y"].code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(y)" in c.description]
     assert len(drift_x) == 2 and len(drift_y) == 2
     assert drift_x[0].capacity == pytest.approx(0.020 * story_h / 1.3)
     assert drift_y[0].capacity == pytest.approx(0.020 * story_h / 1.0)

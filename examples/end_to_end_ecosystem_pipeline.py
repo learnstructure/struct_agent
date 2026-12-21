@@ -133,7 +133,6 @@ def run_pipeline():
     from struct_core.analysis_result import superpose_results
 
     factored = superpose_results({"Gravity": analysis_result}, {"Gravity": 1.4}, output_case_id="1.4D")
-    project.analysis_results["1.4D"] = factored
     design_res, detail_res = design_from_core(
         project,
         analysis_result=factored,

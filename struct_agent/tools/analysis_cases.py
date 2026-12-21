@@ -501,4 +501,54 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
     counts: Dict[str, int] = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return ToolResult.success("analysis_case_statuses", data={"rows": rows, "counts": counts})
+
+    status_by_id = {r["case_id"]: r["status"] for r in rows}
+    combo_by_id = {str(c.id): c for c in (getattr(model, "load_combinations", None) or [])}
+
+    def _leaf_deps(cid: str, visited: set) -> set:
+        if cid in visited:
+            return set()
+        visited.add(cid)
+        comb = combo_by_id.get(cid)
+        if comb is None:
+            return {cid}
+        deps: set = set()
+        for f in getattr(comb, "factors", []) or []:
+            if abs(float(f.factor)) <= 1e-12:
+                continue
+            fk = str(f.load_case_id)
+            if fk in combo_by_id and comb.combination_type == "envelope":
+                deps.update(_leaf_deps(fk, visited))
+            else:
+                deps.add(fk)
+        return deps
+
+    combinations: List[Dict[str, Any]] = []
+    for comb in getattr(model, "load_combinations", None) or []:
+        cid = str(comb.id)
+        deps = sorted(_leaf_deps(cid, set()))
+        dep_statuses = [status_by_id.get(d, "not_run") for d in deps]
+        if not deps:
+            c_status = "not_run"
+        elif "stale" in dep_statuses:
+            c_status = "stale"
+        elif "not_run" in dep_statuses:
+            c_status = "not_run"
+        elif "unknown" in dep_statuses:
+            c_status = "unknown"
+        else:
+            c_status = "current"
+        entry: Dict[str, Any] = {
+            "combination_id": cid,
+            "combination_type": comb.combination_type,
+            "kind": comb.kind,
+            "method": comb.method,
+            "status": c_status,
+            "dependencies": deps,
+        }
+        if c_status in ("stale", "not_run"):
+            affected = [d for d in deps if status_by_id.get(d, "not_run") == c_status]
+            entry["affected_cases"] = affected
+        combinations.append(entry)
+
+    return ToolResult.success("analysis_case_statuses", data={"rows": rows, "counts": counts, "combinations": combinations})

@@ -106,19 +106,18 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
 
-    res_def = run_response_spectrum(
-        proj,
-        analysis_case_id="RSA_DEF",
-        spectrum="design",
-        direction="both",
-        combination="CQC",
+    res_def_x = run_response_spectrum(
+        proj, analysis_case_id="RSA_DEF_X", spectrum="design", direction="x", combination="CQC",
     )
-    assert res_def.ok, res_def.error
-    assert res_def.data["eccentricity_ratio"] == pytest.approx(0.05)
-    assert defaults.ECCENTRICITY_RATIO.name in {d["name"] for d in res_def.data["defaults_applied"]}
-
-    tors_x = proj.analysis_results["RSA_DEF_EX"].rsa_torsion
-    tors_y = proj.analysis_results["RSA_DEF_EY"].rsa_torsion
+    res_def_y = run_response_spectrum(
+        proj, analysis_case_id="RSA_DEF_Y", spectrum="design", direction="y", combination="CQC",
+    )
+    assert res_def_x.ok, res_def_x.error
+    assert res_def_y.ok, res_def_y.error
+    assert res_def_x.data["eccentricity_ratio"] == pytest.approx(0.05)
+    assert defaults.ECCENTRICITY_RATIO.name in {d["name"] for d in res_def_x.data["defaults_applied"]}
+    tors_x = proj.analysis_results["RSA_DEF_X"].rsa_torsion
+    tors_y = proj.analysis_results["RSA_DEF_Y"].rsa_torsion
     assert tors_x is not None and tors_y is not None
     rec_x = tors_x.diaphragm_records[0]
     rec_y = tors_y.diaphragm_records[0]
@@ -127,20 +126,18 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     assert rec_x.accidental_moment == pytest.approx(rec_x.ax * 0.05 * 4.0 * rec_x.rsa_story_force, rel=1e-9)
     assert rec_y.accidental_moment == pytest.approx(rec_y.ax * 0.05 * 10.0 * rec_y.rsa_story_force, rel=1e-9)
 
-    # User value 0.07 with design envelope
     res_user = run_response_spectrum(
         proj,
         analysis_case_id="RSA_USER",
         spectrum="design",
-        direction="both",
+        direction="x",
         combination="CQC",
         eccentricity_ratio=0.07,
     )
     assert res_user.ok, res_user.error
     assert res_user.data["eccentricity_ratio"] == pytest.approx(0.07)
     assert defaults.ECCENTRICITY_RATIO.name not in {d["name"] for d in res_user.data["defaults_applied"]}
-    assert res_user.data["design_case_id"] is None
-    rec_x_u = proj.analysis_results["RSA_USER_EX"].rsa_torsion.diaphragm_records[0]
+    rec_x_u = proj.analysis_results["RSA_USER"].rsa_torsion.diaphragm_records[0]
     assert rec_x_u.eccentricity_ratio == pytest.approx(0.07)
     assert rec_x_u.accidental_moment == pytest.approx(rec_x_u.ax * 0.07 * 4.0 * rec_x_u.rsa_story_force, rel=1e-9)
 
@@ -336,7 +333,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     assert generate_load_combinations(proj).ok
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
     with pytest.raises(ValueError, match="redundancy_factor"):
-        _service_results(proj, service_result_keys(proj, None))
+        _service_results(proj, service_result_keys(proj, ()))
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", 1.0)
 
     ok_elastic = run_response_spectrum(
@@ -346,7 +343,6 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
         direction="x",
     )
     assert ok_elastic.ok
-    assert ok_elastic.data["design_case_id"] is None
 
 
 def test_tool_schemas_document_eccentricity_and_cqc_damping():

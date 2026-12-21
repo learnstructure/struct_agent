@@ -73,6 +73,58 @@ def _detect_solver(project: Any, analysis_type: str = "static") -> str:
     return "fem2d"
 
 
+def set_second_order_method(project: Any, method: Optional[str]) -> ToolResult:
+    """Set ``Project.second_order_method`` (``None`` for first-order, ``'aci_moment_magnification'`` for ACI 318-25 §6.6.4).
+
+    Changing this switch invalidates designs only (it is hashed in ``design_fingerprint``, never in
+    ``model_fingerprint`` or ``case_fingerprint``); existing analysis results remain current.
+    Refuses ``'aci_moment_magnification'`` on uncracked concrete frames with the same check as
+    ``evaluate_combination``.
+    """
+    if project is None or getattr(project, "model", None) is None:
+        return ToolResult.failure(
+            "set_second_order_method",
+            AgentError(
+                error_type="missing_input",
+                message="No Project supplied to set_second_order_method.",
+                possible_causes=["Project was never created/loaded"],
+            ),
+        )
+    allowed = (None, "aci_moment_magnification")
+    if method not in allowed:
+        return ToolResult.failure(
+            "set_second_order_method",
+            AgentError(
+                error_type="invalid_input",
+                message=(
+                    f"second_order_method must be None or 'aci_moment_magnification', got {method!r}."
+                ),
+            ),
+        )
+    if method == "aci_moment_magnification":
+        from struct_core import cracked_flexural_status
+        from .modifiers import stiffness_refusal
+
+        status = cracked_flexural_status(project.model)
+        if status.status != "cracked":
+            return ToolResult.failure(
+                "set_second_order_method",
+                AgentError(
+                    error_type="invalid_input",
+                    message="ACI 318-25 §6.6.3.1.1 requires cracked stiffness. " + stiffness_refusal(status)[1],
+                ),
+            )
+    previous = project.second_order_method
+    project.second_order_method = method
+    return ToolResult.success(
+        "set_second_order_method",
+        data={
+            "second_order_method": method,
+            "previous_method": previous,
+        },
+    )
+
+
 def run_analysis(
     project: Any,
     *,
@@ -84,7 +136,6 @@ def run_analysis(
     include_self_weight: bool = True,
     include_shear_deformation: Optional[bool] = None,
     mass_source: Optional[Any] = None,
-    second_order: bool = False,
 ) -> ToolResult:
     """
     Run finite element analysis through the struct_core adapters (fem2d or fem3d).
@@ -94,17 +145,18 @@ def run_analysis(
     project
         A ``struct_core.Project`` containing the model.
     analysis_case_id
-        A unique identifier used to store the resulting ``AnalysisResult``
-        on the project. For ``analysis_type="modal"``, passing the ID of a stored
-        ``ModalAnalysis`` case runs that case with its stored ``num_modes`` and
-        mass source.
+        For ``analysis_type="modal"``, the identifier used to store the modal
+        ``AnalysisResult`` (passing the ID of a stored ``ModalAnalysis`` case runs
+        that case with its stored ``num_modes`` and mass source). For
+        ``analysis_type="static"``, each solved load pattern is stored strictly
+        under its own pattern ID (no combinations, envelope, or summary key).
     analysis_type
         ``"static"`` (linear static) or ``"modal"`` (eigenvalue modal analysis).
     solver
         ``"auto"`` (detect based on geometry & analysis type), ``"fem2d"``, or ``"fem3d"``.
     load_case_id
-        Which load case or combination from the model to apply.
-        Defaults to ``"envelope"`` if combinations exist, else the first load case.
+        Which load pattern from the model to solve; ``None`` (or ``"ALL"``) solves
+        all load patterns. Combinations are refused (use ``evaluate_combination``).
     num_modes
         Number of modes to compute when ``analysis_type="modal"`` (default:
         ``defaults.MODAL_NUM_MODES``, 12; capped to the model's dynamic DOFs).
@@ -116,10 +168,6 @@ def run_analysis(
         Whether to consider Timoshenko shear deformation in frame/beam elements.
     mass_source
         Optional MassSource definition or ID to use for dynamic mass matrix assembly.
-    second_order
-        Include slenderness effects by moment magnification (ACI 318-25 §6.6.4): sway moments of the
-        lateral cases are magnified by the story delta_s and column moments by the member delta.
-        Requires effective cracked flexural modifiers on all concrete frames. The limit checks are stored on the envelope.
 
     A static analysis first recomputes the generated loads from the current model (member self-weight and ELF story
     forces, ``recompute_generated_loads``) and reports the values used in ``data["generated_loads"]``.
@@ -182,11 +230,11 @@ def run_analysis(
         project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
         load_case_id=load_case_id, num_modes=num_modes, include_self_weight=include_self_weight,
         include_shear_deformation=include_shear_deformation, mass_source=mass_source,
-        second_order=second_order, warnings=check,
+        warnings=check,
     )
     if result.ok and analysis_type == "static":
         stamp_results(project, new_results(project, before), STATIC, criteria_read=None, solver=resolved_solver,
-                      load_case_id=load_case_id, include_self_weight=include_self_weight, second_order=second_order)
+                      load_case_id=load_case_id, include_self_weight=include_self_weight)
     if generated is not None:
         result.data["generated_loads"] = generated
     return result
@@ -204,26 +252,15 @@ def analyse_validated_model(
     include_self_weight: bool,
     include_shear_deformation: Optional[bool],
     mass_source: Optional[Any],
-    second_order: bool,
 ) -> ToolResult:
     """The static or modal analysis of ``run_analysis`` (its parameters, every one given: the defaults are
     ``run_analysis``'s), on a model that ``check_model_for_analysis`` has passed. ``solver`` is ``'fem2d'`` or
-    ``'fem3d'``; ``warnings`` are the check's warnings, reported in the result. The response spectrum design envelope
-    runs its gravity cases with it, under its own check."""
+    ``'fem3d'``; ``warnings`` are the check's warnings, reported in the result."""
     resolved_solver = solver
     from struct_core import cracked_flexural_status
-    from .modifiers import stiffness_refusal
 
     status = cracked_flexural_status(project.model)
     cracked = status.status == "cracked"
-    if second_order and not cracked:
-        return ToolResult.failure(
-            "run_analysis",
-            AgentError(
-                error_type="invalid_input",
-                message="second_order=True requires cracked concrete frames (ACI 318-25 §6.6.4). " + stiffness_refusal(status)[1],
-            ),
-        )
 
     from struct_core.analysis_result import format_stiffness_basis
 
@@ -232,19 +269,17 @@ def analyse_validated_model(
         cracked=cracked,
         include_shear_deformation=include_shear_deformation,
     )
-    second_order_report = None
-    stability_checks: list = []
     drift_defaults: list = []  # defaults the drift checks applied (reported in the output)
     modal_defaults: list = []
     modal_mass_source_desc: Optional[str] = None
+    solved_case_ids: list[str] = []
+    solved_frame_checks: list = []
 
     # -------------------------------------------------------------
-    # Static Analysis with Linear Superposition & Enveloping
+    # Static Analysis (load patterns only; combinations are evaluated on demand)
     # -------------------------------------------------------------
     if analysis_type == "static":
-        from struct_core.analysis_result import envelope_results, superpose_results
-
-        def _solve_single_case(proj: Any, solver_name: str, target_lc_id: Optional[str]) -> Any:
+        def _solve_single_case(proj: Any, solver_name: str, target_lc_id: Any) -> Any:
             if solver_name == "fem2d":
                 from fem2d.adapters import model_from_core, result_to_core
                 struct = model_from_core(
@@ -269,25 +304,14 @@ def analyse_validated_model(
                 res = fem3d_result_to_core(struct)
                 res.analysis_case_id = target_lc_id or "LCASE1"
             res.stiffness_basis = stiffness_basis
+            res.result_type = "case"
+            res.carries_factored_actions = False
             return res
 
         load_cases = list(getattr(project.model, "load_cases", []))
         load_combinations = list(getattr(project.model, "load_combinations", []))
-        rsa_case_ids = {
-            str(ac.id)
-            for ac in (getattr(project.model, "analysis_cases", None) or [])
-            if getattr(ac, "type", None) == "response_spectrum"
-        }
-        static_combinations = [
-            c for c in load_combinations
-            if not any(str(f.load_case_id) in rsa_case_ids for f in getattr(c, "factors", []))
-        ]
-        skipped_rsa_combinations = [
-            c for c in load_combinations
-            if any(str(f.load_case_id) in rsa_case_ids for f in getattr(c, "factors", []))
-        ]
-        comb_map = {c.id: c for c in load_combinations}
-        skipped_rsa_map = {c.id: c for c in skipped_rsa_combinations}
+        comb_map = {str(c.id): c for c in load_combinations}
+        lc_by_str = {str(lc.id): lc for lc in load_cases}
         if not load_cases:
             return ToolResult.failure(
                 "run_analysis",
@@ -298,184 +322,86 @@ def analyse_validated_model(
                             "creating a model again starts it without loads.",
                 ),
             )
-        if load_case_id in skipped_rsa_map:
-            rsa_refs = sorted({
-                str(f.load_case_id)
-                for f in getattr(skipped_rsa_map[load_case_id], "factors", [])
-                if str(f.load_case_id) in rsa_case_ids
-            })
+        if load_case_id is not None and str(load_case_id) in comb_map:
             return ToolResult.failure(
                 "run_analysis",
                 AgentError(
                     error_type="invalid_input",
                     message=(
-                        f"Combination {load_case_id!r} references response spectrum analysis case(s) {rsa_refs} "
-                        "and cannot be solved by static run_analysis; evaluate it with run_response_spectrum."
+                        f"run_analysis solves load patterns only; {load_case_id!r} is a load combination. "
+                        "Run run_analysis(load_case_id=None) for all patterns and evaluate combinations "
+                        "with evaluate_combination or inspect_analysis_results."
                     ),
                 ),
             )
-        is_single_comb = load_case_id in comb_map
 
-        if is_single_comb:
-            comb = comb_map[load_case_id]
-            factors = {f.load_case_id: float(f.factor) for f in getattr(comb, "factors", [])}
-            case_results = {}
-            for lc_id in factors:
-                try:
-                    res_lc = _solve_single_case(project, resolved_solver, lc_id)
-                    case_results[lc_id] = res_lc
-                    project.analysis_results[lc_id] = res_lc
-                except Exception as exc:
-                    return ToolResult.failure(
-                        "run_analysis",
-                        AgentError(
-                            error_type="solver_failure",
-                            message=f"{resolved_solver} solver failed on case {lc_id!r}: {exc}",
-                            possible_causes=["Zero-stiffness mechanism or unstable support"],
+        if load_case_id is not None and str(load_case_id).upper() != "ALL":
+            req_key = str(load_case_id)
+            if req_key not in lc_by_str:
+                return ToolResult.failure(
+                    "run_analysis",
+                    AgentError(
+                        error_type="invalid_input",
+                        message=(
+                            f"Load pattern {load_case_id!r} not found (available: {sorted(lc_by_str)}). "
+                            "Use load_case_id=None to solve all load patterns."
                         ),
-                    )
-            comb_res = superpose_results(case_results, factors, output_case_id=comb.id)
-            comb_res.stiffness_basis = stiffness_basis
-            comb_res.result_type = "combination"
-            is_strength = getattr(comb, "kind", "strength") == "strength" and getattr(comb, "method", "LRFD") == "LRFD"
-            comb_res.carries_factored_actions = is_strength
-            project.analysis_results[comb.id] = comb_res
-            project.analysis_results[analysis_case_id] = comb_res
-            analysis_result = comb_res
+                    ),
+                )
+            targets = [lc_by_str[req_key]]
+        else:
+            targets = load_cases
 
-        elif (
-            load_case_id
-            and str(load_case_id).upper() not in ("ALL", "TOTAL", "ENVELOPE")
-        ):
+        case_results = {}
+        for lc in targets:
             try:
-                analysis_result = _solve_single_case(project, resolved_solver, load_case_id)
-                analysis_result.result_type = "case"
-                analysis_result.carries_factored_actions = False
-                project.analysis_results[load_case_id] = analysis_result
-                project.analysis_results[analysis_case_id] = analysis_result
+                res_lc = _solve_single_case(project, resolved_solver, lc.id)
+                case_results[lc.id] = res_lc
             except Exception as exc:
                 return ToolResult.failure(
                     "run_analysis",
                     AgentError(
                         error_type="solver_failure",
-                        message=f"{resolved_solver} solver failed on case {load_case_id!r}: {exc}",
-                        possible_causes=["Zero-stiffness mechanism or invalid loading"],
+                        message=f"{resolved_solver} solver failed on case {lc.id!r}: {exc}",
+                        possible_causes=["Zero-stiffness mechanism or unstable support"],
                     ),
                 )
-        else:
-            # 1. Solve each primary load case independently
-            case_results = {}
-            if load_cases:
-                for lc in load_cases:
-                    try:
-                        res_lc = _solve_single_case(project, resolved_solver, lc.id)
-                        case_results[lc.id] = res_lc
-                        project.analysis_results[lc.id] = res_lc
-                    except Exception as exc:
-                        return ToolResult.failure(
-                            "run_analysis",
-                            AgentError(
-                                error_type="solver_failure",
-                                message=f"{resolved_solver} solver failed on case {lc.id!r}: {exc}",
-                                possible_causes=["Zero-stiffness mechanism or unstable support"],
-                            ),
-                        )
-            else:
-                try:
-                    res_def = _solve_single_case(project, resolved_solver, "LCASE1")
-                    case_results["LCASE1"] = res_def
-                    project.analysis_results["LCASE1"] = res_def
-                except Exception as exc:
-                    return ToolResult.failure(
-                        "run_analysis",
-                        AgentError(
-                            error_type="solver_failure",
-                            message=f"{resolved_solver} solver failed on default load case: {exc}",
-                            possible_causes=["Zero-stiffness mechanism or unstable support"],
-                        ),
-                    )
 
-            if static_combinations or len(case_results) > 1:
-                try:
-                    drift_report, stability_checks = _elf_drift_checks(
-                        project, case_results, drift_defaults, status
-                    )
-                except Exception as exc:
-                    return ToolResult.failure(
-                        "run_analysis",
-                        AgentError(
-                            error_type="drift_check_failure",
-                            message=f"Story drift / stability (ASCE 7-22 §12.12, §12.8.7) evaluation failed: {exc}",
-                        ),
-                    )
-
-            if skipped_rsa_combinations:
-                analysis_notes.append(
-                    f"Skipped {len(skipped_rsa_combinations)} combination(s) referencing response spectrum "
-                    "analysis case(s); evaluate them with run_response_spectrum."
+        if load_case_id is None or str(load_case_id).upper() == "ALL":
+            # Attach ASCE 7-22 §§12.8.6, 12.8.7, 12.12.1 drift & stability checks directly to ELF pattern results
+            try:
+                _attach_elf_drift_checks(project, case_results, drift_defaults, status)
+            except Exception as exc:
+                return ToolResult.failure(
+                    "run_analysis",
+                    AgentError(
+                        error_type="drift_check_failure",
+                        message=f"Story drift / stability (ASCE 7-22 §12.12, §12.8.7) evaluation failed: {exc}",
+                    ),
                 )
 
-            # 2. Linear Superposition for Static Combinations
-            if static_combinations:
-                def _superpose_all(results: dict) -> list:
-                    out = []
-                    for comb in static_combinations:
-                        factors = {f.load_case_id: float(f.factor) for f in getattr(comb, "factors", [])}
-                        comb_res = superpose_results(results, factors, output_case_id=comb.id)
-                        comb_res.stiffness_basis = stiffness_basis
-                        comb_res.result_type = "combination"
-                        is_strength = getattr(comb, "kind", "strength") == "strength" and getattr(comb, "method", "LRFD") == "LRFD"
-                        comb_res.carries_factored_actions = is_strength
-                        out.append(comb_res)
-                    return out
+        for lc in targets:
+            res_lc = case_results[lc.id]
+            for note in analysis_notes:
+                if note not in res_lc.notes:
+                    res_lc.notes.append(note)
+            validation = validate_analysis(res_lc)
+            if not validation.ok:
+                return ToolResult.failure(
+                    "run_analysis",
+                    AgentError(
+                        error_type="empty_result",
+                        message=f"Analysis of load pattern {lc.id!r} produced no usable results.",
+                        possible_causes=validation.error.possible_causes if validation.error else [],
+                    ),
+                    data={"analysis_case_id": str(lc.id)},
+                )
+            project.analysis_results[lc.id] = res_lc
+            solved_case_ids.append(str(lc.id))
+            solved_frame_checks.extend(res_lc.code_checks)
 
-                comb_results = _superpose_all(case_results)
-                story_flex_dict = None
-                if second_order:
-                    try:
-                        comb_results, second_order_report, story_flex_dict = _apply_second_order(
-                            project, case_results, static_combinations, comb_results, _superpose_all
-                        )
-                    except Exception as exc:
-                        return ToolResult.failure(
-                            "run_analysis",
-                            AgentError(
-                                error_type="second_order_failure",
-                                message=f"Slenderness (ACI 318-25 §6.6.4) evaluation failed: {exc}",
-                            ),
-                        )
-                for comb_res in comb_results:
-                    if story_flex_dict is not None:
-                        comb_res.story_flexibility = story_flex_dict
-                    project.analysis_results[comb_res.analysis_case_id] = comb_res
-                # 3. Compile Governing Envelope across combinations
-                envelope_res = envelope_results(comb_results, output_case_id=analysis_case_id)
-                envelope_res.result_type = "envelope"
-                envelope_res.carries_factored_actions = True
-                envelope_res.stiffness_basis = stiffness_basis
-                envelope_res.story_flexibility = story_flex_dict
-                envelope_res.drift_stability = drift_report
-                envelope_res.code_checks = (second_order_report.checks if second_order_report else []) + stability_checks
-                project.analysis_results[analysis_case_id] = envelope_res
-                project.analysis_results["envelope"] = envelope_res  # the latest static envelope
-                analysis_result = envelope_res
-            else:
-                # No combinations defined: compute governing envelope across the solved cases
-                if len(case_results) == 1:
-                    raw_res = list(case_results.values())[0].model_copy(deep=True)
-                    raw_res.analysis_case_id = analysis_case_id
-                    raw_res.result_type = "case"
-                else:
-                    raw_res = envelope_results(list(case_results.values()), output_case_id=analysis_case_id)
-                    raw_res.result_type = "envelope"
-                    raw_res.drift_stability = drift_report
-                    raw_res.code_checks = stability_checks
-                raw_res.stiffness_basis = stiffness_basis
-                raw_res.carries_factored_actions = False
-                project.analysis_results[analysis_case_id] = raw_res
-                analysis_result = raw_res
-
-        project.active_analysis_case = analysis_case_id
+        analysis_result = case_results[targets[0].id]
+        project.active_analysis_case = solved_case_ids[0]
 
     elif analysis_type == "modal":
         try:
@@ -692,24 +618,24 @@ def analyse_validated_model(
     else:
         raise ValueError(f"analyse_validated_model runs a static or modal analysis, got {analysis_type!r}")
 
-    for note in analysis_notes:
-        if note not in analysis_result.notes:
-            analysis_result.notes.append(note)
-    project.analysis_results[analysis_case_id] = analysis_result
-
-    validation = validate_analysis(analysis_result)
-    if not validation.ok:
-        return ToolResult.failure(
-            "run_analysis",
-            AgentError(
-                error_type="empty_result",
-                message="Analysis completed but produced no usable results.",
-                possible_causes=validation.error.possible_causes if validation.error else [],
-            ),
-            data={"analysis_case_id": analysis_case_id},
-        )
-
     if analysis_type == "modal":
+        for note in analysis_notes:
+            if note not in analysis_result.notes:
+                analysis_result.notes.append(note)
+        project.analysis_results[analysis_case_id] = analysis_result
+
+        validation = validate_analysis(analysis_result)
+        if not validation.ok:
+            return ToolResult.failure(
+                "run_analysis",
+                AgentError(
+                    error_type="empty_result",
+                    message="Analysis completed but produced no usable results.",
+                    possible_causes=validation.error.possible_causes if validation.error else [],
+                ),
+                data={"analysis_case_id": analysis_case_id},
+            )
+
         stamp_results(project, [analysis_result], DYNAMIC, mass_source=mass_source, criteria_read=None,
                       stored_case_id=None if stored_case is None else str(stored_case.id),
                       solver=resolved_solver, num_modes=requested_modes)
@@ -720,25 +646,24 @@ def analyse_validated_model(
         "n_element_results": len(analysis_result.element_results),
         "stiffness_basis": stiffness_basis,
     }
+    if analysis_type == "static":
+        out_data["solved_case_ids"] = solved_case_ids
     if analysis_notes:
         out_data["notes"] = list(analysis_notes)
-    if analysis_type == "static" and load_case_id not in comb_map and skipped_rsa_combinations:
-        out_data["skipped_rsa_combinations"] = [str(c.id) for c in skipped_rsa_combinations]
     if warnings:
         out_data["warnings"] = warnings
-    if second_order_report is not None:
-        out_data["second_order"] = second_order_report.as_dict()["stories"]
     if modal_mass_source_desc is not None:
         out_data["mass_source"] = modal_mass_source_desc
     all_defaults = [*drift_defaults, *modal_defaults]
     if all_defaults:
         out_data["defaults_applied"] = [d.model_dump() for d in all_defaults]
-    if analysis_result.code_checks:
-        dcr_checks = [c for c in analysis_result.code_checks if c.dcr is not None]
+    frame_checks = solved_frame_checks if analysis_type == "static" else analysis_result.code_checks
+    if frame_checks:
+        dcr_checks = [c for c in frame_checks if c.dcr is not None]
         worst = max(dcr_checks, key=lambda c: float(c.dcr)) if dcr_checks else None
         out_data["frame_checks"] = {
-            "n_checks": len(analysis_result.code_checks),
-            "all_passed": all(c.passed for c in analysis_result.code_checks),
+            "n_checks": len(frame_checks),
+            "all_passed": all(c.passed for c in frame_checks),
             "governing": (
                 {"clause": worst.clause, "description": worst.description, "dcr": round(float(worst.dcr), 4)}
                 if worst is not None else None
@@ -750,8 +675,9 @@ def analyse_validated_model(
         out_data["periods"] = [round(m.period, 4) for m in analysis_result.modal_result.modes]
         out_data.update(modal_participation(project, analysis_result.modal_result.modes))
 
-    if getattr(analysis_result, "node_reactions", None):
-        out_data["reactions"] = _reaction_summary(project, analysis_result, details=False)
+    if analysis_type == "modal" or len(solved_case_ids) == 1:
+        if getattr(analysis_result, "node_reactions", None):
+            out_data["reactions"] = _reaction_summary(project, analysis_result, details=False)
 
     return ToolResult.success(
         "run_analysis",
@@ -856,67 +782,60 @@ def _dead_and_live_ids(model: Any) -> tuple:
     return dead, live
 
 
-def _apply_second_order(project: Any, case_results: dict, combinations: list, first_order: list, superpose_all) -> tuple:
-    """ACI 318-25 §6.6.4 moment magnification of the combination results (static analysis)."""
-    from .frame_stability import (
-        SecondOrderReport,
-        classify_lateral_cases,
-        magnify_member_curvature,
-        magnify_sway_cases,
-        static_flexibility,
-    )
-
-    report = SecondOrderReport()
-    lateral = classify_lateral_cases(project.model, case_results)
-    magnified_cases = case_results
-    flex_dict: dict = {}
-    if lateral:
-        flexibility = static_flexibility(project, case_results, lateral)
-        for (s_idx, d), val in flexibility.items():
-            flex_dict.setdefault(d, {})[int(s_idx)] = float(val)
-        magnified_cases = magnify_sway_cases(project, case_results, combinations, lateral, flexibility, report)
-    second = superpose_all(magnified_cases) if lateral else first_order
-    dead_ids, _ = _dead_and_live_ids(project.model)
-    first_by_id = {r.analysis_case_id: r for r in first_order}
-    combos = magnify_member_curvature(project, second, first_by_id, case_results, combinations, dead_ids, report)
-    return combos, report, flex_dict
-
-
-def _elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, flexure: Any) -> tuple:
-    """ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 checks from the retained ELF lateral cases."""
+def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, flexure: Any) -> None:
+    """Attach ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 drift/stability checks to each solved ELF lateral pattern."""
     from struct_core import frame_stories
     from struct_interpret.asce7_22.drift_stability import unchecked_report
 
     from .frame_stability import drift_and_stability_checks, gravity_story_load, story_drifts, story_shear
+    from .modifiers import unchecked_stiffness
 
     analysis = project.elf_analysis
-    if flexure.status != "cracked":
-        from .modifiers import unchecked_stiffness
-        return unchecked_stiffness("elf", flexure), []
-    if project.seismic_criteria is None:
-        return unchecked_report("elf", "no_criteria"), []
-    stories = frame_stories(project.model)
-    if not stories:
-        return unchecked_report("elf", "no_frame_stories"), []
     if analysis is None or not analysis.lateral_case_ids:
-        return unchecked_report("elf", "no_elf_basis"), []
+        return
+    elf_pairs = [(cid, direction) for cid, direction in zip(analysis.lateral_case_ids, analysis.directions)
+                 if cid in case_results]
+    if not elf_pairs:
+        return
+    if flexure.status != "cracked":
+        rep = unchecked_stiffness("elf", flexure)
+        for cid, _ in elf_pairs:
+            case_results[cid].drift_stability = rep
+        return
+    if project.seismic_criteria is None:
+        rep = unchecked_report("elf", "no_criteria")
+        for cid, _ in elf_pairs:
+            case_results[cid].drift_stability = rep
+        return
     model = project.model
+    stories = frame_stories(model)
+    if not stories:
+        rep = unchecked_report("elf", "no_frame_stories")
+        for cid, _ in elf_pairs:
+            case_results[cid].drift_stability = rep
+        return
+    dead_ids, live_ids = _dead_and_live_ids(model)
+    px = gravity_story_load(project, case_results, dead_ids, live_ids)
     cases = {lc.id: lc for lc in model.load_cases}
-    drifts, shears = {}, {}
-    for cid, direction in zip(analysis.lateral_case_ids, analysis.directions):
-        if cid not in case_results:
-            raise ValueError(f"Seismic lateral case {cid!r} was not analysed.")
+    seen_defaults = {(d.name, d.applies_to) for d in defaults_applied}
+    for cid, direction in elf_pairs:
+        drifts, shears = {}, {}
         for story in stories:
             d = story_drifts(model, case_results[cid], story, direction)
             d_max = max(d, key=abs)
             d_mean = sum(d) / len(d)
             key = (story.index, direction)
-            if key not in drifts or abs(d_max) > abs(drifts[key][0]):
-                drifts[key] = (d_max, d_mean)
-                shears[key] = story_shear(model, cases[cid], story, direction)
-    dead_ids, live_ids = _dead_and_live_ids(model)
-    px = gravity_story_load(project, case_results, dead_ids, live_ids)
-    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure="elf")
+            drifts[key] = (d_max, d_mean)
+            shears[key] = story_shear(model, cases[cid], story, direction)
+        local_defaults: list = []
+        report, checks = drift_and_stability_checks(project, drifts, shears, px, local_defaults, procedure="elf")
+        case_results[cid].drift_stability = report
+        case_results[cid].code_checks = checks
+        for d_item in local_defaults:
+            dk = (d_item.name, d_item.applies_to)
+            if dk not in seen_defaults:
+                seen_defaults.add(dk)
+                defaults_applied.append(d_item)
 
 
 def _reaction_summary(project: Any, result: Any, details: bool) -> dict:
@@ -962,7 +881,7 @@ def inspect_analysis_results(
     ``'shear'``, or ``'axial'``; default ``defaults.ANALYSIS_SORT_BY``), selected by ``element_ids``, ``stories``,
     and ``member_types`` (``result_filters``); the support reactions; and the modes or the time history. The ``filter``
     record counts the members left out."""
-    if project is None or not getattr(project, "analysis_results", None):
+    if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
             "inspect_analysis_results",
             AgentError(
@@ -972,17 +891,48 @@ def inspect_analysis_results(
             ),
         )
 
-    result = project.analysis_results.get(analysis_case_id)
+    evaluated_combo = None
+    result = (getattr(project, "analysis_results", None) or {}).get(analysis_case_id)
     if result is None:
-        available = list(project.analysis_results.keys())
-        return ToolResult.failure(
-            "inspect_analysis_results",
-            AgentError(
-                error_type="unknown_case",
-                message=f"Analysis case {analysis_case_id!r} not found.",
-                possible_causes=[f"Available cases: {available}"],
-            ),
+        comb = next(
+            (c for c in (getattr(project.model, "load_combinations", None) or [])
+             if str(c.id) == str(analysis_case_id)),
+            None,
         )
+        if comb is not None:
+            from .combination_evaluation import evaluate_combination
+
+            try:
+                eval_res, required = evaluate_combination(project, comb)
+            except ValueError as exc:
+                return ToolResult.failure(
+                    "inspect_analysis_results",
+                    AgentError(error_type="invalid_input", message=str(exc)),
+                )
+            if required:
+                return ToolResult.failure(
+                    "inspect_analysis_results",
+                    AgentError(
+                        error_type="missing_result",
+                        message=(
+                            f"Cannot evaluate combination {analysis_case_id!r}. Required analyses: "
+                            + "; ".join(r.instruction() for r in required)
+                        ),
+                    ),
+                )
+            result = eval_res
+            evaluated_combo = comb
+        else:
+            available_cases = list((getattr(project, "analysis_results", None) or {}).keys())
+            available_combos = [str(c.id) for c in (getattr(project.model, "load_combinations", None) or [])]
+            return ToolResult.failure(
+                "inspect_analysis_results",
+                AgentError(
+                    error_type="unknown_case",
+                    message=f"Analysis case or combination {analysis_case_id!r} not found.",
+                    possible_causes=[f"Available results: {available_cases}; combinations: {available_combos}"],
+                ),
+            )
 
     from .result_filters import ANALYSIS_SORT_FIELDS, filter_refusal, member_index, select_members
 
@@ -1013,6 +963,9 @@ def inspect_analysis_results(
         "elements": {eid: {"member_type": index[eid][0], "story": index[eid][1], **rows[eid]} for eid in kept},
         "filter": record,
     }
+    if evaluated_combo is not None:
+        summary["evaluated"] = True
+        summary["combination_type"] = evaluated_combo.combination_type
 
     if getattr(result, "modal_result", None) and getattr(result.modal_result, "modes", None):
         summary["modal"] = {

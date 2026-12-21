@@ -82,29 +82,34 @@ def _portal_project(col_roll: float) -> Project:
 
 
 def test_agent_second_order_analysis_and_design_invariant_for_180_degree_columns():
+    from struct_agent import evaluate_combination
+
     p0 = _portal_project(0.0)
     p180 = _portal_project(180.0)
 
     assert apply_aci_stiffness_modifiers(p0, mode="aci_cracked").ok
-    a0 = run_analysis(p0, analysis_case_id="ENV", second_order=True)
+    a0 = run_analysis(p0, analysis_case_id="ENV")
     assert apply_aci_stiffness_modifiers(p180, mode="aci_cracked").ok
-    a180 = run_analysis(p180, analysis_case_id="ENV", second_order=True)
+    a180 = run_analysis(p180, analysis_case_id="ENV")
     assert a0.ok and a180.ok
+    p0.second_order_method = "aci_moment_magnification"
+    p180.second_order_method = "aci_moment_magnification"
 
     # Magnified combination moments on columns are negated, with identical stability checks
-    res0 = p0.analysis_results["1.2D+1.0W+0.5L"]
-    res180 = p180.analysis_results["1.2D+1.0W+0.5L"]
+    c0_def = next(c for c in p0.model.load_combinations if c.id == "1.2D+1.0W+0.5L")
+    c180_def = next(c for c in p180.model.load_combinations if c.id == "1.2D+1.0W+0.5L")
+    res0, n0 = evaluate_combination(p0, c0_def)
+    res180, n180 = evaluate_combination(p180, c180_def)
+    assert not n0 and not n180
     for cid in ("C1", "C2"):
         for sf0, sf180 in zip(res0.element_results[cid].forces, res180.element_results[cid].forces):
             assert sf180.P == pytest.approx(sf0.P, abs=1e-9)
             assert sf180.V2 == pytest.approx(-sf0.V2, abs=1e-9)
             assert sf180.M3 == pytest.approx(-sf0.M3, abs=1e-9)
 
-    env0 = p0.analysis_results["ENV"]
-    env180 = p180.analysis_results["ENV"]
-    assert len(env0.code_checks) == len(env180.code_checks)
-    assert len(env0.code_checks) > 0
-    for c0, c180 in zip(env0.code_checks, env180.code_checks):
+    assert len(res0.code_checks) == len(res180.code_checks)
+    assert len(res0.code_checks) > 0
+    for c0, c180 in zip(res0.code_checks, res180.code_checks):
         assert c180.clause == c0.clause
         assert c180.dcr == pytest.approx(c0.dcr, rel=1e-9)
 
