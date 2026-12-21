@@ -430,26 +430,47 @@ def _footings_not_checked(model: Any) -> Optional[str]:
 
 
 def _footing_summary(design_res: Any) -> dict[str, Any]:
-    """Number of footings, the governing one, and the checks that fail (with their messages)."""
+    """Number of footings, the governing one, and the checks that fail (with their structured fields)."""
     footings = {eid: r for eid, r in design_res.element_results.items() if getattr(r, "member_type", None) == "footing"}
     if not footings:
         return {"n_footings": 0}
     gov_id, gov = max(footings.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
     failing = []
     for eid, r in footings.items():
-        checks = [("flexure", r.flexure), ("shear", r.shear)] + [(c.description, c) for c in (r.code_checks or [])]
-        for name, chk in checks:
+        checks = [("footing_flexure", "flexure", r.flexure), ("footing_shear", "shear", r.shear)] + [
+            (c.limit_state, c.description, c) for c in (r.code_checks or [])
+        ]
+        for limit_state, name, chk in checks:
             if chk is not None and float(getattr(chk, "dcr", 0.0) or 0.0) > 1.0:
                 msgs = [m for m in (getattr(chk, "messages", None) or []) if m][:2]
-                failing.append({"footing": str(eid), "check": name, "dcr": round(float(chk.dcr), 3), "messages": msgs})
+                chk_remedy = getattr(chk, "remedy", None)
+                if chk_remedy is None and limit_state == r.governing_limit_state:
+                    chk_remedy = getattr(r, "remedy", None)
+                failing.append({
+                    "footing": str(eid),
+                    "check": name,
+                    "limit_state": limit_state,
+                    "dcr": round(float(chk.dcr), 3),
+                    "remedy": chk_remedy.model_dump() if chk_remedy is not None else None,
+                    "messages": msgs,
+                })
     return {"n_footings": len(footings), "governing_footing": str(gov_id),
             "governing_footing_dcr": round(float(gov.governing_dcr or 0.0), 3), "failing_footing_checks": failing[:10]}
+
+
+def _remedy_dict(remedy: Any) -> Optional[dict[str, Any]]:
+    return None if remedy is None else remedy.model_dump()
+
+
+def _member_governing(r: Any) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+    """Read (governing_limit_state, remedy_dict) strictly from the member result's structured fields."""
+    return getattr(r, "governing_limit_state", None), _remedy_dict(getattr(r, "remedy", None))
 
 
 def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     """Governing demand-capacity summary of the structure: beams, columns, and frame-level checks; a footing that
     fails governs too (``foundation_governing_dcr`` reports the footings in any case), and ``passed`` requires every
-    footing to pass."""
+    footing to pass. Reads stable ``limit_state`` and ``remedy`` from the structured result fields."""
     frame = {
         eid: r for eid, r in design_res.element_results.items()
         if getattr(r, "member_type", None) in ("beam", "column")
@@ -469,8 +490,10 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     failing_system_checks = [
         {
             "clause": c.clause,
+            "limit_state": getattr(c, "limit_state", None),
             "description": c.description,
             "dcr": round(float(c.dcr), 4) if c.dcr is not None else None,
+            "remedy": _remedy_dict(getattr(c, "remedy", None)),
             "messages": list(c.messages or []),
         }
         for c in system_checks_raw if not getattr(c, "passed", True)
@@ -481,6 +504,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         "governing_member_id": None,
         "governing_member_type": None,
         "governing_limit_state": None,
+        "governing_remedy": None,
         "dcr_flexure": None,
         "dcr_shear": None,
         "foundation_governing_dcr": max(footings) if footings else None,
@@ -500,36 +524,24 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     footing_results = {eid: r for eid, r in design_res.element_results.items()
                        if getattr(r, "member_type", None) == "footing"}
 
-    def footing_state(r: Any) -> str:
-        states = [(float(r.flexure.dcr) if r.flexure is not None else 0.0, "Footing flexure (ACI 318-25 §13.3.3)"),
-                  (float(r.shear.dcr) if r.shear is not None else 0.0, "Footing one-/two-way shear (ACI 318-25 §22.5, §22.6)")]
-        states += [(float(c.dcr), f"{c.description} ({c.clause})") for c in (r.code_checks or []) if c.dcr is not None]
-        return max(states, key=lambda item: item[0])[1]
-
     if not frame:
         ftg_id, ftg = max(footing_results.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
+        state, remedy = _member_governing(ftg)
+        passed = footing_ok and all_elem_passed and all_sys_passed and torsion_ok
         summary.update(
             governing_dcr=float(ftg.governing_dcr or 0.0),
-            passed=footing_ok and all_elem_passed and all_sys_passed and torsion_ok,
+            passed=passed,
             governing_member_id=str(ftg_id),
             governing_member_type="footing",
-            governing_limit_state=footing_state(ftg),
+            governing_limit_state=state,
+            governing_remedy=None if passed else remedy,
         )
         return summary
 
     gov_id, gov = max(frame.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
     dcr_flex = float(gov.flexure.dcr) if gov.flexure is not None else 0.0
     dcr_shear = float(gov.shear.dcr) if gov.shear is not None else 0.0
-    if gov.member_type == "column":
-        states = [
-            (dcr_flex, "Column axial-flexure (P-M) interaction (ACI 318 §22.4)"),
-            (dcr_shear, "Column shear (ACI 318 §22.5)"),
-        ]
-    else:
-        states = [(dcr_flex, "Beam flexure (ACI 318 §22.3)"), (dcr_shear, "Beam shear (ACI 318 §22.5)")]
-    # Additional code checks (e.g. beam ductility §9.3.3.1, torsion §22.7) carry their own clause
-    states += [(float(c.dcr), f"{c.description} ({c.clause})") for c in (gov.code_checks or []) if c.dcr is not None]
-    state = max(states, key=lambda item: item[0])[1]
+    state, remedy = _member_governing(gov)
     governing = float(gov.governing_dcr or 0.0)
     member_id, member_type = str(gov_id), gov.member_type
     # Frame-level checks (joints, slenderness limits, story drift, stability) may govern
@@ -538,7 +550,8 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         worst = max(dcr_system_checks, key=lambda c: float(c.dcr))
         if float(worst.dcr) > governing:
             governing = float(worst.dcr)
-            state = f"{worst.description} ({worst.clause})"
+            state = getattr(worst, "limit_state", None)
+            remedy = _remedy_dict(getattr(worst, "remedy", None))
             member_id, member_type = None, "frame"
     # A footing is sized to pass, so its ratio is near 1.0 by construction and says nothing about the frame; it
     # governs only when it fails (no isolated footing within the sizer's range is stable, within the allowable
@@ -547,15 +560,19 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         ftg_id, ftg = max(footing_results.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
         if float(ftg.governing_dcr or 0.0) > max(governing, 1.0):
             governing = float(ftg.governing_dcr)
-            state = footing_state(ftg)
+            state, remedy = _member_governing(ftg)
             member_id, member_type = str(ftg_id), "footing"
+    passed = governing <= 1.0 and footing_ok and all_elem_passed and all_sys_passed and torsion_ok
+    if not passed and remedy is None:
+        remedy = _remedy_dict(getattr(design_res, "governing_remedy", None))
     d_units = getattr(design_res, "units", None)
     summary.update(
         governing_dcr=governing,
-        passed=governing <= 1.0 and footing_ok and all_elem_passed and all_sys_passed and torsion_ok,
+        passed=passed,
         governing_member_id=member_id,
         governing_member_type=member_type,
         governing_limit_state=state,
+        governing_remedy=None if passed else remedy,
         dcr_flexure=dcr_flex,
         dcr_shear=dcr_shear,
         n_system_checks=len(system_checks),
@@ -607,6 +624,8 @@ def inspect_design_results(
         entry = {
             "member_type": getattr(elem_des, "member_type", None),
             "governing_dcr": float(getattr(elem_des, "governing_dcr", 0.0) or 0.0),
+            "governing_limit_state": getattr(elem_des, "governing_limit_state", None),
+            "remedy": _remedy_dict(getattr(elem_des, "remedy", None)),
             "passed": bool(getattr(elem_des, "passed", False)),
         }
         # Footings are sized by run_design: their plan dimensions and thickness, model length unit

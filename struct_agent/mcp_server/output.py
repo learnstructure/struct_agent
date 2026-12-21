@@ -27,7 +27,9 @@ OUTPUT_LIMIT = 40_000
 RESULTS_FOLDER = "mcp_results"
 # Keys of a result's data kept whole above the limit, because the engineer must see them (P14, rule 13: a closed set
 # of key names, never text matching)
-KEPT_KEYS: Tuple[str, ...] = ("defaults_applied", "not_checked", "not_read", "messages", "warnings", "notes")
+KEPT_KEYS: Tuple[str, ...] = (
+    "defaults_applied", "not_checked", "not_read", "messages", "warnings", "notes", "governing_remedy",
+)
 # The arguments that narrow a tool's result (tool -> parameters), named in the summary
 FILTER_ARGUMENTS: Dict[str, Tuple[str, ...]] = {
     "inspect_analysis_results": ("element_ids", "stories", "member_types", "max_items"),

@@ -172,6 +172,7 @@ def magnify_sway_cases(
             report.checks.append(
                 CodeCheckResult(
                     clause="ACI 318-25 §6.6.4.6.2",
+                    limit_state="slenderness_sway",
                     description=f"Story {story.index + 1} ({direction}): sway magnifier delta_s = 1/(1-Q) within Eq. (a) limit 1.5",
                     demand=delta_s if math.isfinite(delta_s) else 1e9,
                     capacity=SWAY_MAGNIFIER_EQ_A_LIMIT,
@@ -322,6 +323,7 @@ def magnify_member_curvature(
         report.checks.append(
             CodeCheckResult(
                 clause="ACI 318-25 §6.6.4.5.2",
+                limit_state="slenderness_buckling",
                 description=f"Story {s.index + 1}: column stability Pu < 0.75 Pc (governing column {eid})",
                 demand=ratio_pc, capacity=1.0, dcr=ratio_pc, passed=bool(ratio_pc < 1.0),
             )
@@ -330,6 +332,7 @@ def magnify_member_curvature(
         report.checks.append(
             CodeCheckResult(
                 clause="ACI 318-25 §6.2.5.3",
+                limit_state="slenderness_second_order_ratio",
                 description=f"Story {s.index + 1}: second-order end moment <= 1.4 x first-order (governing column {eid})",
                 demand=ratio, capacity=sl.SECOND_ORDER_MOMENT_RATIO_LIMIT,
                 dcr=ratio / sl.SECOND_ORDER_MOMENT_RATIO_LIMIT,

@@ -12,6 +12,10 @@ can call.
 
 This package contains no engineering calculations of its own.
 
+Design tools (`run_design`, `inspect_design_results`) report each check's stable `governing_limit_state` and
+deterministic `remedy` / `governing_remedy` directly from `struct_core` / `aci318`. The resizing prompt delegates
+remedy selection to those reported fields.
+
 ---
 
 ## Evaluate a load combination

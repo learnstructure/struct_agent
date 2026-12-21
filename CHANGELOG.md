@@ -6,6 +6,20 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C35, 21 December 2026 (D26 stage 1)
+
+- Tagged `CodeCheckResult.limit_state` in `tools/frame_stability.py` (`"slenderness_sway"`,
+  `"slenderness_buckling"`, `"slenderness_second_order_ratio"`).
+- `governing_frame_summary`, `run_design`, and `inspect_design_results` now read `governing_limit_state` and
+  `remedy` / `governing_remedy` strictly from the structured `struct_core` fields (no text parsing or derived
+  fallback: pre-C35 stored designs without those fields report `None`). Added `limit_state` and `remedy` to
+  `failing_system_checks`, `failing_footing_checks`, and per-member entries in `inspect_design_results`.
+- Replaced the hardcoded remedy mapping in `llm/prompts.py` (`REFLECTION_STAGE`) with an instruction to follow
+  the reported `governing_remedy`.
+- Updated `run_design` and `inspect_design_results` tool schema descriptions (also served by MCP) and added
+  `"governing_remedy"` to `mcp_server/output.py` `KEPT_KEYS`.
+- Tests: `tests/test_limit_states_and_remedies.py`.
+
 ### Added — C34, 21 December 2026
 
 - Regression test `tests/test_c34_no_made_up_pass.py`: a design made from detailing alone lists no member in

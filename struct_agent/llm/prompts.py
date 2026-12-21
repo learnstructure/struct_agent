@@ -126,15 +126,15 @@ You have access to a suite of validated, deterministic engineering tools coverin
 
 
 REFLECTION_STAGE = """   Stage 6: AUTONOMOUS REFLECTION & OPTIMIZATION LOOP:
-      - If any member fails (Governing DCR > 1.0):
-        * Identify which elements or checks failed and why (`governing_limit_state`). Member flexure, shear, or axial failures call for a larger member. Joint shear, strong-column/weak-beam, and column confinement failures (`governing_member_type="frame"` or a column) call for larger columns. Story drift, stability, or slenderness failures call for stiffer members, usually larger columns and deeper beams. A failing footing (`governing_member_type="footing"`) is not a member failure: `run_design` already sizes the footings, so it means no isolated footing within its range works (see `foundations.failing_footing_checks`); report it with its failing check instead of enlarging members for it.
-        * Enlarge failing member sections using `modify_project`:
+      - If any check fails (Governing DCR > 1.0 or `passed=False`):
+        * Follow the deterministic `governing_remedy` (and each failing check's `remedy`, action, target, direction, and clause) reported by `run_design` and `inspect_design_results`; do not invent a different remedy.
+        * Apply section changes with `modify_project`:
           - For rectangular sections: pass width 'b' and depth 'h' (e.g. `modify_project(sections=[{"id": "<sec_id>", "b": <new_b>, "h": <new_h>}])`).
           - For circular sections: pass diameter 'd' (e.g. `modify_project(sections=[{"id": "<sec_id>", "d": <new_d>}])`).
           - For general / custom shapes: pass area 'A' and moment of inertia 'I3', 'I2', 'J'.
           - For reassigning members: pass `member_assignments=[{"element_ids": ["<elem_id>"], "section_id": "<target_sec>"}]`.
           - Do NOT call `preliminary_sizing` for redesign as it only recalculates initial geometry rules-of-thumb.
-        * Re-run analysis (`run_analysis`, `run_response_spectrum`, as applicable) and design (`run_design`) until all members pass (DCR <= 1.0)."""
+        * Re-run analysis (`run_analysis`, `run_response_spectrum`, as applicable) and design (`run_design`) until all checks pass (DCR <= 1.0)."""
 
 IMPORT_MATERIALS = """ If the import result lists `before_design` items (e.g. a concrete material without f'c), give the material its strength with `modify_project(materials=[{"id": "<mat_id>", "type": "concrete", "fc": <f'c>}])` in project stress units before design."""
 
