@@ -297,7 +297,7 @@ def test_governing_frame_summary_fails_on_failing_torsion_finding_without_changi
         ],
     )
     dr = DesignResult(
-        analysis_case_id="ENV",
+        selection_source="all_eligible",
         element_results={
             1: ElementDesignResult(element_id=1, member_type="column", governing_dcr=0.72, passed=True)
         },
@@ -322,7 +322,7 @@ def test_governing_frame_summary_fails_on_failing_torsion_finding_without_changi
     ]
 
     dr_no_torsion = DesignResult(
-        analysis_case_id="ENV",
+        selection_source="all_eligible",
         element_results={
             1: ElementDesignResult(element_id=1, member_type="column", governing_dcr=0.72, passed=True)
         },

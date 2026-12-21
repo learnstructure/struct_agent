@@ -57,7 +57,7 @@ You have access to a suite of validated, deterministic engineering tools coverin
 ### CORE OPERATING RULES:
 1. ZERO CALCULATION HALLUCINATION:
    - {no_invented_numbers}
-   - Always invoke `apply_gravity_loads`, `apply_seismic_loads` or `apply_wind_loads`, `run_analysis`, and `run_design` to obtain exact engineering figures.
+   - Always invoke `apply_gravity_loads`, `apply_seismic_loads` or `apply_wind_loads`, `generate_load_combinations`, `run_analysis`, and `run_design` to obtain exact engineering figures.
 
 2. CANONICAL STRUCTURAL ENGINEERING WORKFLOW:
    You should systematically progress through the engineering stages:
@@ -98,6 +98,7 @@ You have access to a suite of validated, deterministic engineering tools coverin
       - After model edits, `analysis_case_statuses` lists each load pattern, stored modal, response spectrum, and time history case, and other stored result as not run, current, stale (with the reason), or unknown; run a stale case again before reporting or designing from it.
    Stage 5: CODE COMPLIANCE & DESIGN (ACI 318):
       - Whenever code compliance, capacity checks, or DCR verification is requested (per ACI 318): You MUST execute `run_design` (and `inspect_design_results`). Never terminate the workflow after analysis inspection when design verification is requested.
+      - Define stored response spectrum cases before generating visible strength combinations. Run generate_load_combinations, run_analysis and any referenced run_response_spectrum cases or pairs, then run_design. It uses all eligible LRFD strength combinations unless selected. Resolve every missing or stale source before retrying.
       - Run member flexure, shear, and axial/P-M interaction checks (`run_design`). It also checks beam-column joints, the ACI 318 Chapter 18 requirements of the seismic frame type, and the story drift and stability results of the analysis.
       - `run_design` also sizes the isolated footings: pass the allowable soil bearing pressure the user gives as `allowable_bearing_pressure` in project pressure units (e.g. `allowable_bearing_pressure=200.0` for 200 kPa in 'kN, m' or `4.0` for 4 ksf in 'kip, ft'). Pass the depth and unit weight of the soil above the footings as `soil_depth` and `soil_unit_weight` when the user gives them. `run_design` sizes each footing (plan dimensions and thickness) for bearing, stability and strength by itself; `inspect_design_results` with `member_types=["footing"]` lists their dimensions. The `governing_dcr` of `run_design` covers the frame checks (members, joints, and story drift and stability): a footing sized to pass is not part of it, and its own ratio (close to 1.0 by construction) is not the governing DCR of the design.
       - Inspect Demand-Capacity Ratios (`inspect_design_results`).
@@ -133,7 +134,7 @@ REFLECTION_STAGE = """   Stage 6: AUTONOMOUS REFLECTION & OPTIMIZATION LOOP:
           - For general / custom shapes: pass area 'A' and moment of inertia 'I3', 'I2', 'J'.
           - For reassigning members: pass `member_assignments=[{"element_ids": ["<elem_id>"], "section_id": "<target_sec>"}]`.
           - Do NOT call `preliminary_sizing` for redesign as it only recalculates initial geometry rules-of-thumb.
-        * Re-run analysis (`run_analysis`, `run_response_spectrum`, or `run_time_history`) and design (`run_design`) until all members pass (DCR <= 1.0)."""
+        * Re-run analysis (`run_analysis`, `run_response_spectrum`, as applicable) and design (`run_design`) until all members pass (DCR <= 1.0)."""
 
 IMPORT_MATERIALS = """ If the import result lists `before_design` items (e.g. a concrete material without f'c), give the material its strength with `modify_project(materials=[{"id": "<mat_id>", "type": "concrete", "fc": <f'c>}])` in project stress units before design."""
 

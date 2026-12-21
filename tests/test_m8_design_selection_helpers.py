@@ -27,7 +27,7 @@ def _paired_project(*, diaphragm: bool = False, second_order: bool = True):
     assert run_analysis(proj, analysis_case_id="Static_1", second_order=second_order).ok
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
+        second_order=second_order,
     ).ok
     return proj
 
@@ -58,7 +58,7 @@ def test_describe_design_combinations_categories_eligibility_and_default_mode():
     ])
 
     catalog = describe_design_combinations(proj)
-    assert catalog.mode == "analysis_case_default"
+    assert catalog.mode == "all_eligible"
     assert catalog.selected_ids is None
     assert catalog.unresolved == ()
     by_id = {opt.combination_id: opt for opt in catalog.options}
@@ -97,12 +97,11 @@ def test_describe_design_combinations_reports_unresolved_without_mutating_projec
     ]
 
 
-def test_check_selected_design_refuses_none_missing_and_incompatible_sources(monkeypatch):
+def test_check_selected_design_accepts_default_refuses_missing_and_incompatible_sources(monkeypatch):
     from struct_agent.tools.design_selection import check_selected_design
 
     proj = _paired_project(diaphragm=True, second_order=True)
-    with pytest.raises(ValueError, match="None"):
-        check_selected_design(proj)
+    assert check_selected_design(proj).selection_source == "all_eligible"
 
     assert select_design_combinations(proj, combination_ids=[XY, STATIC_D]).ok
     import fem3d

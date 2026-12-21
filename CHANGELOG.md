@@ -6,6 +6,10 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C30, 20 December 2026
+
+- Design resolves all eligible visible strength combinations unless selected. The shared check reports required analyses, pairs, currency and order. Removed per-case design and internal RSA combination generation. Updated tools, prompts, examples and provenance checks.
+
 ### Fixed
 
 - C29 (20 December 2026) — Reconstruct a single selected RSA direction using the full paired

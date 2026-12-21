@@ -401,7 +401,7 @@ def test_ablated_runner_blocks_resizing_by_preliminary_sizing_after_a_design_che
     run_analysis(runner.project, analysis_case_id="env")
     assert runner.apply_tool_call("preliminary_sizing", {}).ok  # before any design check: allowed
     run_analysis(runner.project, analysis_case_id="env")  # the resized model (run_design refuses the old analysis)
-    assert runner.apply_tool_call("run_design", {"design_case_id": "d", "analysis_case_id": "env"}).ok
+    assert runner.apply_tool_call("run_design", {"design_case_id": "d"}).ok
     blocked = runner.apply_tool_call("preliminary_sizing", {"min_col_dim": 0.6})
     assert not blocked.ok and blocked.error.error_type == "ablation_guard"
     # minimax A08 (ablated) exported its model and re-imported it to get a fresh one

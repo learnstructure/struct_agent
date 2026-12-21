@@ -59,13 +59,14 @@ def _frame_3d_with_elf_modal_and_rsa():
     assert generate_load_combinations(project).ok
     assert define_modal_analysis(project, "MODAL", num_modes=6).ok
     assert define_response_spectrum_analysis(project, "RSX", "x", "design", modal_case_id="MODAL").ok
+    assert generate_load_combinations(project).ok
     assert run_analysis(project, analysis_case_id="S").ok
     assert run_analysis(project, analysis_case_id="MODAL", analysis_type="modal").ok
     rsx = run_response_spectrum(project, analysis_case_id="RSX")
     assert rsx.ok and rsx.data["design_level"] is True and rsx.data["elf_scaling"]["applied"] is True
     _elastic_rsa(project, "RU", modal_case_id="MODAL")
-    assert "RU_design" in project.analysis_results
-    assert run_design(project, design_case_id="D", analysis_case_id="S").ok
+    assert "RU_design" not in project.analysis_results
+    assert run_design(project, design_case_id="D").ok
     assert {s["status"] for s in _statuses(project).values()} == {"current"}
     return project
 
@@ -76,10 +77,8 @@ def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leav
     assert set_seismic_criteria(project, r_factor_x=7.0).ok
 
     rows = _statuses(project)
-    # The elastic RU: its combinations read rho, S_DS, the SDC, and E_v, not R. RU_design shares its row with the
-    # dynamic_envelope alias (ROADMAP.md §2), so its stamp is checked directly.
     assert (rows["MODAL"]["status"], rows["RU"]["status"]) == ("current", "current")
-    assert _reasons(project, "MODAL", "RU", "RU_design") == {"MODAL": [], "RU": [], "RU_design": []}
+    assert _reasons(project, "MODAL", "RU") == {"MODAL": [], "RU": []}
     for key in (*static_keys, "RSX"):
         assert (rows[key]["status"], rows[key]["reason_codes"], rows[key]["reason"]) == (
             "stale", [CRITERIA_REASON], "the seismic criteria changed"), key
@@ -87,8 +86,8 @@ def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leav
 
     # The design keeps the criteria in its stamp (Chapter 18 reads them): stale, and run_design refuses S
     assert stale_reasons(project, project.design_results["D"]) == ["model_changed"]
-    refused = run_design(project, design_case_id="D2", analysis_case_id="S")
-    assert not refused.ok and "before the latest change" in refused.error.message
+    refused = run_design(project, design_case_id="D2")
+    assert not refused.ok and "stale" in refused.error.message
 
     # R back to 8 (now stated by the user, not read from Table 12.2-1): every analysis result is current again, since
     # no analysis reads where a value came from (SeismicCriteria.sources)
@@ -100,8 +99,8 @@ def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leav
 def test_a_changed_rho_stales_an_elastic_rsa_with_a_design_envelope_and_leaves_modal_current():
     project = _frame_3d_with_elf_modal_and_rsa()
     assert set_seismic_criteria(project, redundancy_factor_x=1.3).ok
-    assert _reasons(project, "MODAL", "RU", "RU_design", "RSX", "S") == {
-        "MODAL": [], "RU": [CRITERIA_REASON], "RU_design": [CRITERIA_REASON], "RSX": [CRITERIA_REASON],
+    assert _reasons(project, "MODAL", "RU", "RSX", "S") == {
+        "MODAL": [], "RU": [], "RSX": [CRITERIA_REASON],
         "S": [CRITERIA_REASON]}
 
 
@@ -124,17 +123,15 @@ def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_result
     assert _reasons(project, "S", "TH") == {"S": ["model_changed", "mass_source_changed"], "TH": ["model_changed"]}
 
 
-def test_an_elastic_rsa_reads_the_absence_of_criteria_only_when_it_builds_a_design_envelope():
-    """Without criteria an elastic run builds no design envelope; setting them stales it, since a rerun builds one.
-    A run without a design envelope reads none of the criteria."""
+def test_ad_hoc_elastic_rsa_does_not_read_criteria():
     project = _frame_2d()
     _elastic_rsa(project, "RU")
-    _elastic_rsa(project, "RN", envelope_to_design=False)
+    _elastic_rsa(project, "RN")
     assert "RU_design" not in project.analysis_results
     assert set_seismic_criteria(project, **CRITERIA_2D).ok
-    assert _reasons(project, "RU", "RN") == {"RU": [CRITERIA_REASON], "RN": []}
+    assert _reasons(project, "RU", "RN") == {"RU": [], "RN": []}
     _elastic_rsa(project, "RU")
-    assert "RU_design" in project.analysis_results and is_current(project, project.analysis_results["RU"])
+    assert "RU_design" not in project.analysis_results and is_current(project, project.analysis_results["RU"])
 
 
 def _as_saved_before_c14(project, result):
@@ -162,7 +159,6 @@ def test_a_result_stamped_before_c14_is_stale_until_it_is_run_again():
     assert stale_reasons(project, project.analysis_results["OLD"]) == ["computed_before_criteria_staleness"]
     row = _statuses(project)["OLD"]
     assert (row["status"], row["reason"]) == ("stale", "computed before the seismic criteria had their own stamp; re-run")
-    refused = run_design(project, design_case_id="D", analysis_case_id="OLD")
-    assert not refused.ok and "before the latest change" in refused.error.message
+    assert run_design(project, design_case_id="D").ok
     assert run_analysis(project, analysis_case_id="OLD").ok
     assert is_current(project, project.analysis_results["OLD"])

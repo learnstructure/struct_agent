@@ -52,7 +52,7 @@ def test_run_design_reports_the_default_foundation_inputs():
     project = _frame()
     generate_load_combinations(project)
     assert run_analysis(project, analysis_case_id="ENV").ok
-    res = run_design(project, design_case_id="D", analysis_case_id="ENV")
+    res = run_design(project, design_case_id="D")
     assert res.ok, res.error
     foundations = res.data["foundations"]
     assert foundations["designed"] and foundations["allowable_bearing_pressure"] == pytest.approx(150.0)
@@ -72,7 +72,7 @@ def test_run_design_takes_a_given_bearing_pressure():
     project = _frame()
     generate_load_combinations(project)
     assert run_analysis(project, analysis_case_id="ENV").ok
-    res = run_design(project, design_case_id="D", analysis_case_id="ENV", allowable_bearing_pressure=200.0,
+    res = run_design(project, design_case_id="D", allowable_bearing_pressure=200.0,
                      footing_cover=0.075, soil_depth=0.6, soil_unit_weight=19.0)
     assert res.ok, res.error
     assert res.data["foundations"]["allowable_bearing_pressure"] == pytest.approx(200.0)
@@ -81,7 +81,7 @@ def test_run_design_takes_a_given_bearing_pressure():
                 & {d.name for d in project.design_results["D"].inputs.defaults_applied})
     assert {"fy", "cover", "E"} <= {d.name for d in project.design_results["D"].inputs.defaults_applied}
     # A smaller allowable pressure needs larger footings
-    small = run_design(project, design_case_id="D2", analysis_case_id="ENV", allowable_bearing_pressure=100.0)
+    small = run_design(project, design_case_id="D2", allowable_bearing_pressure=100.0)
     big = {k: v for k, v in project.design_results["D"].element_results.items() if str(k).startswith("F")}
     larger = {k: v for k, v in project.design_results["D2"].element_results.items() if str(k).startswith("F")}
     assert small.ok and big and set(big) == set(larger)
@@ -94,8 +94,9 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     assert set_seismic_criteria(
         project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    generate_load_combinations(project)
-    res = run_response_spectrum(project, analysis_case_id="RSA", spectrum="design", direction="x")
+    from rsa_fixture import visible_rsa
+    visible_rsa(project, "RSA")
+    res = run_response_spectrum(project, analysis_case_id="RSA")
     assert res.ok, res.error
     e = project.analysis_results["RSA_EX"]
     # The run's own gravity result (C12: <id>_<pattern>); the pattern ID holds only run_analysis results
@@ -120,7 +121,8 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     assert abs(up.mz) == pytest.approx(abs(1.14 * g_mz) + 0.7 * ev.mz)
     # +E and -E of a sign-less response are one combination
     assert not any("-0.7E" in cid for cid in service)
-    design = run_design(project, design_case_id="D", analysis_case_id="RSA_design")
+    assert run_analysis(project, analysis_case_id="static").ok
+    design = run_design(project, design_case_id="D")
     assert design.ok and design.data["foundations"]["designed"]
 
 
@@ -218,7 +220,7 @@ def test_bearing_pressure_and_section_cover_are_range_checked():
     project = _frame()
     generate_load_combinations(project)
     run_analysis(project, analysis_case_id="ENV")
-    res = run_design(project, design_case_id="D", analysis_case_id="ENV", allowable_bearing_pressure=150000.0)
+    res = run_design(project, design_case_id="D", allowable_bearing_pressure=150000.0)
     assert not res.ok and "bearing pressure" in res.error.message
     before = project.model.model_dump()
     res = modify_project(project, sections=[{"id": "COL", "cover": 1.5}])

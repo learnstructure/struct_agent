@@ -315,13 +315,12 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
         "RSA_X_EY",
         "RSA_X_EY_CENTERED",
         "RSA_X_EY_TORS",
-        "RSA_X_design",
         "dynamic_envelope",
     }
     assert expected_keys <= set(proj_ref.analysis_results)
     assert (expected_keys | {"RSA_Y"}) <= set(proj_pair.analysis_results)
     assert proj_pair.analysis_results["RSA_X"].paired_case_id == "RSA_Y"
-    assert proj_pair.analysis_results["RSA_X_design"].paired_case_id == "RSA_Y"
+    assert "RSA_X_design" not in proj_pair.analysis_results
     assert res_pair.data["base_shear_by_direction"] == pytest.approx(res_both.data["base_shear_by_direction"], rel=1e-12)
     assert res_pair.data["elf_scaling"]["factors"] == pytest.approx(res_both.data["elf_scaling"]["factors"], rel=1e-12)
     assert res_pair.data["elf_scaling"]["seismic_weight"] == pytest.approx(res_both.data["elf_scaling"]["seismic_weight"], rel=1e-12)

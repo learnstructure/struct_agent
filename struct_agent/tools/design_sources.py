@@ -256,17 +256,16 @@ def _resolve_rsa_gravity(
     if owning_env is not None and getattr(owning_env, "rsa_gravity_keys", None):
         for pat_id, rkey in owning_env.rsa_gravity_keys.items():
             cand = results.get(rkey)
+            # A stored strength combination still stands without service reactions.
+            # Keep the missing key for the footing report, never for reconstruction.
+            grav_keys[str(pat_id)] = str(rkey)
             if cand is None or not is_current(project, cand, fps):
-                return {}, {}, AgentError(
-                    error_type="invalid_input",
-                    message=f"RSA gravity source {rkey!r} for pattern {pat_id!r} is missing or stale; rerun response spectrum.",
-                )
+                continue
             if not same_dynamic_run(cand.case_fingerprint, owning_env.case_fingerprint):
                 return {}, {}, AgentError(
                     error_type="invalid_input",
                     message=f"RSA gravity source {rkey!r} does not match owning RSA envelope {owning_env.analysis_case_id!r}.",
                 )
-            grav_keys[str(pat_id)] = str(rkey)
             grav_res[str(pat_id)] = cand
         return grav_keys, grav_res, None
     for lc in getattr(project.model, "load_cases", None) or []:

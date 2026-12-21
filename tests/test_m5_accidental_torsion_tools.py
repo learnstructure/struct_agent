@@ -13,7 +13,7 @@ from struct_core import ResponseSpectrumAnalysis as ScResponseSpectrumAnalysis
 from struct_agent import defaults
 from struct_agent.llm.schemas import ENGINEERING_TOOL_SCHEMAS
 from struct_agent.tools.design import _service_results, service_result_keys
-from struct_agent.tools.dynamics import _rsa_design_envelope, run_response_spectrum, run_time_history
+from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
 from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
@@ -112,7 +112,6 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
         spectrum="design",
         direction="both",
         combination="CQC",
-        envelope_to_design=False,
     )
     assert res_def.ok, res_def.error
     assert res_def.data["eccentricity_ratio"] == pytest.approx(0.05)
@@ -136,12 +135,11 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
         direction="both",
         combination="CQC",
         eccentricity_ratio=0.07,
-        envelope_to_design=True,
     )
     assert res_user.ok, res_user.error
     assert res_user.data["eccentricity_ratio"] == pytest.approx(0.07)
     assert defaults.ECCENTRICITY_RATIO.name not in {d["name"] for d in res_user.data["defaults_applied"]}
-    assert res_user.data["design_case_id"] == "RSA_USER_design"
+    assert res_user.data["design_case_id"] is None
     rec_x_u = proj.analysis_results["RSA_USER_EX"].rsa_torsion.diaphragm_records[0]
     assert rec_x_u.eccentricity_ratio == pytest.approx(0.07)
     assert rec_x_u.accidental_moment == pytest.approx(rec_x_u.ax * 0.07 * 4.0 * rec_x_u.rsa_story_force, rel=1e-9)
@@ -159,7 +157,6 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
         combination="CQC",
         damping_ratio=0.02,
         eccentricity_ratio=0.0,
-        envelope_to_design=False,
     )
     assert r_2.ok, r_2.error
     assert r_2.data["damping_ratio"] == pytest.approx(0.02)
@@ -172,7 +169,6 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
         combination="CQC",
         damping_ratio=0.10,
         eccentricity_ratio=0.0,
-        envelope_to_design=False,
     )
     assert r_10.ok, r_10.error
     assert r_10.data["damping_ratio"] == pytest.approx(0.10)
@@ -212,7 +208,6 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         combination="CQC",
         damping_ratio=0.05,
         eccentricity_ratio=0.05,
-        envelope_to_design=False,
     )
     assert tool_res.ok, tool_res.error
 
@@ -272,7 +267,6 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         combination="CQC",
         damping_ratio=0.05,
         eccentricity_ratio=0.05,
-        envelope_to_design=False,
     )
     assert tool_cracked.ok, tool_cracked.error
     core_cracked = solve_response_spectrum_from_core(
@@ -306,7 +300,6 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         analysis_case_id="RSA_FEW",
         spectrum="design",
         n_modes=1,
-        envelope_to_design=False,
     )
     assert not too_few.ok
     assert too_few.error.error_type == "insufficient_modes"
@@ -351,18 +344,9 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
         analysis_case_id="RSA_EL",
         spectrum="design",
         direction="x",
-        envelope_to_design=False,
     )
     assert ok_elastic.ok
-    object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
-    with pytest.raises(ValueError, match="redundancy_factor"):
-        _rsa_design_envelope(
-            proj,
-            "RSA_EL",
-            {"x": proj.analysis_results["RSA_EL_EX"]},
-            solver="fem3d",
-            include_shear_deformation=False,
-        )
+    assert ok_elastic.data["design_case_id"] is None
 
 
 def test_tool_schemas_document_eccentricity_and_cqc_damping():
@@ -403,7 +387,6 @@ def test_agent_rsa_damping_default_reporting_and_invalid_damping():
         spectrum="design",
         direction="x",
         eccentricity_ratio=0.0,
-        envelope_to_design=False,
     )
     assert res_omitted.ok, res_omitted.error
     assert res_omitted.data["damping_ratio"] == pytest.approx(0.05)
@@ -417,7 +400,6 @@ def test_agent_rsa_damping_default_reporting_and_invalid_damping():
         direction="x",
         damping_ratio=0.05,
         eccentricity_ratio=0.0,
-        envelope_to_design=False,
     )
     assert res_explicit.ok, res_explicit.error
     assert defaults.MODAL_DAMPING_RATIO.name not in {d["name"] for d in res_explicit.data["defaults_applied"]}
@@ -430,7 +412,6 @@ def test_agent_rsa_damping_default_reporting_and_invalid_damping():
         damping_ratio=1.0,
         direction="x",
         eccentricity_ratio=0.0,
-        envelope_to_design=False,
     )
     assert not res_bad.ok
     assert "damping_ratio" in res_bad.error.message
@@ -463,7 +444,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         assert any("Accidental torsion (ASCE 7-22 §12.8.4.2)" in m and "no horizontal rigid diaphragm" in m for m in msgs_elf)
 
         rsa_none = run_response_spectrum(
-            proj, analysis_case_id="RSA_NODIAPH", spectrum="design", direction="x", envelope_to_design=False
+            proj, analysis_case_id="RSA_NODIAPH", spectrum="design", direction="x"
         )
         assert rsa_none.ok, rsa_none.error
         assert rsa_none.data["eccentricity_ratio"] == 0.0
@@ -484,7 +465,6 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
             spectrum="design",
             direction="x",
             eccentricity_ratio=0.05,
-            envelope_to_design=False,
         )
         assert not rsa_bad.ok
         assert "eccentricity_ratio" in rsa_bad.error.message and "12.8.4.2" in rsa_bad.error.message

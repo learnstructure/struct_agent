@@ -23,25 +23,20 @@ def frame():
 def spectrum(p, curve, **kw):
     out = run_response_spectrum(p, analysis_case_id="RU", spectrum="user", spectrum_curve=curve, **kw)
     assert out.ok, out.error
-    return p.analysis_results["RU_design"]
+    return p.analysis_results["RU"]
 
 
 def test_curve_repeat_and_replacement():
     p = frame()
     first = spectrum(p, USER_SPECTRUM)
-    assert run_design(p, analysis_case_id="RU_design", design_case_id="D").ok
-    design = p.design_results["D"]
     repeat = spectrum(p, USER_SPECTRUM, direction="x")
-    assert first.case_fingerprint == repeat.case_fingerprint and is_current(p, design)
+    assert first.case_fingerprint == repeat.case_fingerprint
     changed = spectrum(p, [(t, 2 * a) for t, a in USER_SPECTRUM])
     assert is_current(p, changed)
-    for result in (design, p.detailing_results["D"]):
-        assert stale_reasons(p, result) == ["source_analysis_rerun"]
+    assert first.case_fingerprint != changed.case_fingerprint
     restored = Project.model_validate_json(p.model_dump_json())
-    assert is_current(restored, restored.analysis_results["RU_design"])
-    assert not is_current(restored, restored.design_results["D"])
-    spectrum(p, USER_SPECTRUM)
-    assert is_current(p, design)
+    assert is_current(restored, restored.analysis_results["RU"])
+    assert first.case_fingerprint == spectrum(p, USER_SPECTRUM).case_fingerprint
 
 
 @pytest.mark.parametrize("option", [{"spectrum_scale": 1.1}, {"damping_ratio": 0.03}, {"combination": "SRSS"}])
@@ -50,7 +45,7 @@ def test_every_rsa_output(option):
     old = spectrum(p, USER_SPECTRUM)
     new = spectrum(p, USER_SPECTRUM, **option)
     assert old.case_fingerprint != new.case_fingerprint
-    for k in ("RU", "RU_EX", "RU_design", "RU_Dead", "RU_Live", "RU_Superimposed Dead", "dynamic_envelope"):
+    for k in ("RU", "RU_EX", "dynamic_envelope"):
         assert p.analysis_results[k].case_fingerprint == new.case_fingerprint
 
 
@@ -140,7 +135,7 @@ def test_c24_removed_keyword():
 
 def recorded_rsa(p, record, scale, **kw):
     out = run_response_spectrum(p, analysis_case_id="RS", spectrum="user", direction="x",
-                                ground_motion=record, spectrum_scale=scale, envelope_to_design=False, **kw)
+                                ground_motion=record, spectrum_scale=scale, **kw)
     assert out.ok, out.error
     return out.data
 
@@ -264,7 +259,7 @@ def test_bidirectional_ax_and_named_modal_definition():
     assert run({"D2": 1.3, "D1": 1.}, n_modes=6) == first
     assert run({"D1": 1., "D2": 1.2}) != first
     assert define_modal_analysis(p, "MOD", num_modes=5).ok
-    assert stale_reasons(p, p.analysis_results["R_design"]) == ["case_definition_changed"]
+    assert stale_reasons(p, p.analysis_results["R"]) == ["case_definition_changed"]
 
 
 def test_saved_stamps():
@@ -286,7 +281,7 @@ def test_saved_stamps():
     assert run_analysis(p, analysis_case_id="M", analysis_type="modal", num_modes=2).ok
     assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok
     spectrum(p, USER_SPECTRUM)
-    for key in ("S", "M", "TH", "RU", "RU_design", "RU_Dead"):
+    for key in ("S", "M", "TH", "RU"):
         result = p.analysis_results[key]
         assert is_current(p, result)
         result.case_fingerprint = saved[key]

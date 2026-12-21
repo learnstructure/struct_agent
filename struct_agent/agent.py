@@ -135,7 +135,6 @@ class StructAgent:
             state.project,
             analysis_case_id=analysis_case_id,
             analysis_type="static",
-            load_case_id="Envelope",
         )
         self._require(analyzed, "run_analysis")
         state.advance_to(WorkflowStage.ANALYSIS_COMPLETE)
@@ -149,7 +148,6 @@ class StructAgent:
             state.project,
             design_case_id=design_case_id,
             design_code="ACI 318-19",
-            analysis_case_id=analysis_case_id,
         )
         self._require(designed, "run_design")
         state.advance_to(WorkflowStage.DESIGN_COMPLETE)

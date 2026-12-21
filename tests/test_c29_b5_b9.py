@@ -34,14 +34,14 @@ def _project(*, diaphragm: bool, second_order: bool):
     assert run_analysis(proj, analysis_case_id="Static_1", second_order=second_order).ok
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
+        second_order=second_order,
     ).ok
     return proj
 
 
-def _design(proj, name, ids, base):
+def _design(proj, name, ids):
     assert select_design_combinations(proj, combination_ids=ids).ok
-    res = run_design(proj, design_case_id=name, analysis_case_id=base)
+    res = run_design(proj, design_case_id=name)
     assert res.ok, res.error
     return proj.design_results[name]
 
@@ -61,11 +61,11 @@ def test_b5_select_all_and_direct_rsa_envelope_keep_branch_factors_and_visible_i
     assert len(proj.analysis_results["RSX_design"].combination_factors) == 82
     assert set(proj.analysis_results["RSX_design"].source_combination_factors) == set(visible_ids)
 
-    ref = _design(proj, "D_DEFAULT", None, "RSX_design")
+    ref = _design(proj, "D_DEFAULT", None)
     assert set(ref.design_combination_ids) == set(visible_ids)
     assert ref.foundations is not None and ref.foundations.status == "checked"
 
-    sel = _design(proj, "D_ALL", visible_ids, "RSX_design")
+    sel = _design(proj, "D_ALL", visible_ids)
     assert sel.design_combination_ids == visible_ids
     assert sel.foundations is not None and sel.foundations.status == "checked"
     assert sel.foundations.governing_footing_dcr == pytest.approx(ref.foundations.governing_footing_dcr, rel=1e-9)
@@ -81,7 +81,7 @@ def test_b5_select_all_and_direct_rsa_envelope_keep_branch_factors_and_visible_i
 @pytest.mark.parametrize("other", [X, STATIC_D])
 def test_b5_two_stored_combinations_with_torsion_check_footings_and_concurrent_pairs(other):
     proj = _project(diaphragm=True, second_order=True)
-    dr = _design(proj, "D_PAIR", [XY, other], "RSX_design")
+    dr = _design(proj, "D_PAIR", [XY, other])
     assert dr.design_combination_ids == [XY, other]
     assert dr.foundations is not None and dr.foundations.status == "checked"
     assert dr.element_results["C_1_1_1"].flexure is not None
@@ -109,11 +109,11 @@ def test_b5_branch_id_collision_with_existing_model_combination_is_avoided():
     assert run_analysis(proj, analysis_case_id="Static_1", second_order=True).ok
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=True,
+        second_order=True,
     ).ok
     # Internal branch IDs for XY must never collide with the model combination literally named XY__t0
     assert collider_id not in proj.analysis_results[XY].combination_factors
-    dr = _design(proj, "D_COLLIDE", [XY, collider_id], "RSX_design")
+    dr = _design(proj, "D_COLLIDE", [XY, collider_id])
     assert dr.design_combination_ids == [XY, collider_id]
     assert dr.foundations is not None and dr.foundations.status == "checked"
 
@@ -126,9 +126,9 @@ def test_b6_duplicate_and_mixed_torsion_second_order_reconstruction_zero_solves(
     proj = _project(diaphragm=True, second_order=True)
     assert _max_abs_mz(proj.analysis_results[XY]) == pytest.approx(expected_mz, rel=1e-9)
 
-    orig_xy = _design(proj, "D_ORIG_XY", [XY], "RSX_design")
-    orig_mix = _design(proj, "D_ORIG_MIX", [XY, STATIC_D], "RSX_design")
-    orig_y = _design(proj, "D_ORIG_Y", [Y], "RSX_design")
+    orig_xy = _design(proj, "D_ORIG_XY", [XY])
+    orig_mix = _design(proj, "D_ORIG_MIX", [XY, STATIC_D])
+    orig_y = _design(proj, "D_ORIG_Y", [Y])
 
     xy_comb = next(c for c in proj.model.load_combinations if c.id == XY)
     y_comb = next(c for c in proj.model.load_combinations if c.id == Y)
@@ -144,9 +144,9 @@ def test_b6_duplicate_and_mixed_torsion_second_order_reconstruction_zero_solves(
 
     monkeypatch.setattr(fem3d.Structure, "solve", _forbid_solve)
     try:
-        dup_xy = _design(proj, "D_DUP_XY", ["DUP_XY"], "RSX_design")
-        dup_mix = _design(proj, "D_DUP_MIX", ["DUP_XY", STATIC_D], "RSX_design")
-        dup_y = _design(proj, "D_DUP_Y", ["DUP_Y"], "RSX_design")
+        dup_xy = _design(proj, "D_DUP_XY", ["DUP_XY"])
+        dup_mix = _design(proj, "D_DUP_MIX", ["DUP_XY", STATIC_D])
+        dup_y = _design(proj, "D_DUP_Y", ["DUP_Y"])
     finally:
         monkeypatch.setattr(fem3d.Structure, "solve", real_solve)
 
@@ -172,9 +172,9 @@ def test_b7_selected_strength_subset_preserves_complete_paired_service_set():
     expected_svc = {"RSX_Dead", "RSX_Superimposed Dead", "RSX_Live", "RSX_EX", "RSX_EY"}
 
     for selected_ids in ([X], [Y], [XY], [X, STATIC_D]):
-        ref_case = selected_ids[0] if selected_ids[0] != STATIC_D else "RSX_design"
-        direct = _design(proj, "D_DIRECT", None, X if selected_ids == [X] else "RSX_design")
-        selected = _design(proj, "D_SELECTED", selected_ids, ref_case)
+        assert run_design(proj, design_case_id="D_DIRECT", combination_ids=[X]).ok
+        direct = proj.design_results["D_DIRECT"]
+        selected = _design(proj, "D_SELECTED", selected_ids)
         assert set(selected.foundations.service_source_keys) == expected_svc, selected_ids
         assert selected.foundations.status == "checked", selected_ids
         for sk in expected_svc:
@@ -194,7 +194,7 @@ def test_b7_missing_or_stale_paired_service_direction_withholds_footings():
     p_miss = copy.deepcopy(proj)
     del p_miss.analysis_results["RSX_EY"]
     del p_miss.analysis_results["RSY"]
-    dr_miss = _design(p_miss, "D_MISS", [X], X)
+    dr_miss = _design(p_miss, "D_MISS", [X])
     assert dr_miss.foundations.status == "skipped"
     assert "RSX_EY" in dr_miss.foundations.missing_source_keys
 
@@ -203,7 +203,7 @@ def test_b7_missing_or_stale_paired_service_direction_withholds_footings():
     p_stale.analysis_results["RSX_EY"] = p_stale.analysis_results["RSX_EY"].model_copy(
         update={"case_fingerprint": p_stale.analysis_results["RSX_EY"].case_fingerprint + ";stale=1"}
     )
-    dr_stale = _design(p_stale, "D_STALE", [X], X)
+    dr_stale = _design(p_stale, "D_STALE", [X])
     assert dr_stale.foundations.status == "skipped"
     assert "RSX_EY" in dr_stale.foundations.missing_source_keys
 
@@ -226,7 +226,7 @@ def test_single_direction_reconstruction_uses_paired_sway_basis(single):
     assert sway == pytest.approx([1.0047400903560044] * 2, rel=1e-9)
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=True,
+        second_order=True,
     ).ok
     fixture._assert_same_station_forces(result, proj.analysis_results[single])
     fixture._assert_same_reactions(result, proj.analysis_results[single])
@@ -246,7 +246,7 @@ def test_b8_reconstructed_second_order_checks_match_hand_calc_and_fresh_run():
         elif f.load_case_id == "RSX":
             f.factor = 2.0
 
-    recon = _design(proj, "D_RECON", [XY], "RSX_design")
+    recon = _design(proj, "D_RECON", [XY])
     sway_checks = [c for c in recon.system_checks if c.clause == "ACI 318-25 §6.6.4.6.2"]
     assert len(sway_checks) == 2
     assert [c.demand for c in sway_checks] == pytest.approx([expected_delta_s, expected_delta_s], rel=1e-9)
@@ -260,10 +260,10 @@ def test_b8_reconstructed_second_order_checks_match_hand_calc_and_fresh_run():
     fresh_proj = copy.deepcopy(proj)
     assert run_response_spectrum(
         fresh_proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=True,
+        second_order=True,
     ).ok
     assert _max_abs_mz(fresh_proj.analysis_results[XY]) == pytest.approx(expected_mz, rel=1e-9)
-    fresh = _design(fresh_proj, "D_FRESH", [XY], "RSX_design")
+    fresh = _design(fresh_proj, "D_FRESH", [XY])
 
     target_clauses = (
         "ACI 318-25 §6.6.4.6.2",
@@ -297,7 +297,7 @@ def test_b9_reconstructed_design_and_detailing_stale_on_order_stiffness_or_remov
     assert is_current(proj, proj.analysis_results["RSX_Dead"])
     assert "combinations_changed" in stale_reasons(proj, proj.analysis_results["RSX_design"])
 
-    _design(proj, "D_EDITED", [XY], "RSX_design")
+    _design(proj, "D_EDITED", [XY])
     assert "RSX_design" not in proj.design_results["D_EDITED"].source_analysis_stamps
     assert proj.design_results["D_EDITED"].reconstruction_basis is not None
     assert proj.detailing_results["D_EDITED"].reconstruction_basis is not None
@@ -310,7 +310,7 @@ def test_b9_reconstructed_design_and_detailing_stale_on_order_stiffness_or_remov
     p_same = copy.deepcopy(proj)
     assert run_response_spectrum(
         p_same, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
+        second_order=second_order,
     ).ok
     assert is_current(p_same, p_same.design_results["D_EDITED"])
     assert is_current(p_same, p_same.detailing_results["D_EDITED"])
@@ -319,7 +319,7 @@ def test_b9_reconstructed_design_and_detailing_stale_on_order_stiffness_or_remov
     p_flip = copy.deepcopy(proj)
     assert run_response_spectrum(
         p_flip, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=not second_order,
+        second_order=not second_order,
     ).ok
     assert not is_current(p_flip, p_flip.design_results["D_EDITED"])
     assert not is_current(p_flip, p_flip.detailing_results["D_EDITED"])

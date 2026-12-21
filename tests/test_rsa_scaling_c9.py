@@ -42,8 +42,8 @@ def _basement_frame(base: float):
 # §12.9.1.4.1: one W and one h_n
 # ---------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("base, sd1, hn, period_limited", [
-    (7.0, 0.4, 14.0, True),  # T_modal > C_u T_a of h_n = 14.0 m (not of the 21.0 m from the lowest node)
-    (3.5, 0.2, 17.5, False),  # T_modal < C_u T_a; V_t < V
+    (7.0, 0.4, 14.0, True), # T_modal > C_u T_a of h_n = 14.0 m (not of the 21.0 m from the lowest node)
+    (3.5, 0.2, 17.5, False), # T_modal < C_u T_a; V_t < V
 ])
 def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, period_limited):
     """On a frame with basements (base above the lowest node), the §12.9.1.4 V of the response spectrum equals the
@@ -55,7 +55,7 @@ def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, p
                                 redundancy_factor=1.0).ok
     assert define_mass_source(proj, name="MS1", asce7_auto=True).ok
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x",
-                                mass_source="MS1", envelope_to_design=False)
+                                mass_source="MS1")
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
     info = scaling["directions"]["x"]
@@ -90,7 +90,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
     assert apply_seismic_loads(proj, direction="x", mass_source_id="MS_HEAVY").ok
 
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x",
-                                mass_source="MS_DEAD", envelope_to_design=False)
+                                mass_source="MS_DEAD")
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
     w_rsa = scaling["seismic_weight"]["X"]
@@ -102,7 +102,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
     assert f"{pattern['seismic_weight']:.6g}" in note and f"{w_rsa:.6g}" in note
 
     same = run_response_spectrum(proj, analysis_case_id="RSA2", spectrum="design", direction="x",
-                                 mass_source="MS_HEAVY", envelope_to_design=False)
+                                 mass_source="MS_HEAVY")
     assert same.ok, same.error
     (pattern2,) = same.data["elf_scaling"]["elf_patterns"]
     assert pattern2["same_seismic_weight"] is True
@@ -128,7 +128,9 @@ def _drift_run(s1: float, monkeypatch):
     assert set_seismic_criteria(proj, sds=0.5, sd1=0.15, s1=s1, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
+    from rsa_fixture import visible_rsa
+    visible_rsa(proj, "RSA")
+    res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
     return res, proj, captured
 
@@ -208,7 +210,7 @@ def test_rsa_and_time_history_follow_the_element_shear_flags():
     periods = {}
     for flag in (None, True, False):
         res = run_response_spectrum(proj, analysis_case_id=f"RSA_{flag}", spectrum="design", direction="x",
-                                    include_shear_deformation=flag, envelope_to_design=False)
+                                    include_shear_deformation=flag)
         assert res.ok, res.error
         periods[flag] = res.data["fundamental_period"]
         use = res.data["shear_deformation"]

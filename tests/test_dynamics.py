@@ -139,7 +139,6 @@ def _build_3d_frame_project():
     return _with_mass_source(create_project(model, title="3D Dynamic Test Frame").data["project"])
 
 
-
 def _with_mass_source(project):
     """A hand-made model has no mass source (decision D17): define the ASCE 7-22 §12.7.2 source MS_ASCE7, as the
     engineer would, before the dynamic runs."""
@@ -329,7 +328,6 @@ def test_dynamic_design_pipeline():
     design_res = run_design(
         proj,
         design_case_id="ACI318_EQ",
-        analysis_case_id="Earthquake_Envelope",
     )
     assert not design_res.ok
     assert "factored load combinations" in design_res.error.message or "combinations" in design_res.error.message
@@ -387,25 +385,15 @@ def test_run_response_spectrum_2d_and_design():
         spectrum="design",
         direction="x",
         combination="CQC",
-        envelope_to_design=True,
     )
     assert rsa_res.ok, f"RSA failed: {rsa_res.error}"
     assert "combined_base_shear" in rsa_res.data
     assert rsa_res.data["combined_base_shear"] > 0.0
     assert "cumulative_mass_participation" in rsa_res.data
 
-    # The raw (seismic-only, sign-less) RSA result is not a design basis; its gravity envelope is
-    raw = run_design(proj, design_case_id="ACI318_RSA", analysis_case_id="RSA_Case_1")
-    assert not raw.ok and "RSA_Case_1_design" in raw.error.message
-    assert not run_design(proj, design_case_id="x", analysis_case_id="Missing").ok
-    design_res = run_design(
-        proj,
-        design_case_id="ACI318_RSA",
-        analysis_case_id=rsa_res.data["design_case_id"],
-    )
-    assert design_res.ok, f"Design failed: {design_res.error}"
-    assert "governing_dcr" in design_res.data
-    assert design_res.data["governing_dcr"] > 0.0
+    assert rsa_res.data["design_case_id"] is None
+    raw = run_design(proj, design_case_id="ACI318_RSA")
+    assert not raw.ok and "generate_load_combinations" in raw.error.message
 
 
 def test_run_response_spectrum_3d():
@@ -545,9 +533,9 @@ def test_response_spectrum_design_envelope_combines_gravity():
     proj = create_frame_model(fc=27580.0, num_bays=2, bay_width=5.0, num_stories=2, story_height=3.2, dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
-    res = run_response_spectrum(
-        proj, analysis_case_id="RSA", spectrum="design", direction="x"
-    )
+    from rsa_fixture import visible_rsa
+    visible_rsa(proj, "RSA")
+    res = run_response_spectrum(proj, analysis_case_id="RSA")
     assert res.ok, res.error
 
     design_id = res.data["design_case_id"]
@@ -563,9 +551,9 @@ def test_response_spectrum_design_envelope_combines_gravity():
     assert abs(design.max_moment) >= abs(e_only.max_moment)
     assert abs(design.max_moment) >= 1.4 * max(abs(s.M3) for s in dead.forces) - 1e-9
 
+    assert run_analysis(proj, analysis_case_id="static").ok
     des = run_design(proj, design_case_id="aci")
     assert des.ok, des.error
-    # Frame verdict covers beams, columns, and frame checks (joints); auto-sized footings are reported separately
     assert des.data["governing_member_type"] in ("beam", "column", "frame")
     assert des.data["governing_limit_state"]
     # Governing DCR covers flexure, shear, and the additional code checks (ductility, torsion)
@@ -591,7 +579,7 @@ def test_response_spectrum_bidirectional_reports_both_base_shears():
     vb = res.data["base_shear_by_direction"]
     assert set(vb) == {"x", "y"} and vb["x"] > 0.0 and vb["y"] > 0.0
     assert res.data["combined_base_shear"] == max(vb.values())
-    assert res.data["design_case_id"] == "RSA2_design"
+    assert res.data["design_case_id"] is None
 
 
 def test_response_spectrum_scaled_to_elf_base_shear():
@@ -743,7 +731,7 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
             proj,
             rsa_dummy,
             {"x": 10.0},
-            mass_source=None,  # no load patterns: element and added mass only
+            mass_source=None, # no load patterns: element and added mass only
             mass_source_desc="element and added mass",
         )
 
@@ -752,7 +740,6 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
         analysis_case_id="RSA_FLAT",
         spectrum="design",
         direction="x",
-        envelope_to_design=False,
     )
     assert not res.ok
     assert res.error.error_type == "elf_scaling_failed"

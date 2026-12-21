@@ -51,7 +51,9 @@ def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
     p.model.load_cases.append(tank)
     from struct_agent.tools.loads import define_mass_source
     assert define_mass_source(p, factors={"Dead": 1.0}).ok
-    rsa = run_response_spectrum(p, analysis_case_id="RS", spectrum="user", spectrum_curve=USER_SPECTRUM)
+    from rsa_fixture import visible_rsa
+    visible_rsa(p, "RS")
+    rsa = run_response_spectrum(p, analysis_case_id="RS")
     assert rsa.ok, rsa.error
     assert "RS_Tank" in p.analysis_results
     from struct_agent.tools.design import service_result_keys, _service_results
@@ -59,7 +61,7 @@ def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
     assert keys["Tank"] == "RS_Tank"
     assert "RS_Tank" in _service_results(p, keys)[1]
     tank.load_type = "soil"
-    refused = run_response_spectrum(p, analysis_case_id="RS2", spectrum="user", spectrum_curve=USER_SPECTRUM)
+    refused = run_response_spectrum(p, analysis_case_id="RS")
     assert not refused.ok and "Tank" in refused.error.message and "2.3.1" in refused.error.message
 
 
@@ -71,7 +73,7 @@ def test_c26_service_refusal_is_reported():
     p = _portal_project(0.)
     next(lc for lc in p.model.load_cases if lc.id == "LIVE").load_type = "temperature"
     assert run_analysis(p, analysis_case_id="ENV").ok
-    result = run_design(p, design_case_id="DES", analysis_case_id="ENV")
+    result = run_design(p, design_case_id="DES")
     assert result.ok, result.error
     assert result.data["foundations"]["not_checked"]
     assert "LIVE" in result.data["foundations"]["reason"]
@@ -125,7 +127,7 @@ def test_run_design_without_pattern_data_designs_the_members_and_reports_footing
     project = _portal_project(0.0)
     setattr(next(lc for lc in project.model.load_cases if lc.id == pattern), field, None)
     assert run_analysis(project, analysis_case_id="ENV").ok
-    res = run_design(project, design_case_id="DES", analysis_case_id="ENV")
+    res = run_design(project, design_case_id="DES")
     assert res.ok, res.error
     design = project.design_results["DES"]
     members = [r for r in design.element_results.values() if r.member_type in ("beam", "column")]

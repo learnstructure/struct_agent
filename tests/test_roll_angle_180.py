@@ -108,8 +108,8 @@ def test_agent_second_order_analysis_and_design_invariant_for_180_degree_columns
         assert c180.clause == c0.clause
         assert c180.dcr == pytest.approx(c0.dcr, rel=1e-9)
 
-    d0 = run_design(p0, design_case_id="DES", analysis_case_id="ENV")
-    d180 = run_design(p180, design_case_id="DES", analysis_case_id="ENV")
+    d0 = run_design(p0, design_case_id="DES")
+    d180 = run_design(p180, design_case_id="DES")
     assert d0.ok and d180.ok
     dr0 = p0.design_results["DES"]
     dr180 = p180.design_results["DES"]

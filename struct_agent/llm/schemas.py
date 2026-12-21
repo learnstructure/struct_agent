@@ -875,14 +875,14 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "select_design_combinations",
-            "description": "Select the explicit subset of LRFD strength load combinations used by run_design (ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7), or pass null to reset so run_design uses the combinations of the selected analysis_case_id. Only existing strength-level LRFD combinations are accepted (empty, duplicate, unknown, ASD, or service IDs are refused). Changing the selection invalidates designs only; analysis results remain current.",
+            "description": "Select the explicit subset of LRFD strength load combinations used by run_design (ACI 318-25 §5.3, p. 69; ASCE 7-22 §2.3, p. 7), or pass null to reset so run_design uses all eligible LRFD strength combinations. Only existing strength-level LRFD combinations are accepted (empty, duplicate, unknown, ASD, or service IDs are refused). Changing the selection invalidates designs only; analysis results remain current.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "combination_ids": {
                         "type": ["array", "null"],
                         "items": {"type": "string"},
-                        "description": "Non-empty list of unique LRFD strength load combination IDs to design for, or null to reset so run_design uses the combinations of the selected analysis_case_id.",
+                        "description": "Non-empty list of unique LRFD strength load combination IDs to design for, or null to reset so run_design uses all eligible LRFD strength combinations.",
                     },
                 },
                 "required": ["combination_ids"],
@@ -955,7 +955,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_time_history",
-            "description": "Execute dynamic earthquake time-history analysis using structdyn (Newmark-Beta / Central Difference) on 2D or 3D models with peak dynamic force enveloping for ACI 318 design. " + _VALIDATION_DESC,
+            "description": "Execute dynamic earthquake time-history analysis using structdyn (Newmark-Beta / Central Difference) on 2D or 3D models with peak dynamic force enveloping for inspection. " + _VALIDATION_DESC,
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -969,7 +969,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "n_modes_damping": {"type": "integer", "description": "Number of lowest modes that receive the damping ratio; the remaining modes are left undamped. Omit it to damp every mode (default), which is what a stated modal damping ratio means."},
                     "method": {"type": "string", "enum": ["newmark_beta", "central_difference"], "description": "Numerical time integration method", "default": "newmark_beta"},
                     "solver": {"type": "string", "enum": ["auto", "fem2d", "fem3d"], "description": "Solver selection", "default": "auto"},
-                    "envelope_to_design": {"type": "boolean", "description": "Whether to envelope peak dynamic forces across all time steps for downstream ACI 318 design", "default": True},
+                    "envelope_to_design": {"type": "boolean", "description": "Whether to envelope peak dynamic forces across all time steps for inspection", "default": True},
                 },
                 "required": ["analysis_case_id", "ground_motion"],
             },
@@ -984,7 +984,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 f"with the ASCE 7-22 two-period design spectrum (§11.4.5 Exception 2) from Project.seismic_criteria "
                 f"(spectrum='design', always at design level divided by R/Ie) or a user spectrum / ground motion record "
                 f"(spectrum='user', elastic by default or design_level=True to divide by R/Ie from criteria), with "
-                f"modal peak force enveloping for ACI 318 design. Call set_seismic_criteria first for spectrum='design' "
+                f"design available only for stored cases with visible LRFD combinations. Call set_seismic_criteria first for spectrum='design' "
                 f"or design_level=True; elf_scaling reports {_SEISMIC_WEIGHT_DESC} {_VALIDATION_DESC}"
             ),
             "parameters": {
@@ -1011,7 +1011,6 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID (omit when running a stored case to use its stored diaphragm_ax)."},
                     "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier (default: 1.0; g to model-unit conversion is automatic; omit when running a stored case)"},
                     "solver": {"type": "string", "enum": ["auto", "fem2d", "fem3d"], "description": "Solver selection", "default": "auto"},
-                    "envelope_to_design": {"type": "boolean", "description": "Whether to envelope modal forces for downstream ACI 318 design", "default": True},
                 },
                 "required": ["analysis_case_id"],
             },
@@ -1035,17 +1034,16 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_design",
-            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Beams are reinforced for the analysis envelope; column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_seismic_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), and detailing reinforcement schedules. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
+            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Uses all eligible LRFD strength combinations by default. Refuses missing or stale sources and lists analyses to run. Beams are reinforced for the combination envelope; column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_seismic_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), and detailing reinforcement schedules. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "design_case_id": {"type": "string", "description": "Identifier for the design check results"},
                     "design_code": {"type": "string", "description": "Design code edition", "default": DESIGN_CODE},
-                    "analysis_case_id": {"type": "string", "description": "Which analysis case internal forces to design for"},
                     "combination_ids": {
                         "type": ["array", "null"],
                         "items": {"type": "string"},
-                        "description": "Optional per-call explicit subset of LRFD strength load combination IDs to envelope and design for (overrides Project.design_combinations for this run; when both are null/omitted, run_design uses the combinations of analysis_case_id).",
+                        "description": "Optional per-call explicit subset of LRFD strength load combination IDs to envelope and design for (overrides Project.design_combinations for this run; when both are null/omitted, run_design uses all eligible LRFD strength combinations).",
                     },
                     "allowable_bearing_pressure": {"type": "number", "description": f"Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default {value_text(D.ALLOWABLE_BEARING_PRESSURE)}, reported as a preliminary assumption."},
                     "footing_cover": {"type": "number", "description": f"Clear cover of the footing reinforcement in the model length unit (default {value_text(D.FOOTING_COVER, 'kN, m')}, concrete cast against earth)"},

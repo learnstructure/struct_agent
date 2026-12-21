@@ -124,11 +124,11 @@ def test_b1_factor_edit_stales_combo_and_rsa_envelope_keeps_raw_rsa_current(
     assert run_analysis(proj, analysis_case_id="Static_1", second_order=second_order).ok
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
+        second_order=second_order,
     ).ok
     assert _max_abs_mz(proj.analysis_results[target_id]) == pytest.approx(expected_before, rel=1e-9)
 
-    assert run_design(proj, design_case_id="D_PRE", analysis_case_id="RSX_design").ok
+    assert run_design(proj, design_case_id="D_PRE").ok
     assert is_current(proj, proj.design_results["D_PRE"])
 
     # Edit RSX factor from 1.0 to 2.0 in place without changing the combination ID
@@ -149,21 +149,21 @@ def test_b1_factor_edit_stales_combo_and_rsa_envelope_keeps_raw_rsa_current(
     assert not is_current(rt, rt.analysis_results["RSX_design"])
     assert is_current(rt, rt.analysis_results["RSX_EX"])
 
-    # run_design refuses obsolete RSX_design forces
-    refused = run_design(proj, design_case_id="D_BAD", analysis_case_id="RSX_design")
-    assert not refused.ok
+    # Current raw sources permit C29 reconstruction after a factor edit
+    rebuilt = run_design(proj, design_case_id="D_REBUILT")
+    assert rebuilt.ok and proj.design_results["D_REBUILT"].reconstruction_basis
 
     # Reanalysis updates forces to expected_after; earlier design remains stale
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
+        second_order=second_order,
     ).ok
     assert _max_abs_mz(proj.analysis_results[target_id]) == pytest.approx(expected_after, rel=1e-9)
     assert is_current(proj, proj.analysis_results[target_id])
     assert is_current(proj, proj.analysis_results["RSX_design"])
     assert not is_current(proj, proj.design_results["D_PRE"])
 
-    assert run_design(proj, design_case_id="D_POST", analysis_case_id="RSX_design").ok
+    assert run_design(proj, design_case_id="D_POST").ok
     assert is_current(proj, proj.design_results["D_POST"])
 
 
@@ -171,8 +171,8 @@ def test_b1_add_remove_replace_and_eligibility_change_stale_rsa_envelope():
     target_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
-    assert run_design(proj, design_case_id="D1", analysis_case_id="RSX_design").ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
+    assert run_design(proj, design_case_id="D1").ok
 
     # 1. Add a new eligible RSA combination -> RSX_design stale, raw RSA current
     p_add = copy.deepcopy(proj)
@@ -227,7 +227,7 @@ def test_b1_stored_result_identity_and_provenance_validated():
     target_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     orig = proj.analysis_results[target_id]
     # Corrupt stored combination_factors so key matches ID but provenance factors do not
@@ -253,7 +253,7 @@ def test_b2_unsolved_duplicate_rsa_combo_preserves_second_order_zero_solves(monk
     assert run_analysis(proj, analysis_case_id="Static_1", second_order=True).ok
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=True,
+        second_order=True,
     ).ok
     assert proj.analysis_results[orig_id].moment_magnified is True
     assert _max_abs_mz(proj.analysis_results[orig_id]) == pytest.approx(expected_mz, rel=1e-9)
@@ -355,7 +355,7 @@ def test_b2_refuses_incompatible_second_order_or_missing_flexibility():
     assert run_analysis(proj, analysis_case_id="Static_1", second_order=False).ok
     assert run_response_spectrum(
         proj, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=True,
+        second_order=True,
     ).ok
     mixed = run_design(
         proj,
@@ -373,7 +373,7 @@ def test_b2_refuses_incompatible_second_order_or_missing_flexibility():
     assert generate_load_combinations(proj2, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_response_spectrum(
         proj2, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=True,
+        second_order=True,
     ).ok
     # Simulate pre-correction result with no story_flexibility stored
     for k in ("RSX_design", orig_id):
@@ -399,7 +399,7 @@ def test_b3_selected_rsa_combo_independent_of_active_case_and_preserves_footings
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_analysis(proj, analysis_case_id="Static_1").ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     orig_comb = next(c for c in proj.model.load_combinations if c.id == orig_id)
     proj.model.load_combinations.append(
         LoadCombination(id=dup_id, factors=list(orig_comb.factors), kind="strength", method="LRFD")
@@ -412,11 +412,11 @@ def test_b3_selected_rsa_combo_independent_of_active_case_and_preserves_footings
 
     designs = {}
     for ref_case in ("Static_1", "RSX_design", "RSX", None):
+        proj.active_analysis_case = ref_case
         label = f"D_{ref_case or 'NONE'}"
         dres = run_design(
             proj,
             design_case_id=label,
-            analysis_case_id=ref_case,
             combination_ids=[dup_id],
         )
         assert dres.ok, (ref_case, dres.error)
@@ -459,7 +459,7 @@ def test_b3_mixed_static_rsa_and_error_guards():
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_analysis(proj, analysis_case_id="Static_1").ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     r_mix = run_design(
         proj,
         design_case_id="D_MIX",
@@ -502,12 +502,10 @@ def test_b3_mixed_static_rsa_and_error_guards():
 
 def test_b3_accidental_torsion_explicit_rsa_combos_preserve_centered_plus_torsion():
     target_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
-    proj_int = _build_3d_rsa_project(with_diaphragm=True)
-    assert run_response_spectrum(proj_int, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
 
     proj_exp = _build_3d_rsa_project(with_diaphragm=True)
     assert generate_load_combinations(proj_exp, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    assert run_response_spectrum(proj_exp, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
+    assert run_response_spectrum(proj_exp, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     # Independent D16 Item 6 check: each branch adds ONE eccentric direction (±1.0*|TORS_X| or ±0.3*|TORS_Y|),
     # never both simultaneously; centered X and Y have negligible torsion on the symmetric rigid diaphragm.
@@ -520,16 +518,6 @@ def test_b3_accidental_torsion_explicit_rsa_combos_preserve_centered_plus_torsio
     # Explicit RSA envelope with torsion expands to 82 branches (vs 26 without torsion)
     assert len(proj_exp.analysis_results["RSX_design"].combination_factors) == 82
 
-    _assert_same_station_forces(
-        proj_exp.analysis_results["RSX_design"],
-        proj_int.analysis_results["RSX_design"],
-        tol=1e-9,
-    )
-    _assert_same_reactions(
-        proj_exp.analysis_results["RSX_design"],
-        proj_int.analysis_results["RSX_design"],
-        tol=1e-9,
-    )
 
     # Zero-solve duplicate preserves centered+torsion branch envelope identically
     orig_comb = next(c for c in proj_exp.model.load_combinations if c.id == target_id)
@@ -572,7 +560,7 @@ def test_b3_unavailable_direction_refused_never_falls_back_to_internal():
             method="LRFD",
         )
     ]
-    r_bad = run_response_spectrum(proj, analysis_case_id="RSX", envelope_to_design=True)
+    r_bad = run_response_spectrum(proj, analysis_case_id="RSX")
     assert not r_bad.ok
     assert "RSY" in r_bad.error.message
 
@@ -585,14 +573,14 @@ def test_b4_reset_semantics_mode_and_scope_distinction():
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert len(proj.model.load_combinations) == 26
     assert run_analysis(proj, analysis_case_id="Static_1").ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     r_rst = select_design_combinations(proj, combination_ids=None)
     assert r_rst.ok
-    assert r_rst.data["mode"] == "analysis_case_default"
+    assert r_rst.data["mode"] == "all_eligible"
 
-    d_stat = run_design(proj, design_case_id="D_STAT", analysis_case_id="Static_1")
-    d_rsa = run_design(proj, design_case_id="D_RSA", analysis_case_id="RSX_design")
+    d_stat = run_design(proj, design_case_id="D_STAT", combination_ids=["COMB_1.4D", "COMB_1.2D+1.6L"])
+    d_rsa = run_design(proj, design_case_id="D_RSA")
     assert d_stat.ok and d_rsa.ok
     assert len(proj.design_results["D_STAT"].design_combination_ids) == 2
     assert len(proj.design_results["D_RSA"].design_combination_ids) == 26
@@ -602,7 +590,6 @@ def test_b4_reset_semantics_mode_and_scope_distinction():
     d_ov = run_design(
         proj,
         design_case_id="D_OV",
-        analysis_case_id="RSX_design",
         combination_ids=["COMB_1.2D+1.6L"],
     )
     assert d_ov.ok and proj.design_results["D_OV"].design_combination_ids == ["COMB_1.2D+1.6L"]

@@ -415,7 +415,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     vb = rsa_res.data["base_shear_by_direction"]
     assert vb["x"] > 0.0 and vb["y"] > 0.0
     assert rsa_res.data.get("frame_checks", {}).get("n_checks", 0) > 0
-    assert rsa_res.data["design_case_id"] == "RSA_design"
+    assert rsa_res.data["design_case_id"] is None
 
     # Independent check: _rsa_story_response Story 1 shear equals structure combined_base_shear
     from fem3d.adapters import model_from_core as fem3d_model_from_core

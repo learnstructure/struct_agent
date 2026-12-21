@@ -335,7 +335,7 @@ DESIGNED_FRAME = (
     ("generate_load_combinations", {}),
     ("apply_aci_stiffness_modifiers", {"mode": "aci_cracked"}),
     ("run_analysis", {"analysis_case_id": "Static"}),
-    ("run_design", {"design_case_id": "D", "analysis_case_id": "Static"}),
+    ("run_design", {"design_case_id": "D"}),
 )
 RESULT_FILE = re.compile(r"(?P<tool>[a-z_]+)_\d{8}-\d{6}-\d{6}\.json")
 

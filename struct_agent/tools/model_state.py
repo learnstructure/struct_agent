@@ -107,7 +107,7 @@ def _fingerprint(project: Any, exclude: set, *, with_criteria: bool, with_design
     if with_criteria:
         criteria = getattr(project, "seismic_criteria", None)
         texts.append("" if criteria is None else criteria.model_dump_json())
-    # Preserve the pre-C29 stamp when the selected analysis case supplies the combinations.
+    # The model already captures all eligible combinations. Only explicit selections need an additional stamp.
     if with_design_combos:
         design_combos = getattr(project, "design_combinations", None)
         if design_combos is not None:
@@ -527,16 +527,15 @@ def _check_reconstruction_basis(result: Any, fps: ModelFingerprints) -> Tuple[Li
 
 
 def _design_status(result: Any, fps: ModelFingerprints) -> Tuple[List[str], str]:
-    """Check the selected key first, then each service result the footing check used."""
+    """Check every combination and service result the footing check used."""
     from struct_core import AnalysisStamp
 
     stamps = result.source_analysis_stamps
-    primary = result.analysis_case_id
-    if not stamps or primary not in stamps:
+    if not stamps:
         return [BEFORE_DESIGN_SOURCE], ""
     if result.model_fingerprint != fps.design:
         return [MODEL_CHANGED], ""
-    for key in [primary, *(k for k in stamps if k != primary)]:
+    for key in stamps:
         source = fps.project.analysis_results.get(key)
         if source is None:
             return [SOURCE_REMOVED], ""

@@ -12,42 +12,9 @@ from typing import Any, Dict, List, Optional
 from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
-from .model_state import ModelFingerprints, is_current, stale_reason_text
+from .model_state import is_current
 from ..unit_text import unit_label
 from .units_input import check_realistic
-
-
-def _carries_factored_actions(project: Any, result: Any) -> bool:
-    """An envelope of load combinations (an ASCE 7-22 combination envelope or a response spectrum design
-    envelope; each records the forces of its combinations), or the solution of one load combination."""
-    if getattr(result, "result_type", None) == "time_history":
-        return False
-    if hasattr(result, "carries_factored_actions") and result.carries_factored_actions is not None:
-        return bool(result.carries_factored_actions)
-    combinations = {c.id: c for c in getattr(project.model, "load_combinations", None) or []}
-    if result.analysis_case_id in combinations:
-        c = combinations[result.analysis_case_id]
-        if getattr(c, "kind", None) == "service" or getattr(c, "method", None) == "ASD":
-            return False
-        return True
-    return any(
-        er.combination_forces for er in result.element_results.values()
-    ) and bool(combinations)
-
-
-def _service_level_combinations(result: Any, project: Optional[Any] = None) -> list:
-    """ASD (service-level) combinations in a result: ACI 318 strength design needs factored combinations."""
-    ids = {result.analysis_case_id} | {k for er in result.element_results.values() for k in (er.combination_forces or {})}
-    comb_map = {}
-    if project and getattr(project, "model", None) and getattr(project.model, "load_combinations", None):
-        comb_map = {c.id: c for c in project.model.load_combinations}
-    asd = []
-    for i in ids:
-        if i in comb_map:
-            c = comb_map[i]
-            if getattr(c, "kind", None) == "service" or getattr(c, "method", None) == "ASD":
-                asd.append(i)
-    return sorted(asd)
 
 
 class _ServiceKeys(dict):
@@ -96,14 +63,14 @@ def service_result_keys(project: Any, result: Any) -> _ServiceKeys:
     for lc in model.load_cases:
         if rsa and lc.load_type is not None and combination_term(lc) in ("D", "L", "F"):
             if not result.rsa_gravity_keys or str(lc.id) not in result.rsa_gravity_keys:
-                raise ValueError(f"Missing RSA source for {lc.id}. Repeat {_repeat_analysis(result.analysis_case_id, result)}.")
+                raise ValueError(f"Missing RSA source for {lc.id}. Repeat {_repeat_spectrum(result)}.")
             keys[lc.id] = result.rsa_gravity_keys[str(lc.id)]
             keys.dynamic.add(keys[lc.id])
         else:
             keys[lc.id] = lc.id
     if rsa:
         if not result.rsa_spectral_keys:
-            raise ValueError(f"Missing RSA directions. Repeat {_repeat_analysis(result.analysis_case_id, result)}.")
+            raise ValueError(f"Missing RSA directions. Repeat {_repeat_spectrum(result)}.")
         for direction, key in result.rsa_spectral_keys.items():
             placeholder = f"EQ_{direction.upper()}_RSA"
             if placeholder in keys:
@@ -197,14 +164,7 @@ def _reaction(result: Any, node_id: Any) -> Any:
     return getattr(nr, "reaction", None)
 
 
-def _repeat_analysis(case_id: str, result: Any) -> str:
-    """Name the tool and case, including both stored directions of a paired spectrum run."""
-    if result.result_type == "modal":
-        return f"run_analysis(analysis_case_id={case_id!r}, analysis_type='modal')"
-    if result.result_type == "time_history":
-        return f"run_time_history(analysis_case_id={case_id!r})"
-    if result.run_kind != "dynamic":
-        return f"run_analysis(analysis_case_id={case_id!r})"
+def _repeat_spectrum(result: Any) -> str:
     run_id = result.rsa_parent_case_id or result.stored_case_id
     if run_id is None:
         return "run_response_spectrum for the original RSA case"
@@ -212,84 +172,11 @@ def _repeat_analysis(case_id: str, result: Any) -> str:
     return f"run_response_spectrum(analysis_case_id={run_id!r}{pair})"
 
 
-def design_case_refusal(project: Any, analysis_case_id: Optional[str],
-                        fingerprints: Optional[ModelFingerprints] = None) -> Optional[AgentError]:
-    """Why ``run_design`` refuses to design the stored analysis case ``analysis_case_id``, or None when the case can
-    be designed. The checks, in ``run_design``'s order: the case exists; it is not a seismic-only response spectrum
-    result (its design envelope ``<id>_design`` is designed instead); it is current (``is_current``); it carries
-    factored design actions; it holds no allowable-stress (ASD) combinations; and a response spectrum design has
-    ``Project.seismic_criteria``. ``run_design`` returns this error; the studio lists the cases it can design with it.
-    ``fingerprints``: ``model_fingerprints(project)`` for a caller that checks many cases (passed to ``is_current``).
-    """
-    case_id = analysis_case_id
-    if case_id not in project.analysis_results:
-        return AgentError(
-            error_type="invalid_input",
-            message=f"Analysis case '{case_id}' does not exist; available: {sorted(project.analysis_results)}.")
-    res = project.analysis_results[case_id]
-    if res.result_type == "rsa":
-        envelope = next((r.analysis_case_id for r in project.analysis_results.values()
-                         if r.rsa_parent_case_id == case_id), None)
-        hint = (f"design '{envelope}', which combines it with the gravity loads (ASCE 7-22 load combinations)"
-                if envelope is not None else
-                "run run_response_spectrum with envelope_to_design=True after the gravity loads are applied")
-        return AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' is a seismic-only response spectrum result, not a set of design actions; {hint}.")
-    why = stale_reason_text(project, res, fingerprints)
-    if why:
-        return AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' was computed before the latest change of the model ({why}). "
-                    f"Repeat {_repeat_analysis(case_id, res)} and design the new result.")
-    if not _carries_factored_actions(project, res):
-        return AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' holds unfactored load-case results, not the factored load combinations "
-                    "(ASCE 7-22 §2.3); run generate_load_combinations, then run_analysis, and design that analysis.")
-    asd = _service_level_combinations(res, project)
-    if asd:
-        return AgentError(
-            error_type="invalid_input",
-            message=f"'{case_id}' includes allowable-stress (ASD) combinations ({', '.join(asd[:3])}"
-                    f"{', ...' if len(asd) > 3 else ''}); ACI 318 strength design needs the strength-level (LRFD) "
-                    "combinations (ACI 318-25 §5.3, ASCE 7-22 §2.3). Run generate_load_combinations with "
-                    "standard='ACI318_LRFD', then run_analysis, and design that analysis.")
-    if res.run_kind == "dynamic" and project.seismic_criteria is None:
-        return AgentError(
-            error_type="missing_input",
-            message=(
-                "Designing response spectrum results requires Project.seismic_criteria; call "
-                "set_seismic_criteria first (ASCE 7-22 §12.2.1, ACI 318-25 Chapter 18)."
-            ),
-        )
-    return None
-
-
-def _recorded_combination_ids(res: Any) -> Optional[List[str]]:
-    """Return the visible combination IDs represented by ``res`` when known, else None."""
-    src_factors = getattr(res, "source_combination_factors", None)
-    if src_factors:
-        return [str(cid) for cid in src_factors]
-    gov = getattr(res, "governing_combinations", None)
-    if gov:
-        return [str(cid) for cid in gov]
-    if getattr(res, "result_type", None) == "combination" and getattr(res, "analysis_case_id", None):
-        return [str(res.analysis_case_id)]
-    combo_keys = sorted({
-        str(k)
-        for er in getattr(res, "element_results", {}).values()
-        for k in (getattr(er, "combination_forces", None) or {})
-    })
-    return combo_keys or None
-
-
 def run_design(
     project: Any,
     *,
     design_case_id: str,
     design_code: str = defaults.DESIGN_CODE,
-    analysis_case_id: Optional[str] = None,
     combination_ids: Optional[List[str]] = None,
     allowable_bearing_pressure: Optional[float] = None,
     footing_cover: Optional[float] = None,
@@ -297,7 +184,8 @@ def run_design(
     soil_unit_weight: Optional[float] = None,
 ) -> ToolResult:
     """
-    Run ACI 318 design + detailing for every element in the project model.
+    Design all eligible LRFD strength combinations unless the project or call selects a subset.
+    Per-call IDs take precedence. Missing or stale sources block the entire run.
 
     Members are designed with the materials and cover of their sections. Isolated footings under the supported
     columns are sized and designed: stable and within ``allowable_bearing_pressure`` (the net allowable soil
@@ -321,16 +209,19 @@ def run_design(
             ),
         )
 
-    # Engineering gate: don't design without analysis.
-    if not project.analysis_results:
-        return ToolResult.failure(
-            "run_design",
-            AgentError(
-                error_type="workflow_error",
-                message="Cannot run design before a valid analysis exists.",
-                possible_causes=["run_analysis must succeed before run_design"],
-            ),
-            next_suggested_stage="MODEL_VALIDATED",
+    from .design_selection import check_selected_design
+
+    check = check_selected_design(project, combination_ids)
+    if check.error is not None:
+        return ToolResult.failure("run_design", check.error)
+    res = check.envelope
+    recorded_combo_ids = list(check.combination_ids)
+    analysis_basis = {"stiffness_basis": check.stiffness_basis, "moment_magnified": res.moment_magnified}
+    basis_warnings = list(check.stiffness_warnings)
+    if check.unreferenced_rsa_case_ids:
+        basis_warnings.append(
+            "Design combinations omit current response spectrum cases: "
+            + ", ".join(check.unreferenced_rsa_case_ids)
         )
 
     try:
@@ -344,31 +235,6 @@ def run_design(
                 possible_causes=["aci318 is not installed in the active environment"],
             ),
         )
-
-    # Selected combinations (explicit argument overrides Project.design_combinations)
-    selected_ids = combination_ids if combination_ids is not None else getattr(project, "design_combinations", None)
-    base_case_id = analysis_case_id or getattr(project, "active_analysis_case", None)
-    source_keys: set[str]
-    recorded_combo_ids: Optional[List[str]]
-    reconstruction_basis = None
-    if selected_ids is not None:
-        from .design_selection import resolve_selected_combinations
-
-        case_id, res, recorded_combo_ids, source_keys, reconstruction_basis, sel_err = resolve_selected_combinations(
-            project, selected_ids
-        )
-        if sel_err is not None:
-            return ToolResult.failure("run_design", sel_err)
-    else:
-        # The analysis (the active one when none is named) must exist and carry factored design actions
-        case_id = base_case_id
-        refusal = design_case_refusal(project, case_id)
-        if refusal is not None:
-            return ToolResult.failure("run_design", refusal)
-        res = project.analysis_results[case_id]
-        source_keys = {str(case_id)}
-        recorded_combo_ids = _recorded_combination_ids(res)
-    analysis_basis, basis_warnings = design_analysis_basis(project, case_id, res)
 
     # Foundation inputs: the given values, else the defaults (recorded)
     units = project.metadata.units
@@ -395,8 +261,6 @@ def run_design(
     service, used, missing, reason = _footing_service(project, res)
 
     try:
-        if selected_ids is None:
-            project.active_analysis_case = case_id
         design_res, detail_res = design_from_core(
             project,
             analysis_result=res,
@@ -425,11 +289,13 @@ def run_design(
     from .model_state import design_fingerprint
     fp = design_fingerprint(project)
     design_res.design_combination_ids = recorded_combo_ids
-    all_stamp_keys = sorted(used | source_keys | {str(case_id)})
+    design_res.selection_source = check.selection_source
+    design_res.unreferenced_rsa_case_ids = list(check.unreferenced_rsa_case_ids)
+    detail_res.analysis_case_id = check.primary_case_id
+    all_stamp_keys = sorted(used.union(check.source_keys))
     for result in (design_res, detail_res):
-        result.analysis_case_id = case_id
         result.model_fingerprint = fp
-        result.reconstruction_basis = reconstruction_basis
+        result.reconstruction_basis = check.reconstruction_basis
         result.source_analysis_stamps = {
             key: AnalysisStamp.model_validate(project.analysis_results[key], from_attributes=True)
             for key in all_stamp_keys
@@ -486,8 +352,9 @@ def run_design(
         data={
             "design_case_id": design_case_id,
             "design_code": design_code,
-            "analysis_case_id": case_id,
-            **({"design_combination_ids": recorded_combo_ids} if recorded_combo_ids is not None else {}),
+            "selection_source": check.selection_source,
+            "unreferenced_rsa_case_ids": list(check.unreferenced_rsa_case_ids),
+            "design_combination_ids": recorded_combo_ids,
             **governing_frame_summary(design_res),
             "n_element_results": len(design_res.element_results),
             "n_detailing_results": len(detail_res.element_results),
@@ -513,7 +380,7 @@ def _footing_service(project: Any, result: Any) -> tuple[list, set[str], list[st
             if set(missing) - keys.dynamic:
                 calls.append("run_analysis")
             if keys.dynamic.intersection(missing):
-                calls.append(_repeat_analysis(result.analysis_case_id, result))
+                calls.append(_repeat_spectrum(result))
             gap = f"Missing or stale service results {', '.join(missing)}. Repeat {' and '.join(calls)}."
             reason = f"{reason} {gap}" if reason else f"Footings not checked: {gap}"
         if reason:
@@ -541,33 +408,6 @@ def _footings_not_checked(model: Any) -> Optional[str]:
             "bearing check (ACI 318-25 R13.2.6.1) read each pattern's type and each wind or seismic pattern's "
             "direction, never guessed from its ID. Set them with set_load_pattern_types (in the studio: "
             "Loads → Load Patterns…) and run run_design again; the members were designed.")
-
-
-def design_analysis_basis(project: Any, case_id: str, result: Any) -> tuple:
-    """P12 (MCP_PLAN.md §3.3): the stiffness basis of the analysis result a design uses and whether its member
-    forces include moment magnification (ACI 318-25 §6.6.4), and a warning when it used gross sections. ACI 318-25
-    §6.6.3.1.1 (p. 85) requires the section properties of Table 6.6.3.1.1(a) or (b) for factored-load analysis
-    unless a more rigorous analysis is used; because such an analysis is allowed, the design is warned, not refused.
-    Returns ``(basis, warnings)``."""
-    from struct_core import cracked_flexural_status
-    from .modifiers import stiffness_refusal
-
-    status = cracked_flexural_status(project.model)
-    basis = {"analysis_case_id": case_id, "stiffness_basis": result.stiffness_basis,
-             "moment_magnified": result.moment_magnified}
-    if status.status == "cracked":
-        return basis, []
-    description = {
-        "gross": "gross section stiffness",
-        "partial": "partially reduced section stiffness",
-        "no_concrete_frames": "no concrete frames",
-    }[status.status]
-    warnings = [
-        f"'{case_id}' was analysed with {description}. ACI 318-25 §6.6.3.1.1 requires the moments of "
-        'inertia and areas of Table 6.6.3.1.1(a) or (b) for a factored-load analysis, "unless a more rigorous '
-        f'analysis is used". {stiffness_refusal(status)[1]} Rerun the analysis after changing stiffness.'
-    ]
-    return basis, warnings
 
 
 def _footing_summary(design_res: Any) -> dict[str, Any]:

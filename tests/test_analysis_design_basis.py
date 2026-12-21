@@ -164,7 +164,7 @@ def test_a_response_spectrum_checks_the_model_once(monkeypatch):
     calls = _count_validations(monkeypatch)
     result = run_response_spectrum(project, analysis_case_id="R", spectrum="design")
     assert result.ok, result.error
-    assert result.data["design_case_id"] == "R_design" and len(calls) == 1
+    assert result.data["design_case_id"] is None and len(calls) == 1
 
 
 def test_verify_with_csi_checks_the_model_before_it_reruns_the_analysis(monkeypatch):
@@ -229,9 +229,9 @@ def test_issues_are_read_by_analysis_type_and_unknown_issues_refuse():
 def test_design_from_gross_sections_warns_with_the_clause():
     project = _frame()
     assert run_analysis(project, analysis_case_id="S").ok
-    result = run_design(project, design_case_id="D", analysis_case_id="S")
+    result = run_design(project, design_case_id="D")
     assert result.ok
-    assert result.data["analysis_basis"] == {"analysis_case_id": "S", "stiffness_basis": "gross",
+    assert result.data["analysis_basis"] == {"stiffness_basis": "gross",
                                              "moment_magnified": False}
     (warning,) = result.data["warnings"]
     assert "ACI 318-25 §6.6.3.1.1" in warning and "unless a more rigorous analysis is used" in warning
@@ -242,7 +242,7 @@ def test_design_from_cracked_model_has_no_warning():
     project = _frame()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
     assert run_analysis(project, analysis_case_id="S").ok
-    result = run_design(project, design_case_id="D", analysis_case_id="S")
+    result = run_design(project, design_case_id="D")
     assert result.ok and "warnings" not in result.data
     assert result.data["analysis_basis"]["stiffness_basis"] == "cracked"
 
@@ -256,5 +256,5 @@ def test_design_states_moment_magnification_of_a_second_order_envelope():
     assert run_analysis(project, analysis_case_id="S", second_order=True).ok
     combos = [c.id for c in project.model.load_combinations]
     assert any(project.analysis_results[c].moment_magnified for c in combos)
-    result = run_design(project, design_case_id="D", analysis_case_id="S")
+    result = run_design(project, design_case_id="D")
     assert result.ok and result.data["analysis_basis"]["moment_magnified"] is True

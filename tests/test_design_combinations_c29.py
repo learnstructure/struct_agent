@@ -97,15 +97,7 @@ def test_run_analysis_skips_rsa_combinations_cleanly():
 
 
 @pytest.mark.parametrize("second_order", [False, True])
-def test_run_response_spectrum_explicit_rsa_combos_match_internal_1e9(second_order):
-    # Project A: NO explicit RSA combos in model.load_combinations (internal generation path)
-    proj_internal = _build_3d_rsa_project(with_diaphragm=False)
-    r_int = run_response_spectrum(
-        proj_internal, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
-    )
-    assert r_int.ok, r_int.error
-    env_int = proj_internal.analysis_results["RSX_design"]
+def test_run_response_spectrum_visible_combinations_only(second_order):
 
     # Project B: explicit visible RSA combos generated in model.load_combinations
     proj_explicit = _build_3d_rsa_project(with_diaphragm=False)
@@ -119,7 +111,7 @@ def test_run_response_spectrum_explicit_rsa_combos_match_internal_1e9(second_ord
 
     r_exp = run_response_spectrum(
         proj_explicit, analysis_case_id="RSX", paired_case_id="RSY",
-        envelope_to_design=True, second_order=second_order,
+        second_order=second_order,
     )
     assert r_exp.ok, r_exp.error
     env_exp = proj_explicit.analysis_results["RSX_design"]
@@ -129,19 +121,8 @@ def test_run_response_spectrum_explicit_rsa_combos_match_internal_1e9(second_ord
         assert cid in proj_explicit.analysis_results
         assert proj_explicit.analysis_results[cid].result_type == "combination"
 
-    # Match internal generation numerically to 1e-9 on every element
-    assert set(env_exp.element_results.keys()) == set(env_int.element_results.keys())
-    for eid in env_int.element_results:
-        ei = env_int.element_results[eid]
-        ee = env_exp.element_results[eid]
-        assert ee.max_axial == pytest.approx(ei.max_axial, rel=1e-9, abs=1e-9)
-        assert ee.max_moment == pytest.approx(ei.max_moment, rel=1e-9, abs=1e-9)
-        assert ee.max_shear == pytest.approx(ei.max_shear, rel=1e-9, abs=1e-9)
-        assert len(ee.forces) == len(ei.forces)
-        for fi, fe in zip(ei.forces, ee.forces):
-            for attr in ("P", "Vy", "Vz", "T", "My", "Mz"):
-                assert getattr(fe, attr) == pytest.approx(getattr(fi, attr), rel=1e-9, abs=1e-9)
-    assert env_exp.moment_magnified == env_int.moment_magnified
+    assert len(env_exp.combination_factors) == 26
+    assert bool(env_exp.story_flexibility) == second_order
 
 
 def test_select_design_combinations_validation_and_staleness():
@@ -156,7 +137,8 @@ def test_select_design_combinations_validation_and_staleness():
 
     ares = run_analysis(proj, analysis_case_id="Static_1")
     assert ares.ok, ares.error
-    dres = run_design(proj, design_case_id="D1", analysis_case_id="Static_1")
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
+    dres = run_design(proj, design_case_id="D1")
     assert dres.ok, dres.error
     assert is_current(proj, proj.analysis_results["Static_1"])
     assert is_current(proj, proj.design_results["D1"])
@@ -196,7 +178,7 @@ def test_select_design_combinations_validation_and_staleness():
     assert is_current(proj, proj.analysis_results["COMB_1.4D"])
     assert not is_current(proj, proj.design_results["D1"])
 
-    # Reset with None restores the selected analysis case's combinations.
+    # Reset with None restores all eligible combinations.
     r_rst = select_design_combinations(proj, combination_ids=None)
     assert r_rst.ok, r_rst.error
     assert proj.design_combinations is None
@@ -209,7 +191,7 @@ def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stam
     assert cres.ok, cres.error
     # Run static and RSA analyses
     assert run_analysis(proj, analysis_case_id="Static_1").ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY", envelope_to_design=True).ok
+    assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
     # Add an UNSOLVED custom LRFD RSA combination referencing dead, live, RSX
     dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
@@ -238,7 +220,7 @@ def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stam
 
     monkeypatch.setattr(fem3d.Structure, "solve", _forbid_solve)
     try:
-        dres = run_design(proj, design_case_id="D_SUB", analysis_case_id="RSX_design")
+        dres = run_design(proj, design_case_id="D_SUB")
     finally:
         monkeypatch.setattr(fem3d.Structure, "solve", orig_solve)
 

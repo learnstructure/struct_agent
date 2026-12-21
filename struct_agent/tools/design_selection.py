@@ -25,6 +25,7 @@ from .model_state import model_fingerprints
 __all__ = [
     "DesignCombinationCatalog",
     "DesignCombinationOption",
+    "RequiredAnalysis",
     "SelectedDesignCheck",
     "UnresolvedDesignSelection",
     "check_selected_design",
@@ -58,7 +59,7 @@ class UnresolvedDesignSelection:
 
 @dataclass(frozen=True)
 class DesignCombinationCatalog:
-    mode: Literal["analysis_case_default", "selected"]
+    mode: Literal["all_eligible", "selected"]
     selected_ids: Optional[Tuple[str, ...]]
     options: Tuple[DesignCombinationOption, ...]
     unresolved: Tuple[UnresolvedDesignSelection, ...]
@@ -66,12 +67,35 @@ class DesignCombinationCatalog:
 
 
 @dataclass(frozen=True)
+class RequiredAnalysis:
+    kind: Literal["static", "response_spectrum"]
+    case_id: Optional[str]
+    paired_case_id: Optional[str]
+    status: Literal["missing", "stale"]
+    second_order: bool
+
+    def instruction(self) -> str:
+        if self.kind == "static":
+            call = "run_analysis"
+        else:
+            pair = "" if self.paired_case_id is None else f", paired_case_id={self.paired_case_id!r}"
+            call = f"run_response_spectrum(analysis_case_id={self.case_id!r}{pair})"
+        return f"{self.status}: {call}" + (" with second_order=True" if self.second_order else "")
+
+
+@dataclass(frozen=True)
 class SelectedDesignCheck:
+    selection_source: Literal["all_eligible", "selected"]
     combination_ids: Tuple[str, ...]
     primary_case_id: Optional[str]
     stiffness_basis: Optional[str]
     stiffness_warnings: Tuple[str, ...]
     error: Optional[AgentError]
+    analyses_to_run: Tuple[RequiredAnalysis, ...] = ()
+    unreferenced_rsa_case_ids: Tuple[str, ...] = ()
+    envelope: Any = None
+    source_keys: Tuple[str, ...] = ()
+    reconstruction_basis: Optional[List[Any]] = None
 
 
 def _classify_combination_option(
@@ -127,7 +151,7 @@ def describe_design_combinations(project: Any) -> DesignCombinationCatalog:
     raw_selected = project.design_combinations
     if raw_selected is None:
         return DesignCombinationCatalog(
-            mode="analysis_case_default",
+            mode="all_eligible",
             selected_ids=None,
             options=options,
             unresolved=(),
@@ -162,34 +186,98 @@ def describe_design_combinations(project: Any) -> DesignCombinationCatalog:
     )
 
 
-def check_selected_design(project: Any) -> SelectedDesignCheck:
-    """Validate and dry-run resolve ``project.design_combinations`` with zero FEM solves."""
-    if project is None or project.model is None:
-        raise ValueError("No Project with a structural model supplied to check_selected_design.")
-    raw_selected = project.design_combinations
-    if raw_selected is None:
-        raise ValueError("Project.design_combinations is None; check_selected_design requires an explicit selection.")
-    from .design import design_analysis_basis
-    from .loads import validate_selected_combinations
+def _stiffness_warnings(project: Any) -> List[str]:
+    """Warn for gross sections under ACI 318-25 §6.6.3.1.1 (p. 85)."""
+    from struct_core import cracked_flexural_status
+    from .modifiers import stiffness_refusal
 
-    combo_ids = tuple(str(cid) for cid in raw_selected)
-    try:
-        validate_selected_combinations(project, list(raw_selected))
-    except ValueError as exc:
-        return SelectedDesignCheck(combo_ids, None, None, (), AgentError("invalid_input", str(exc)))
-    if not project.analysis_results:
-        return SelectedDesignCheck(
-            combo_ids,
-            None,
-            None,
-            (),
-            AgentError("workflow_error", "Cannot run design before a valid analysis exists."),
-        )
-    primary_key, env, _, _, _, sel_err = resolve_selected_combinations(project, list(raw_selected))
-    if sel_err is not None or primary_key is None or env is None:
-        return SelectedDesignCheck(combo_ids, None, None, (), sel_err)
-    _, warnings = design_analysis_basis(project, primary_key, env)
-    return SelectedDesignCheck(combo_ids, primary_key, env.stiffness_basis, tuple(warnings), None)
+    status = cracked_flexural_status(project.model)
+    if status.status == "cracked":
+        return []
+    description = {
+        "gross": "gross section stiffness",
+        "partial": "partially reduced section stiffness",
+        "no_concrete_frames": "no concrete frames",
+    }[status.status]
+    return [
+        f"The design combinations were analysed with {description}. ACI 318-25 §6.6.3.1.1 requires the moments of "
+        'inertia and areas of Table 6.6.3.1.1(a) or (b) for a factored-load analysis, "unless a more rigorous '
+        f'analysis is used". {stiffness_refusal(status)[1]} Rerun the analysis after changing stiffness.'
+    ]
+
+
+def _required_runs(project, options, cases, fps):
+    """Report failed source groups once. A static run covers all patterns."""
+    from .model_state import is_current
+
+    results = project.analysis_results
+    runs = []
+
+    def require(kind, case, pair, prior):
+        status = "stale" if any(not is_current(project, r, fps) for r in prior) else "missing"
+        second = any(r.story_flexibility is not None or r.moment_magnified for r in prior)
+        runs.append(RequiredAnalysis(kind, case, pair, status, second))
+
+    static = [o for o in options if not o.rsa_case_ids]
+    by_id = {c.id: c for c in project.model.load_combinations}
+    pool = discover_static_sources(project, fps)
+    if any(not is_valid_stored_combination(project, by_id[o.combination_id], results.get(o.combination_id), "static", fps)
+           and not set(o.static_pattern_ids).issubset(pool.case_keys)
+           for o in static):
+        require("static", None, None, [r for r in results.values() if r.run_kind == "static"])
+
+    needed = {cid for o in options for cid in o.rsa_case_ids}
+    seen = set()
+    for cid, case in cases.items():
+        pair = case.paired_case_id
+        if cid in seen or not needed.intersection((cid, pair)):
+            continue
+        if pair is not None and case.direction.lower() == "y":
+            cid, pair = pair, cid
+        seen.update((cid, pair))
+        ids = [key for key in (cid, pair) if key in needed]
+        source, error = discover_directional_rsa_sources(project, ids, fps)
+        if error or (source is not None and source.gravity_keys.keys() != source.gravity_results.keys()):
+            prior = [r for r in results.values() if r.run_kind == "dynamic"
+                     and (r.stored_case_id in (cid, pair) if pair else r.stored_case_id == cid)]
+            require("response_spectrum", cid, pair, prior)
+    return tuple(runs)
+
+
+def check_selected_design(project: Any, combination_ids: Optional[List[str]] = None) -> SelectedDesignCheck:
+    """Resolve the entire design once, without FEM solves or a display-case dependency."""
+    from .model_state import is_current
+
+    catalog = describe_design_combinations(project)
+    raw = combination_ids if combination_ids is not None else project.design_combinations
+    mode = "all_eligible" if raw is None else "selected"
+    if raw is not None and (not isinstance(raw, (list, tuple)) or any(not isinstance(i, str) for i in raw)):
+        error = AgentError("invalid_input", "combination_ids must be a list of strength combination IDs.")
+        return SelectedDesignCheck(mode, (), None, None, (), error)
+    ids = catalog.eligible_ids if raw is None else tuple(raw)
+    if raw is None and not ids:
+        error = AgentError("workflow_error", "No eligible LRFD strength combinations. "
+                           "Call generate_load_combinations before analysis and design.")
+        return SelectedDesignCheck(mode, ids, None, None, (), error)
+    primary, env, clean, keys, basis, error = resolve_selected_combinations(project, list(ids))
+    selected = set(ids)
+    options = [o for o in catalog.options if o.combination_id in selected]
+    cases = {c.id: c for c in project.model.analysis_cases if c.type == "response_spectrum"}
+    fps = model_fingerprints(project)
+    if error:
+        runs = ()
+        if len(selected) == len(ids) and selected.issubset(catalog.eligible_ids) and ids:
+            runs = _required_runs(project, options, cases, fps)
+        if runs:
+            error.message += " Required analyses: " + "; ".join(r.instruction() for r in runs)
+        return SelectedDesignCheck(mode, ids, None, None, (), error, runs)
+    referenced = {cid for o in options for cid in o.rsa_case_ids}
+    omitted = tuple(cid for cid in cases if cid not in referenced
+                    and (r := project.analysis_results.get(cid)) is not None
+                    and r.result_type == "rsa" and r.stored_case_id == cid and is_current(project, r, fps))
+    warnings = _stiffness_warnings(project)
+    return SelectedDesignCheck(mode, tuple(clean), primary, env.stiffness_basis, tuple(warnings), None,
+                               (), omitted, env, tuple(sorted(keys)), basis)
 
 
 def _build_second_order_flexibility(
@@ -519,6 +607,12 @@ def _evaluate_selected_combinations(
     target_second_order: bool,
 ) -> Tuple[List[Any], Set[str], bool, List[Any], Optional[AgentError]]:
     unsolved = [c for c in selected_combos if str(c.id) not in valid_stored]
+    if unsolved and rsa_run is not None:
+        missing = sorted(set(rsa_run.gravity_keys) - set(rsa_run.gravity_results))
+        if missing:
+            return [], set(), False, [], AgentError(
+                "invalid_input", f"Missing or stale RSA gravity patterns {missing}. Repeat run_response_spectrum."
+            )
     if unsolved and target_second_order:
         res, keys, checks, err = _reconstruct_second_order_combinations(project, selected_combos, rsa_run, static_run)
         return res, keys, True, checks, err

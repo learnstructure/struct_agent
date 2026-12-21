@@ -41,7 +41,7 @@ def test_c22_free_pattern_ids():
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
         analysis = run_analysis(project, analysis_case_id="env", second_order=True)
         assert analysis.ok, analysis.error
-        design = run_design(project, design_case_id="d", analysis_case_id="env")
+        design = run_design(project, design_case_id="d")
         assert design.ok, design.error
         result = project.design_results["d"]
         return ([e.code_checks for e in result.element_results.values()], result.system_checks)
@@ -195,7 +195,7 @@ def test_design_reports_joint_and_chapter_18_checks():
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     run_analysis(proj, analysis_case_id="env", second_order=True)
-    des = run_design(proj, design_case_id="d", analysis_case_id="env")
+    des = run_design(proj, design_case_id="d")
     assert des.ok, des.error
     design = proj.design_results["d"]
     system_clauses = {c.clause for c in design.system_checks}
@@ -218,7 +218,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     generate_load_combinations(proj)
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     run_analysis(proj, analysis_case_id="env", second_order=True)
-    assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
+    assert run_design(proj, design_case_id="d").ok
     design = proj.design_results["d"]
     ag = (0.40 / 0.0254) ** 2  # in^2
     ratios = [e.flexure.provided_steel_area / ag for e in design.element_results.values() if e.member_type == "column"]
@@ -234,8 +234,9 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
         proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design",
-                                direction="x", second_order=True)
+    from rsa_fixture import visible_rsa
+    visible_rsa(proj, "RSA")
+    res = run_response_spectrum(proj, analysis_case_id="RSA", second_order=True)
     assert res.ok, res.error
     assert res.data["seismic_analysis"]["recorded"] and proj.seismic_analysis.procedure == "rsa"
     checks = proj.analysis_results[res.data["design_case_id"]].code_checks
@@ -308,12 +309,12 @@ def test_design_needs_factored_load_combinations():
                               col_b=0.40, col_h=0.40, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert run_analysis(proj, analysis_case_id="raw").ok
-    refused = run_design(proj, design_case_id="d", analysis_case_id="raw")
+    refused = run_design(proj, design_case_id="d")
     assert not refused.ok and "generate_load_combinations" in refused.error.message
     assert not run_design(proj, design_case_id="d").ok  # the active analysis is the same unfactored one
     generate_load_combinations(proj)
     assert run_analysis(proj, analysis_case_id="env").ok
-    assert run_design(proj, design_case_id="d", analysis_case_id="env").ok
+    assert run_design(proj, design_case_id="d").ok
 
 
 def test_p_delta_stability_uses_vertical_load_px_not_directional_w():

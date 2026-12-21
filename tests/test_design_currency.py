@@ -1,8 +1,7 @@
 """C21. Currency follows the results read by the design, including the selected storage key."""
-from pathlib import Path
 
 import pytest
-from struct_core import DesignResult, Project
+from struct_core import Project
 from struct_agent import (define_modal_analysis, define_response_spectrum_analysis, generate_drawings,
                           run_analysis, run_design)
 from struct_agent.tools.dynamics import run_response_spectrum
@@ -14,7 +13,7 @@ from tests.test_rsa_case import _frame_3d
 def _static():
     p = _portal()
     assert run_analysis(p, analysis_case_id="S").ok
-    assert run_design(p, design_case_id="D", analysis_case_id="envelope").ok
+    assert run_design(p, design_case_id="D").ok
     return p
 
 
@@ -35,7 +34,7 @@ def test_rerun_and_restore(collection):
     assert is_current(p, result)
 
 
-@pytest.mark.parametrize("key", ["envelope", "Live"])
+@pytest.mark.parametrize("key", ["COMB_1.4D", "Live"])
 def test_removed_source(key):
     p = _static()
     del p.analysis_results[key]
@@ -46,26 +45,16 @@ def test_removed_source(key):
 
 def test_run_options_are_snapshots():
     p = _static()
-    p.analysis_results["envelope"].moment_magnified = True
+    p.analysis_results["COMB_1.4D"].moment_magnified = True
     assert not is_current(p, p.design_results["D"])
 
-
-def test_pre_c21_design():
-    p = _static()
-    old = DesignResult.model_validate_json(Path(__file__).with_name("pre_c21_design.json").read_bytes())
-    assert old.model_fingerprint == p.design_results["D"].model_fingerprint
-    assert stale_reasons(p, old) == ["before_design_source"]
-    p.design_results["D"] = old
-    assert run_design(p, design_case_id="D", analysis_case_id="envelope").ok
-    assert is_current(p, p.design_results["D"])
 
 
 def test_static_refusal():
     p = _static()
     p.model.nodes[0].x += 0.2
-    refused = run_design(p, design_case_id="D2", analysis_case_id="S")
-    assert "the model changed" in refused.error.message
-    assert "run_analysis(analysis_case_id='S')" in refused.error.message
+    refused = run_design(p, design_case_id="D2")
+    assert "stale: run_analysis" in refused.error.message
 
 
 def _edited_pair():
@@ -74,10 +63,14 @@ def _edited_pair():
     for edited in (False, True):
         for direction in "XY":
             assert define_response_spectrum_analysis(p, "RS" + direction, direction, "design",
-                                                     modal_case_id="MOD", damping_ratio=0.04 if edited else 0.05).ok
+                                                     modal_case_id="MOD", paired_case_id="RSX" if direction == "Y" else None,
+                                                     damping_ratio=0.04 if edited else 0.05).ok
         if not edited:
+            from struct_agent import generate_load_combinations
+            assert generate_load_combinations(p, orthogonal_seismic=True).ok
+            assert run_analysis(p, analysis_case_id="S").ok
             assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
-            assert run_design(p, design_case_id="D", analysis_case_id="RSX_design").ok
+            assert run_design(p, design_case_id="D").ok
     assert stale_reasons(p, p.analysis_results["RSX_design"]) == ["case_definition_changed"]
     return p
 
@@ -92,8 +85,8 @@ def test_pair_edit_then_rerun():
 
 def test_pair_refusal():
     p = _edited_pair()
-    refused = run_design(p, design_case_id="D2", analysis_case_id="RSX_design")
-    assert "the case definition changed" in refused.error.message
+    refused = run_design(p, design_case_id="D2")
+    assert "stale" in refused.error.message
     assert "run_response_spectrum(analysis_case_id='RSX', paired_case_id='RSY')" in refused.error.message
 
 
@@ -106,6 +99,6 @@ def test_drawing_refusal(tmp_path):
 def test_independently_stale_detailing(tmp_path):
     p = _static()
     assert run_analysis(p, analysis_case_id="S", include_shear_deformation=True).ok
-    assert run_design(p, design_case_id="new", analysis_case_id="envelope").ok
+    assert run_design(p, design_case_id="new").ok
     out = generate_drawings(p, design_case_id="new", detailing_case_id="D", output_path=str(tmp_path / "old.dxf"))
     assert not out.ok and "the source analysis was rerun with other options" in out.error.message

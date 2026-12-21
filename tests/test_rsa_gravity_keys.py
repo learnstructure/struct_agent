@@ -48,6 +48,7 @@ def _frame(cracked: bool):
     assert define_modal_analysis(project, "MODAL").ok
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked" if cracked else "gross").ok
     assert define_response_spectrum_analysis(project, "RSX", "X", "design", modal_case_id="MODAL").ok
+    assert generate_load_combinations(project).ok
     return project
 
 
@@ -89,7 +90,7 @@ def test_the_run_gravity_results_carry_the_rsa_stamp():
     assert run_response_spectrum(project, analysis_case_id="RSX").ok
     results = project.analysis_results
     assert "Dead" not in results and "Live" not in results  # no static run: the pattern IDs stay free
-    design = results["RSX_design"]
+    design = results["RSX"]
     for key in ("RSX_Dead", "RSX_Live"):
         assert _stamp(results[key]) == _stamp(design)
         assert results[key].run_kind == "dynamic" and results[key].stored_case_id == "RSX"
@@ -102,7 +103,7 @@ def test_the_footing_check_reads_the_gravity_of_the_design_basis():
     results = project.analysis_results
     assert service_result_keys(project, results["RSX_design"])["Dead"] == "RSX_Dead"
     assert service_result_keys(project, results["envelope"])["Dead"] == "Dead"
-    rsa = run_design(project, design_case_id="rsa", analysis_case_id="RSX_design")
+    rsa = run_design(project, design_case_id="rsa")
     assert rsa.ok, rsa.error
     assert rsa.data["foundation_governing_dcr"] is not None
 

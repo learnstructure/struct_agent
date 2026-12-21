@@ -1,5 +1,5 @@
 """
-Example: End-to-End Dynamic Earthquake Analysis & ACI 318 Reinforced Concrete Design.
+Example: End-to-End Dynamic Earthquake Analysis.
 
 Demonstrates Option 3 (Hybrid Architecture):
 1. Parametric frame generation (struct_core)
@@ -7,29 +7,23 @@ Demonstrates Option 3 (Hybrid Architecture):
 3. 1940 El Centro earthquake time-history integration (run_time_history)
 4. Dynamic response inspection (peak roof displacement, story drift, base shear)
 5. Peak dynamic force enveloping across all time steps
-6. ACI 318 member flexure, shear, and detailing design against the earthquake envelope (run_design)
-7. Production CAD structural drawing export in DXF format (struct_draw)
 """
 
-from pathlib import Path
 import numpy as np
 from struct_core import NodalMass
 
 from struct_agent import (
     create_frame_model,
     inspect_analysis_results,
-    inspect_design_results,
     inspect_dynamic_results,
-    generate_drawings,
     run_analysis,
-    run_design,
     run_time_history,
 )
 
 
 def run_dynamic_pipeline():
     print("=" * 75)
-    print("STRUCT_AGENT END-TO-END DYNAMIC ANALYSIS & SEISMIC DESIGN PIPELINE")
+    print("STRUCT_AGENT END-TO-END DYNAMIC ANALYSIS PIPELINE")
     print("=" * 75)
 
     # -------------------------------------------------------------------------
@@ -106,43 +100,6 @@ def run_dynamic_pipeline():
     # Inspect dynamic results
     dyn_inspect = inspect_dynamic_results(project, "Earthquake_ElCentro")
     assert dyn_inspect.ok
-
-    # -------------------------------------------------------------------------
-    # 4. ACI 318 RC Member Code Design against Dynamic Earthquake Envelope
-    # -------------------------------------------------------------------------
-    print("\n[Step 4] Designing RC frame members against peak dynamic envelopes (ACI 318)...")
-    design_res = run_design(
-        project,
-        design_case_id="ACI318_Dynamic_Design",
-        analysis_case_id="Earthquake_ElCentro",
-        design_code="ACI 318-19",
-    )
-    assert design_res.ok, f"Design failed: {design_res.error}"
-    print(f"  -> Governing Demand-Capacity Ratio (DCR): {design_res.data['governing_dcr']:.2f}")
-    print(f"  -> Member Design Status: {'PASSED' if design_res.data['passed'] else 'REBAR SIZED / STRESS CHECK COMPLETE'}")
-
-    design_inspect = inspect_design_results(project, "ACI318_Dynamic_Design")
-    print(f"  -> Total Members Checked: {len(design_inspect.data.get('elements', {}))}")
-
-    # -------------------------------------------------------------------------
-    # 5. Production CAD Structural Drawing Generation
-    # -------------------------------------------------------------------------
-    out_dir = Path(__file__).parent / "output"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dxf_path = out_dir / "dynamic_frame_seismic.dxf"
-
-    print(f"\n[Step 5] Generating CAD structural drawings -> {dxf_path.name}...")
-    draw_res = generate_drawings(
-        project,
-        output_path=str(dxf_path),
-        design_case_id="ACI318_Dynamic_Design",
-    )
-    assert draw_res.ok, f"Drawing generation failed: {draw_res.error}"
-    print(f"  -> Saved DXF: {draw_res.data['output_path']}")
-
-    print("\n" + "=" * 75)
-    print("DYNAMIC ANALYSIS & SEISMIC DESIGN PIPELINE COMPLETED SUCCESSFULLY!")
-    print("=" * 75)
 
 
 if __name__ == "__main__":

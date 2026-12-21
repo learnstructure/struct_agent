@@ -73,7 +73,7 @@ def test_explicit_elf_matches_archived_analysis_and_design():
         [.017128392469679808, .02337063730432025, .015577054193180232], rel=1e-9)
     assert [row.stability_coefficient for row in rows] == pytest.approx(
         [.008676120012203307, .00942491647162918, .0052318168982890025], rel=1e-9)
-    assert run_design(project, design_case_id="d", analysis_case_id="env").ok
+    assert run_design(project, design_case_id="d").ok
     assert project.design_results["d"].governing_dcr == pytest.approx(.9982074174019667, rel=1e-9)
 
 

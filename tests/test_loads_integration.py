@@ -157,7 +157,7 @@ def test_preliminary_sizing_and_loading_flow():
     assert "Env" in project.analysis_results
 
     # 8. Run RC design against the governing envelope
-    des_res = run_design(project, design_case_id="ACI318_19", analysis_case_id="Env")
+    des_res = run_design(project, design_case_id="ACI318_19")
     assert des_res.ok is True
     assert "ACI318_19" in project.design_results
 

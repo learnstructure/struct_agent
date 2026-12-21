@@ -21,13 +21,13 @@ def _portal():
 def test_design_refuses_an_analysis_of_resized_sections():
     project = _portal()
     assert run_analysis(project, analysis_case_id="S1").ok
-    assert run_design(project, design_case_id="D1", analysis_case_id="S1").ok
+    assert run_design(project, design_case_id="D1").ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.5, "h": 0.5}]).ok
-    stale = run_design(project, design_case_id="D2", analysis_case_id="S1")
-    assert not stale.ok and "before the latest change" in stale.error.message
+    stale = run_design(project, design_case_id="D2")
+    assert not stale.ok and "stale" in stale.error.message
     assert not run_design(project, design_case_id="D3").ok  # the active case is S1 too
     assert run_analysis(project, analysis_case_id="S2").ok
-    assert run_design(project, design_case_id="D4", analysis_case_id="S2").ok
+    assert run_design(project, design_case_id="D4").ok
 
 
 def test_envelope_alias_is_the_latest_static_envelope():
@@ -36,21 +36,21 @@ def test_envelope_alias_is_the_latest_static_envelope():
     assert modify_project(project, sections=[{"id": "COL", "b": 0.5, "h": 0.5}]).ok
     assert run_analysis(project, analysis_case_id="S2").ok
     assert project.analysis_results["envelope"] is project.analysis_results["S2"]
-    assert run_design(project, design_case_id="D", analysis_case_id="envelope").ok
+    assert run_design(project, design_case_id="D").ok
 
 
 def test_unchanged_model_and_unrelated_combinations_keep_results_current():
     project = _portal()
     assert run_analysis(project, analysis_case_id="S1").ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.3, "h": 0.3}]).ok  # same dimensions
-    assert run_design(project, design_case_id="D", analysis_case_id="S1").ok
+    assert run_design(project, design_case_id="D").ok
     # A spectrum envelope builds its own combinations: regenerating the model's combinations leaves it current
     assert set_seismic_criteria(
         project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     assert run_response_spectrum(project, analysis_case_id="R", spectrum="design").ok
     assert generate_load_combinations(project).ok
-    assert run_design(project, design_case_id="DR", analysis_case_id="R_design").ok
+    assert run_design(project, design_case_id="DR").ok
 
 
 def test_static_analysis_of_a_model_without_loads_is_refused():
@@ -92,7 +92,7 @@ def test_a_spectrum_analysis_leaves_a_static_analysis_current():
     assert run_analysis(project, analysis_case_id="S1").ok
     assert run_response_spectrum(project, analysis_case_id="R", spectrum="design", direction="x").ok
     assert project.seismic_analysis.procedure == "rsa"
-    assert run_design(project, design_case_id="D", analysis_case_id="S1").ok
+    assert run_design(project, design_case_id="D").ok
 
 
 def test_aci_design_uses_strength_level_combinations():
@@ -104,8 +104,8 @@ def test_aci_design_uses_strength_level_combinations():
     assert generate_load_combinations(project, standard="ACI 318-25").data["method"] == "LRFD"
     assert generate_load_combinations(project, standard="ASCE7_ASD").data["method"] == "ASD"
     assert run_analysis(project, analysis_case_id="S").ok
-    refused = run_design(project, design_case_id="D", analysis_case_id="S")
-    assert not refused.ok and "ASD" in refused.error.message
+    refused = run_design(project, design_case_id="D")
+    assert not refused.ok and "generate_load_combinations" in refused.error.message
 
 
 

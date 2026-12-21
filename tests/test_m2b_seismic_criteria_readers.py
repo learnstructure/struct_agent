@@ -90,7 +90,7 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert "Cd=5.5" in drift_x[0].messages[0] and "rho=1.3" in drift_x[0].messages[0]
     assert "Cd=4.5" in drift_y[0].messages[0] and "rho=1" in drift_y[0].messages[0]
 
-    des = run_design(proj, design_case_id="DES", analysis_case_id="ENV")
+    des = run_design(proj, design_case_id="DES")
     assert des.ok, des.error
     assert des.data["passed"] is False
     assert isinstance(des.data["governing_dcr"], float) and des.data["governing_dcr"] > 0.0
@@ -128,7 +128,7 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
 
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert run_analysis(proj, analysis_case_id="ENV").ok
-    des = run_design(proj, design_case_id="DES", analysis_case_id="ENV")
+    des = run_design(proj, design_case_id="DES")
     assert des.ok, des.error
     assert not any("12.2.1" in f["clause"] for f in des.data["failing_system_checks"])
     assert EV_SDC_B_MESSAGE in des.data["notes"]
@@ -179,7 +179,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
 
     # Non-second-order static analysis + ACI 318 design skips Chapter 18 and records note
     assert run_analysis(proj, analysis_case_id="ENV").ok
-    des = run_design(proj, design_case_id="DES", analysis_case_id="ENV")
+    des = run_design(proj, design_case_id="DES")
     assert des.ok, des.error
     assert any("Chapter 18 not checked" in n for n in des.data["notes"])
     assert EV_OMITTED_MESSAGE in des.data["notes"]

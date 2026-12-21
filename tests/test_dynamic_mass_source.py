@@ -42,8 +42,7 @@ def _old_saved_project(builder):
 def test_rsa_then_define_modal_analysis_on_the_active_source():
     proj = _build_2d_frame_project(stories=2)
     active = proj.model.mass_source
-    rsa = run_response_spectrum(proj, analysis_case_id="RSA", ground_motion="elcentro", direction="x",
-                                envelope_to_design=False)
+    rsa = run_response_spectrum(proj, analysis_case_id="RSA", ground_motion="elcentro", direction="x")
     assert rsa.ok, rsa.error
     assert proj.model.mass_source is active
     assert rsa.data["mass_source"] == "MS_ASCE7"

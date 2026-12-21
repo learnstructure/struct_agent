@@ -39,7 +39,7 @@ def runner() -> AgentRunner:
                        ("generate_load_combinations", {}),
                        ("apply_aci_stiffness_modifiers", {"mode": "aci_cracked"}),
                        ("run_analysis", {"analysis_case_id": "Static"}),
-                       ("run_design", {"design_case_id": "D", "analysis_case_id": "Static"})):
+                       ("run_design", {"design_case_id": "D"})):
         assert r.apply_tool_call(name, args).ok, name
     return r
 

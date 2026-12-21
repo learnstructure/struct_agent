@@ -133,7 +133,7 @@ def _as_saved_before_c8(result):
     return AnalysisResult.model_validate(data)
 
 
-def test_a_result_stamped_before_c8_is_stale_and_run_design_refuses_it():
+def test_a_result_stamped_before_c8_is_stale_and_does_not_block_current_combinations():
     project = _portal()
     assert run_analysis(project, analysis_case_id="S").ok
     old = _as_saved_before_c8(project.analysis_results["S"])
@@ -141,8 +141,7 @@ def test_a_result_stamped_before_c8_is_stale_and_run_design_refuses_it():
     project.analysis_results["OLD"] = old
     assert not is_current(project, old)
     assert stale_reasons(project, old) == ["computed_before_per_case_staleness"]
-    refused = run_design(project, design_case_id="D", analysis_case_id="OLD")
-    assert not refused.ok and "before the latest change" in refused.error.message
+    assert run_design(project, design_case_id="D").ok
     statuses = {r["case_id"]: r for r in analysis_case_statuses(project).data["rows"]}
     assert statuses["OLD"]["status"] == "stale"
     assert statuses["OLD"]["reason"] == "computed before per-case staleness; re-run"
@@ -155,7 +154,7 @@ def test_an_unstamped_result_behaves_as_before():
     bare = project.analysis_results["S"].model_copy(update={"model_fingerprint": None})
     project.analysis_results["BARE"] = bare
     assert is_current(project, bare)
-    assert run_design(project, design_case_id="D", analysis_case_id="BARE").ok
+    assert run_design(project, design_case_id="D").ok
 
 
 def test_analysis_case_statuses_reports_not_run_current_stale_ad_hoc_and_unknown_rows():

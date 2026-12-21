@@ -57,7 +57,7 @@ def test_design_vs_user_spectrum_equal_results_and_exception_2_notes():
     assert res_d.data["seismic_analysis"]["spectrum_note"] == TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D"].notes
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D_EX"].notes
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D_design"].notes
+    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D"].notes
 
     ts, sas = asce7_design_spectrum_points(sds=1.0, sd1=0.6, tl=8.0)
     res_u = run_response_spectrum(
@@ -96,7 +96,7 @@ def test_design_vs_user_3d_exact_points_equal_results():
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D"].notes
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D_EX"].notes
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D_EY"].notes
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D_design"].notes
+    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D"].notes
 
     ts, sas = asce7_design_spectrum_points(sds=1.0, sd1=0.6, tl=8.0)
     res_u = run_response_spectrum(
@@ -205,9 +205,9 @@ def test_elastic_ground_motion_without_criteria_and_validate_model_design_case()
     assert elastic.ok, elastic.error
     assert elastic.data["design_level"] is False
 
-    des = run_design(proj, design_case_id="D_EL", analysis_case_id="RSA_GM")
+    des = run_design(proj, design_case_id="D_EL")
     assert not des.ok
-    assert "seismic-only" in des.error.message
+    assert "generate_load_combinations" in des.error.message
 
     # validate_model fails on a Project with a 'design' RSA case and no seismic_criteria
     proj.model.analysis_cases = [

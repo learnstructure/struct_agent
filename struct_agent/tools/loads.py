@@ -1135,7 +1135,7 @@ def validate_selected_combinations(project: Any, combination_ids: Any) -> list[A
     if not isinstance(combination_ids, (list, tuple)) or len(combination_ids) == 0:
         raise ValueError(
             "combination_ids must be a non-empty list of LRFD strength combination IDs, "
-            "or None to use the combinations of the selected analysis_case_id in run_design."
+            "or None to use all eligible strength combinations in run_design."
         )
     ids: list[str] = []
     seen: set[str] = set()
@@ -1179,8 +1179,8 @@ def select_design_combinations(
     """Set or reset ``Project.design_combinations`` (the subset of LRFD strength combinations designed by
     ``run_design``).
 
-    ``combination_ids`` is required (no default): pass ``None`` to reset so ``run_design`` uses the
-    combinations of the selected ``analysis_case_id`` (mode ``'analysis_case_default'``), or a non-empty
+    ``combination_ids`` is required (no default): pass ``None`` to reset so ``run_design`` uses all
+    eligible strength combinations (mode ``'all_eligible'``), or a non-empty
     list of unique existing ``kind='strength'``, ``method='LRFD'`` combination IDs. Changing this selection
     updates ``design_fingerprint`` only so designs become stale while analysis results remain current.
     """
@@ -1198,7 +1198,7 @@ def select_design_combinations(
             "select_design_combinations",
             data={
                 "design_combinations": None,
-                "mode": "analysis_case_default",
+                "mode": "all_eligible",
                 "n_selected": None,
             },
         )
