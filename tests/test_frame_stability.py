@@ -42,7 +42,7 @@ def test_c22_free_pattern_ids():
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
         analysis = run_analysis(project)
         assert analysis.ok, analysis.error
-        project.second_order_method = "aci_moment_magnification"
+        project.design_preferences.second_order_method = "aci_moment_magnification"
         design = run_design(project, design_case_id="d")
         assert design.ok, design.error
         result = project.design_results["d"]
@@ -193,7 +193,7 @@ def test_second_order_magnifies_lateral_combinations():
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     res = run_analysis(proj)
     assert res.ok, res.error
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
     env, needs = evaluate_combination(proj, env_combo)
     assert not needs
@@ -214,7 +214,7 @@ def test_design_reports_joint_and_chapter_18_checks():
     proj = _elf_frame()
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     run_analysis(proj)
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     des = run_design(proj, design_case_id="d")
     assert des.ok, des.error
     design = proj.design_results["d"]
@@ -238,7 +238,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     generate_load_combinations(proj)
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     run_analysis(proj)
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     assert run_design(proj, design_case_id="d").ok
     design = proj.design_results["d"]
     ag = (0.40 / 0.0254) ** 2  # in^2
@@ -265,7 +265,7 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
     assert sum(c.clause == "ASCE 7-22 §12.12.1" for c in checks) == 3
     assert res.data["stiffness_basis"] == "cracked"
     from struct_agent import evaluate_combination
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     env_combo = next(c for c in proj.model.load_combinations if c.id == "ENV_STRENGTH")
     env, needs = evaluate_combination(proj, env_combo)
     assert not needs

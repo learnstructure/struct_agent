@@ -18,7 +18,7 @@ def _frame(diaphragm, second, visible):
                                      and c.combination_type == "linear_add"]
     assert frame.run_analysis(p).ok
     if second:
-        p.second_order_method = "aci_moment_magnification"
+        p.design_preferences.second_order_method = "aci_moment_magnification"
     return p
 
 

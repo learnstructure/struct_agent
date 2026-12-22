@@ -18,11 +18,11 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-22T04:56:31.373390+00:00"
+    "created_at": "2026-12-22T19:16:08.420963+00:00"
    },
    "model": {
     "dimension": "3D",
-    "vertical_axis": "Z",
+    "vertical_axis": "z",
     "nodes": [
      {
       "id": "1",
@@ -805,14 +805,13 @@
       "auto_load": null,
       "elf_record": null,
       "snow_record": null,
-      "loaded_floor_area": null,
-      "unloaded_beams": null
+      "ax_by_diaphragm": null
      },
      {
       "id": "ECC_LAT",
       "name": null,
-      "load_type": "seismic",
-      "direction": "x",
+      "load_type": "other",
+      "direction": null,
       "eccentricity_axis": null,
       "eccentricity_sign": null,
       "eccentricity_ratio": null,
@@ -846,8 +845,7 @@
       "auto_load": null,
       "elf_record": null,
       "snow_record": null,
-      "loaded_floor_area": null,
-      "unloaded_beams": null
+      "ax_by_diaphragm": null
      }
     ],
     "load_combinations": [],
@@ -873,7 +871,7 @@
        "8",
        "CM1"
       ],
-      "axis": "Z",
+      "axis": "z",
       "rigidity": "rigid",
       "dimension_x": null,
       "dimension_y": null
@@ -887,7 +885,7 @@
        "11",
        "12"
       ],
-      "axis": "Z",
+      "axis": "z",
       "rigidity": "rigid",
       "dimension_x": null,
       "dimension_y": null
@@ -1563,8 +1561,10 @@
    "analysis_results": {},
    "design_results": {},
    "detailing_results": {},
-   "second_order_method": null,
-   "design_combinations": null,
+   "design_preferences": {
+    "combination_ids": null,
+    "second_order_method": null
+   },
    "seismic_criteria": null,
    "defaults_applied": [],
    "read_report": null,
@@ -1586,11 +1586,11 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-22T04:56:31.373390+00:00"
+    "created_at": "2026-12-22T19:16:08.420963+00:00"
    },
    "model": {
     "dimension": "3D",
-    "vertical_axis": "Z",
+    "vertical_axis": "z",
     "nodes": [
      {
       "id": "1",
@@ -2504,8 +2504,7 @@
       "auto_load": null,
       "elf_record": null,
       "snow_record": null,
-      "loaded_floor_area": null,
-      "unloaded_beams": null
+      "ax_by_diaphragm": null
      }
     ],
     "load_combinations": [],
@@ -2553,8 +2552,10 @@
    "analysis_results": {},
    "design_results": {},
    "detailing_results": {},
-   "second_order_method": null,
-   "design_combinations": null,
+   "design_preferences": {
+    "combination_ids": null,
+    "second_order_method": null
+   },
    "seismic_criteria": null,
    "defaults_applied": [],
    "read_report": null,
@@ -2576,11 +2577,11 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-22T04:56:31.380176+00:00"
+    "created_at": "2026-12-22T19:16:08.420963+00:00"
    },
    "model": {
     "dimension": "2D",
-    "vertical_axis": "Y",
+    "vertical_axis": "y",
     "nodes": [
      {
       "id": "1",
@@ -3184,8 +3185,7 @@
       "auto_load": null,
       "elf_record": null,
       "snow_record": null,
-      "loaded_floor_area": null,
-      "unloaded_beams": null
+      "ax_by_diaphragm": null
      }
     ],
     "load_combinations": [],
@@ -3233,8 +3233,10 @@
    "analysis_results": {},
    "design_results": {},
    "detailing_results": {},
-   "second_order_method": null,
-   "design_combinations": null,
+   "design_preferences": {
+    "combination_ids": null,
+    "second_order_method": null
+   },
    "seismic_criteria": null,
    "defaults_applied": [],
    "read_report": null,

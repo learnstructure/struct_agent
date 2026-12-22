@@ -113,33 +113,16 @@ def test_tool_refuses_a_manual_id_clash_and_leaves_the_project_unchanged():
     assert project.model_dump() == before
 
 
-@pytest.mark.parametrize("pattern, field, cause", [
-    ("WIND", "direction", "pattern WIND has no direction"),
-])
-def test_run_design_without_pattern_data_designs_the_members_and_reports_footings_not_checked(pattern, field, cause):
-    """run_design builds the ASCE 7-22 §2.4 service combinations of the footing check with generate_combinations,
-    which never guesses a pattern's type or a wind pattern's direction from its ID: without them, the members are
-    designed and the footing check is reported as not checked, with a reason that names the cause, in the result
-    and in the governing summary."""
-    from struct_agent.tools.analysis import run_analysis
-    from struct_agent.tools.design import run_design
+def test_a_wind_pattern_cannot_lose_its_direction():
+    """D27 S3b: the LoadPattern schema holds the direction rule, so the footing check (and every combination) never
+    meets a wind or seismic pattern without its direction: removing it is refused at once."""
     from test_roll_angle_180 import _portal_project
 
     project = _portal_project(0.0)
-    setattr(next(lc for lc in project.model.load_patterns if lc.id == pattern), field, None)
-    assert run_analysis(project).ok
-    res = run_design(project, design_case_id="DES")
-    assert res.ok, res.error
-    design = project.design_results["DES"]
-    members = [r for r in design.element_results.values() if r.member_type in ("beam", "column")]
-    assert len(members) == 3 and not any(r.member_type == "footing" for r in design.element_results.values())
-    foundations = res.data["foundations"]
-    assert foundations["designed"] is False and foundations["not_checked"] is True
-    assert foundations["reason"].startswith(f"Footings not checked: {cause}.")
-    assert "set_load_pattern_types" in foundations["reason"] and "Loads → Load Patterns…" in foundations["reason"]
-    assert "Model > Load Patterns" not in foundations["reason"]
-    assert foundations["reason"] in res.data["notes"]
-    assert res.data["governing_member_type"] in ("beam", "column")
+    wind = next(lc for lc in project.model.load_patterns if lc.id == "WIND")
+    with pytest.raises(ValueError, match="needs its direction, 'x' or 'y'"):
+        wind.direction = None
+    assert wind.direction is not None
 
 
 def test_a_gravity_pattern_cannot_lose_its_load_type():
@@ -162,9 +145,3 @@ def test_a_gravity_pattern_cannot_lose_its_load_type():
     assert res.ok, res.error
 
 
-def test_tool_refuses_undirected_patterns():
-    project = _project(LoadPattern(load_type="dead", id="DEAD"), LoadPattern(id="Wind_Y", load_type="wind"))
-    res = generate_load_combinations(project)
-    assert not res.ok
-    assert "Wind_Y (wind, direction None)" in res.error.message
-    assert [str(c.id) for c in project.model.load_combinations] == ["SERV1"]

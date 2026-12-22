@@ -1,6 +1,7 @@
 """Tests for ``set_load_pattern_types`` (ROADMAP.md §2 P1): imported-style pattern recovery, validation
-rules, atomicity, generated-pattern protection, reporting of remaining untyped/undirected patterns and
-affected generated combinations/mass sources, and runner/schema integration."""
+rules, atomicity, generated-pattern protection, reporting of affected generated combinations/mass sources, and
+runner/schema integration. D27 S3b: a wind or seismic pattern always has a direction (schema rule), so the tool
+corrects a direction and no pattern is left undirected."""
 
 from __future__ import annotations
 
@@ -30,8 +31,8 @@ class _NoModel(BaseLLMProvider):
 
 
 def _imported_style_project():
-    """3D frame with a dead pattern imported as 'other' (self-weight) and an undirected seismic pattern (manual nodal
-    load), and, as an imported model, no mass source (D17)."""
+    """3D frame with a dead pattern imported as 'other' (self-weight) and a seismic pattern with the wrong direction
+    'y' (manual nodal load along X), and, as an imported model, no mass source (D17)."""
     proj = create_frame_model(
         num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, dimension="3d", fc=30000.0,
         slab_type="concrete_slab",
@@ -44,8 +45,8 @@ def _imported_style_project():
             id="EQ_IMP",
             name="Seismic Import",
             load_type="seismic",
-            direction=None,
-            point_loads=[PointLoad(node_id=proj.model.nodes[-1].id, fx=10.0, fy=5.0)],
+            direction="y",
+            point_loads=[PointLoad(node_id=proj.model.nodes[-1].id, fx=10.0)],
         ),
     ]
     proj.model.mass_sources = []
@@ -53,9 +54,9 @@ def _imported_style_project():
 
 
 def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
-    """An undirected seismic pattern blocks the combinations, and a dead pattern imported as 'other' gives no
-    ASCE 7-22 §12.7.2 mass; set_load_pattern_types fixes both so the combinations, the mass source, ELF, and modal
-    analysis succeed."""
+    """A dead pattern imported as 'other' blocks the combinations and gives no ASCE 7-22 §12.7.2 mass, and a seismic
+    pattern has the wrong direction; set_load_pattern_types fixes both so the combinations, the mass source, ELF, and
+    modal analysis succeed."""
     proj = _imported_style_project()
 
     comb_before = generate_load_combinations(proj)
@@ -85,12 +86,13 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
             "pattern_id": "EQ_IMP",
             "old_load_type": "seismic",
             "new_load_type": "seismic",
-            "old_direction": None,
+            "old_direction": "y",
             "new_direction": "x",
         },
     ]
     assert "untyped_patterns" not in res.data  # D27 S2: no pattern is untyped
-    assert res.data["undirected_lateral_patterns"] == []
+    # D27 S3b: no wind or seismic pattern is left without a direction, so the report lists none
+    assert set(res.data) <= {"changed", "unchanged", "affected_generated_combinations", "affected_mass_sources", "messages"}
 
     comb_after = generate_load_combinations(proj)
     assert comb_after.ok, comb_after.error
@@ -169,12 +171,11 @@ def test_refusals_and_atomicity() -> None:
 
 
 def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources() -> None:
-    """Changing a manual pattern lists remaining undirected patterns and generated combinations and mass sources that
-    reference a changed pattern without regenerating them."""
+    """Changing a manual pattern lists the generated combinations and mass sources that reference a changed pattern
+    without regenerating them."""
     proj = _imported_style_project()
     proj.model.load_patterns.extend([
         LoadPattern(id="EXTRA_OTHER", load_type="other"),
-        LoadPattern(id="WIND_UNDIR", load_type="wind", direction=None),
         LoadPattern(id="SDL", load_type="super_dead"),
     ])
     proj.model.load_combinations = [
@@ -199,7 +200,7 @@ def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources
         {"pattern_id": "SDL", "load_type": "live"},  # typed manual pattern change allowed
     ])
     assert res.ok, res.error
-    assert res.data["undirected_lateral_patterns"] == ["EQ_IMP", "WIND_UNDIR"]
+    assert set(res.data) <= {"changed", "unchanged", "affected_generated_combinations", "affected_mass_sources", "messages"}
     assert res.data["affected_generated_combinations"] == ["COMB_GEN"]
     assert res.data["affected_mass_sources"] == ["MS_CUSTOM"]
     assert any("generate_load_combinations" in m for m in res.data["messages"])

@@ -255,6 +255,6 @@ def test_design_states_moment_magnification_of_a_second_order_envelope():
     project = _frame(bays=2)
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
     assert run_analysis(project).ok
-    project.second_order_method = "aci_moment_magnification"
+    project.design_preferences.second_order_method = "aci_moment_magnification"
     result = run_design(project, design_case_id="D")
     assert result.ok and result.data["analysis_basis"]["moment_magnified"] is True

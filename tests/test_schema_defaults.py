@@ -346,7 +346,7 @@ def test_inspect_project_returns_the_listed_fields_in_typed_units():
     assert data["load_patterns"] == [] and data["load_combination_ids"] == [] and data["analysis_case_ids"] == []
     assert data["n_elements"] == 5 and "elements" not in data  # connectivity is not listed
 
-    model = {"dimension": "2D", "vertical_axis": "Y",
+    model = {"dimension": "2D", "vertical_axis": "y",
              "nodes": [{"id": "1", "x": 0.0, "y": 0.0}, {"id": "2", "x": 0.0, "y": 4.0}],
              "materials": [{"id": "M1", "E": 25e6, "nu": 0.2, "unit_weight": 24.0}],
              "sections": [{"id": "G1", "type": "general", "material_id": "M1", "A": 0.1, "I3": 0.002, "I2": 0.001,

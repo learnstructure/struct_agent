@@ -99,19 +99,19 @@ def _shared_model_text(model: Any, exclude: set) -> str:
     return json.dumps(data, separators=(",", ":"))
 
 
-def _fingerprint(project: Any, exclude: set, *, with_criteria: bool, with_design_combos: bool) -> str:
+def _fingerprint(project: Any, exclude: set, *, with_criteria: bool, with_design_preferences: bool) -> str:
     texts = [_shared_model_text(project.model, exclude)]
     if with_criteria:
         criteria = getattr(project, "seismic_criteria", None)
         texts.append("" if criteria is None else criteria.model_dump_json())
-    # The model already captures all eligible combinations. Only explicit selections need an additional stamp.
-    if with_design_combos:
-        method = getattr(project, "second_order_method", None)
-        if method is not None:
-            texts.append("second_order_method=" + method)
-        design_combos = getattr(project, "design_combinations", None)
-        if design_combos is not None:
-            texts.append("design_combinations=" + json.dumps(sorted(design_combos)))
+    # The design preferences (D27 decision 11): the second-order method and an explicit combination selection (the
+    # model already captures all eligible combinations, so None adds nothing)
+    if with_design_preferences:
+        prefs = project.design_preferences
+        if prefs.second_order_method is not None:
+            texts.append("second_order_method=" + prefs.second_order_method)
+        if prefs.combination_ids is not None:
+            texts.append("combination_ids=" + json.dumps(sorted(prefs.combination_ids)))
     texts.append(str(project.units))
     return _hash(texts)
 
@@ -121,19 +121,26 @@ def model_fingerprint(project: Any) -> str:
     structural model without its metadata, analysis cases, mass sources, load combinations, response spectrum
     functions, and the ELF definitions and generated story forces of struct_load ELF patterns; and the units.
     ``Project.seismic_criteria`` is not part of it: no analysis reads the criteria (D27 decision 2)."""
-    return _fingerprint(project, _SHARED_EXCLUDE, with_criteria=False, with_design_combos=False)
+    return _fingerprint(project, _SHARED_EXCLUDE, with_criteria=False, with_design_preferences=False)
 
 
 def design_fingerprint(project: Any) -> str:
     """The stamp of design and detailing results (``DesignResult.model_fingerprint``): the model with its defined
     mass sources and load combinations, excluding analysis cases; the seismic
-    criteria, which Chapter 18 design reads; ``Project.design_combinations`` (C29, invalidating designs only);
+    criteria, which Chapter 18 design reads; ``Project.design_preferences`` (C29, D27 decision 11: designs only);
     and the units. Source runs are checked separately."""
-    return _fingerprint(project, _DESIGN_EXCLUDE, with_criteria=True, with_design_combos=True)
+    return _fingerprint(project, _DESIGN_EXCLUDE, with_criteria=True, with_design_preferences=True)
 
 
 def _json(obj: Any) -> str:
-    return _MISSING if obj is None else obj.model_dump_json()
+    """The stamp text of a stored case. A response spectrum case's ``diaphragm_ax`` is hashed with sorted diaphragm
+    IDs, so the same factors in another order leave its results current."""
+    if obj is None:
+        return _MISSING
+    ax = getattr(obj, "diaphragm_ax", None)
+    if ax:
+        obj = obj.model_copy(update={"diaphragm_ax": dict(sorted(ax.items()))})
+    return obj.model_dump_json()
 
 
 def _stored_case(model: Any, case_id: Optional[str]) -> Any:

@@ -133,7 +133,7 @@ def describe_design_combinations(project: Any) -> DesignCombinationCatalog:
     by_id = {opt.combination_id: opt for opt in options}
     eligible_ids = tuple(opt.combination_id for opt in options if opt.eligible)
 
-    raw_selected = project.design_combinations
+    raw_selected = project.design_preferences.combination_ids
     if raw_selected is None:
         return DesignCombinationCatalog(
             mode="all_eligible",
@@ -300,17 +300,25 @@ def resolve_selected_combinations(
 def differing_seismic_cases(project: Any, combination_ids: Any) -> Dict[str, List[str]]:
     """The seismic cases of the combinations ``combination_ids`` (followed through nested combinations) whose
     definition differs from ``Project.seismic_criteria`` (``struct_core.seismic_definition_differences``), with
-    the differing fields: an ELF pattern (an eccentric pattern by its centered pattern's definition), or a response
-    spectrum case's design block or spectrum function."""
+    each differing field with the definition's value and the criteria value ("cd = 4.5, criteria systems.x.cd =
+    5.5"): an ELF pattern (an eccentric pattern by its centered pattern's definition), or a response spectrum case's
+    design block or spectrum function."""
     from struct_core import ResponseSpectrumAnalysis, seismic_definition_differences
 
     model = project.model
     rows = seismic_definition_differences(project)
     if not rows:
         return {}
+
+    def text(value: Any) -> str:
+        if value is None:
+            return "not set"
+        return f"{value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else repr(value)
+
     by_def: Dict[str, List[str]] = {}
     for r in rows:
-        by_def.setdefault(r.definition_id, []).append(r.field)
+        by_def.setdefault(r.definition_id, []).append(
+            f"{r.field} = {text(r.definition_value)}, criteria {r.criteria_field} = {text(r.criteria_value)}")
     combos = {str(c.id): c for c in model.load_combinations}
     patterns = {str(lp.id): lp for lp in model.load_patterns}
     rsa = {str(ac.id): ac for ac in model.analysis_cases if isinstance(ac, ResponseSpectrumAnalysis)}
@@ -350,7 +358,7 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
     from .model_state import is_current, model_fingerprints
 
     catalog = describe_design_combinations(project)
-    raw = combination_ids if combination_ids is not None else project.design_combinations
+    raw = combination_ids if combination_ids is not None else project.design_preferences.combination_ids
     mode = "all_eligible" if raw is None else "selected"
     if raw is not None and (not isinstance(raw, (list, tuple)) or any(not isinstance(i, str) for i in raw)):
         error = AgentError("invalid_input", "combination_ids must be a list of strength combination IDs.")
@@ -365,7 +373,7 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
 
     differing = differing_seismic_cases(project, ids)
     if differing:
-        detail = "; ".join(f"{cid}: " + ", ".join(fields) for cid, fields in differing.items())
+        detail = "; ".join(f"{cid}: " + " and ".join(fields) for cid, fields in differing.items())
         error = AgentError(
             "seismic_definition_differs",
             f"The design combinations include seismic cases whose parameters differ from Project.seismic_criteria "

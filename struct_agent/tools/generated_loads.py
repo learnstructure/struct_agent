@@ -13,13 +13,18 @@ generates through the same per-direction function.
 creates or removes a pattern, only rewrites the loads of existing ones, and it writes nothing unless every pattern
 the run solves can be recomputed. ELF patterns imported from SAP2000 or ETABS (``ElfRecord.source``) are not
 recomputed; they are listed with the reason.
+
+What the run computes (T and its source, C_s, W, V) is a result, not part of the pattern (D27 decision 10):
+``run_analysis`` stores it on the result of each centered pattern and of its eccentric patterns
+(``AnalysisResult.elf_summary``, :func:`attach_elf_summaries`).
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-GENERATOR_SOURCE = "struct_load"
+from struct_core import ELF_GENERATOR_SOURCE
+
 # The W of an ELF pattern whose inputs state pattern lists or p_f (and no mass source): the ASCE 7-22 §12.7.2
 # selection those lists make, by load type for the other items (ElfInputs)
 ELF_STATED_SELECTION = "ASCE 7-22 §12.7.2 selection stated on the pattern"
@@ -65,12 +70,12 @@ def elf_mass_source(project: Any, inputs: Any) -> Tuple[Any, str]:
 
 
 def rigid_z_diaphragms(model: Any) -> List[Any]:
-    """Horizontal (``axis == 'Z'``) rigid diaphragms of a 3D model, else ``[]`` (accidental torsion, §12.8.4.2)."""
+    """Horizontal (``axis == 'z'``) rigid diaphragms of a 3D model, else ``[]`` (accidental torsion, §12.8.4.2)."""
     from struct_load import detect_model_dimensionality
 
     if detect_model_dimensionality(model) != "3d":
         return []
-    return [d for d in model.diaphragms if d.axis == "Z"]
+    return [d for d in model.diaphragms if d.axis == "z"]
 
 
 def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]:
@@ -127,8 +132,8 @@ def generate_elf_direction(
 ) -> Tuple[Any, Dict[str, Any]]:
     """Generate the ELF pattern ``target_id`` of one direction (``'x'`` or ``'y'``) on ``work`` from ``inputs``
     (``struct_core.ElfInputs``), with its eccentric patterns when ``include_torsion``. The centered pattern's
-    ``ElfRecord`` gets ``inputs``. Returns the ``StoryForceResult`` and the period record (source, input, T_a, C_u,
-    C_u T_a, T used, whether the limit applied). ``modal``: the periods of ``modal_periods`` when the inputs take
+    ``ElfRecord`` gets ``inputs`` (its definition; nothing the run computes). Returns the ``StoryForceResult`` and the
+    period record (source, input, T_a, C_u, C_u T_a, T used, whether the limit applied). ``modal``: the periods of ``modal_periods`` when the inputs take
     the period from a modal case."""
     from struct_core import parse_units
     from struct_load import LoadGenerator
@@ -254,7 +259,7 @@ def _elf_groups(model: Any) -> Tuple[List[Any], Dict[str, List[Any]], List[Any],
         rec = lc.elf_record
         if rec is None:
             continue
-        if rec.source != GENERATOR_SOURCE:
+        if rec.source != ELF_GENERATOR_SOURCE:
             imported.append(lc)
         elif rec.base_case_id is not None:
             eccentric.setdefault(str(rec.base_case_id), []).append(lc)
@@ -289,7 +294,7 @@ def _check_torsion_state(root: Any, eccentric: List[Any], model: Any) -> None:
 
 
 def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Dict[str, Any],
-                     messages: List[str]) -> Dict[str, Any]:
+                     messages: List[str], previous_v: Optional[float]) -> Dict[str, Any]:
     """Recompute one centered pattern and its eccentric patterns on ``work``; return its report entry."""
     from struct_load import build_eccentric_seismic_case
     from struct_load.engine.target_patterns import mark_generated
@@ -313,7 +318,6 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
             modal_cache[inputs.period_modal_case_id] = modal_periods(work, inputs.period_modal_case_id)
         modal = modal_cache[inputs.period_modal_case_id]
     direction = root.elf_record.direction
-    previous_v = root.elf_record.base_shear
     try:
         elf_res, period = generate_elf_direction(
             work, inputs, direction, str(root.id), include_torsion=False, eccentricity_ratio=None, modal=modal, existing_loads="add",
@@ -346,6 +350,7 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
         messages.append(note)
     return {
         "direction": direction,
+        "method": int(elf_res.method_used),
         "seismic_weight": float(elf_res.total_weight),
         "base_shear": float(elf_res.base_shear),
         "cs": float(elf_res.cs),
@@ -357,7 +362,8 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
 
 
 def _loads_of(lc: Any) -> Any:
-    return (lc.model_dump(include={"point_loads", "element_loads", "element_point_loads", "shell_loads"}),
+    return (lc.model_dump(include={"point_loads", "element_loads", "element_point_loads", "shell_loads",
+                                   "ax_by_diaphragm"}),
             None if lc.elf_record is None else lc.elf_record.model_dump())
 
 
@@ -369,7 +375,8 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
     and the current model (W, V, Cs, and T), with its eccentric patterns rebuilt in place under their own IDs. Patterns are never
     created or removed. Imported ELF patterns (source SAP2000 or ETABS) are left as they are and listed.
 
-    ``solved_case_ids``: the patterns the run solves; None means every pattern. A generated ELF pattern that cannot
+    ``solved_case_ids``: the patterns the run solves; None means every pattern. The previous V of a pattern is the V
+    of its stored result (``AnalysisResult.elf_summary``), None when it has none. A generated ELF pattern that cannot
     be recomputed (no stored inputs, a mass source or modal case no longer defined, the rigid diaphragms changed,
     a refusal of the generator) refuses the run with ``GeneratedLoadsRefused`` when the run solves it; otherwise it
     is listed under ``not_recomputed`` and keeps its loads. Nothing is written to ``project`` unless the
@@ -378,7 +385,7 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
 
     Returns the report stored as ``data["generated_loads"]`` by the analysis tools: ``self_weight`` (the patterns
     renewed and those whose loads changed), ``elf`` (per centered pattern: direction, W, V, Cs, the period record,
-    the mass source, the previous V, the eccentric patterns), ``not_recomputed`` (pattern ID: reason), and
+    the method, the mass source, the previous V, the eccentric patterns), ``not_recomputed`` (pattern ID: reason), and
     ``messages``.
     """
     solved = None if solved_case_ids is None else {str(c) for c in solved_case_ids}
@@ -398,12 +405,15 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
     def is_solved(ids: List[str]) -> bool:
         return solved is None or any(i in solved for i in ids)
 
+    previous_v = {str(cid): res.elf_summary.base_shear for cid, res in project.analysis_results.items()
+                  if res.elf_summary is not None and res.elf_summary.elf_pattern_id == str(cid)}
     work_roots, work_ecc, work_orphans, _ = _elf_groups(work.model)
     for root in work_roots:
         ecc = work_ecc.get(str(root.id), [])
         ids = [str(root.id)] + [str(lc.id) for lc in ecc]
         try:
-            report["elf"][str(root.id)] = _recompute_group(work, root, ecc, modal_cache, messages)
+            report["elf"][str(root.id)] = _recompute_group(work, root, ecc, modal_cache, messages,
+                                                          previous_v.get(str(root.id)))
             renewed_elf += ids
         except GeneratedLoadsRefused as exc:
             if is_solved(ids):
@@ -439,10 +449,51 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
         lc.element_loads = new.element_loads
         lc.element_point_loads = new.element_point_loads
         lc.elf_record = new.elf_record
+        lc.ax_by_diaphragm = new.ax_by_diaphragm
         if cid in report["elf"]:
             report["elf"][cid]["changed"] = _loads_of(lc) != before
     report["messages"] = messages
     return report
+
+
+_PERIOD_SOURCES = {"stated": "stated", "modal": "modal"}
+
+
+def elf_run_summary(pattern_id: str, entry: Dict[str, Any]) -> Any:
+    """The ``struct_core.ElfRunSummary`` of one centered ELF pattern from its entry in the recompute report
+    (``report["elf"][pattern_id]``)."""
+    from struct_core import ElfRunSummary
+
+    period = entry["period"]
+    return ElfRunSummary(
+        elf_pattern_id=str(pattern_id),
+        direction=entry["direction"],
+        method=entry["method"],
+        period_source=_PERIOD_SOURCES.get(period["source"], "approximate"),
+        period_input=period.get("period_input"),
+        modal_case_id=period.get("modal_case_id"),
+        mode=period.get("mode"),
+        ta=period["ta"],
+        cu=period["cu"],
+        period_used=period["period_used"],
+        cs=entry["cs"],
+        seismic_weight=entry["seismic_weight"],
+        base_shear=entry["base_shear"],
+        mass_source=entry["mass_source"],
+    )
+
+
+def attach_elf_summaries(project: Any, report: Dict[str, Any], results: Iterable[Any]) -> None:
+    """Store what the run computed for each recomputed ELF pattern (``report["elf"]``) on the run's new ``results``
+    (result objects, ``model_state.new_results``) of the pattern and of its eccentric patterns
+    (``AnalysisResult.elf_summary``, D27 decision 10)."""
+    fresh = {id(r) for r in results}
+    for root_id, entry in report["elf"].items():
+        summary = elf_run_summary(root_id, entry)
+        for cid in [str(root_id), *entry["eccentric_patterns"]]:
+            res = project.analysis_results.get(cid)
+            if res is not None and id(res) in fresh:
+                res.elf_summary = summary.model_copy()
 
 
 def refused_result(tool_name: str, exc: Exception) -> Any:

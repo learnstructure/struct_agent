@@ -66,10 +66,10 @@ def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, p
 
     elf = apply_seismic_loads(proj, direction="x", mass_source_id="MS1", custom_period=info["modal_period"])
     assert elf.ok, elf.error
-    record = next(lc.elf_record for lc in proj.model.load_patterns if lc.elf_record is not None)
-    assert info["seismic_weight"] == record.seismic_weight
-    assert info["period_used"] == pytest.approx(record.period_used, rel=1e-12)
-    assert info["elf_base_shear"] == record.base_shear
+    (record,) = elf.data["elf_summaries"].values()  # what the ELF generation computed (D27 S3b)
+    assert info["seismic_weight"] == record["seismic_weight"]
+    assert info["period_used"] == pytest.approx(record["period_used"], rel=1e-12)
+    assert info["elf_base_shear"] == record["base_shear"]
 
     vt, v = info["modal_base_shear"], info["elf_base_shear"]
     assert info["scale_factor"] == pytest.approx(max(1.0, v / vt), rel=1e-12)

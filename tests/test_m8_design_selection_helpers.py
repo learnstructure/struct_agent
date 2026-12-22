@@ -27,7 +27,7 @@ def _paired_project(*, diaphragm: bool = False, second_order: bool = True):
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
-        proj.second_order_method = "aci_moment_magnification"
+        proj.design_preferences.second_order_method = "aci_moment_magnification"
     return proj
 
 
@@ -84,11 +84,11 @@ def test_describe_design_combinations_reports_unresolved_without_mutating_projec
             method="ASD",
         )
     )
-    proj.design_combinations = ["DELETED_COMBO", "ASD_1", STATIC_D]
-    before = copy.deepcopy(proj.design_combinations)
+    proj.design_preferences.combination_ids = ["DELETED_COMBO", "ASD_1", STATIC_D]
+    before = copy.deepcopy(proj.design_preferences.combination_ids)
 
     catalog = describe_design_combinations(proj)
-    assert proj.design_combinations == before
+    assert proj.design_preferences.combination_ids == before
     assert catalog.mode == "selected"
     assert [(u.combination_id, u.status) for u in catalog.unresolved] == [
         ("DELETED_COMBO", "missing"),

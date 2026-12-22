@@ -350,7 +350,7 @@ def parse_model_dict(
     if problems:
         raise ModelInputError("; ".join(problems))
     dim = "3D" if is_3d else "2D"
-    v_axis = "Z" if is_3d else "Y"
+    v_axis = "z" if is_3d else "y"
     model = StructuralModel(
         dimension=dim,
         vertical_axis=v_axis,
@@ -615,7 +615,7 @@ def create_frame_model(
 
             model = StructuralModel(
                 dimension="3D",
-                vertical_axis="Z",
+                vertical_axis="z",
                 nodes=nodes,
                 elements=elements,
                 materials=materials,
@@ -721,7 +721,7 @@ def create_frame_model(
 
         model = StructuralModel(
             dimension="2D",
-            vertical_axis="Y",
+            vertical_axis="y",
             nodes=nodes,
             elements=elements,
             materials=materials,
@@ -860,7 +860,7 @@ def create_project(
             return refused
     elif dimension is not None:
         model_obj.dimension = "3D" if str(dimension).upper() == "3D" else "2D"
-        model_obj.vertical_axis = "Z" if model_obj.dimension == "3D" else "Y"
+        model_obj.vertical_axis = "z" if model_obj.dimension == "3D" else "y"
     refused = _model_check("create_project", model_obj)
     if refused is not None:
         return refused

@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from struct_core import LoadPattern, StructuralModel, check_pattern_type
-from struct_load import undirected_lateral_patterns
 from struct_load.engine.self_weight import carries_self_weight
 
 from .base import AgentError, ToolResult
@@ -120,9 +119,8 @@ def _all_mass_sources(model: StructuralModel) -> List[Any]:
 
 def _post_change_report(
     model: StructuralModel, changed: List[Dict[str, Any]]
-) -> Tuple[List[str], List[str], List[str], List[str]]:
-    """Compute remaining undirected patterns, affected generated combinations/mass sources, and messages."""
-    remaining_undirected = undirected_lateral_patterns(model)
+) -> Tuple[List[str], List[str], List[str]]:
+    """Compute the affected generated combinations and mass sources, and the messages."""
     changed_ids = {row["pattern_id"] for row in changed}
     affected_generated_combinations = [
         str(c.id)
@@ -146,9 +144,7 @@ def _post_change_report(
             f"Mass source(s) {affected_mass_sources} reference a changed pattern and were not updated; "
             "run define_mass_source again if their load-to-mass factors should change."
         )
-    if remaining_undirected:
-        messages.append(f"Wind or seismic load pattern(s) still without a direction 'x' or 'y': {remaining_undirected}.")
-    return remaining_undirected, affected_generated_combinations, affected_mass_sources, messages
+    return affected_generated_combinations, affected_mass_sources, messages
 
 
 @keeps_generated_mass_source
@@ -165,7 +161,7 @@ def set_load_pattern_types(project: Any, patterns: List[Dict[str, Any]]) -> Tool
     Returns
     -------
     ToolResult
-        Lists changed patterns (old → new type and direction), remaining ``undirected_lateral_patterns``, and any generated combinations or mass sources that reference a
+        Lists changed patterns (old → new type and direction), and any generated combinations or mass sources that reference a
         changed pattern (noting that ``generate_load_combinations`` / ``define_mass_source`` should be run again).
     """
     if project is None or getattr(project, "model", None) is None:
@@ -193,8 +189,7 @@ def set_load_pattern_types(project: Any, patterns: List[Dict[str, Any]]) -> Tool
         if (old_type, old_dir) == (new_type, new_dir):
             unchanged.append(str(lc.id))
             continue
-        lc.load_type = new_type
-        lc.direction = new_dir
+        lc.set_type(new_type, new_dir)
         changed.append({
             "pattern_id": str(lc.id),
             "old_load_type": old_type,
@@ -204,7 +199,6 @@ def set_load_pattern_types(project: Any, patterns: List[Dict[str, Any]]) -> Tool
         })
 
     (
-        remaining_undirected,
         affected_generated_combinations,
         affected_mass_sources,
         messages,
@@ -212,7 +206,6 @@ def set_load_pattern_types(project: Any, patterns: List[Dict[str, Any]]) -> Tool
 
     data: Dict[str, Any] = {
         "changed": changed,
-        "undirected_lateral_patterns": remaining_undirected,
         "affected_generated_combinations": affected_generated_combinations,
         "affected_mass_sources": affected_mass_sources,
     }

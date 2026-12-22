@@ -96,7 +96,7 @@ def _build_2d_frame_project(*, stories: int = 2) -> Project:
         elements.append(BeamElement(id=f"BM_{st}", start_node=n_l, end_node=n_r, section_id="BEAM"))
     model = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
 
         nodes=nodes,
         supports=[Support.fixed("N0_0"), Support.fixed("N1_0")],
@@ -182,7 +182,7 @@ def _cantilever_project(
                 )
             )
     support = Support.fixed("N0") if dimension == "2D" else Support.fixed_3d("N0")
-    v_axis = "Y" if dimension == "2D" else "Z"
+    v_axis = "y" if dimension == "2D" else "z"
     model = StructuralModel(
         dimension=dimension,
         vertical_axis=v_axis,

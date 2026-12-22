@@ -78,7 +78,7 @@ def test_gravity_tool_reports_no_partition_case_when_none_is_created():
 
 def test_gravity_tool_refuses_a_target_of_another_load_type():
     project = _build_bare_frame()
-    project.model.load_patterns.append(LoadPattern(id="EQ", load_type="seismic", point_loads=[PointLoad(node_id=2, fx=5.0)]))
+    project.model.load_patterns.append(LoadPattern(id="EQ", load_type="seismic", direction="x", point_loads=[PointLoad(node_id=2, fx=5.0)]))
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                               dead_case_id="EQ")
     assert not res.ok

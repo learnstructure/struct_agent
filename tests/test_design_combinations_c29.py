@@ -78,7 +78,7 @@ def test_run_response_spectrum_visible_combinations_only(second_order):
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
-        proj.second_order_method = "aci_moment_magnification"
+        proj.design_preferences.second_order_method = "aci_moment_magnification"
     # Stored keys are case IDs only
     assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_patterns} | {"RSX", "RSY"}
     # Flexibility is always stored regardless of second_order_method
@@ -122,13 +122,13 @@ def test_select_design_combinations_validation_and_staleness():
 
     r_sel = select_design_combinations(proj, combination_ids=["COMB_1.4D", "COMB_1.2D+1.6L"])
     assert r_sel.ok, r_sel.error
-    assert proj.design_combinations == ["COMB_1.4D", "COMB_1.2D+1.6L"]
+    assert proj.design_preferences.combination_ids == ["COMB_1.4D", "COMB_1.2D+1.6L"]
     assert is_current(proj, proj.analysis_results["Dead"])
     assert not is_current(proj, proj.design_results["D1"])
 
     r_rst = select_design_combinations(proj, combination_ids=None)
     assert r_rst.ok, r_rst.error
-    assert proj.design_combinations is None
+    assert proj.design_preferences.combination_ids is None
     assert is_current(proj, proj.design_results["D1"])
 
 

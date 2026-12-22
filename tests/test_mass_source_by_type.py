@@ -72,7 +72,7 @@ def test_elf_weight_of_the_generated_source_counts_the_dead_pattern_named_dl():
     assert any("['Apartment'] (general floor live load is not part of W" in m for m in defined.data["messages"])
     res = apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x")
     assert res.ok, res.error
-    (record,) = res.data["elf_records"].values()
+    (record,) = res.data["elf_summaries"].values()
     assert record["seismic_weight"] == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
     assert res.data["mass_source"] == "MS_ASCE7"
 

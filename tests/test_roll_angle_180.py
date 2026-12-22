@@ -31,7 +31,7 @@ from struct_agent.tools.design import run_design
 def _portal_project(col_roll: float) -> Project:
     model = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
         nodes=[
             Node(id="1", x=0.0, y=0.0),
             Node(id="2", x=0.0, y=4.0),
@@ -92,8 +92,8 @@ def test_agent_second_order_analysis_and_design_invariant_for_180_degree_columns
     assert apply_aci_stiffness_modifiers(p180, mode="aci_cracked").ok
     a180 = run_analysis(p180)
     assert a0.ok and a180.ok
-    p0.second_order_method = "aci_moment_magnification"
-    p180.second_order_method = "aci_moment_magnification"
+    p0.design_preferences.second_order_method = "aci_moment_magnification"
+    p180.design_preferences.second_order_method = "aci_moment_magnification"
 
     # Magnified combination moments on columns are negated, with identical stability checks
     c0_def = next(c for c in p0.model.load_combinations if c.id == "1.2D+1.0W+0.5L")

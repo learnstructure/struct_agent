@@ -128,7 +128,7 @@ def test_b1_factor_edit_stales_combo_and_rsa_envelope_keeps_raw_rsa_current(
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
-        proj.second_order_method = "aci_moment_magnification"
+        proj.design_preferences.second_order_method = "aci_moment_magnification"
     assert _max_abs_mz(_eval(proj, target_id)) == pytest.approx(expected_before, rel=1e-9)
 
     assert run_design(proj, design_case_id="D_PRE").ok
@@ -239,7 +239,7 @@ def test_b2_unsolved_duplicate_rsa_combo_preserves_second_order_zero_solves(monk
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     ev_orig = _eval(proj, orig_id)
     assert ev_orig.moment_magnified is True
     assert _max_abs_mz(ev_orig) == pytest.approx(expected_mz, rel=1e-9)
@@ -289,7 +289,7 @@ def test_b2_unsolved_static_combo_preserves_second_order_zero_solves(monkeypatch
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
 
     static_seis_ids = {
         str(lc.id) for lc in proj.model.load_patterns
@@ -333,7 +333,7 @@ def test_b2_refuses_incompatible_second_order_or_missing_flexibility():
     assert generate_load_combinations(proj2, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     assert run_analysis(proj2).ok
     assert run_response_spectrum(proj2, analysis_case_id="RSX", paired_case_id="RSY").ok
-    proj2.second_order_method = "aci_moment_magnification"
+    proj2.design_preferences.second_order_method = "aci_moment_magnification"
     # Simulate RSA result lacking rsa_pattern_flexibility / story_flexibility
     proj2.analysis_results["RSX"] = proj2.analysis_results["RSX"].model_copy(
         update={"story_flexibility": None, "rsa_pattern_flexibility": None}

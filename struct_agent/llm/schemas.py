@@ -367,7 +367,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                                             "items": {"type": "string"},
                                             "description": "Coplanar constrained node IDs (at least 2)",
                                         },
-                                        "axis": {"type": "string", "enum": ["Z", "X", "Y"], "default": "Z"},
+                                        "axis": {"type": "string", "enum": ["z", "x", "y"], "default": "z"},
                                         "rigidity": {"type": "string", "enum": ["rigid"], "default": "rigid"},
                                     },
                                     "required": ["id", "node_ids"],
@@ -807,7 +807,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses"},
                     "modal_combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (default {value_text(D.MODAL_COMBINATION)}; {D.MODAL_COMBINATION.source})", "default": D.MODAL_COMBINATION.value},
                     "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (default {value_text(D.MODAL_DAMPING_RATIO)}; ASCE 7-22 §12.9.1.3). Does not scale a 5%-damped design spectrum.", "default": D.MODAL_DAMPING_RATIO.value},
-                    "eccentricity_ratio": {"type": "number", "description": f"Accidental eccentricity ratio as a fraction of the perpendicular plan dimension (default {value_text(D.ECCENTRICITY_RATIO)} on 3D models with rigid axis='Z' diaphragms, else 0; ASCE 7-22 §12.8.4.2).", "default": D.ECCENTRICITY_RATIO.value},
+                    "eccentricity_ratio": {"type": "number", "description": f"Accidental eccentricity ratio as a fraction of the perpendicular plan dimension (default {value_text(D.ECCENTRICITY_RATIO)} on 3D models with rigid axis='z' diaphragms, else 0; ASCE 7-22 §12.8.4.2).", "default": D.ECCENTRICITY_RATIO.value},
                     "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID. When omitted with eccentricity_ratio > 0, sets Ax = 1.0 (unamplified) and reports it."},
                     "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier on the function (default: 1.0; multiplied at run time by g for elastic cases or g*I_e/R with R and I_e of the case's design block)", "default": 1.0},
                     "design": {**_SEISMIC_PARAMETERS_SCHEMA, "description": "Design block: give only the values that differ from Project.seismic_criteria; the others are filled from it. Omitted: a two-period design spectrum function gets a design block with every value filled, and a user function's case is elastic."},
@@ -859,13 +859,13 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "function": {
             "name": "set_load_pattern_types",
             "description": (
-                "Set the load_type and direction of existing load patterns (for example patterns imported from "
-                "SAP2000 or ETABS without a load_type, or wind/seismic patterns without a horizontal direction). "
-                "Checks all entries before changing anything: refuses unknown or ambiguous case-insensitive pattern "
-                "IDs, generated patterns (holding generated loads or an elf_record), invalid type/direction "
-                "combinations, and self-weight on non-dead patterns. Returns changed patterns, remaining untyped or "
-                "undirected patterns, and generated combinations or mass sources that reference a changed pattern (it "
-                "does not regenerate them itself)."
+                "Set the load_type and direction of existing load patterns together (for example a pattern imported "
+                "from SAP2000 or ETABS as 'other', or a wind/seismic pattern with the wrong direction). A wind or "
+                "seismic pattern needs direction 'x' or 'y'; other types take none. Checks all entries before "
+                "changing anything: refuses unknown or ambiguous case-insensitive pattern IDs, generated patterns "
+                "(holding generated loads or an elf_record), invalid type/direction combinations, and self-weight on "
+                "non-dead patterns. Returns changed patterns and the generated combinations or mass sources that "
+                "reference a changed pattern (it does not regenerate them itself)."
             ),
             "parameters": {
                 "type": "object",
@@ -904,7 +904,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_load_combinations",
-            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load patterns exist). Reads each load pattern's type and the direction of each wind or seismic pattern, never guessed from the ID; an untyped pattern or a lateral pattern without a direction is refused. A rerun replaces only the combinations this tool created and keeps the others (defined by the engineer or imported); a new combination ID equal to a kept one is refused and nothing changes. Returns the IDs created, replaced, and kept.",
+            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load patterns exist). Reads each load pattern's type and the direction of each wind or seismic pattern (every pattern has its type, and every wind or seismic pattern its direction), never guessed from the ID. A rerun replaces only the combinations this tool created and keeps the others (defined by the engineer or imported); a new combination ID equal to a kept one is refused and nothing changes. Returns the IDs created, replaced, and kept.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -942,7 +942,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "set_second_order_method",
-            "description": "Set Project.second_order_method for ACI 318-25 §6.6.4 moment magnification during combination evaluation and design ('aci_moment_magnification' or null for first-order). Invalidates designs only; existing analysis results remain current. Refuses 'aci_moment_magnification' unless concrete frames have effective cracked flexural modifiers (Table 6.6.3.1.1(a)).",
+            "description": "Set Project.design_preferences.second_order_method for ACI 318-25 §6.6.4 moment magnification during combination evaluation and design ('aci_moment_magnification' or null for first-order). Invalidates designs only; existing analysis results remain current. Refuses 'aci_moment_magnification' unless concrete frames have effective cracked flexural modifiers (Table 6.6.3.1.1(a)).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1110,7 +1110,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "combination_ids": {
                         "type": ["array", "null"],
                         "items": {"type": "string"},
-                        "description": "Optional per-call explicit subset of LRFD strength load combination IDs to envelope and design for (overrides Project.design_combinations for this run; when both are null/omitted, run_design uses all eligible LRFD strength combinations).",
+                        "description": "Optional per-call explicit subset of LRFD strength load combination IDs to envelope and design for (overrides Project.design_preferences.combination_ids for this run; when both are null/omitted, run_design uses all eligible LRFD strength combinations).",
                     },
                     "allowable_bearing_pressure": {"type": "number", "description": f"Allowable soil bearing pressure for the isolated footings under service loads, strictly in the model pressure unit (e.g. kPa for 'kN, m'; ksf for 'kip, ft'). Default {value_text(D.ALLOWABLE_BEARING_PRESSURE)}, reported as a preliminary assumption."},
                     "footing_cover": {"type": "number", "description": f"Clear cover of the footing reinforcement in the model length unit (default {value_text(D.FOOTING_COVER, 'kN, m')}, concrete cast against earth)"},

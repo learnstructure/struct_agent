@@ -95,7 +95,7 @@ def test_set_second_order_method_refuses_uncracked_and_preserves_analysis_curren
     ref = set_second_order_method(gross, "aci_moment_magnification")
     assert not ref.ok
     assert "cracked" in ref.error.message.lower()
-    assert gross.second_order_method is None
+    assert gross.design_preferences.second_order_method is None
 
     proj = _rsa_3d_project(with_diaphragm=True, cracked=True)
     assert run_analysis(proj).ok

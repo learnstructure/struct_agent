@@ -31,7 +31,7 @@ def _project(*, diaphragm: bool, second_order: bool):
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second_order:
-        proj.second_order_method = "aci_moment_magnification"
+        proj.design_preferences.second_order_method = "aci_moment_magnification"
     return proj
 
 
@@ -112,7 +112,7 @@ def test_b5_branch_id_collision_with_existing_model_combination_is_avoided():
     )
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     assert collider_id not in _eval(proj, XY).combination_factors
     dr = _design(proj, "D_COLLIDE", [XY, collider_id])
     assert dr.design_combination_ids == [XY, collider_id]
@@ -307,7 +307,7 @@ def test_b9_reconstructed_design_and_detailing_stale_on_order_stiffness_or_remov
 
     # 2. Switching second_order_method stales BOTH design and detailing while keeping analyses current
     p_flip = copy.deepcopy(proj)
-    p_flip.second_order_method = None if second_order else "aci_moment_magnification"
+    p_flip.design_preferences.second_order_method = None if second_order else "aci_moment_magnification"
     assert all(is_current(p_flip, r) for r in p_flip.analysis_results.values())
     assert not is_current(p_flip, p_flip.design_results["D_EDITED"])
     assert not is_current(p_flip, p_flip.detailing_results["D_EDITED"])

@@ -460,7 +460,9 @@ def _elf_pattern_weights(
     from struct_core import get_unit_labels
     from struct_load import calculate_elf_story_forces, seismic_parameters
 
-    from .generated_loads import GENERATOR_SOURCE, elf_mass_source
+    from struct_core import ELF_GENERATOR_SOURCE
+
+    from .generated_loads import elf_mass_source
 
     force = get_unit_labels(units).force
     out: List[Dict[str, Any]] = []
@@ -470,7 +472,7 @@ def _elf_pattern_weights(
             continue
         w_rsa = float(per_direction[rec.direction]["seismic_weight"])
         entry: Dict[str, Any] = {"case_id": str(lc.id), "direction": rec.direction, "source": rec.source}
-        if rec.inputs is not None and rec.source == GENERATOR_SOURCE:
+        if rec.inputs is not None and rec.source == ELF_GENERATOR_SOURCE:
             inputs = rec.inputs
             try:
                 elf_source, entry["mass_source"] = elf_mass_source(project, inputs)
@@ -497,8 +499,9 @@ def _elf_pattern_weights(
                 continue
             entry["seismic_weight"] = float(elf.by_direction[rec.direction].total_weight)
         else:
+            stated = None if rec.program_values is None else rec.program_values.seismic_weight
             entry["mass_source"] = f"stated by {rec.source}"
-            entry["seismic_weight"] = None if rec.seismic_weight is None else float(rec.seismic_weight)
+            entry["seismic_weight"] = None if stated is None else float(stated)
         w_elf = entry["seismic_weight"]
         same_source = entry["mass_source"] == mass_source_desc
         same_weight = w_elf is not None and abs(w_elf - w_rsa) <= 1e-9 * max(abs(w_rsa), 1.0)
@@ -1256,7 +1259,7 @@ def _resolve_rsa_eccentricity(
     if eff_ecc > 0.0 and not z_diaphs:
         raise ValueError(
             f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no horizontal rigid diaphragm "
-            "(ASCE 7-22 §12.8.4.2 / §12.9.1.5 require a 3D model with rigid axis='Z' diaphragms; "
+            "(ASCE 7-22 §12.8.4.2 / §12.9.1.5 require a 3D model with rigid axis='z' diaphragms; "
             "define_rigid_diaphragms defines them on named stories)."
         )
     return eff_ecc, z_diaphs

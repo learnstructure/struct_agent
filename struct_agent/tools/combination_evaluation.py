@@ -304,7 +304,7 @@ def evaluate_combination_with_sources(
     before envelope scaling. A pattern listed directly in an envelope contributes its analysis response.
     """
     leaves = list(_leaves(project.model, combination))
-    second = project.second_order_method == "aci_moment_magnification"
+    second = project.design_preferences.second_order_method == "aci_moment_magnification"
     if second:
         status = cracked_flexural_status(project.model)
         if status.status != "cracked":

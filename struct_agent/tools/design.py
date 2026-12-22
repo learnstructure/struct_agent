@@ -413,19 +413,13 @@ def _footing_service(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) -> 
 
 
 def _footings_not_checked(model: Any) -> Optional[str]:
-    from struct_load import check_generated_combination_types, undirected_lateral_patterns
+    from struct_load import check_generated_combination_types
 
     try:
         check_generated_combination_types(model)
     except ValueError as exc:
         return f"Footings not checked: {exc}"
-    causes = [f"pattern {cid} has no direction" for cid in undirected_lateral_patterns(model)]
-    if not causes:
-        return None
-    return (f"Footings not checked: {'; '.join(causes)}. The ASCE 7-22 §2.4 service combinations of the footing "
-            "bearing check (ACI 318-25 R13.2.6.1) read each pattern's type and each wind or seismic pattern's "
-            "direction, never guessed from its ID. Set them with set_load_pattern_types (in the studio: "
-            "Loads → Load Patterns…) and run run_design again; the members were designed.")
+    return None
 
 
 def _footing_summary(design_res: Any) -> dict[str, Any]:

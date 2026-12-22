@@ -56,7 +56,7 @@ def _3d_1000kip_frame() -> Project:
     elems = [BeamElement(id=f"C{i}", start_node=i, end_node=i + 4, section_id="COL") for i in (1, 2, 3, 4)]
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         elements=elems,
@@ -108,12 +108,13 @@ def test_3d_smf_x_imf_y_hand_calc_and_non_refusal_limitation():
     px, py = rx.inputs.parameters, ry.inputs.parameters  # D27 S3a: the pattern's own parameters, filled
     assert (rx.direction, px.system_type, px.r_factor, px.cd) == ("x", "rc_smf", 8.0, 5.5)
     assert (ry.direction, py.system_type, py.r_factor, py.cd) == ("y", "rc_imf", 5.0, 4.5)
-    assert rx.cs_used == pytest.approx(0.125, rel=1e-6)
-    assert ry.cs_used == pytest.approx(0.20, rel=1e-6)
-    assert rx.seismic_weight == pytest.approx(1000.0, rel=1e-4)
-    assert ry.seismic_weight == pytest.approx(1000.0, rel=1e-4)
-    assert rx.base_shear == pytest.approx(125.0, rel=1e-4)
-    assert ry.base_shear == pytest.approx(200.0, rel=1e-4)
+    sx, sy = elf_res.data["elf_summaries"]["EQ_X"], elf_res.data["elf_summaries"]["EQ_Y"]  # D27 S3b: run numbers
+    assert sx["cs"] == pytest.approx(0.125, rel=1e-6)
+    assert sy["cs"] == pytest.approx(0.20, rel=1e-6)
+    assert sx["seismic_weight"] == pytest.approx(1000.0, rel=1e-4)
+    assert sy["seismic_weight"] == pytest.approx(1000.0, rel=1e-4)
+    assert sx["base_shear"] == pytest.approx(125.0, rel=1e-4)
+    assert sy["base_shear"] == pytest.approx(200.0, rel=1e-4)
 
 
 def test_seismic_without_criteria_and_criteria_without_system_are_refused():
@@ -173,17 +174,19 @@ def test_resize_recomputes_elf_at_the_next_analysis_and_the_criteria_do_not():
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
+    gen = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform")
+    assert gen.ok
 
-    v_before = next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").elf_record.base_shear
+    v_before = gen.data["seismic_base_shear"]["x"]
+    fx_before = [pl.fx for pl in next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").point_loads]
     assert set_seismic_criteria(proj, system_type="rc_imf").ok
     resized = modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}])
     assert resized.ok
-    assert next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").elf_record.base_shear == v_before
+    assert [pl.fx for pl in next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").point_loads] == fx_before
     assert run_analysis(proj).ok
     eq_after = next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").elf_record
     assert eq_after.inputs.parameters.r_factor == 8.0  # D27 S3a: the pattern keeps its own R
-    assert eq_after.base_shear != v_before  # the stiffer columns shorten T
+    assert proj.analysis_results["EQ_X"].elf_summary.base_shear != v_before  # the stiffer columns shorten T
 
 
 def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers():

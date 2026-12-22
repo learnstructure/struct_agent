@@ -81,7 +81,7 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     ana = run_analysis(proj)
     assert ana.ok, ana.error
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     drift_x = [c for c in proj.analysis_results["EQ_X"].code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(x)" in c.description]
     drift_y = [c for c in proj.analysis_results["EQ_Y"].code_checks if c.clause == "ASCE 7-22 §12.12.1" and "(y)" in c.description]
     assert len(drift_x) == 2 and len(drift_y) == 2

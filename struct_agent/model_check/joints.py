@@ -573,7 +573,7 @@ def check_mc03(
 
 
 def _evaluate_mc04_restraints(model: Any) -> Tuple[List[Any], List[str]]:
-    is_2d = getattr(model, "dimension", None) == "2D" or getattr(model, "vertical_axis", None) == "Y"
+    is_2d = getattr(model, "dimension", None) == "2D" or getattr(model, "vertical_axis", None) == "y"
     if is_2d:
         required_axes: Tuple[Tuple[str, str, str], ...] = (("UX", "ux", "kx"), ("UY", "uy", "ky"))
     else:

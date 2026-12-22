@@ -369,7 +369,7 @@ def build_project_from_draft(
 
     # 10. Rigid floor diaphragms (ASCE 7-22 §12.3.1.2 eligibility / user override)
     proj.model.dimension = "3D"
-    proj.model.vertical_axis = "Z"
+    proj.model.vertical_axis = "z"
 
     from ..tools.diaphragms import builder_rigid_diaphragms
 

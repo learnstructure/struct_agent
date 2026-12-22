@@ -718,7 +718,7 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
 
     model = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
 
         nodes=[
             Node(id="N1", x=0.0, y=0.0),

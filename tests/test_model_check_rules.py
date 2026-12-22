@@ -131,7 +131,7 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
     ]
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         elements=elements,
@@ -271,7 +271,7 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     assert any("dropped item" in nc.reason.lower() for nc in not_checked)
 
     # All joints dropped -> not checked
-    empty_proj = Project(units="kN, m", model=StructuralModel(dimension="3D", vertical_axis="Z", ))
+    empty_proj = Project(units="kN, m", model=StructuralModel(dimension="3D", vertical_axis="z", ))
     empty_rr = ModelReadReport(
         program="SAP2000",
         units="kN, m",
@@ -429,7 +429,7 @@ def test_mc04_restraints_diaphragms_and_dropped_items():
     # No supports even with a rigid diaphragm -> error
     no_sup_proj, no_sup_rr = _clean_3d_project()
     no_sup_proj.model.supports = []
-    no_sup_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z")]
+    no_sup_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="z")]
     findings, not_checked = check_mc04(no_sup_proj, no_sup_rr)
     assert len(findings) == 1
     assert findings[0].check_id == "MC04"
@@ -887,7 +887,7 @@ def test_mc09_concrete_frames_gross_stiffness_with_lateral_loads():
 def test_mc10_rigid_diaphragm_eligibility_and_semi_rigid_inventory():
     # 1. Rigid diaphragm on regular 5m x 4m concrete slab (span/depth = 1.25 <= 3) -> clean
     proj, rr = _clean_3d_project()
-    proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z", rigidity="rigid")]
+    proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="z", rigidity="rigid")]
     rr.inventory.diaphragms = [
         ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=4)
     ]
@@ -898,7 +898,7 @@ def test_mc10_rigid_diaphragm_eligibility_and_semi_rigid_inventory():
     for n in elong_proj.model.nodes:
         if n.x > 1.0:
             n.x = 20.0
-    elong_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z", rigidity="rigid")]
+    elong_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="z", rigidity="rigid")]
     elong_rr.inventory.diaphragms = [
         ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=4)
     ]
@@ -924,7 +924,7 @@ def test_mc10_rigid_diaphragm_eligibility_and_semi_rigid_inventory():
 
     # 4. Rule 8: dropped frame/area with rigid diaphragm -> NotChecked, no false finding
     drop_proj, drop_rr = _clean_3d_project()
-    drop_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="Z", rigidity="rigid")]
+    drop_proj.model.diaphragms = [Diaphragm(id="D1", node_ids=["5", "6", "7", "8"], axis="z", rigidity="rigid")]
     drop_rr.inventory.diaphragms = [
         ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=4)
     ]

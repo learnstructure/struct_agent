@@ -93,7 +93,7 @@ def _resolve_story_names(model: StructuralModel, story_ids: Union[Sequence[str],
 
     if detect_model_dimensionality(model) != "3d" or vertical_axis(model) != "z":
         raise ValueError(
-            "Rigid diaphragms are horizontal (axis='Z') plane constraints of 3D models with a vertical Z axis; "
+            "Rigid diaphragms are horizontal (axis='z') plane constraints of 3D models with a vertical Z axis; "
             "this model is not one."
         )
     if not model.stories:
@@ -181,12 +181,12 @@ def _define_story_diaphragms(
     skipped = [{"story": n, "reason": r} for n, r in obstacles.items()]
     names = [n for n in names if n not in obstacles]
     story_joints = {n.id for name in names for n in floors[name]}
-    replaced = [d for d in model.diaphragms if d.axis == "Z" and set(d.node_ids) & story_joints]
+    replaced = [d for d in model.diaphragms if d.axis == "z" and set(d.node_ids) & story_joints]
     kept = [d for d in model.diaphragms if d not in replaced]
     ids, id_notes = _story_diaphragm_ids(model, names, {d.id for d in kept})
     new = {
         name: Diaphragm(id=ids[name], name=f"Diaphragm {name}",
-                        node_ids=[n.id for n in floors[name]], axis="Z", rigidity="rigid")
+                        node_ids=[n.id for n in floors[name]], axis="z", rigidity="rigid")
         for name in names
     }
     candidate = model.model_copy(update={"diaphragms": kept + list(new.values())})
@@ -229,7 +229,7 @@ def _story_diaphragm_ids(model: StructuralModel, names: List[str], kept_ids: set
 def _story_obstacles(model: StructuralModel, names: List[str], floors: Dict[str, List[Any]]) -> Dict[str, str]:
     """Why a story cannot take a rigid diaphragm: fewer than two joints above the base at its elevation, or a joint
     with a fixed in-plane restraint. Stories without an obstacle are left out."""
-    dofs = in_plane_support_dofs(vertical_axis(model).upper())  # the diaphragm axis is the vertical axis
+    dofs = in_plane_support_dofs(vertical_axis(model))  # the diaphragm axis is the vertical axis
     fixed_dofs = {s.node_id: [dof for dof in dofs if getattr(s, dof)] for s in model.supports}
     obstacles: Dict[str, str] = {}
     for name in names:
@@ -287,7 +287,7 @@ def define_rigid_diaphragms(
     defined as asked in every case.
 
     A story cannot take a diaphragm when it has fewer than two joints above the base at its elevation, or a joint
-    with a fixed in-plane restraint (``struct_core.in_plane_support_dofs('Z')``: ux, uy, rz). The base level is not part of ``'all'``: a story at or below
+    with a fixed in-plane restraint (``struct_core.in_plane_support_dofs('z')``: ux, uy, rz). The base level is not part of ``'all'``: a story at or below
     the base (``base_elevation``, else the lowest support) has no joints above it. ``'all'`` skips every story that
     cannot take a diaphragm and reports it with its reason (``skipped_stories``, ``messages``), and is refused only
     when no story can. A story named in a list that cannot take one is refused.

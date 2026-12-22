@@ -23,7 +23,7 @@ from struct_agent.tools.loads import define_mass_source
 
 FIXTURE = Path(__file__).parent / "fixtures" / "equal_mass_baseline.json"
 BASELINE = json.loads(FIXTURE.read_text(encoding="utf-8"))
-_OUT_OF_PLANE = {"Z": ("uz", "rx", "ry"), "X": ("ux", "ry", "rz"), "Y": ("uy", "rx", "rz")}
+_OUT_OF_PLANE = {"z": ("uz", "rx", "ry"), "x": ("ux", "ry", "rz"), "y": ("uy", "rx", "rz")}
 G = 9.80665
 U = 2.0 ** -53  # unit round-off of IEEE double precision
 
@@ -36,9 +36,9 @@ def gamma(n: int) -> float:
 def rebuild(project_json: dict, *, d6: bool) -> Project:
     data = copy.deepcopy(project_json)
     model = data["model"]
-    is_2d = model.get("dimension") == "2D" or model.get("vertical_axis") == "Y"
+    is_2d = model.get("dimension") == "2D" or model.get("vertical_axis") == "y"
     connected = {e["start_node"] for e in model.get("elements", [])} | {e["end_node"] for e in model.get("elements", [])}
-    zeroed = {nid: _OUT_OF_PLANE[d.get("axis", "Z")] for d in model.get("diaphragms", [])
+    zeroed = {nid: _OUT_OF_PLANE[d.get("axis", "z")] for d in model.get("diaphragms", [])
               for nid in d["node_ids"] if nid not in connected} if d6 else {}
     for n in model["nodes"]:
         am = n["added_mass"]

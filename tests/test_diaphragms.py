@@ -281,7 +281,7 @@ def test_asce7_table_12_3_1_reentrant_offset_nonparallel_and_cutout_on_plan_draf
 def test_create_project_inspect_validate_and_runner_dispatch_with_diaphragms():
     model_dict = {
         "dimension": "3D",
-        "vertical_axis": "Z",
+        "vertical_axis": "z",
         "nodes": [
             {"id": "1", "x": 0.0, "y": 0.0, "z": 0.0},
             {"id": "2", "x": 5.0, "y": 0.0, "z": 0.0},
@@ -308,7 +308,7 @@ def test_create_project_inspect_validate_and_runner_dispatch_with_diaphragms():
             {"id": "B4", "start_node": "8", "end_node": "5", "section_id": "BM"},
         ],
         "supports": [{"node_id": nid, "fixity": "fixed_3d"} for nid in ("1", "2", "3", "4")],
-        "diaphragms": [{"id": "D1", "name": "Roof", "node_ids": ["5", "6", "7", "8"], "axis": "Z", "rigidity": "rigid"}],
+        "diaphragms": [{"id": "D1", "name": "Roof", "node_ids": ["5", "6", "7", "8"], "axis": "z", "rigidity": "rigid"}],
     }
     res = create_project(title="DiaphProj", model=model_dict)
     assert res.ok, res.error
@@ -324,7 +324,7 @@ def test_create_project_inspect_validate_and_runner_dispatch_with_diaphragms():
 
     # Refuses semi-rigid diaphragm cleanly
     bad_dict = dict(model_dict)
-    bad_dict["diaphragms"] = [{"id": "D1", "node_ids": ["5", "6", "7", "8"], "axis": "Z", "rigidity": "semi_rigid"}]
+    bad_dict["diaphragms"] = [{"id": "D1", "node_ids": ["5", "6", "7", "8"], "axis": "z", "rigidity": "semi_rigid"}]
     res_bad = create_project(title="SemiRigid", model=bad_dict)
     assert not res_bad.ok and "rigid" in res_bad.error.message.lower()
 
@@ -387,7 +387,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     st_pdelta = run_analysis(proj, analysis_type="static")
     assert st_pdelta.ok, st_pdelta.error
-    proj.second_order_method = "aci_moment_magnification"
+    proj.design_preferences.second_order_method = "aci_moment_magnification"
     assert st_pdelta.data.get("frame_checks", {}).get("n_checks", 0) > 0
     insp_st = inspect_analysis_results(proj, "ENV_STRENGTH")
     assert insp_st.ok

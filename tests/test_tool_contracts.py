@@ -178,7 +178,7 @@ def test_named_stories_in_create_frame_model_and_create_project():
 
     base_model = {
         "dimension": "2D",
-        "vertical_axis": "Y",
+        "vertical_axis": "y",
         "nodes": [{"id": "1", "x": 0.0, "y": 0.0}, {"id": "2", "x": 0.0, "y": 4.0}],
         "materials": [{"id": "M1", "E": 25e6, "nu": 0.2, "unit_weight": 24.0}],
         "sections": [{"id": "S1", "material_id": "M1", "b": 0.4, "h": 0.4}],

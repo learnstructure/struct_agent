@@ -135,8 +135,8 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
     ]
     supports = [Support.fixed(nid) for nid in ("1", "2", "3", "4")]
     diaphragms = [
-        Diaphragm(id="D1", name="D1", node_ids=["5", "6", "7", "8"], axis="Z"),
-        Diaphragm(id="D2", name="D2", node_ids=["9", "10", "11", "12"], axis="Z"),
+        Diaphragm(id="D1", name="D1", node_ids=["5", "6", "7", "8"], axis="z"),
+        Diaphragm(id="D2", name="D2", node_ids=["9", "10", "11", "12"], axis="z"),
     ]
 
     # Explicit loads for hand verification:
@@ -165,7 +165,7 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         ),
         LoadPattern(
             id="WINDX",
-            load_type="wind",
+            load_type="wind", direction="x",
             point_loads=[PointLoad(node_id="5", fx=15.0), PointLoad(node_id="9", fx=30.0)],
         ),
     ]
@@ -184,7 +184,7 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         response_spectrum_functions=[UserSpectrumFunction(id="RSX_FN", points=[(0.0, 0.8), (2.0, 0.2)],
                                                           damping_ratio=0.05)],
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
         base_elevation=0.0,
         stories=[Story(name="Story1", elevation=3.5), Story(name="Story2", elevation=7.0)],
         nodes=nodes,
@@ -481,14 +481,14 @@ def _flagged_frames_project() -> tuple[Project, ModelReadReport]:
     ]
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         elements=frames,
         materials=[mat],
         sections=[sec],
         supports=[Support.fixed(str(i)) for i in range(_N_FLAGGED + 1)],
-        load_patterns=[LoadPattern(id="WX", load_type="wind", point_loads=[PointLoad(node_id="0", fx=1.0)])],
+        load_patterns=[LoadPattern(id="WX", load_type="wind", direction="x", point_loads=[PointLoad(node_id="0", fx=1.0)])],
     )
     labels = {
         "joint": {

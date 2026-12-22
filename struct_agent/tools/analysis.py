@@ -67,14 +67,15 @@ def _detect_solver(project: Any, analysis_type: str = "static") -> str:
             return "fem3d"
 
     v_axis = getattr(model, "vertical_axis", None)
-    if v_axis and str(v_axis).upper() == "Z":
+    if v_axis == "z":
         return "fem3d"
 
     return "fem2d"
 
 
 def set_second_order_method(project: Any, method: Optional[str]) -> ToolResult:
-    """Set ``Project.second_order_method`` (``None`` for first-order, ``'aci_moment_magnification'`` for ACI 318-25 §6.6.4).
+    """Set ``Project.design_preferences.second_order_method`` (``None`` for first-order, ``'aci_moment_magnification'``
+    for ACI 318-25 §6.6.4).
 
     Changing this switch invalidates designs only (it is hashed in ``design_fingerprint``, never in
     ``model_fingerprint`` or ``case_fingerprint``); existing analysis results remain current.
@@ -114,8 +115,8 @@ def set_second_order_method(project: Any, method: Optional[str]) -> ToolResult:
                     message="ACI 318-25 §6.6.3.1.1 requires cracked stiffness. " + stiffness_refusal(status)[1],
                 ),
             )
-    previous = project.second_order_method
-    project.second_order_method = method
+    previous = project.design_preferences.second_order_method
+    project.design_preferences.second_order_method = method
     return ToolResult.success(
         "set_second_order_method",
         data={
@@ -241,7 +242,12 @@ def run_analysis(
         warnings=check,
     )
     if result.ok and analysis_type == "static":
-        stamp_results(project, new_results(project, before), STATIC, solver=resolved_solver,
+        fresh = new_results(project, before)
+        if generated is not None:
+            from .generated_loads import attach_elf_summaries
+
+            attach_elf_summaries(project, generated, fresh)
+        stamp_results(project, fresh, STATIC, solver=resolved_solver,
                       pattern_id=pattern_id, include_self_weight=include_self_weight)
     if generated is not None:
         result.data["generated_loads"] = generated
@@ -775,9 +781,8 @@ def _fluid_ids(model: Any) -> list:
 
 def _dead_and_live_ids(model: Any) -> tuple:
     """Dead-type case IDs and live case IDs using canonical load classification."""
-    from struct_load import check_combination_patterns, combination_term
+    from struct_load import combination_term
 
-    check_combination_patterns(model, need_directions=False)
     dead = []
     live = []
     for lc in model.load_patterns:
@@ -792,7 +797,8 @@ def _dead_and_live_ids(model: Any) -> tuple:
 def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, flexure: Any) -> None:
     """Attach ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 drift/stability checks to each solved ELF lateral pattern, with
     the C_d and I_e of the pattern's own definition (``ElfInputs.parameters``, D27 decision 2). An imported ELF
-    pattern holds no definition: its drift is not checked (``no_case_parameters``)."""
+    pattern uses the C_d and I_e its program states (``ElfRecord.program_values``, D27 S3b); without both its drift
+    is not checked (``no_case_parameters``)."""
     from struct_core import frame_stories
     from struct_interpret.asce7_22.drift_stability import unchecked_report
 
@@ -825,8 +831,13 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
     cases = {lc.id: lc for lc in model.load_patterns}
     seen_defaults = {(d.name, d.applies_to) for d in defaults_applied}
     for cid, direction in elf_pairs:
-        inputs = cases[cid].elf_record.inputs
-        if inputs is None:
+        record = cases[cid].elf_record
+        if record.inputs is not None:
+            case_d = record.inputs.parameters
+        elif (record.program_values is not None and record.program_values.cd is not None
+              and record.program_values.importance_factor is not None):
+            case_d = record.program_values
+        else:
             case_results[cid].drift_stability = unchecked_report("elf", "no_case_parameters")
             continue
         drifts, shears = {}, {}
@@ -839,7 +850,7 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
             shears[key] = story_shear(model, cases[cid], story, direction)
         local_defaults: list = []
         report, checks = drift_and_stability_checks(project, drifts, shears, px, local_defaults, procedure="elf",
-                                                    case_parameters={direction: inputs.parameters})
+                                                    case_parameters={direction: case_d})
         case_results[cid].drift_stability = report
         case_results[cid].code_checks = checks
         for d_item in local_defaults:

@@ -27,7 +27,7 @@ def _frame(dimension, second):
         from struct_agent.tools.dynamics import run_response_spectrum
         assert run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY").ok
     if second:
-        project.second_order_method = "aci_moment_magnification"
+        project.design_preferences.second_order_method = "aci_moment_magnification"
     return project
 
 
@@ -131,10 +131,10 @@ def test_sway_uses_all_strength_combinations():
     assert apply_aci_stiffness_modifiers(p, mode="aci_cracked").ok
     assert run_analysis(p).ok
     assert all(r.result_type in ("case", "rsa") for r in p.analysis_results.values())
-    p.second_order_method = "aci_moment_magnification"
+    p.design_preferences.second_order_method = "aci_moment_magnification"
     with patch("fem2d.structure.Structure.solve") as two:
         for c in p.model.load_combinations:
-            p.design_combinations = [c.id]
+            p.design_preferences.combination_ids = [c.id]
             result, needs = evaluate_combination(p, c)
             assert not needs
             assert result is not None
@@ -167,12 +167,12 @@ def test_spectrum_pair(rigid, second):
         two.assert_not_called()
         three.assert_not_called()
     if not second:
-        p.second_order_method = "aci_moment_magnification"
+        p.design_preferences.second_order_method = "aci_moment_magnification"
         with patch("fem3d.structure.Structure.solve") as three:
             result, needs = evaluate_combination(p, linear_combos[-1])
             assert not needs and result is not None and result.moment_magnified
             three.assert_not_called()
-        p.second_order_method = None
+        p.design_preferences.second_order_method = None
     p.analysis_results["RSY"].model_fingerprint = "stale"
     result, needs = evaluate_combination(p, _envelope("RSY"))
     assert result is None and needs[0].status == "stale"
@@ -187,7 +187,7 @@ def test_method_currency_and_cracked_refusal():
 
     p = _frame(2, False)
     before = design_fingerprint(p)
-    p.second_order_method = "aci_moment_magnification"
+    p.design_preferences.second_order_method = "aci_moment_magnification"
     assert design_fingerprint(p) != before
     assert all(is_current(p, r) for r in p.analysis_results.values())
     assert apply_aci_stiffness_modifiers(p, mode="gross").ok

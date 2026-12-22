@@ -65,7 +65,7 @@ def test_explicit_elf_matches_archived_analysis_and_design():
     project = _elf_frame()
     assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
     assert run_analysis(project).ok
-    project.second_order_method = "aci_moment_magnification"
+    project.design_preferences.second_order_method = "aci_moment_magnification"
     env_combo = next(c for c in project.model.load_combinations if c.id == "ENV_STRENGTH")
     env, needs = evaluate_combination(project, env_combo)
     assert not needs

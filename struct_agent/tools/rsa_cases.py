@@ -75,7 +75,7 @@ def validate_diaphragm_ax_input(
         eff_ax = {str(d.id): UNAMPLIFIED_AX for d in z_diaphs}
         rsa_messages.append(
             f"{context}: diaphragm_ax was omitted, so Ax = {UNAMPLIFIED_AX} (unamplified; ASCE 7-22 §12.8.4.3 "
-            "torsional amplification was not applied) was set for all rigid axis='Z' diaphragms."
+            "torsional amplification was not applied) was set for all rigid axis='z' diaphragms."
         )
         return eff_ax
     if not isinstance(diaphragm_ax, dict):
@@ -97,12 +97,12 @@ def validate_diaphragm_ax_input(
     unknown = sorted(set(cleaned) - set(z_ids))
     if unknown:
         raise ValueError(
-            f"diaphragm_ax names unknown or non-rigid-Z diaphragm(s) {unknown} (rigid axis='Z' diaphragms: {z_ids})."
+            f"diaphragm_ax names unknown or non-rigid-Z diaphragm(s) {unknown} (rigid axis='z' diaphragms: {z_ids})."
         )
     missing = [did for did in z_ids if did not in cleaned]
     if missing:
         raise ValueError(
-            f"diaphragm_ax is missing rigid axis='Z' diaphragm(s) {missing} (write 1.0 explicitly where Ax "
+            f"diaphragm_ax is missing rigid axis='z' diaphragm(s) {missing} (write 1.0 explicitly where Ax "
             "amplification is not required)."
         )
     return cleaned
@@ -188,7 +188,7 @@ def _resolve_rsa_torsion_def(
         if eff_ecc > 0.0 and (is_2d or dir_norm == "z" or not z_diaphs):
             raise ValueError(
                 f"eccentricity_ratio={eff_ecc:g} cannot be applied (ASCE 7-22 §12.8.4.2 / §12.9.1.5 require horizontal "
-                "excitation on a 3D model with rigid axis='Z' diaphragms)."
+                "excitation on a 3D model with rigid axis='z' diaphragms)."
             )
         overridden.add((defaults.ECCENTRICITY_RATIO.name, cid))
     eff_ax = validate_diaphragm_ax_input(

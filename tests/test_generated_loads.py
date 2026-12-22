@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from struct_core import ElfRecord, LoadPattern, ModalAnalysis, PointLoad, Project
+from struct_core import ElfRecord, LoadPattern, ModalAnalysis, PointLoad, ProgramElfValues, Project
 
 from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.loads import (
@@ -76,6 +76,8 @@ def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
     assert gen.ok, gen.error
     assert gen.data["seismic_weight"]["x"] == pytest.approx(GAMMA * 1.31, abs=0.01)  # 30.868 kN
     assert gen.data["seismic_base_shear"]["x"] == pytest.approx(0.125 * GAMMA * 1.31, abs=0.002)  # 3.8585 kN
+    first = run_analysis(proj, pattern_id="EQ_X")  # stores the V the next run reports as the previous V (D27 S3b)
+    assert first.ok and first.data["generated_loads"]["elf"]["EQ_X"]["previous_base_shear"] is None
 
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     assert _fx(proj, "EQ_X") == pytest.approx(0.125 * GAMMA * 1.31, abs=0.002)  # unchanged until the analysis
@@ -89,8 +91,11 @@ def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
     assert elf["previous_base_shear"] == pytest.approx(0.125 * GAMMA * 1.31, abs=0.002)
     assert elf["changed"] is True
     assert _fx(proj, "EQ_X") == pytest.approx(0.125 * GAMMA * 2.01, abs=0.002)  # F_1 = V (one story)
-    rec = _case(proj, "EQ_X").elf_record
-    assert rec.seismic_weight == pytest.approx(GAMMA * 2.01, abs=0.01) and rec.inputs is not None
+    # D27 S3b: what the run computed is on the pattern's result; the pattern keeps its definition only
+    summary = proj.analysis_results["EQ_X"].elf_summary
+    assert summary.seismic_weight == pytest.approx(GAMMA * 2.01, abs=0.01) and summary.cs == pytest.approx(0.125)
+    assert (summary.elf_pattern_id, summary.direction, summary.period_source) == ("EQ_X", "x", "approximate")
+    assert _case(proj, "EQ_X").elf_record.inputs is not None
     # The analysis solved the new forces: the base reaction balances V
     reaction = sum(r.fx for r in proj.analysis_results["EQ_X"].node_reactions)
     assert reaction == pytest.approx(-0.125 * GAMMA * 2.01, abs=0.002)
@@ -99,9 +104,10 @@ def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
 # 2 -------------------------------------------------------------------------------------------------------------------
 def test_separate_x_and_y_calls_with_different_inputs_both_follow_a_resize():
     proj = _3d_frame(slab=False)
-    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform", seismic_case_id="EX").ok
-    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="y", distribution="face", seismic_case_id="EY").ok
-    before = {cid: _case(proj, cid).elf_record.base_shear for cid in ("EX", "EY")}
+    gen_x = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform", seismic_case_id="EX")
+    gen_y = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="y", distribution="face", seismic_case_id="EY")
+    assert gen_x.ok and gen_y.ok
+    before = {"EX": gen_x.data["seismic_base_shear"]["x"], "EY": gen_y.data["seismic_base_shear"]["y"]}
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     run = run_analysis(proj)
     assert run.ok, run.error
@@ -160,7 +166,7 @@ def test_imported_elf_patterns_are_not_recomputed_and_are_listed():
     top = next(n.id for n in proj.model.nodes if n.y > 3.4)
     proj.model.load_patterns += [
         LoadPattern(id="EQX", load_type="seismic", direction="x", point_loads=[PointLoad(node_id=top, fx=5.0)],
-                 auto_load="ASCE 7-22", elf_record=ElfRecord(direction="x", source="ETABS", base_shear=5.0)),
+                 auto_load="ASCE 7-22", elf_record=ElfRecord(direction="x", source="ETABS", program_values=ProgramElfValues(base_shear=5.0))),
         LoadPattern(id="EQX_ECC", load_type="seismic", direction="x", point_loads=[PointLoad(node_id=top, fx=5.0)],
                  elf_record=ElfRecord(direction="x", source="ETABS", base_case_id="EQX")),
     ]
@@ -264,19 +270,19 @@ def test_stated_period_is_limited_to_cu_ta_by_hand_and_the_modal_period_follows_
 
     ta = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x")
     assert ta.data["period"]["x"]["period_used"] == pytest.approx(0.501)  # T_a = 0.0466 x 14^0.9
-    assert ta.data["elf_records"]["EQ_X"]["cs_used"] == pytest.approx(0.125)
+    assert ta.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.125)
 
     capped = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=1.0)
     period = capped.data["period"]["x"]
     assert (period["cu"], period["cu_ta"], period["period_used"]) == (1.4, pytest.approx(0.7014), pytest.approx(0.7014))
     assert period["limited_to_cu_ta"] is True
-    assert capped.data["elf_records"]["EQ_X"]["cs_used"] == pytest.approx(0.6 / (0.7014 * 8), abs=1e-4)  # 0.1069
+    assert capped.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.6 / (0.7014 * 8), abs=1e-4)  # 0.1069
     assert any("exceeds C_u T_a = 1.4 × 0.501 = 0.7014 s" in m for m in capped.data["messages"])
 
     below = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=0.65)
     assert below.data["period"]["x"]["period_used"] == pytest.approx(0.65)
     assert below.data["period"]["x"]["limited_to_cu_ta"] is False
-    assert below.data["elf_records"]["EQ_X"]["cs_used"] == pytest.approx(0.6 / (0.65 * 8), abs=1e-4)  # 0.1154
+    assert below.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.6 / (0.65 * 8), abs=1e-4)  # 0.1154
 
     both = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=0.65, period_modal_case_id="MODAL")
     assert not both.ok and "not both" in both.error.message
@@ -312,7 +318,7 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
     assert sorted(eccentric) == ["EQ_X_ECC_NEGY", "EQ_X_ECC_POSY", "EQ_Y_ECC_NEGX", "EQ_Y_ECC_POSX"]
     assert all(_case(proj, cid).elf_record.inputs is None for cid in eccentric)
     all_ids = sorted(d.id for d in proj.model.diaphragms)
-    assert len(all_ids) == 2 and _case(proj, "EQ_X_ECC_POSY").elf_record.ax_by_diaphragm.keys() == set(all_ids)
+    assert len(all_ids) == 2 and _case(proj, "EQ_X_ECC_POSY").ax_by_diaphragm.keys() == set(all_ids)
 
     removed = all_ids[-1]
     proj.model.diaphragms = [d for d in proj.model.diaphragms if d.id != removed]
@@ -321,7 +327,7 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
     assert sorted(run.data["generated_loads"]["elf"]["EQ_X"]["eccentric_patterns"]) == ["EQ_X_ECC_NEGY",
                                                                                        "EQ_X_ECC_POSY"]
     for cid in eccentric:
-        assert set(_case(proj, cid).elf_record.ax_by_diaphragm) == set(all_ids[:-1])
+        assert set(_case(proj, cid).ax_by_diaphragm) == set(all_ids[:-1])
     assert sorted(lc.id for lc in proj.model.load_patterns if lc.elf_record) == sorted(["EQ_X", "EQ_Y", *eccentric])
 
     proj.model.diaphragms = []

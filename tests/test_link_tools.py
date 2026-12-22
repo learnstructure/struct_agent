@@ -203,7 +203,7 @@ def _build_analyzed_frame_project(
         include_shear_deformation=include_shear_deformation,
     ).ok
     if second_order:
-        proj.second_order_method = "aci_moment_magnification"
+        proj.design_preferences.second_order_method = "aci_moment_magnification"
     if run_modal:
         assert run_analysis(
             proj, mass_source="MS_ASCE7",
@@ -464,7 +464,7 @@ def test_verify_with_csi_refuses_shell_models_before_sap2000_check(tmp_path):
     model = StructuralModel(
 
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
         nodes=[
             Node(id="1", x=0.0, y=0.0, z=0.0),
             Node(id="2", x=1.0, y=0.0, z=0.0),

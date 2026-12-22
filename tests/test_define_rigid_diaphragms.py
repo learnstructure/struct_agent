@@ -33,7 +33,7 @@ def test_two_of_three_stories_redefined_keep_the_third_storys_diaphragm():
     project = _frame(3).data["project"]  # no slab_type: create_frame_model defines no diaphragm
     model = project.model
     assert model.diaphragms == []
-    roof = Diaphragm(id="D_Roof", name="Roof slab", node_ids=_joints_at(model, 10.5), axis="Z", dimension_x=13.0)
+    roof = Diaphragm(id="D_Roof", name="Roof slab", node_ids=_joints_at(model, 10.5), axis="z", dimension_x=13.0)
     model.diaphragms = [roof]
 
     res = define_rigid_diaphragms(project, ["Story2", "Story1"], slab_type="concrete_slab")
@@ -46,7 +46,7 @@ def test_two_of_three_stories_redefined_keep_the_third_storys_diaphragm():
     for did, z in (("D1", 3.5), ("D2", 7.0)):
         d = model.get_diaphragm(did)
         assert sorted(d.node_ids) == sorted(_joints_at(model, z)) and len(d.node_ids) == 9
-        assert (d.axis, d.rigidity) == ("Z", "rigid")
+        assert (d.axis, d.rigidity) == ("z", "rigid")
     assert res.data["n_diaphragms"] == 3
 
     # Redefining Story3 replaces D_Roof, and only it
@@ -139,7 +139,7 @@ def test_a_story_restrained_in_plane_is_refused_when_listed_and_skipped_by_all()
 
 
 def test_the_in_plane_dofs_come_from_the_vertical_axis_of_the_model():
-    # Z vertical: struct_core.in_plane_support_dofs("Z") = ux, uy, rz; a fixed uz is out of plane
+    # Z vertical: struct_core.in_plane_support_dofs("z") = ux, uy, rz; a fixed uz is out of plane
     project = _frame(2).data["project"]
     model = project.model
     joint = _joints_at(model, 3.5)[0]
@@ -161,7 +161,7 @@ def test_a_3d_model_with_a_vertical_y_axis_is_refused():
     model = project.model
     for n in model.nodes:
         n.y, n.z = n.z, n.y
-    model.vertical_axis = "Y"
+    model.vertical_axis = "y"
     res = define_rigid_diaphragms(project, "all", slab_type="concrete_slab")
     assert not res.ok and "vertical Z axis" in res.error.message
     assert model.diaphragms == []
@@ -293,7 +293,7 @@ def test_create_frame_model_diaphragms_equal_the_tools_on_its_own_models():
     res = _frame(3, slab_type="concrete_slab")
     model = res.data["project"].model
     expected = [
-        Diaphragm(id=f"D{i}", name=f"Diaphragm Story{i}", node_ids=_joints_at(model, 3.5 * i), axis="Z")
+        Diaphragm(id=f"D{i}", name=f"Diaphragm Story{i}", node_ids=_joints_at(model, 3.5 * i), axis="z")
         for i in (1, 2, 3)
     ]
     assert model.diaphragms == expected

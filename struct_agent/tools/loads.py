@@ -374,7 +374,7 @@ def apply_seismic_loads(
                           f"got {eccentricity_ratio!r}.")
         if eff_ecc > 0.0 and not z_diaphs:
             return refuse(f"eccentricity_ratio={eff_ecc:g} cannot be applied because the model has no horizontal rigid "
-                          "diaphragm (ASCE 7-22 §12.8.4.2 requires a 3D model with rigid axis='Z' diaphragms; "
+                          "diaphragm (ASCE 7-22 §12.8.4.2 requires a 3D model with rigid axis='z' diaphragms; "
                           "define_rigid_diaphragms defines them on named stories).")
     include_torsion = eff_ecc > 0.0
 
@@ -441,7 +441,6 @@ def apply_seismic_loads(
             project.model.load_patterns.append(new)
         else:
             project.model.load_patterns[index] = new
-    centered_cases = [work_by_id[c] for c in centered_ids]
 
     results_data: dict[str, Any] = {}
     created = centered_ids + eccentric_ids
@@ -473,8 +472,17 @@ def apply_seismic_loads(
     from .seismic_criteria import format_criteria_summary
 
     results_data["elf_patterns"] = project.model.elf_patterns()
-    results_data["elf_records"] = {
-        str(c.id): c.elf_record.model_dump(exclude_none=True) for c in centered_cases
+    # What the generation computed (T and its source, C_s, W, V): reported here and stored by each analysis run on
+    # the pattern's result (AnalysisResult.elf_summary), not on the pattern (D27 decision 10)
+    from .generated_loads import elf_run_summary
+
+    results_data["elf_summaries"] = {
+        cid: elf_run_summary(cid, {
+            "direction": d, "method": int(elf_by_dir[d].method_used), "cs": float(elf_by_dir[d].cs),
+            "seismic_weight": float(elf_by_dir[d].total_weight), "base_shear": float(elf_by_dir[d].base_shear),
+            "period": periods[d], "mass_source": results_data["mass_source"],
+        }).model_dump()
+        for d, cid in zip(active_dirs, centered_ids)
     }
     crit_summary = format_criteria_summary(project, directions=active_dirs)
     tool_messages.extend(crit_summary.pop("warnings", []))
@@ -1187,8 +1195,8 @@ def select_design_combinations(
     *,
     combination_ids: Optional[List[str]],
 ) -> ToolResult:
-    """Set or reset ``Project.design_combinations`` (the subset of LRFD strength combinations designed by
-    ``run_design``).
+    """Set or reset ``Project.design_preferences.combination_ids`` (the subset of LRFD strength combinations designed
+    by ``run_design``).
 
     ``combination_ids`` is required (no default): pass ``None`` to reset so ``run_design`` uses all
     eligible strength combinations (mode ``'all_eligible'``), or a non-empty
@@ -1204,11 +1212,11 @@ def select_design_combinations(
             ),
         )
     if combination_ids is None:
-        project.design_combinations = None
+        project.design_preferences.combination_ids = None
         return ToolResult.success(
             "select_design_combinations",
             data={
-                "design_combinations": None,
+                "combination_ids": None,
                 "mode": "all_eligible",
                 "n_selected": None,
             },
@@ -1221,11 +1229,11 @@ def select_design_combinations(
             AgentError(error_type="invalid_input", message=str(exc)),
         )
     selected_ids = [str(c.id) for c in selected]
-    project.design_combinations = selected_ids
+    project.design_preferences.combination_ids = selected_ids
     return ToolResult.success(
         "select_design_combinations",
         data={
-            "design_combinations": list(selected_ids),
+            "combination_ids": list(selected_ids),
             "mode": "selected",
             "n_selected": len(selected_ids),
         },
