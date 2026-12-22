@@ -297,6 +297,54 @@ def resolve_selected_combinations(
     return env, clean_ids, set(source_keys), (), None
 
 
+def differing_seismic_cases(project: Any, combination_ids: Any) -> Dict[str, List[str]]:
+    """The seismic cases of the combinations ``combination_ids`` (followed through nested combinations) whose
+    definition differs from ``Project.seismic_criteria`` (``struct_core.seismic_definition_differences``), with
+    the differing fields: an ELF pattern (an eccentric pattern by its centered pattern's definition), or a response
+    spectrum case's design block or spectrum function."""
+    from struct_core import ResponseSpectrumAnalysis, seismic_definition_differences
+
+    model = project.model
+    rows = seismic_definition_differences(project)
+    if not rows:
+        return {}
+    by_def: Dict[str, List[str]] = {}
+    for r in rows:
+        by_def.setdefault(r.definition_id, []).append(r.field)
+    combos = {str(c.id): c for c in model.load_combinations}
+    patterns = {str(lp.id): lp for lp in model.load_patterns}
+    rsa = {str(ac.id): ac for ac in model.analysis_cases if isinstance(ac, ResponseSpectrumAnalysis)}
+    seen: set = set()
+    used: List[str] = []
+
+    def walk(cid: str) -> None:
+        if cid in seen:
+            return
+        seen.add(cid)
+        if cid in combos:
+            for f in combos[cid].factors:
+                walk(str(f.case_id))
+        else:
+            used.append(cid)
+
+    for cid in combination_ids:
+        walk(str(cid))
+    out: Dict[str, List[str]] = {}
+    for cid in used:
+        fields: List[str] = []
+        lp = patterns.get(cid)
+        if lp is not None and lp.elf_record is not None:
+            root = lp.elf_record.base_case_id or cid
+            fields = list(by_def.get(str(root), []))
+        elif cid in rsa:
+            case = rsa[cid]
+            fields = [f"design.{f}" for f in by_def.get(cid, [])]
+            fields += [f"function {case.function_id}.{f}" for f in by_def.get(case.function_id, [])]
+        if fields:
+            out[cid] = fields
+    return out
+
+
 def check_selected_design(project: Any, combination_ids: Optional[List[str]] = None) -> SelectedDesignCheck:
     """Resolve and evaluate the entire design selection once, with zero FEM solves."""
     from .model_state import is_current, model_fingerprints
@@ -315,6 +363,17 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
         )
         return SelectedDesignCheck(mode, ids, None, (), error)
 
+    differing = differing_seismic_cases(project, ids)
+    if differing:
+        detail = "; ".join(f"{cid}: " + ", ".join(fields) for cid, fields in differing.items())
+        error = AgentError(
+            "seismic_definition_differs",
+            f"The design combinations include seismic cases whose parameters differ from Project.seismic_criteria "
+            f"({detail}). The project criteria govern the design (system limits, Chapter 18 frame type, rho, E_v, "
+            "allowable drift), so the cases must agree with them: redefine the cases from the criteria, or change "
+            "the criteria (D27 decision 2).",
+        )
+        return SelectedDesignCheck(mode, ids, None, (), error)
     env, clean, keys, required, error = resolve_selected_combinations(project, list(ids))
     if error is not None:
         return SelectedDesignCheck(mode, ids, None, (), error, required)

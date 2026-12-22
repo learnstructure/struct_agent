@@ -8,6 +8,7 @@ from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.model_state import is_current, stale_reasons
 from tests.test_model_state import _portal
 from tests.test_rsa_case import _frame_3d
+from rsa_helpers import asce7_function
 
 
 def _static():
@@ -60,7 +61,7 @@ def _edited_pair():
     assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=6).ok
     for edited in (False, True):
         for direction in "xy":
-            assert define_response_spectrum_analysis(p, "RS" + direction.upper(), direction, "design",
+            assert define_response_spectrum_analysis(p, "RS" + direction.upper(), direction, asce7_function(p),
                                                      modal_case_id="MOD", paired_case_id="RSX" if direction == "y" else None,
                                                      damping_ratio=0.04 if edited else 0.05).ok
         if not edited:

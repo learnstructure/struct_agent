@@ -11,6 +11,7 @@ from struct_agent import (
     define_mass_source,
     define_modal_analysis,
     define_response_spectrum_analysis,
+    define_response_spectrum_function,
     generate_load_combinations,
     run_analysis,
     run_design,
@@ -38,8 +39,9 @@ def reviewer_frame(design=True, elf=False):
         for direction in ("x", "y"):
             _ok(apply_seismic_loads(p, direction=direction, mass_source_id="MS1"))
     else:
-        _ok(define_response_spectrum_analysis(p, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0))
-        _ok(define_response_spectrum_analysis(p, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0,
+        _ok(define_response_spectrum_function(p, "ASCE7", "asce7_22_two_period"))
+        _ok(define_response_spectrum_analysis(p, "RSX", "x", "ASCE7", modal_case_id="MODAL", spectrum_scale=1.0))
+        _ok(define_response_spectrum_analysis(p, "RSY", "y", "ASCE7", modal_case_id="MODAL", spectrum_scale=1.0,
                                               paired_case_id="RSX"))
     _ok(generate_load_combinations(p, standard="ACI318_LRFD", orthogonal_seismic=True))
     _ok(run_analysis(p))
@@ -128,3 +130,30 @@ def test_full_round_trip_keeps_the_s2_names(tmp_path, elf):
     restored = Project.load_json(path)
     assert restored.model_dump() == p.model_dump()
     assert restored.design_results and restored.analysis_results
+
+
+# ── D27 S3a: spectrum functions, design blocks, and the parameters of ELF patterns ───────────────────────────────
+
+@pytest.mark.parametrize("elf", [False, True])
+def test_full_round_trip_keeps_functions_design_blocks_and_elf_parameters(tmp_path, elf):
+    """A saved and reloaded project keeps the response spectrum functions, the design blocks of the cases, and the
+    seismic parameters of the ELF patterns; the removed RSA fields and the criteria digest are not in the file."""
+    import json
+
+    p = reviewer_frame(elf=elf)
+    path = tmp_path / "reviewer.json"
+    p.save_json(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    model = data["model"]
+    rsa = [c for c in model["analysis_cases"] if c["type"] == "response_spectrum"]
+    removed = {"spectrum", "spectrum" + "_points", "design" + "_level", "function" + "_name"}
+    assert all(c["function_id"] == "ASCE7" and c["design"]["r_factor"] == 8.0 and not removed & set(c) for c in rsa)
+    functions = model["response_spectrum_functions"]
+    assert functions == ([] if elf else [{"kind": "asce7_22_two_period", "id": "ASCE7", "sds": 0.6, "sd1": 0.4,
+                                          "tl": None}])
+    centered = [lp["elf_record"] for lp in model["load_patterns"]
+                if lp.get("elf_record") and lp["elf_record"]["base_case_id"] is None]
+    assert len(centered) == (2 if elf else 0)
+    assert all(rec["inputs"]["parameters"]["cd"] == 5.5 and "criteria" + "_hash" not in rec for rec in centered)
+    restored = Project.load_json(path)
+    assert restored.model_dump() == p.model_dump()

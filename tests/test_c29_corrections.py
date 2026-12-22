@@ -23,6 +23,7 @@ from struct_agent import (
 )
 from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.model_state import is_current
+from rsa_helpers import asce7_function
 
 
 def _build_3d_rsa_project(*, with_diaphragm: bool = False):
@@ -52,10 +53,10 @@ def _build_3d_rsa_project(*, with_diaphragm: bool = False):
     assert define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
     assert define_response_spectrum_analysis(
-        proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0
+        proj, "RSX", "x", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=1.0
     ).ok
     assert define_response_spectrum_analysis(
-        proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0, paired_case_id="RSX"
+        proj, "RSY", "y", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=1.0, paired_case_id="RSX"
     ).ok
     return proj
 
@@ -459,8 +460,8 @@ def test_b3_unavailable_direction_refused_never_falls_back_to_internal():
     ).ok
     assert define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
-    assert define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0).ok
-    assert define_response_spectrum_analysis(proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(proj, "RSX", "x", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(proj, "RSY", "y", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=1.0).ok
     dead_id = next(lc.id for lc in proj.model.load_patterns if lc.load_type == "dead")
     proj.model.load_combinations = [
         LoadCombination(

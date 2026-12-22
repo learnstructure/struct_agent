@@ -1,5 +1,6 @@
 import pytest
 from test_frame_stability import _elf_frame
+from rsa_helpers import run_design_rsa
 
 
 @pytest.mark.parametrize("procedure", ["static", "rsa"])
@@ -12,8 +13,8 @@ def test_partial(procedure):
     for member in project.model.elements[1:]:
         member.stiffness_modifiers = {"I3": .5}
     missing = str(project.model.elements[0].id)
-    solve = run_analysis if procedure == "static" else run_response_spectrum
-    kwargs = {} if procedure == "static" else {"mass_source": "MS_ASCE7", "analysis_case_id": "E", "spectrum": "design", "direction": "x"}
+    solve = run_analysis if procedure == "static" else run_design_rsa
+    kwargs = {} if procedure == "static" else {"mass_source": "MS_ASCE7", "analysis_case_id": "E", "direction": "x"}
     result = solve(project, **kwargs)
     assert result.ok, result.error
     target_key = "EQ_X" if procedure == "static" else "E"

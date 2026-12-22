@@ -89,7 +89,8 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
             _attach_elf_drift_checks(project, results, [], cracked_flexural_status(project.model))
             return captured["px"]
         _rsa_drift_checks(project, {"x": {story.index: (.001, .001, 25)}}, results,
-                          {"x": 1.}, defaults_applied=[])
+                          {"x": 1.}, case_parameters={"x": __import__("types").SimpleNamespace(cd=5.5, importance_factor=1.0)},
+                          defaults_applied=[])
         return captured["px"]
 
     px = story_loads()
@@ -127,10 +128,13 @@ def test_seismic_system_is_validated_not_dropped():
     # Case and spaces are normalised to the canonical key that design reads
     ok = set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type=" RC_SMF ", redundancy_factor=1.0)
     assert ok.ok and proj.seismic_criteria.systems["x"].system_type == "rc_smf"
-    # Design-level RSA needs a system (R) in criteria
+    # A design block filled from criteria needs a system in them (D27 S3a)
+    from struct_agent import define_response_spectrum_analysis, define_response_spectrum_function
+
     no_sys_proj = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], story_heights=[3.5, 3.5]).data["project"]
     assert set_seismic_criteria(no_sys_proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
-    rsa = run_response_spectrum(no_sys_proj, mass_source="MS_ASCE7", analysis_case_id="rsa", ground_motion="elcentro", design_level=True, direction="x")
+    assert define_response_spectrum_function(no_sys_proj, "U", "user", points=[[0.0, 1.0]], damping_ratio=0.05).ok
+    rsa = define_response_spectrum_analysis(no_sys_proj, "rsa", "x", "U", design={"sds": 1.0, "sd1": 0.6})
     assert not rsa.ok and "system" in rsa.error.message.lower()
 
 

@@ -69,6 +69,7 @@ from .tools.loads import (
 from .tools.analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
 from .tools.modifiers import apply_aci_stiffness_modifiers
 from .tools.rsa_cases import define_response_spectrum_analysis
+from .tools.spectrum_functions import define_response_spectrum_function
 from .tools.diaphragms import define_rigid_diaphragms
 from .tools.seismic_criteria import set_seismic_criteria
 from .tools.sizing import preliminary_sizing
@@ -160,6 +161,7 @@ __all__ = [
     "define_mass_source",
     "define_modal_analysis",
     "define_response_spectrum_analysis",
+    "define_response_spectrum_function",
     "delete_analysis_case",
     "analysis_case_statuses",
     "set_load_pattern_types",

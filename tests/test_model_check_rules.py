@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from struct_core import (
+    UserSpectrumFunction,
     AppliedDefault,
     BeamElement,
     ConcreteMaterial,
@@ -191,7 +192,7 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
 
 def test_registry_and_run_checks():
     assert list(CHECK_REGISTRY.keys()) == [
-        "MC01", "MC02", "MC03", "MC04", "MC05", "MC06", "MC07", "MC08", "MC09", "MC10",
+        "MC01", "MC02", "MC03", "MC04", "MC05", "MC06", "MC07", "MC08", "MC09", "MC10", "MC11",
     ]
     for cid, spec in CHECK_REGISTRY.items():
         assert spec.check_id == cid
@@ -240,9 +241,11 @@ def test_mc01_detects_model_integrity_errors_and_clean_passes():
 
 def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     proj, rr = _clean_3d_project()
+    proj.model.response_spectrum_functions.append(
+        UserSpectrumFunction(id="RSx_FN", points=[(0.0, 0.8), (2.0, 0.2)], damping_ratio=0.05))
     proj.model.analysis_cases.append(
         ResponseSpectrumAnalysis(
-            id="RSx", direction="x", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
+            id="RSx", direction="x", function_id="RSx_FN", spectrum_scale=1.0
         )
     )
     proj.model.load_combinations.append(

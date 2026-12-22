@@ -20,7 +20,6 @@ from struct_core.seismic_criteria import IMPORTANCE_FACTORS, _roman_risk_categor
 
 from .. import defaults
 from .base import AgentError, ToolResult
-from .model_state import is_current
 
 _USER_SOURCE = SeismicValueSource(kind="user", reference="user")
 _TABLE_1_5_2 = SeismicValueSource(kind="table", reference="ASCE 7-22 Table 1.5-2 (p. 5)")
@@ -388,13 +387,13 @@ def _read_path(criteria: SeismicCriteria, path: str) -> Any:
     return getattr(criteria, parts[0])
 
 
-def _stale_results(project: Any, was_current: Dict[str, bool]) -> List[str]:
-    """The stored results that were current before the criteria changed and are not now. ELF patterns are not
-    listed: every analysis recomputes their story forces against the current criteria."""
-    return [
-        cid for cid, ok in was_current.items()
-        if ok and cid in project.analysis_results and not is_current(project, project.analysis_results[cid])
-    ]
+def _definition_differences(project: Any) -> List[Dict[str, Any]]:
+    """The seismic definitions whose parameters differ from the criteria, field by field (D27 decision 2): the
+    criteria no longer change any analysis result, so a changed value is reported where a definition still holds the
+    old one (``struct_core.seismic_definition_differences``)."""
+    from struct_core import seismic_definition_differences
+
+    return [row.model_dump() for row in seismic_definition_differences(project)]
 
 
 def format_criteria_summary(project: Any, directions: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -576,20 +575,27 @@ def set_seismic_criteria(
     except ValueError as exc:
         return ToolResult.failure("set_seismic_criteria", AgentError(error_type="invalid_input", message=str(exc)))
 
-    was_current = {cid: is_current(project, res) for cid, res in (project.analysis_results or {}).items()}
     changed = _criteria_changes(existing, new_criteria)
     project.seismic_criteria = new_criteria
     if applied_defaults and hasattr(project, "defaults_applied"):
         project.defaults_applied.extend(applied_defaults)
 
-    stale_results = _stale_results(project, was_current)
+    differences = _definition_differences(project)
+    if differences:
+        ids = sorted({row["definition_id"] for row in differences})
+        warnings.append(
+            f"Seismic definitions {ids} hold parameters that differ from these criteria (data['differences']); "
+            "the analysis results stay current, and run_design refuses a combination with such a case. Define them "
+            "again (apply_seismic_loads, define_response_spectrum_function, define_response_spectrum_analysis) to "
+            "fill them from the criteria."
+        )
     summary = format_criteria_summary(project)
     warnings.extend(summary.pop("warnings", []))
     data: Dict[str, Any] = {
         **summary,
         "updated": existing is not None,
         **({"changed": changed} if changed else {}),
-        **({"stale_results": stale_results} if stale_results else {}),
+        **({"differences": differences} if differences else {}),
         **({"warnings": warnings} if warnings else {}),
         **({"defaults_applied": [d.model_dump() for d in applied_defaults]} if applied_defaults else {}),
     }
@@ -599,43 +605,33 @@ def set_seismic_criteria(
 def rsa_summary(
     criteria: Optional[SeismicCriteria],
     *,
-    dirs_to_run: List[str],
-    design_level: bool,
-    is_design_spectrum: bool,
+    design_by_dir: Dict[str, Any],
+    function: Optional[Any],
 ) -> Dict[str, Any]:
-    """Summarize the response spectrum calculation."""
-    horiz_dirs = [d for d in dirs_to_run if d in ("x", "y")]
-    if criteria is None:
-        note = "elastic: no R/I_e reduction, no design spectrum"
-        return {"procedure": "rsa", "elastic": True, "note": note}
-    if not design_level:
-        note = "elastic: no R/I_e reduction"
-        return {"procedure": "rsa", "elastic": True, "note": note}
+    """Summarize the response spectrum calculation: the design block of each direction's case (system, R, C_d,
+    I_e; D27 decision 3) and the Seismic Design Category of the project criteria, which govern the design."""
+    if not design_by_dir:
+        return {"procedure": "rsa", "elastic": True, "note": "elastic: no R/I_e reduction (the case has no design block)"}
     from struct_load import seismic_design_category, seismic_system_coefficients
 
     systems_summary: Dict[str, Dict[str, Any]] = {}
     notes: List[str] = []
-    for d in horiz_dirs or list(criteria.systems):
-        if d not in criteria.systems or not criteria.systems[d].has_system:
-            continue
-        sys_d = criteria.systems[d]
+    for d, params in sorted(design_by_dir.items()):
         systems_summary[d] = {
-            "system": sys_d.system_type,
-            "R": float(sys_d.r_factor),
-            "Omega_0": float(sys_d.omega_0),
-            "Cd": float(sys_d.cd),
-            "rho": float(sys_d.redundancy_factor),
+            "system": params.system_type,
+            "R": float(params.r_factor),
+            "Cd": float(params.cd),
+            "I_e": float(params.importance_factor),
         }
-        if sys_d.system_type is not None:
-            r_table, _, _ = seismic_system_coefficients(sys_d.system_type)
-            if not math.isclose(float(sys_d.r_factor), r_table, rel_tol=1e-9):
-                notes.append(
-                    f"Direction '{d}': R = {sys_d.r_factor:g} differs from ASCE 7-22 Table 12.2-1 value "
-                    f"{r_table:g} for {sys_d.system_type}."
-                )
+        r_table, _, _ = seismic_system_coefficients(params.system_type)
+        if not math.isclose(float(params.r_factor), r_table, rel_tol=1e-9):
+            notes.append(
+                f"Direction '{d}': R = {params.r_factor:g} differs from ASCE 7-22 Table 12.2-1 value "
+                f"{r_table:g} for {params.system_type}."
+            )
     sdc = (
         seismic_design_category(criteria)
-        if criteria.site is not None and criteria.site.s1 is not None
+        if criteria is not None and criteria.site is not None and criteria.site.s1 is not None
         else None
     )
     out: Dict[str, Any] = {
@@ -643,11 +639,11 @@ def rsa_summary(
         "systems": systems_summary,
         "seismic_design_category": sdc,
     }
-    distinct = {(v["system"], v["R"], v["Omega_0"], v["Cd"]) for v in systems_summary.values()}
+    distinct = {(v["system"], v["R"], v["Cd"], v["I_e"]) for v in systems_summary.values()}
     if len(distinct) == 1:
         only = next(iter(systems_summary.values()))
-        out.update(system=only["system"], R=only["R"], Omega_0=only["Omega_0"], Cd=only["Cd"])
-    if is_design_spectrum:
+        out.update(system=only["system"], R=only["R"], Cd=only["Cd"], I_e=only["I_e"])
+    if function is not None and function.kind == "asce7_22_two_period":
         out["spectrum_note"] = TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     if notes:
         out["note"] = "; ".join(notes)

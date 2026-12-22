@@ -6,6 +6,39 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — D27 S3a, 21 December 2026 (seismic parameters and spectrum functions; schema stays 3.0.0)
+
+- New tool `define_response_spectrum_function(project, function_id, kind, *, sds, sd1, tl, points,
+  damping_ratio)` (LLM schema, MCP `design` toolset, prompts): an ASCE 7-22 two-period function, its values not
+  given filled from `Project.seismic_criteria.site` and reported, or a user function with its points and required
+  damping.
+- `define_response_spectrum_analysis(project, case_id, direction, function_id, *, ..., spectrum_scale=1.0,
+  design=None, ...)`: the case names a function; `design` omitted fills a design block from the criteria for a
+  two-period function (reported) and leaves a user-function case elastic; an object (possibly empty) makes the case
+  design level, the values not given filled from the criteria. `spectrum`, `spectrum_points`, `design_level` and
+  `function_name` are removed from the tool and its schema.
+- `run_response_spectrum` runs a stored case from its function and design block and never reads the criteria for
+  the analysis (§12.9.1.2 R/I_e and the §12.9.1.4 V from the block). Ad hoc runs are elastic (user curve, record, or
+  `Sa`/`Sd`); the `spectrum` and `design_level` arguments are removed. A design-level recorded spectrum is a user
+  function with a design block.
+- `apply_seismic_loads(..., parameters=None)`: the ELF pattern holds its seismic parameters; the values not given
+  are filled from the criteria per direction and reported as "filled from Project.seismic_criteria"
+  (`data["seismic_parameters"]`). Every analysis recomputes the story forces from the pattern, never from the
+  criteria.
+- Staleness: the criteria part of the case stamp is removed. A static result hashes the ELF definition of its own
+  pattern only (the definition with its parameters, its mass source, its period modal case); a response spectrum
+  result hashes its function. Changing the criteria leaves every result current. Proof that the stamp changes are
+  only these: `scratch/d27s3a/fingerprint_proof.py`.
+- `set_seismic_criteria` returns `differences` (with a warning) instead of `stale_results`: the seismic definitions
+  whose parameters differ from the new criteria. `run_design` refuses a design whose combinations include such a
+  case (`error_type="seismic_definition_differs"`), naming each case, field, and both values. New model check MC11
+  lists the same differences.
+- Drift and stability of ELF and response spectrum results use C_d and I_e of the case; an imported ELF pattern
+  without parameters is reported as not checked (`no_case_parameters`).
+- CSI tools pass no criteria to the exchange validators. README, prompts, and the tests (`tests/rsa_helpers.py`,
+  `tests/test_d27_s3a.py`, and the existing RSA and ELF tests) follow; the `equal_mass_baseline.json` fixture is
+  regenerated.
+
 ### Changed — D27 S2, 21 December 2026 (names and closed sets; schema stays 3.0.0)
 
 - Renamed tool parameters and outputs: `run_analysis(pattern_id=...)` (was `load_case_id`);

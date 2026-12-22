@@ -88,15 +88,17 @@ def test_the_mass_source_and_period_modal_case_an_elf_pattern_names_stale_static
     assert run_analysis(project).ok
     assert all(_current(project, *STATIC_KEYS).values())
 
+    # D27 S3a: the mass source and the period modal case are parts of the ELF pattern's own stamp, so they stale
+    # the ELF pattern only, not the gravity patterns
     assert define_mass_source(project, name="MSE", factors={"Dead": 0.9}).ok
-    assert not any(_current(project, *STATIC_KEYS).values())
-    assert stale_reasons(project, project.analysis_results["Dead"]) == ["mass_source_changed"]
+    assert all(_current(project, *STATIC_KEYS).values()) and not _current(project, "EQ_X")["EQ_X"]
+    assert stale_reasons(project, project.analysis_results["EQ_X"]) == ["mass_source_changed"]
     assert define_mass_source(project, name="MSE", factors={"Dead": 1.0}).ok
-    assert all(_current(project, *STATIC_KEYS).values())
+    assert all(_current(project, *STATIC_KEYS, "EQ_X").values())
 
     assert define_modal_analysis(project, "MT", num_modes=3, mass_source_id="MS2").ok
-    assert not any(_current(project, *STATIC_KEYS).values())
-    assert stale_reasons(project, project.analysis_results["Dead"]) == ["case_definition_changed"]
+    assert all(_current(project, *STATIC_KEYS).values()) and not _current(project, "EQ_X")["EQ_X"]
+    assert stale_reasons(project, project.analysis_results["EQ_X"]) == ["case_definition_changed"]
 
 
 def test_adding_a_source_keeps_named_ad_hoc_runs_current():

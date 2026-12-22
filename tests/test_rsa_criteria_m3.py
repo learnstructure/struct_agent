@@ -1,4 +1,4 @@
-"""M3 tests for run_response_spectrum reading Project.seismic_criteria, modal_case_id, scale check, and notes."""
+"""M3 tests for run_response_spectrum with spectrum functions and design blocks (D27 S3a), modal_case_id, and notes."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from struct_agent.tools.loads import apply_gravity_loads
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 from struct_agent.validation.model import validate_model
+from rsa_helpers import run_design_rsa, user_function
 
 
 def _frame_2d_with_criteria(*, set_criteria: bool = True):
@@ -47,27 +48,24 @@ def test_design_vs_user_spectrum_equal_results_and_exception_2_notes():
     proj_d = _frame_2d_with_criteria()
     proj_u = _frame_2d_with_criteria()
 
-    res_d = run_response_spectrum(proj_d, mass_source="MS_ASCE7", analysis_case_id="RSA_D", spectrum="design", direction="x")
+    res_d = run_design_rsa(proj_d, mass_source="MS_ASCE7", analysis_case_id="RSA_D", direction="x")
     assert res_d.ok, res_d.error
-    assert res_d.data["spectrum"] == "design"
-    assert res_d.data["design_level"] is True
+    assert res_d.data["function_id"] == "ASCE7"
+    assert res_d.data["design"] is True
     assert res_d.data["spectrum_note"] == TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in res_d.data["messages"]
     assert res_d.data["rsa_summary"]["spectrum_note"] == TWO_PERIOD_DESIGN_SPECTRUM_NOTE
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA_D"].notes
 
     ts, sas = asce7_design_spectrum_points(sds=1.0, sd1=0.6, tl=8.0)
-    res_u = run_response_spectrum(
-        proj_u, mass_source="MS_ASCE7",
-        analysis_case_id="RSA_U",
-        spectrum="user",
-        spectrum_curve=list(zip(ts, sas)),
-        design_level=True,
-        direction="x",
-    )
+    from struct_agent import define_response_spectrum_analysis
+
+    fid = user_function(proj_u, list(zip(ts, sas)))
+    assert define_response_spectrum_analysis(proj_u, "RSA_U", "x", fid, design={}).ok  # design level, filled
+    res_u = run_response_spectrum(proj_u, mass_source="MS_ASCE7", analysis_case_id="RSA_U")
     assert res_u.ok, res_u.error
-    assert res_u.data["spectrum"] == "user"
-    assert res_u.data["design_level"] is True
+    assert res_u.data["function_id"] == fid
+    assert res_u.data["design"] is True
     assert "spectrum_note" not in res_u.data
     assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE not in proj_u.analysis_results["RSA_U"].notes
     assert res_d.data["base_shear_by_direction"]["x"] == pytest.approx(
@@ -87,20 +85,19 @@ def test_design_vs_user_3d_exact_points_equal_results():
 
     proj_d = proj_base.model_copy(deep=True)
     proj_u = proj_base.model_copy(deep=True)
-    res_d = run_response_spectrum(proj_d, mass_source="MS_ASCE7", analysis_case_id="RSA3_D", spectrum="design", direction="both")
+    res_d = run_design_rsa(proj_d, mass_source="MS_ASCE7", analysis_case_id="RSA3_D", direction="both")
     assert res_d.ok, res_d.error
     assert res_d.data["spectrum_note"] == TWO_PERIOD_DESIGN_SPECTRUM_NOTE
-    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D"].notes
+    assert TWO_PERIOD_DESIGN_SPECTRUM_NOTE in proj_d.analysis_results["RSA3_D_X"].notes
+
+    from struct_agent import define_response_spectrum_analysis
 
     ts, sas = asce7_design_spectrum_points(sds=1.0, sd1=0.6, tl=8.0)
-    res_u = run_response_spectrum(
-        proj_u, mass_source="MS_ASCE7",
-        analysis_case_id="RSA3_U",
-        spectrum="user",
-        spectrum_curve=list(zip(ts, sas)),
-        design_level=True,
-        direction="both",
-    )
+    fid = user_function(proj_u, list(zip(ts, sas)))
+    assert define_response_spectrum_analysis(proj_u, "RSA3_UX", "x", fid, design={}).ok
+    assert define_response_spectrum_analysis(proj_u, "RSA3_UY", "y", fid, design={}, paired_case_id="RSA3_UX").ok
+    res_u = run_response_spectrum(proj_u, mass_source="MS_ASCE7", analysis_case_id="RSA3_UX",
+                                  paired_case_id="RSA3_UY")
     assert res_u.ok, res_u.error
     assert res_d.data["base_shear_by_direction"]["x"] == pytest.approx(
         res_u.data["base_shear_by_direction"]["x"], rel=1e-3
@@ -111,14 +108,16 @@ def test_design_vs_user_3d_exact_points_equal_results():
     assert res_d.data["max_moment_envelope"] == pytest.approx(res_u.data["max_moment_envelope"], rel=1e-3)
 
 
-def test_scale_factor_check_passes_at_g_ie_over_r_and_refuses_half():
+def test_design_block_r_is_checked_against_table_12_2_1():
+    """D27 S3a: the scale g I_e/R comes from the case's design block; an R outside Table 12.2-1 is a unit slip."""
     proj = _frame_2d_with_criteria()
-    ok_res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_OK", spectrum="design", spectrum_scale=1.0)
+    ok_res = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_OK", spectrum_scale=1.0)
     assert ok_res.ok, ok_res.error
+    assert ok_res.data["acceleration_scale_factor"]["x"] == pytest.approx(9.80665 / 8.0, rel=1e-12)
 
-    bad_res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_HALF", spectrum="design", spectrum_scale=0.5)
+    bad_res = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_R16", design={"r_factor": 16.0})
     assert not bad_res.ok
-    assert "implies R/I_e = 16" in bad_res.error.message
+    assert "R = 16 is outside 1 to 8" in bad_res.error.message
 
 
 def test_modal_case_id_validation():
@@ -133,14 +132,14 @@ def test_modal_case_id_validation():
         ModalAnalysis(mass_source_id="MS_ASCE7", id="MODAL_A", num_modes=6),
     ]
 
-    bad_static = run_response_spectrum(
-        proj, analysis_case_id="RSA_BAD_MOD", spectrum="design", modal_case_id="STAT_DEAD"
+    bad_static = run_design_rsa(
+        proj, analysis_case_id="RSA_BAD_MOD", modal_case_id="STAT_DEAD"
     )
     assert not bad_static.ok
     assert "STAT_DEAD" in bad_static.error.message
 
-    ok_modal = run_response_spectrum(
-        proj, analysis_case_id="RSA_GOOD_MOD", spectrum="design", modal_case_id="MODAL_A"
+    ok_modal = run_design_rsa(
+        proj, analysis_case_id="RSA_GOOD_MOD", modal_case_id="MODAL_A"
     )
     assert ok_modal.ok, ok_modal.error
 
@@ -157,7 +156,7 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
         system_type_x="rc_smf", system_type_y="rc_imf", redundancy_factor=1.0,
     ).ok
 
-    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_XY", spectrum="design", direction="both")
+    res = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_XY", direction="both")
     assert res.ok, res.error
     dx = res.data["elf_scaling"]["directions"]["x"]
     dy = res.data["elf_scaling"]["directions"]["y"]
@@ -165,8 +164,9 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
     assert dy["r_factor"] == pytest.approx(5.0)
     # W of the RSA's mass source: the automatic ASCE 7-22 §12.7.2 one (model.mass_sources[0] stays unset)
     ms = calculate_mass_source(proj, mass_source=create_asce7_mass_source(proj.model, units=proj.units))
-    cs_x = calculate_seismic_response_coefficient(seismic_parameters(proj.seismic_criteria, "x"), dx["period_used"])
-    cs_y = calculate_seismic_response_coefficient(seismic_parameters(proj.seismic_criteria, "y"), dy["period_used"])
+    designs = {c.direction: c.design for c in proj.model.analysis_cases if str(c.id).startswith("RSA_XY_")}
+    cs_x = calculate_seismic_response_coefficient(seismic_parameters(designs["x"]), dx["period_used"])
+    cs_y = calculate_seismic_response_coefficient(seismic_parameters(designs["y"]), dy["period_used"])
     assert dx["cs"] == pytest.approx(cs_x, rel=1e-12)
     assert dy["cs"] == pytest.approx(cs_y, rel=1e-12)
     # V of the ELF code: four story weights rounded to 0.01 and V to 0.001 (struct_load.calculate_seismic_elf)
@@ -180,7 +180,7 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
     assert set_seismic_criteria(
         proj, system_type_x="rc_smf", system_type_y="steel_smf", redundancy_factor=1.0,
     ).ok
-    res2 = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_TA", spectrum="design", direction="both")
+    res2 = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_TA", direction="both")
     assert res2.ok, res2.error
     hn = 14.0
     dx2 = res2.data["elf_scaling"]["directions"]["x"]
@@ -193,19 +193,25 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
 def test_elastic_ground_motion_without_criteria_and_validate_model_design_case():
     proj = _frame_2d_with_criteria(set_criteria=False)
     elastic = run_response_spectrum(
-        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_GM", ground_motion="elcentro", design_level=False, direction="x"
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_GM", ground_motion="elcentro", direction="x"
     )
     assert elastic.ok, elastic.error
-    assert elastic.data["design_level"] is False
+    assert elastic.data["design"] is False
 
     des = run_design(proj, design_case_id="D_EL")
     assert not des.ok
     assert "generate_load_combinations" in des.error.message
 
-    # validate_model fails on a Project with a 'design' RSA case and no seismic_criteria
+    # D27 S3a: a design-level case holds its parameters, so validate_model needs no seismic_criteria for it
+    from struct_core import Asce7TwoPeriodSpectrumFunction, SeismicDesignParameters
+
+    proj.model.response_spectrum_functions = [Asce7TwoPeriodSpectrumFunction(id="ASCE7", sds=1.0, sd1=0.6, tl=8.0)]
     proj.model.analysis_cases = [
-        ModalAnalysis(mass_source_id="MS1", id="MODAL", num_modes=3),
-        ResponseSpectrumAnalysis(design_level=True, id="RSX", direction="x", spectrum="design", modal_case_id="MODAL", spectrum_scale=1.0),
+        ModalAnalysis(mass_source_id="MS_ASCE7", id="MODAL", num_modes=3),
+        ResponseSpectrumAnalysis(id="RSX", direction="x", function_id="ASCE7", modal_case_id="MODAL", spectrum_scale=1.0,
+                                 design=SeismicDesignParameters(sds=1.0, sd1=0.6, s1=None, tl=8.0, importance_factor=1.0,
+                                                                system_type="rc_smf", r_factor=8.0, cd=5.5)),
     ]
+    assert proj.seismic_criteria is None
     v_res = validate_model(proj)
-    assert not v_res.ok and "set_seismic_criteria" in " ".join(v_res.data.get("errors", []))
+    assert "set_seismic_criteria" not in " ".join(v_res.data.get("errors", []))

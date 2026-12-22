@@ -28,6 +28,7 @@ from structdyn import GroundMotion
 
 from test_rsa_case import _frame_2d, _frame_3d
 from test_run_inputs import ACC, DT
+from rsa_helpers import asce7_function
 
 
 def _compare_element_results(actual: dict, expected: dict) -> None:
@@ -49,15 +50,15 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
     p_both = _frame_3d()
 
     rx = run_response_spectrum(
-        p_x, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_x, mass_source="MS_ASCE7", analysis_case_id="RSA", ground_motion="elcentro",
         direction="x",
     )
     ry = run_response_spectrum(
-        p_y, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_y, mass_source="MS_ASCE7", analysis_case_id="RSA", ground_motion="elcentro",
         direction="y",
     )
     rb = run_response_spectrum(
-        p_both, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_both, mass_source="MS_ASCE7", analysis_case_id="RSA", ground_motion="elcentro",
         direction="both",
     )
     assert rx.ok, rx.error
@@ -83,7 +84,7 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
     # C23 ad hoc run-input stamp captures both directional components deterministically
     p_both_2 = _frame_3d()
     rb2 = run_response_spectrum(
-        p_both_2, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_both_2, mass_source="MS_ASCE7", analysis_case_id="RSA", ground_motion="elcentro",
         direction="both",
     )
     assert rb2.ok, rb2.error
@@ -91,7 +92,7 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
 
     p_north = _frame_3d()
     rn = run_response_spectrum(
-        p_north, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="northridge",
+        p_north, mass_source="MS_ASCE7", analysis_case_id="RSA", ground_motion="northridge",
         direction="both",
     )
     assert rn.ok, rn.error
@@ -114,7 +115,7 @@ def test_c27_bidirectional_refuses_single_component_or_missing_hor2(tmp_path):
     for gm, comp, dt in cases:
         proj = _frame_3d()
         res = run_response_spectrum(
-            proj, mass_source="MS_ASCE7", analysis_case_id="RSA_BAD", spectrum="user", ground_motion=gm,
+            proj, mass_source="MS_ASCE7", analysis_case_id="RSA_BAD", ground_motion=gm,
             component=comp, dt=dt, direction="both",
         )
         assert not res.ok, f"Expected refusal for ground_motion={gm!r}, component={comp!r}"
@@ -123,7 +124,7 @@ def test_c27_bidirectional_refuses_single_component_or_missing_hor2(tmp_path):
     # Single-direction Y on a single-component event lacking hor2 is also refused
     proj_y = _frame_3d()
     res_y = run_response_spectrum(
-        proj_y, mass_source="MS_ASCE7", analysis_case_id="RSA_CHOPRA_Y", spectrum="user", ground_motion="elcentro_chopra",
+        proj_y, mass_source="MS_ASCE7", analysis_case_id="RSA_CHOPRA_Y", ground_motion="elcentro_chopra",
         direction="y",
     )
     assert not res_y.ok
@@ -144,11 +145,11 @@ def test_ground_motion_gravity_tolerance_0p1_percent():
     assert th_tol.data["peak_base_shear"] == pytest.approx(th_ref.data["peak_base_shear"], rel=1e-9)
 
     rsa_ref = run_response_spectrum(
-        p_ref, mass_source="MS_ASCE7", analysis_case_id="RS", spectrum="user", direction="x",
+        p_ref, mass_source="MS_ASCE7", analysis_case_id="RS", direction="x",
         ground_motion=GroundMotion(ACC, DT, scale_factor=1.0),
     )
     rsa_tol = run_response_spectrum(
-        p_tol, mass_source="MS_ASCE7", analysis_case_id="RS", spectrum="user", direction="x",
+        p_tol, mass_source="MS_ASCE7", analysis_case_id="RS", direction="x",
         ground_motion=GroundMotion(ACC, DT, scale_factor=9.81),
     )
     assert rsa_ref.ok, rsa_ref.error
@@ -162,7 +163,7 @@ def test_ground_motion_gravity_tolerance_0p1_percent():
         gm_bad = GroundMotion(ACC, DT, scale_factor=bad_sf)
         assert not run_time_history(p_bad, mass_source="MS_ASCE7", analysis_case_id="TH", ground_motion=gm_bad).ok
         assert not run_response_spectrum(
-            p_bad, mass_source="MS_ASCE7", analysis_case_id="RS", spectrum="user", direction="x",
+            p_bad, mass_source="MS_ASCE7", analysis_case_id="RS", direction="x",
             ground_motion=gm_bad,
         ).ok
         assert not p_bad.analysis_results
@@ -178,8 +179,8 @@ def test_analysis_case_statuses_dedups_dynamic_envelope_after_json_roundtrip():
     p = _frame_3d()
     assert define_rigid_diaphragms(p, "all", slab_type="concrete_slab", diaphragm_opening_ratio=None).ok
     assert define_modal_analysis(p, mass_source_id="MS_ASCE7", case_id="MODAL").ok
-    assert define_response_spectrum_analysis(p, "RSX", "x", "design", modal_case_id="MODAL").ok
-    assert define_response_spectrum_analysis(p, "RSY", "y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
+    assert define_response_spectrum_analysis(p, "RSX", "x", asce7_function(p), modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(p, "RSY", "y", asce7_function(p), modal_case_id="MODAL", paired_case_id="RSX").ok
     from struct_agent import generate_load_combinations
     assert generate_load_combinations(p, orthogonal_seismic=True).ok
     rsa = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")

@@ -11,7 +11,7 @@ from .. import defaults
 from .analysis_cases import _require_project_and_case_id
 from .base import AgentError, ToolResult
 from .rsa_pairs import (
-    _diaphragm_ax_equal, _pairs_close, check_pair_directions, link_partner, resolve_pair_request, validate_rsa_pair,
+    _diaphragm_ax_equal, check_pair_directions, link_partner, resolve_pair_request, validate_rsa_pair,
 )
 
 
@@ -20,37 +20,37 @@ from .rsa_pairs import (
 UNAMPLIFIED_AX = 1.0
 
 
-def normalize_spectrum_points(points: Any) -> List[Tuple[float, float]]:
+def normalize_curve_points(points: Any) -> List[Tuple[float, float]]:
     """Validate and normalize tabulated ``(period [s], Sa [g])`` pairs into a list of 2-tuples."""
     if isinstance(points, dict) and "T" in points and "Sa" in points:
         ts, sas = points["T"], points["Sa"]
         if not isinstance(ts, (list, tuple)) or not isinstance(sas, (list, tuple)) or len(ts) != len(sas):
-            raise ValueError("spectrum_points dict with 'T' and 'Sa' must hold equal-length lists.")
+            raise ValueError("A spectrum curve dict with 'T' and 'Sa' must hold equal-length lists.")
         raw_pairs = list(zip(ts, sas))
     elif isinstance(points, (list, tuple)):
         raw_pairs = list(points)
     else:
         raise ValueError(
-            "spectrum_points must be a non-empty list of [period, Sa] pairs (or {'T': [...], 'Sa': [...]})."
+            "A spectrum curve must be a non-empty list of [period, Sa] pairs (or {'T': [...], 'Sa': [...]})."
         )
     if not raw_pairs:
-        raise ValueError("spectrum_points must hold at least one [period, Sa] point.")
+        raise ValueError("A spectrum curve must hold at least one [period, Sa] point.")
     cleaned: List[Tuple[float, float]] = []
     for entry in raw_pairs:
         if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-            raise ValueError(f"Each spectrum_points entry must be a [period, Sa] pair, got {entry!r}.")
+            raise ValueError(f"Each spectrum curve entry must be a [period, Sa] pair, got {entry!r}.")
         try:
             t_val, sa_val = float(entry[0]), float(entry[1])
         except (TypeError, ValueError):
-            raise ValueError(f"spectrum_points entry ({entry[0]!r}, {entry[1]!r}) must contain numbers.") from None
+            raise ValueError(f"Spectrum curve entry ({entry[0]!r}, {entry[1]!r}) must contain numbers.") from None
         if not (math.isfinite(t_val) and math.isfinite(sa_val)) or t_val < 0.0 or sa_val < 0.0:
             raise ValueError(
-                f"spectrum_points entry ({entry[0]!r}, {entry[1]!r}): period and acceleration must be finite and "
+                f"Spectrum curve entry ({entry[0]!r}, {entry[1]!r}): period and acceleration must be finite and "
                 "zero or positive (CSI Analysis Reference Manual §20.3)."
             )
         if cleaned and t_val <= cleaned[-1][0]:
             raise ValueError(
-                f"spectrum_points periods must increase (CSI Analysis Reference Manual §18.10); "
+                f"Spectrum curve periods must increase (CSI Analysis Reference Manual §18.10); "
                 f"{t_val!r} follows {cleaned[-1][0]!r}."
             )
         cleaned.append((t_val, sa_val))
@@ -203,15 +203,13 @@ def _resolve_rsa_definition_options(
     cid: str,
     *,
     direction: str,
-    spectrum: str,
     modal_case_id: Optional[str],
     modal_combination: Optional[str],
     damping_ratio: Optional[float],
     eccentricity_ratio: Optional[float],
     diaphragm_ax: Optional[Dict[str, float]],
 ) -> Dict[str, Any]:
-    """Validate and resolve direction, spectrum, modal case, modal combination, damping, and torsion for RSA
-    definition."""
+    """Validate and resolve direction, modal case, modal combination, damping, and torsion for RSA definition."""
     from struct_core import ModalAnalysis
     from struct_load import detect_model_dimensionality
 
@@ -227,9 +225,6 @@ def _resolve_rsa_definition_options(
     is_2d = detect_model_dimensionality(model) == "2d"
     if is_2d and dir_norm == "z":
         raise ValueError("direction='z' is out of plane for a 2D model (2D models lie in the X-Y plane).")
-    if not isinstance(spectrum, str) or spectrum.strip().lower() not in ("design", "user"):
-        raise ValueError(f"spectrum must be 'design' or 'user', got {spectrum!r}.")
-    spec_norm = spectrum.strip().lower()
 
     eff_modal_id: Optional[str] = None
     if modal_case_id is not None:
@@ -259,7 +254,6 @@ def _resolve_rsa_definition_options(
     )
     return {
         "direction": dir_norm,
-        "spectrum": spec_norm,
         "modal_case_id": eff_modal_id,
         "modal_combination": eff_combo,
         "damping_ratio": eff_damp,
@@ -271,69 +265,46 @@ def _resolve_rsa_definition_options(
     }
 
 
-def _resolve_rsa_definition_spectrum(
+def _resolve_rsa_definition_design(
     project: Any,
-    cid: str,
     *,
     dir_norm: str,
-    spec_norm: str,
-    design_level: Optional[bool],
-    spectrum_points: Any,
+    function_id: str,
+    design: Optional[Dict[str, Any]],
     spectrum_scale: float,
-) -> Tuple[bool, Optional[List[Tuple[float, float]]], float]:
-    """Validate spectrum points, design_level, Project.seismic_criteria, and return dimensionless spectrum_scale."""
-    from struct_load import criteria_system
+) -> Tuple[Optional[Any], Optional[Dict[str, Any]], float]:
+    """The design block of a case (decision 3) and its dimensionless spectrum_scale. ``design`` None: a design block
+    filled from ``Project.seismic_criteria`` for an ``asce7_22_two_period`` function (which requires one), none for
+    a user function (elastic). A dict (possibly empty): design level, its values kept and the rest filled from the
+    criteria. Returns ``(design, report, spectrum_scale)``."""
+    from struct_core import SeismicDesignParameters
 
-    if design_level is not None and not isinstance(design_level, bool):
-        raise ValueError(f"design_level must be a boolean or None, got {design_level!r}.")
-    if spec_norm == "design":
-        if design_level is False:
-            raise ValueError(
-                "spectrum='design' is always design-level (divided by R/I_e, ASCE 7-22 §12.9.1.2); "
-                "design_level cannot be False."
-            )
-        if spectrum_points is not None:
-            raise ValueError("spectrum='design' excludes spectrum_points; use spectrum='user' for tabulated points.")
-        eff_design_level = True
-        eff_points: Optional[List[Tuple[float, float]]] = None
-    else:
-        if spectrum_points is None:
-            raise ValueError("spectrum='user' requires spectrum_points (a non-empty list of [period, Sa] pairs).")
-        eff_points = normalize_spectrum_points(spectrum_points)
-        eff_design_level = False if design_level is None else bool(design_level)
+    from .spectrum_functions import resolve_seismic_parameters
 
+    fn = project.model.get_spectrum_function(function_id) if isinstance(function_id, str) else None
+    if fn is None:
+        defined = sorted(f.id for f in project.model.response_spectrum_functions)
+        raise ValueError(
+            f"function_id {function_id!r} names no response spectrum function (defined: {defined or 'none'}); "
+            "define it first with define_response_spectrum_function."
+        )
     try:
         sf_mult = float(spectrum_scale)
     except (TypeError, ValueError):
         raise ValueError(f"spectrum_scale must be a positive finite number, got {spectrum_scale!r}.") from None
     if not math.isfinite(sf_mult) or sf_mult <= 0.0:
         raise ValueError(f"spectrum_scale must be positive and finite, got {spectrum_scale!r}.")
-
-    criteria = getattr(project, "seismic_criteria", None)
-    if eff_design_level:
-        if criteria is None:
-            raise ValueError(
-                "Project.seismic_criteria is not set; call set_seismic_criteria before defining a design-spectrum "
-                "or design-level response spectrum case (ASCE 7-22 §11.4, §12.2.1)."
-            )
-        if spec_norm == "design" and criteria.site is None:
-            raise ValueError(
-                "An ASCE 7 design spectrum requires site accelerations sds and sd1 (ASCE 7-22 §11.4.4); "
-                "Project.seismic_criteria has no site values, so call set_seismic_criteria with sds and sd1."
-            )
-        dir_low = dir_norm
-        if dir_low not in ("x", "y"):
-            raise ValueError(
-                f"Design-level RSA requires a horizontal direction ('x' or 'y'), got {dir_norm!r} "
-                "(ASCE 7-22 §12.2.2, §12.9.1.2)."
-            )
-        sys_d = criteria_system(criteria, dir_low)
-        if not sys_d.has_system or sys_d.r_factor is None:
-            raise ValueError(
-                f"Direction '{dir_low}' on Project.seismic_criteria has no seismic force-resisting system; "
-                "design-level RSA requires R (ASCE 7-22 §12.2.1, Table 12.2-1)."
-            )
-    return eff_design_level, eff_points, sf_mult
+    if design is None and fn.kind == "user":
+        return None, None, sf_mult
+    if design is not None and not isinstance(design, dict):
+        raise ValueError(f"design must be an object of design parameters (or omitted), got {design!r}.")
+    if dir_norm not in ("x", "y"):
+        raise ValueError(
+            f"A design-level case needs a horizontal direction ('x' or 'y'), got {dir_norm!r} "
+            "(ASCE 7-22 §12.2.2, §12.9.1.2)."
+        )
+    values, report = resolve_seismic_parameters(project, dir_norm, design)
+    return SeismicDesignParameters(**values), report, sf_mult
 
 
 def _build_validated_rsa_case(
@@ -341,43 +312,43 @@ def _build_validated_rsa_case(
     cid: str,
     *,
     direction: str,
-    spectrum: str,
+    function_id: str,
     modal_case_id: Optional[str],
     modal_combination: Optional[str],
     damping_ratio: Optional[float],
     eccentricity_ratio: Optional[float],
     diaphragm_ax: Optional[Dict[str, float]],
-    spectrum_points: Optional[Any],
-    design_level: Optional[bool],
+    design: Optional[Dict[str, Any]],
     spectrum_scale: float,
-    function_name: Optional[str],
     name: Optional[str],
     paired_case_id: Optional[str],
 ) -> Tuple[Any, Dict[str, Any]]:
     from struct_core import (
         ResponseSpectrumAnalysis,
         rsa_accidental_torsion_errors,
+        rsa_function_errors,
         rsa_modal_case_errors,
-        rsa_spectrum_errors,
     )
+
+    from .spectrum_functions import parameters_message
 
     model = project.model
     opts = _resolve_rsa_definition_options(
-        model, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
+        model, cid, direction=direction, modal_case_id=modal_case_id,
         modal_combination=modal_combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
         diaphragm_ax=diaphragm_ax,
     )
-    eff_dl, eff_pts, eff_scale = _resolve_rsa_definition_spectrum(
-        project, cid, dir_norm=opts["direction"], spec_norm=opts["spectrum"],
-        design_level=design_level, spectrum_points=spectrum_points, spectrum_scale=spectrum_scale,
+    eff_design, report, eff_scale = _resolve_rsa_definition_design(
+        project, dir_norm=opts["direction"], function_id=function_id, design=design, spectrum_scale=spectrum_scale,
     )
-    fn_clean = function_name.strip() if isinstance(function_name, str) and function_name.strip() else None
+    opts["design_report"] = report
+    if report is not None:
+        opts["messages"].append(parameters_message(f"RSA case {cid!r} design block", report))
     name_clean = name.strip() if isinstance(name, str) and name.strip() else None
     rsa_case = ResponseSpectrumAnalysis(
         id=cid, name=name_clean, direction=opts["direction"], modal_combination=opts["modal_combination"],
         damping_ratio=opts["damping_ratio"], modal_case_id=opts["modal_case_id"],
-        spectrum=opts["spectrum"], design_level=eff_dl,
-        spectrum_scale=eff_scale, function_name=fn_clean, spectrum_points=eff_pts,
+        function_id=function_id, spectrum_scale=eff_scale, design=eff_design,
         eccentricity_ratio=opts["eccentricity_ratio"], diaphragm_ax=opts["diaphragm_ax"],
         paired_case_id=paired_case_id,
     )
@@ -386,7 +357,7 @@ def _build_validated_rsa_case(
     errs = (
         rsa_modal_case_errors(model, rsa_case)
         + rsa_accidental_torsion_errors(model, rsa_case)
-        + rsa_spectrum_errors(rsa_case, criteria=getattr(project, "seismic_criteria", None))
+        + rsa_function_errors(model, rsa_case)
     )
     if errs:
         raise ValueError("; ".join(errs))
@@ -397,21 +368,25 @@ def define_response_spectrum_analysis(
     project: Any,
     case_id: str,
     direction: str,
-    spectrum: str,
+    function_id: str,
     *,
     modal_case_id: Optional[str] = None,
     modal_combination: Optional[str] = None,
     damping_ratio: Optional[float] = None,
     eccentricity_ratio: Optional[float] = None,
     diaphragm_ax: Optional[Dict[str, float]] = None,
-    spectrum_points: Optional[Any] = None,
-    design_level: Optional[bool] = None,
     spectrum_scale: float = 1.0,
-    function_name: Optional[str] = None,
+    design: Optional[Dict[str, Any]] = None,
     name: Optional[str] = None,
     paired_case_id: Optional[str] = None,
 ) -> ToolResult:
     """Create or replace a single-direction ``ResponseSpectrumAnalysis`` case on ``project.model.analysis_cases``.
+
+    ``function_id`` names a function of ``model.response_spectrum_functions`` (``define_response_spectrum_function``)
+    and ``spectrum_scale`` multiplies it. ``design`` (D27 decision 3): omitted, a case naming an
+    ``asce7_22_two_period`` function gets a design block filled from ``Project.seismic_criteria`` for its direction
+    (``seismic_parameters_from_criteria``, reported), and a case naming a user function is elastic; an object
+    (possibly empty) makes the case design level, its values kept and the others filled from the criteria.
 
     Applies documented conventional defaults from ``defaults.py`` for omitted ``modal_combination`` (``'CQC'``),
     ``damping_ratio`` (``0.05``), and ``eccentricity_ratio`` (``0.05`` on 3D horizontal rigid-diaphragm models),
@@ -442,15 +417,14 @@ def define_response_spectrum_analysis(
         eff_pair = resolve_pair_request(model, cid, None if existing_idx is None else cases[existing_idx],
                                         paired_case_id)
         rsa_case, opts = _build_validated_rsa_case(
-            project, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
+            project, cid, direction=direction, function_id=function_id, modal_case_id=modal_case_id,
             modal_combination=modal_combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
-            diaphragm_ax=diaphragm_ax, spectrum_points=spectrum_points, design_level=design_level,
-            spectrum_scale=spectrum_scale, function_name=function_name, name=name,
+            diaphragm_ax=diaphragm_ax, design=design, spectrum_scale=spectrum_scale, name=name,
             paired_case_id=eff_pair,
         )
     except ValueError as exc:
         msg = str(exc)
-        missing = "is not set" in msg or "has no site values" in msg or "requires spectrum_points" in msg
+        missing = "is not set" in msg
         err_kind = "missing_input" if missing else "invalid_input"
         return ToolResult.failure("define_response_spectrum_analysis", AgentError(error_type=err_kind, message=msg))
 
@@ -465,16 +439,17 @@ def define_response_spectrum_analysis(
     merge_defaults_applied(project, opts["applied_defaults"], opts["overridden"])
 
     data: Dict[str, Any] = {
-        "case_id": cid, "action": action, "direction": rsa_case.direction, "spectrum": rsa_case.spectrum,
-        "design_level": rsa_case.design_level, "modal_case_id": rsa_case.modal_case_id,
+        "case_id": cid, "action": action, "direction": rsa_case.direction, "function_id": rsa_case.function_id,
+        "design": None if rsa_case.design is None else rsa_case.design.model_dump(),
+        "modal_case_id": rsa_case.modal_case_id,
         "modal_combination": rsa_case.modal_combination, "damping_ratio": rsa_case.damping_ratio,
         "eccentricity_ratio": rsa_case.eccentricity_ratio, "diaphragm_ax": dict(rsa_case.diaphragm_ax),
         "spectrum_scale": rsa_case.spectrum_scale,
-        "function_name": rsa_case.function_name, "name": rsa_case.name, "paired_case_id": rsa_case.paired_case_id,
+        "name": rsa_case.name, "paired_case_id": rsa_case.paired_case_id,
         "messages": opts["messages"],
     }
-    if rsa_case.spectrum_points is not None:
-        data["n_spectrum_points"] = len(rsa_case.spectrum_points)
+    if opts["design_report"] is not None:
+        data["design_parameters"] = opts["design_report"]
     if opts["applied_defaults"]:
         data["defaults_applied"] = [d.model_dump() for d in opts["applied_defaults"]]
     return ToolResult.success("define_response_spectrum_analysis", data=data)
@@ -484,30 +459,8 @@ def _check_stored_spectrum_conflicts(
     primary: Any,
     *,
     paired: Optional[Any],
-    criteria: Any,
-    units: Any,
     explicit: Dict[str, Any],
 ) -> None:
-    if explicit.get("spectrum") is not None and str(explicit["spectrum"]).strip().lower() != primary.spectrum:
-        raise ValueError(
-            f"Conflicting spectrum: stored case {primary.id!r} has spectrum={primary.spectrum!r}, "
-            f"vs spectrum={explicit['spectrum']!r}."
-        )
-    if explicit.get("design_level") is not None and bool(explicit["design_level"]) != bool(primary.design_level):
-        raise ValueError(
-            f"Conflicting design_level: stored case {primary.id!r} has design_level={primary.design_level!r}, "
-            f"vs design_level={explicit['design_level']!r}."
-        )
-    if explicit.get("spectrum_curve") is not None:
-        if primary.spectrum != "user":
-            raise ValueError(
-                f"Conflicting spectrum_curve: stored case {primary.id!r} uses spectrum='design' and has no spectrum_points."
-            )
-        pts = normalize_spectrum_points(explicit["spectrum_curve"])
-        if not _pairs_close(pts, primary.spectrum_points):
-            raise ValueError(
-                f"Conflicting spectrum_curve: points do not match stored case {primary.id!r} spectrum_points."
-            )
     if explicit.get("spectrum_scale") is not None:
         sf_mult = float(explicit["spectrum_scale"])
         cases_to_check = [primary] + ([paired] if paired is not None else [])
@@ -547,12 +500,10 @@ def check_stored_rsa_conflicts(
     *,
     paired: Optional[Any],
     modal_case: Optional[Any],
-    criteria: Any,
-    units: Any,
     explicit: Dict[str, Any],
 ) -> None:
     """Refuse any explicit ``run_response_spectrum`` argument that conflicts with a stored RSA case."""
-    for ad_hoc_key in ("ground_motion", "component", "Sa", "Sd"):
+    for ad_hoc_key in ("spectrum_curve", "ground_motion", "component", "Sa", "Sd"):
         if explicit.get(ad_hoc_key) is not None:
             raise ValueError(
                 f"Stored RSA case {primary.id!r} cannot be given ad hoc argument {ad_hoc_key}; "
@@ -608,7 +559,7 @@ def check_stored_rsa_conflicts(
                 f"vs damping_ratio={exp_damp:g}."
             )
     _check_stored_torsion_conflicts(primary, explicit)
-    _check_stored_spectrum_conflicts(primary, paired=paired, criteria=criteria, units=units, explicit=explicit)
+    _check_stored_spectrum_conflicts(primary, paired=paired, explicit=explicit)
 
 
 def _lookup_stored_rsa_cases(model: Any, analysis_case_id: str, paired_case_id: Optional[str]) -> Tuple[Any, Optional[Any]]:
@@ -693,7 +644,7 @@ def resolve_stored_rsa_run(
     rsa_messages: List[str],
 ) -> Optional[Dict[str, Any]]:
     """Resolve settings when ``analysis_case_id`` (and optional ``paired_case_id``) names stored RSA case(s), else None."""
-    from struct_core import parse_units, rsa_accidental_torsion_errors, rsa_acceleration_scale_factor, rsa_spectrum_errors
+    from struct_core import parse_units, rsa_accidental_torsion_errors, rsa_acceleration_scale_factor, rsa_function_errors
 
     from .generated_loads import rigid_z_diaphragms
 
@@ -702,17 +653,16 @@ def resolve_stored_rsa_run(
     if primary is None:
         return None
 
-    criteria = getattr(project, "seismic_criteria", None)
     units = parse_units(project.units)
     modal_case, eff_modal_id = _resolve_modal_for_stored_rsa(model, primary)
     cases_to_check = [primary] + ([paired] if paired is not None else [])
     for c in cases_to_check:
-        errs = rsa_spectrum_errors(c, criteria=criteria) + rsa_accidental_torsion_errors(model, c)
+        errs = rsa_function_errors(model, c) + rsa_accidental_torsion_errors(model, c)
         if errs:
             raise ValueError("; ".join(errs))
 
     if paired is not None:
-        case_x, case_y = validate_rsa_pair(primary, paired, criteria=criteria, units=units)
+        case_x, case_y = validate_rsa_pair(primary, paired, units=units)
         dirs_to_run = ["x", "y"]
         eff_direction = "both"
         selected_cases = [case_x, case_y]
@@ -721,15 +671,13 @@ def resolve_stored_rsa_run(
         eff_direction = primary.direction
         selected_cases = [primary]
 
-    check_stored_rsa_conflicts(
-        primary, paired=paired, modal_case=modal_case, criteria=criteria, units=units, explicit=explicit
-    )
+    check_stored_rsa_conflicts(primary, paired=paired, modal_case=modal_case, explicit=explicit)
     sf_by_dir: Dict[str, float] = {}
     r_by_dir: Dict[str, float] = {}
     importance_factor: Optional[float] = None
     for c in selected_cases:
         d_key = c.direction
-        sf_d, r_d, ie_d = rsa_acceleration_scale_factor(c, units, criteria=criteria)
+        sf_d, r_d, ie_d = rsa_acceleration_scale_factor(c, units)
         sf_by_dir[d_key] = float(sf_d)
         if r_d is not None:
             r_by_dir[d_key] = float(r_d)
@@ -754,13 +702,10 @@ def resolve_stored_rsa_run(
         "eff_ecc": float(primary.eccentricity_ratio),
         "eff_diaph_ax": dict(primary.diaphragm_ax),
         "z_diaphs": z_diaphs,
-        "spec_mode": primary.spectrum,
-        "is_design_level": bool(primary.design_level),
-        "criteria": criteria,
+        "function": model.get_spectrum_function(primary.function_id),
+        "design_by_dir": {c.direction: c.design for c in selected_cases if c.design is not None},
         "spectrum_scale": float(primary.spectrum_scale),
         "sf_by_dir": sf_by_dir,
         "r_by_dir": r_by_dir,
         "importance_factor": importance_factor,
-        "spectrum_points": list(primary.spectrum_points) if primary.spectrum_points is not None else None,
-        "function_name": primary.function_name,
     }

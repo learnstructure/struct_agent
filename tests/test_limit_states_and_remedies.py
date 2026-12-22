@@ -20,6 +20,7 @@ from struct_agent.llm.prompts import REFLECTION_STAGE
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.mcp_server.output import KEPT_KEYS
 from struct_agent.tools.dynamics import run_response_spectrum
+from rsa_helpers import asce7_function
 
 VALID_LIMIT_STATES = set(get_args(LimitState))
 
@@ -41,8 +42,8 @@ def _reviewer_frame():
     _ok(define_mass_source(p, name="MS1", include_element_mass=True,
                            factors={"Dead": 1.0, "Superimposed Dead": 1.0}))
     _ok(define_modal_analysis(p, "MODAL", num_modes=12, mass_source_id="MS1"))
-    _ok(define_response_spectrum_analysis(p, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0))
-    _ok(define_response_spectrum_analysis(p, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0,
+    _ok(define_response_spectrum_analysis(p, "RSX", "x", asce7_function(p), modal_case_id="MODAL", spectrum_scale=1.0))
+    _ok(define_response_spectrum_analysis(p, "RSY", "y", asce7_function(p), modal_case_id="MODAL", spectrum_scale=1.0,
                                           paired_case_id="RSX"))
     _ok(generate_load_combinations(p, standard="ACI318_LRFD", orthogonal_seismic=True))
     _ok(run_analysis(p))

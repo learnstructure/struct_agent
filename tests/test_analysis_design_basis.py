@@ -15,6 +15,7 @@ from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
 from struct_agent.tools.loads import apply_gravity_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
+from rsa_helpers import run_design_rsa
 
 
 def _frame(dimension: str = "3d", bays: int = 1, **options):
@@ -37,7 +38,7 @@ def _dynamic(tool: str, project):
     """The response spectrum (design spectrum, with the gravity cases of its design envelope) or the time history
     (El Centro, x) of ``project``, called directly."""
     if tool == "run_response_spectrum":
-        return run_response_spectrum(_seismic(project), mass_source="MS_ASCE7", analysis_case_id="DYN", spectrum="design")
+        return run_design_rsa(_seismic(project), mass_source="MS_ASCE7", analysis_case_id="DYN")
     return run_time_history(project, mass_source="MS_ASCE7", analysis_case_id="DYN", ground_motion="elcentro")
 
 
@@ -162,7 +163,7 @@ def test_a_response_spectrum_checks_the_model_once(monkeypatch):
     under one of their own."""
     project = _seismic(_frame())
     calls = _count_validations(monkeypatch)
-    result = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="R", spectrum="design")
+    result = run_design_rsa(project, mass_source="MS_ASCE7", analysis_case_id="R")
     assert result.ok, result.error
     assert len(calls) == 1
 

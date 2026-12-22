@@ -30,6 +30,7 @@ from struct_agent.tools.loads import (
     generate_load_combinations,
 )
 from struct_agent.tools.model import create_frame_model, create_model_from_plan_draft, load_project
+from rsa_helpers import asce7_function
 
 SDL = "Superimposed Dead"
 
@@ -260,8 +261,8 @@ def test_the_m6_chain_frame_gives_the_numbers_of_the_code_before_c15a():
     assert set_seismic_criteria(p, sds=1.0, sd1=0.6, s1=0.6, ss=1.5, tl=8.0, site_class="D", system_type_x="rc_smf",
                                 system_type_y="rc_smf", redundancy_factor_x=1.0, redundancy_factor_y=1.0).ok
     assert apply_seismic_loads(p, mass_source_id="MS_ASCE7", direction="both", distribution="face").ok
-    assert define_response_spectrum_analysis(p, "RSX", "x", "design", modal_case_id="MODAL").ok
-    assert define_response_spectrum_analysis(p, "RSY", "y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
+    assert define_response_spectrum_analysis(p, "RSX", "x", asce7_function(p), modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(p, "RSY", "y", asce7_function(p), modal_case_id="MODAL", paired_case_id="RSX").ok
     static = run_analysis(p, solver="fem3d", analysis_type="static")
     assert static.ok, static.error
     assert run_analysis(p, mass_source="MS_ASCE7", analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok

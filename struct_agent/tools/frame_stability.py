@@ -402,14 +402,16 @@ def drift_and_stability_checks(
     defaults_applied: List[Any],
     *,
     procedure: str,
+    case_parameters: Dict[str, Any],
 ) -> Tuple[DriftStabilityReport, List[CodeCheckResult]]:
-    """Supply and disclose the approved Table 12.12-1 row for agent runs."""
+    """Supply and disclose the approved Table 12.12-1 row for agent runs. ``case_parameters``: the
+    ``SeismicDesignParameters`` of the case of each direction (its C_d and I_e, D27 decision 2)."""
     from struct_interpret.asce7_22.drift_stability import evaluate_drift_stability
     from .. import defaults
 
     report, checks = evaluate_drift_stability(
         project, drifts, shears, px, procedure=procedure,
-        structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value),
+        structure_type=str(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.value), case_parameters=case_parameters,
     )
     if report.rows:
         defaults_applied.append(defaults.DRIFT_LIMIT_STRUCTURE_TYPE.record(applies_to="ASCE 7-22 §12.12.1 story drift"))

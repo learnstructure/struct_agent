@@ -137,7 +137,7 @@ def test_describe_model_seismic_criteria_and_tool_schema(tmp_path):
     assert len(dis_list) == 1 and dis_list[0]["field_path"] == "site.sds"
     assert "1.06" in dis_list[0]["message"] and "0.5" in dis_list[0]["message"]
     rsa2 = next(ac for ac in p2.model.analysis_cases if isinstance(ac, ResponseSpectrumAnalysis))
-    assert rsa2.spectrum == "user"
+    assert p2.model.get_spectrum_function(rsa2.function_id).kind == "user" and rsa2.design is None
 
     # 3. ASCE 7-16 ETABS model -> not_checked
     e2k_path = tmp_path / "etabs716.e2k"

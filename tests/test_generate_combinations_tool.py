@@ -8,6 +8,7 @@ import pytest
 from struct_core import LoadPattern, CombinationFactor, LoadCombination, Project, StructuralModel
 
 from struct_agent.tools.loads import generate_load_combinations
+from rsa_helpers import run_design_rsa
 
 
 def _project(*cases: LoadPattern, manual_ids=("SERV1",)) -> Project:
@@ -157,7 +158,7 @@ def test_a_gravity_pattern_cannot_lose_its_load_type():
     assert define_mass_source(proj, factors={"Dead": 1.0}).ok
     with pytest.raises(ValueError, match="load_type"):
         next(lc for lc in proj.model.load_patterns if lc.id == "Live").load_type = None
-    res = run_response_spectrum(proj, mass_source="Default", analysis_case_id="RSA", spectrum="design", direction="x")
+    res = run_design_rsa(proj, mass_source="Default", analysis_case_id="RSA", direction="x")
     assert res.ok, res.error
 
 

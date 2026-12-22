@@ -58,7 +58,7 @@ def link_partner(cases: List[Any], rsa_case: Any, messages: List[str]) -> None:
     p_idx = next(i for i, ac in enumerate(cases) if str(ac.id) == rsa_case.paired_case_id)
     cases[p_idx] = cases[p_idx].model_copy(update={"paired_case_id": cid})
     try:
-        validate_rsa_pair(rsa_case, cases[p_idx], criteria=None, units=None)
+        validate_rsa_pair(rsa_case, cases[p_idx], units=None)
     except ValueError as exc:
         messages.append(
             f"{exc} The paired run of {cid!r} and {rsa_case.paired_case_id!r} is refused until they match: "
@@ -82,7 +82,7 @@ def _diaphragm_ax_equal(ax_a: Dict[str, float], ax_b: Dict[str, float]) -> bool:
     return all(math.isclose(float(ax_a[k]), float(ax_b[k]), rel_tol=1e-9, abs_tol=1e-12) for k in ax_a)
 
 
-def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) -> Tuple[Any, Any]:
+def validate_rsa_pair(case_a: Any, case_b: Any, *, units: Any) -> Tuple[Any, Any]:
     """Verify two stored ``ResponseSpectrumAnalysis`` cases form a valid orthogonal X+Y pair; return ``(case_x, case_y)``."""
     dirs = {case_a.direction, case_b.direction}
     if dirs != {"x", "y"}:
@@ -91,7 +91,12 @@ def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) ->
             f"{case_a.id!r} (direction={case_a.direction!r}) and {case_b.id!r} (direction={case_b.direction!r})."
         )
     case_x, case_y = (case_a, case_b) if case_a.direction == "x" else (case_b, case_a)
-    for field in ("spectrum", "design_level", "modal_case_id"):
+    if (case_x.design is None) != (case_y.design is None):
+        raise ValueError(
+            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in design level: one has a design block and "
+            "the other none (ASCE 7-22 §12.9.1.2)."
+        )
+    for field in ("function_id", "modal_case_id"):
         if getattr(case_x, field) != getattr(case_y, field):
             raise ValueError(
                 f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in {field}: "
@@ -117,8 +122,6 @@ def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) ->
             f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in diaphragm_ax: "
             f"{dict(case_x.diaphragm_ax)} vs {dict(case_y.diaphragm_ax)}."
         )
-    if case_x.spectrum == "user" and not _pairs_close(case_x.spectrum_points, case_y.spectrum_points):
-        raise ValueError(f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in spectrum_points.")
     if not math.isclose(float(case_x.spectrum_scale), float(case_y.spectrum_scale), rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError(
             f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in spectrum_scale: "

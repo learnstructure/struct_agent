@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Tuple
 
 import pytest
+from rsa_helpers import user_function
 
 PROGRAMS = ("sap2000", "etabs")
 SESSION_MODULES = {
@@ -212,7 +213,7 @@ def _rsa(proj: Any, case_id: str, modal_case_id: str) -> None:
     from struct_agent import define_response_spectrum_analysis
 
     pts = [[0.0, 0.4], [0.2, 1.0], [1.0, 0.5], [4.0, 0.1]]
-    r = define_response_spectrum_analysis(proj, case_id, "x", "user", spectrum_points=pts, eccentricity_ratio=0.0,
+    r = define_response_spectrum_analysis(proj, case_id, "x", user_function(proj, pts), eccentricity_ratio=0.0,
                                           modal_case_id=modal_case_id)
     assert r.ok, r.error
 

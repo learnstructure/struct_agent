@@ -19,6 +19,7 @@ from struct_agent.tools.frame_stability import drift_and_stability_checks as _dr
 from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, define_mass_source
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
+from rsa_helpers import run_design_rsa
 
 
 def _frame_3d(num_stories: int = 3, story_height: float = 3.5):
@@ -54,7 +55,7 @@ def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, p
     assert set_seismic_criteria(proj, sds=1.0, sd1=sd1, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert define_mass_source(proj, name="MS1", asce7_auto=True).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x",
+    res = run_design_rsa(proj, analysis_case_id="RSA", direction="x",
                                 mass_source="MS1")
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
@@ -89,7 +90,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
     assert define_mass_source(proj, name="MS_HEAVY", factors={cid: 1.2 for cid in dead}).ok
     assert apply_seismic_loads(proj, direction="x", mass_source_id="MS_HEAVY").ok
 
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x",
+    res = run_design_rsa(proj, analysis_case_id="RSA", direction="x",
                                 mass_source="MS_DEAD")
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
@@ -101,7 +102,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
     assert "'MS_HEAVY'" in note and "'MS_DEAD'" in note
     assert f"{pattern['seismic_weight']:.6g}" in note and f"{w_rsa:.6g}" in note
 
-    same = run_response_spectrum(proj, analysis_case_id="RSA2", spectrum="design", direction="x",
+    same = run_design_rsa(proj, analysis_case_id="RSA2", direction="x",
                                  mass_source="MS_HEAVY")
     assert same.ok, same.error
     (pattern2,) = same.data["elf_scaling"]["elf_patterns"]
@@ -118,10 +119,11 @@ def _drift_run(s1: float, monkeypatch):
 
     captured = {}
 
-    def capture(project, drifts, shears, px, defaults_applied, *, procedure):
+    def capture(project, drifts, shears, px, defaults_applied, *, procedure, case_parameters):
         captured["drifts"] = dict(drifts)
         captured["shears"] = dict(shears)
-        return _drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure=procedure)
+        return _drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure=procedure,
+                                           case_parameters=case_parameters)
 
     monkeypatch.setattr(frame_stability, "drift_and_stability_checks", capture)
     proj = _frame_3d(num_stories=3)
@@ -213,7 +215,7 @@ def test_rsa_and_time_history_follow_the_element_shear_flags():
 
     periods = {}
     for flag in (None, True, False):
-        res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id=f"RSA_{flag}", spectrum="design", direction="x",
+        res = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id=f"RSA_{flag}", direction="x",
                                     include_shear_deformation=flag)
         assert res.ok, res.error
         periods[flag] = res.data["fundamental_period"]
@@ -255,9 +257,9 @@ def test_rsa_story_results_table():
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     from struct_agent import run_analysis
     assert run_analysis(proj).ok
-    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="both")
+    res = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", direction="both")
     assert res.ok, res.error
-    checks = proj.analysis_results["RSA"].code_checks
+    checks = [*proj.analysis_results["RSA_X"].code_checks, *proj.analysis_results["RSA_Y"].code_checks]  # a stored pair
     for d in ("x", "y"):
         table = res.data["story_results"][d]
         rows = table["stories"]

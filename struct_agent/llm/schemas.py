@@ -84,6 +84,24 @@ _EXISTING_LOADS = {
 }
 
 
+
+# The seismic parameters of an ELF pattern or of the design block of a response spectrum case (D27 S3a,
+# struct_core.SeismicDesignParameters); a value left out is filled from Project.seismic_criteria
+_SEISMIC_PARAMETERS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "sds": {"type": "number", "description": "S_DS (g)"},
+        "sd1": {"type": "number", "description": "S_D1 (g)"},
+        "s1": {"type": ["number", "null"], "description": "S_1 (g); null: not given (Eq. 12.8-7 not evaluated)"},
+        "tl": {"type": ["number", "null"], "description": "T_L (s); null: not given (periods above 4 s refused)"},
+        "importance_factor": {"type": "number", "description": "I_e (Table 1.5-2)"},
+        "system_type": {"type": "string", "description": "Seismic force-resisting system key (e.g. 'rc_smf')"},
+        "r_factor": {"type": "number", "description": "R (Table 12.2-1)"},
+        "cd": {"type": "number", "description": "C_d (Table 12.2-1)"},
+    },
+    "additionalProperties": False,
+}
+
 ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
@@ -576,7 +594,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 f"seismic patterns), Risk Category (default {value_text(D.RISK_CATEGORY)}, reported) and I_e, optional vertical_seismic_effect "
                 "('asce7' or 'omit' when site values are omitted), and the seismic force-resisting system per horizontal "
                 "direction (system_type required when site values are given; may be omitted alongside all site values). "
-                "Computes the Seismic Design Category (§11.6) and reports Table 12.2-1 system limitations without refusing."
+                "Computes the Seismic Design Category (§11.6) and reports Table 12.2-1 system limitations without refusing. "
+                "The criteria govern the design; each ELF pattern, design spectrum function, and design-level response "
+                "spectrum case holds its own parameters, filled from the criteria when defined. A change leaves the "
+                "analysis results current and lists in 'differences' the definitions that no longer agree (run_design "
+                "refuses them until they are defined again)."
             ),
             "parameters": {
                 "type": "object",
@@ -614,14 +636,16 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "function": {
             "name": "apply_seismic_loads",
             "description": (
-                "Generate the seismic Equivalent Lateral Force (ELF) story forces of ASCE 7-22 §12.8 in seismic load "
-                "patterns. Reads site accelerations, I_e, and per-direction system values from Project.seismic_criteria "
-                f"(call set_seismic_criteria first). {_ELF_SEISMIC_WEIGHT_DESC} The period T is the approximate T_a "
+                "Define ELF load patterns and generate their Equivalent Lateral Force story forces (ASCE 7-22 §12.8). "
+                "Each pattern holds its own seismic parameters (S_DS, S_D1, S_1, T_L, I_e, system, R, C_d): the "
+                "values given in parameters are kept, the others are filled from Project.seismic_criteria for each "
+                f"direction and reported ('filled from Project.seismic_criteria'). {_ELF_SEISMIC_WEIGHT_DESC} The period T is the approximate T_a "
                 "unless custom_period or "
                 "period_modal_case_id is given, either limited to C_u T_a (§12.8.2). The inputs are stored with the "
                 "patterns: every later analysis (run_analysis, run_response_spectrum) recomputes the story forces from "
-                "the current model and criteria and reports W, V, Cs, and T, so resizing members or changing the "
-                "criteria needs no new call. Returns seismic_base_shear, seismic_weight, and seismic_story_forces as "
+                "the pattern's definition and the current model and reports W, V, Cs, and T, so resizing members "
+                "needs no new call; changing Project.seismic_criteria does not change the patterns (call "
+                "apply_seismic_loads again to refill them). Returns seismic_base_shear, seismic_weight, and seismic_story_forces as "
                 "directional dicts ({'x': ...} in 2D or single-direction, {'x': ..., 'y': ...} in 3D), and the period "
                 "used per direction."
             ),
@@ -639,6 +663,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "flat_roof_snow_pressure": {"type": "number", "description": "Flat roof snow load p_f in the model pressure unit: the snow patterns enter W at 15% only where p_f exceeds 45 psf (2.16 kN/m², ASCE 7-22 §12.7.2 item 4). It states a §12.7.2 selection instead of a named mass source. When it is not given, p_f is read from the snow patterns' recorded snow_record (largest when several, reported); a snow pattern without a record and without a stated p_f is refused."},
                     "custom_period": {"type": "number", "description": "Fundamental period T in seconds from a substantiated analysis; limited to C_u T_a (ASCE 7-22 §12.8.2), and the result says when the limit applied. Omit it to use T_a."},
                     "period_modal_case_id": {"type": "string", "description": "ID of a modal analysis case of the model: before each ELF computation it is run on the current model and T is the period of the mode with the largest mass participation in the direction, limited to C_u T_a (§12.8.2). Not with custom_period."},
+                    "parameters": {**_SEISMIC_PARAMETERS_SCHEMA, "description": "Seismic parameters of the patterns that differ from Project.seismic_criteria (applied to every direction generated); the others are filled from the criteria per direction."},
                     "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction."},
                 },
             },
@@ -732,12 +757,43 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "define_response_spectrum_function",
+            "description": (
+                "Define or replace a response spectrum function on model.response_spectrum_functions (named by "
+                "response spectrum cases through function_id). kind='asce7_22_two_period': the ASCE 7-22 two-period "
+                "design spectrum (§11.4.5 Exception 2, §11.4.5.2), 5%-damped, from sds, sd1, and tl; the values not "
+                "given are filled from Project.seismic_criteria.site and reported ('filled from "
+                "Project.seismic_criteria'). kind='user': points as strictly increasing [period_s, Sa_g] pairs and "
+                "the damping_ratio the curve was generated for (both required; the curve is used as given)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "function_id": {"type": "string", "description": "Function ID (the SAP2000/ETABS function name), e.g. 'ASCE7'. Replaces a function with the same ID."},
+                    "kind": {"type": "string", "enum": ["asce7_22_two_period", "user"], "description": "Function kind"},
+                    "sds": {"type": "number", "description": "S_DS (g), asce7_22_two_period only; omitted: from Project.seismic_criteria"},
+                    "sd1": {"type": "number", "description": "S_D1 (g), asce7_22_two_period only; omitted: from Project.seismic_criteria"},
+                    "tl": {"type": "number", "description": "T_L (s), asce7_22_two_period only; omitted: from Project.seismic_criteria (None there: periods above 4 s are refused)"},
+                    "points": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "user only: strictly increasing [period [s], Sa [g]] pairs"},
+                    "damping_ratio": {"type": "number", "description": "user only: the damping ratio the curve was generated for (required for a user function)"},
+                },
+                "required": ["function_id", "kind"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "define_response_spectrum_analysis",
             "description": (
                 "Define or replace a single-direction ResponseSpectrumAnalysis case ('x', 'y', or 'z') on "
-                "model.analysis_cases. Use spectrum='design' for the ASCE 7-22 §11.4.5.2 two-period design spectrum "
-                "(requires Project.seismic_criteria.site and directional R) or spectrum='user' with tabulated "
-                "spectrum_points ([period_s, Sa_g]). For 100%-30% bidirectional combinations, define one 'x' case and "
+                "model.analysis_cases. It names a response spectrum function (function_id, defined first with "
+                "define_response_spectrum_function) and a spectrum_scale. design: omitted, a case naming an "
+                "asce7_22_two_period function gets a design block filled from Project.seismic_criteria for its "
+                "direction (reported as 'filled from Project.seismic_criteria'), and a case naming a user function is "
+                "elastic; an object (possibly empty {}) makes the case design level (divided by R/I_e, §12.9.1.2; "
+                "§12.9.1.4 scaling; drift with its C_d and I_e), its values kept and the others filled from the "
+                "criteria. For 100%-30% bidirectional combinations, define one 'x' case and "
                 "one 'y' case and run them together with run_response_spectrum(analysis_case_id=<x case>, "
                 "paired_case_id=<y case>). Omitted modal_combination, damping_ratio, and eccentricity_ratio take "
                 "reported defaults from defaults.py."
@@ -747,20 +803,18 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "properties": {
                     "case_id": {"type": "string", "description": "Unique identifier for the response spectrum case (e.g. 'RSA_X'). Replaces an existing RSA case with the same ID."},
                     "direction": {"type": "string", "enum": ["x", "y", "z"], "description": "Single global excitation direction ('x', 'y', or 'z', lower case; required, no default)"},
-                    "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' (ASCE 7-22 §11.4.5 Exception 2 from Project.seismic_criteria.site, always design-level) or 'user' (tabulated spectrum_points). Required."},
+                    "function_id": {"type": "string", "description": "ID of a response spectrum function of the model (define_response_spectrum_function). Required."},
                     "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses"},
                     "modal_combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (default {value_text(D.MODAL_COMBINATION)}; {D.MODAL_COMBINATION.source})", "default": D.MODAL_COMBINATION.value},
                     "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (default {value_text(D.MODAL_DAMPING_RATIO)}; ASCE 7-22 §12.9.1.3). Does not scale a 5%-damped design spectrum.", "default": D.MODAL_DAMPING_RATIO.value},
                     "eccentricity_ratio": {"type": "number", "description": f"Accidental eccentricity ratio as a fraction of the perpendicular plan dimension (default {value_text(D.ECCENTRICITY_RATIO)} on 3D models with rigid axis='Z' diaphragms, else 0; ASCE 7-22 §12.8.4.2).", "default": D.ECCENTRICITY_RATIO.value},
                     "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID. When omitted with eccentricity_ratio > 0, sets Ax = 1.0 (unamplified) and reports it."},
-                    "spectrum_points": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs. Required when spectrum='user'; refused when spectrum='design'."},
-                    "design_level": {"type": "boolean", "description": "Divide user spectrum forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always design-level; false is refused for spectrum='design'). Default false (elastic) for spectrum='user'.", "default": False},
-                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier stored on the case (default: 1.0; multiplied at run time by g for elastic cases or g*Ie/R from current Project.seismic_criteria for design-level cases)", "default": 1.0},
-                    "function_name": {"type": "string", "description": "Optional response spectrum function name for CSI exchange"},
+                    "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier on the function (default: 1.0; multiplied at run time by g for elastic cases or g*I_e/R with R and I_e of the case's design block)", "default": 1.0},
+                    "design": {**_SEISMIC_PARAMETERS_SCHEMA, "description": "Design block: give only the values that differ from Project.seismic_criteria; the others are filled from it. Omitted: a two-period design spectrum function gets a design block with every value filled, and a user function's case is elastic."},
                     "name": {"type": "string", "description": "Optional human-readable analysis case name"},
                     "paired_case_id": {"type": "string", "description": "Optional ID of the stored orthogonal ResponseSpectrumAnalysis case (a 'y' case for an 'x' case, or the reverse; 3D models) that runs with this one for the 100%-30% combination (ASCE 7-22 §12.5.1.2(a)). Both cases then name each other, and run_response_spectrum runs them together with paired_case_id. Omitted: a new case is unpaired, a redefined case keeps its pair."},
                 },
-                "required": ["case_id", "direction", "spectrum"],
+                "required": ["case_id", "direction", "function_id"],
             },
         },
     },
@@ -994,14 +1048,13 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "function": {
             "name": "run_response_spectrum",
             "description": (
-                f"Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models "
-                f"with the ASCE 7-22 two-period design spectrum (§11.4.5 Exception 2) from Project.seismic_criteria "
-                f"(spectrum='design', always at design level divided by R/Ie) or a user spectrum / ground motion record "
-                f"(spectrum='user', elastic by default or design_level=True to divide by R/Ie from criteria). "
-                f"Stores each response spectrum case result under its own case ID with embedded torsion parts and "
-                f"auxiliary pattern flexibility (switching second_order_method needs no rerun). "
-                f"Call set_seismic_criteria first for spectrum='design' "
-                f"or design_level=True; elf_scaling reports {_SEISMIC_WEIGHT_DESC} {_VALIDATION_DESC}"
+                f"Execute dynamic Response Spectrum Analysis (RSA) using structdyn (CQC / SRSS) on 2D or 3D models. "
+                f"A stored case (define_response_spectrum_analysis) runs its spectrum function: with a design block "
+                f"it is design level (divided by R/I_e of its block, §12.9.1.2, scaled per §12.9.1.4), without one it "
+                f"is elastic. An ad hoc run (a new analysis_case_id) is elastic: spectrum_curve, ground_motion, or "
+                f"Sa/Sd. Stores each response spectrum case result under its own case ID with embedded torsion parts "
+                f"and auxiliary pattern flexibility (switching second_order_method needs no rerun). "
+                f"elf_scaling reports {_SEISMIC_WEIGHT_DESC} {_VALIDATION_DESC}"
             ),
             "parameters": {
                 "type": "object",
@@ -1009,13 +1062,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "mass_source": {"type": "string", "description": "Mass source ID for a dynamic run without a stored modal case."},
                     "analysis_case_id": {"type": "string", "description": "ID of a stored ResponseSpectrumAnalysis case to run with its stored settings, or a new ID for an ad hoc run (e.g. 'RSA_ASCE_X')"},
                     "paired_case_id": {"type": "string", "description": "Optional ID of a second stored ResponseSpectrumAnalysis case (orthogonal X+Y pair with identical settings) to run together through direction='both' for 100%-30% combinations (ASCE 7-22 §12.5.1.2(a)). Required for a stored case paired by define_response_spectrum_analysis (paired_case_id), and must name its stored partner."},
-                    "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (for ad hoc runs: defaults to 'design' when no user spectrum input is given, or 'user' when one is; omit when running a stored case)"},
-                    "design_level": {"type": "boolean", "description": "Divide user spectrum or ground-motion forces by R/Ie from Project.seismic_criteria (ignored for spectrum='design', which is always at design level). Default false (elastic, conservative) for ad hoc runs; omit when running a stored case."},
                     "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses (omit when running a stored case to use its modal case)"},
-                    "spectrum_curve": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs for spectrum='user' (omit when running a stored case)"},
+                    "spectrum_curve": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Tabulated user response spectrum as strictly increasing [period [s], Sa [g]] pairs for an ad hoc elastic run (omit when running a stored case)"},
                     "ground_motion": {
                         "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "number"}, "minItems": 1}],
-                        "description": "For ad hoc spectrum='user', supply a PEER .AT2 or two-column .csv (seconds, g) path, an event such as 'elcentro' or 'loma_prieta:hor2', or samples in g with dt. Model gravity and spectrum_scale apply to every record.",
+                        "description": "For an ad hoc elastic run, supply a PEER .AT2 or two-column .csv (seconds, g) path, an event such as 'elcentro' or 'loma_prieta:hor2', or samples in g with dt. Model gravity and spectrum_scale apply to every record.",
                     },
                     "dt": {"type": "number", "exclusiveMinimum": 0, "description": "Time step in seconds, required only for ground_motion arrays. Omit for other inputs."},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files; ad hoc runs only)"},
@@ -1134,7 +1185,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_from_sap2000",
-            "description": "Import an existing CSI SAP2000 model text file (.s2k / .$2k) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load pattern per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
+            "description": "Import an existing CSI SAP2000 model text file (.s2k / .$2k) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load pattern per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); each response spectrum function becomes a model function (a user function, or the ASCE 7-22 two-period design spectrum with design blocks only where the file's own seismic definitions give every value; reported).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1153,7 +1204,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_sap2000",
-            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load patterns are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
+            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load patterns are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. Each response spectrum function is written as a tabulated user function of the same name, and each case names it with the scale g * spectrum_scale (times I_e/R of its design block); a design block on a user function is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1168,7 +1219,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_from_etabs",
-            "description": "Import an existing CSI ETABS model text file (.e2k / .$et) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load pattern per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
+            "description": "Import an existing CSI ETABS model text file (.e2k / .$et) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load pattern per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); each response spectrum function becomes a model function (a user function, or the ASCE 7-22 two-period design spectrum with design blocks only where the file's own seismic definitions give every value; reported).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1187,7 +1238,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_etabs",
-            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load patterns are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
+            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load patterns are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. Each response spectrum function is written as a tabulated user function of the same name, and each case names it with the scale g * spectrum_scale (times I_e/R of its design block); a design block on a user function is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1269,7 +1320,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "check_model",
-            "description": "Run deterministic model checks (MC01–MC10, or a selected subset) on the open SAP2000/ETABS model imported by import_open_model, returning severity counts, findings with program labels, not-checked items with reasons, and applied tolerances. Checks that apply a code limit run only where the model states ASCE 7-22 (and ACI 318-19 or 318-25 for concrete) or no code; another stated code gives a not-checked item. Read-only: the model in the program is not changed.",
+            "description": "Run deterministic model checks (MC01–MC11, or a selected subset; MC11 lists the seismic definitions whose parameters differ from Project.seismic_criteria) on the open SAP2000/ETABS model imported by import_open_model, returning severity counts, findings with program labels, not-checked items with reasons, and applied tolerances. Checks that apply a code limit run only where the model states ASCE 7-22 (and ACI 318-19 or 318-25 for concrete) or no code; another stated code gives a not-checked item. Read-only: the model in the program is not changed.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1277,7 +1328,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "type": "array",
                         "items": {
                             "type": "string",
-                            "enum": ["MC01", "MC02", "MC03", "MC04", "MC05", "MC06", "MC07", "MC08", "MC09", "MC10"],
+                            "enum": ["MC01", "MC02", "MC03", "MC04", "MC05", "MC06", "MC07", "MC08", "MC09", "MC10", "MC11"],
                         },
                         "description": "Optional list of check IDs to run (e.g. ['MC01', 'MC05']); omit to run all checks",
                     },

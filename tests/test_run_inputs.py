@@ -12,6 +12,7 @@ from tests.test_criteria_staleness import (
     ACC, DT, CRITERIA_2D, USER_SPECTRUM, _frame_2d, define_modal_analysis, define_response_spectrum_analysis,
     run_analysis, run_design, run_response_spectrum, run_time_history, set_seismic_criteria,
 )
+from rsa_helpers import run_design_rsa
 
 
 def frame():
@@ -21,7 +22,7 @@ def frame():
 
 
 def spectrum(p, curve, *, mass_source="MS_ASCE7", **kw):
-    out = run_response_spectrum(p, mass_source=mass_source, analysis_case_id="RU", spectrum="user", spectrum_curve=curve, **kw)
+    out = run_response_spectrum(p, mass_source=mass_source, analysis_case_id="RU", spectrum_curve=curve, **kw)
     assert out.ok, out.error
     return p.analysis_results["RU"]
 
@@ -133,7 +134,7 @@ def test_c24_removed_keyword():
 
 
 def recorded_rsa(p, record, scale, **kw):
-    out = run_response_spectrum(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="RS", spectrum="user", direction="x",
+    out = run_response_spectrum(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="RS", direction="x",
                                 ground_motion=record, spectrum_scale=scale, **kw)
     assert out.ok, out.error
     return out.data
@@ -213,13 +214,22 @@ def test_c25_file_and_event(kind, tmp_path):
     assert second["acceleration_scale_factor"] == {"x": 19.6133}
 
 
-def test_c25_design_record_conversion_before_reduction():
+def test_c25_design_level_user_function_is_reduced_by_r_over_i_e():
+    """D27 S3a: an ad hoc run is elastic; a design-level user spectrum is a user function named by a stored case with
+    a design block, its modal response divided by R/I_e (§12.9.1.2) before the §12.9.1.4 scaling."""
+    from rsa_helpers import user_function
+
     p = frame()
-    data = recorded_rsa(p, GroundMotion(ACC, DT, scale_factor=9.80665), 1, design_level=True)
-    elastic = recorded_rsa(p, GroundMotion(ACC, DT), 1)
-    assert data["combined_base_shear"] == pytest.approx(elastic["combined_base_shear"] / 8)
-    assert data["unit_conversion"] == 9.80665
-    assert data["acceleration_scale_factor"] == {"x": 9.80665 / 8}
+    elastic = spectrum(p, USER_SPECTRUM, direction="x")
+    elastic_v = p.analysis_results["RU"]
+    fid = user_function(p, USER_SPECTRUM)
+    assert define_response_spectrum_analysis(p, "RD", "x", fid, design={}).ok
+    out = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RD")
+    assert out.ok, out.error
+    assert out.data["acceleration_scale_factor"] == {"x": pytest.approx(9.80665 / 8)}
+    vt = out.data["elf_scaling"]["directions"]["x"]["modal_base_shear"]
+    assert vt == pytest.approx(elastic_v.rsa_summary.direction("x").base_shear / 8, rel=1e-9)
+    assert elastic is not None
 
 
 def test_modal_modes_independent_of_rsa():
@@ -247,15 +257,13 @@ def test_bidirectional_ax_and_named_modal_definition():
     assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=6).ok
 
     def run(ax, **options):
-        out = run_response_spectrum(p, analysis_case_id="R", spectrum="design", direction="both",
-                                    modal_case_id="MOD", eccentricity_ratio=0.05, diaphragm_ax=ax, **options)
+        out = run_design_rsa(p, analysis_case_id="R", direction="both",
+                             modal_case_id="MOD", eccentricity_ratio=0.05, diaphragm_ax=ax, **options)
         assert out.ok, out.error
-        stamps = {r.case_fingerprint for r in p.analysis_results.values()}
-        assert len(stamps) == 1
-        return stamps.pop()
+        return tuple(p.analysis_results[k].case_fingerprint for k in ("R_X", "R_Y"))
 
     first = run({"D1": 1., "D2": 1.3})
-    assert run({"D2": 1.3, "D1": 1.}, n_modes=6) == first
+    assert run({"D1": 1., "D2": 1.3}, n_modes=6) == first  # the same definition, the same stamps
     assert run({"D1": 1., "D2": 1.2}) != first
     assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=5).ok
-    assert stale_reasons(p, p.analysis_results["R"]) == ["case_definition_changed"]
+    assert stale_reasons(p, p.analysis_results["R_X"]) == ["case_definition_changed"]

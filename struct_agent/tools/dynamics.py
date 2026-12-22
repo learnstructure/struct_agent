@@ -34,7 +34,7 @@ from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
 from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
 from .base import AgentError, ToolResult
-from .model_state import CRITERIA_ALL, DYNAMIC, new_results, stamp_results
+from .model_state import DYNAMIC, new_results, stamp_results
 from .rsa_results import build_rsa_run_summary, rsa_drift_check_status
 
 
@@ -359,10 +359,12 @@ def _elf_base_shear_scaling(
     rsa_by_direction: Dict[str, Dict[str, Any]],
     base_shear_by_direction: Dict[str, float],
     *,
+    design_by_dir: Dict[str, Any],
     mass_source: Any,
     mass_source_desc: str,
 ) -> Dict[str, Any]:
-    """ASCE 7-22 §12.9.1.4 scale factors of each analysed horizontal direction.
+    """ASCE 7-22 §12.9.1.4 scale factors of each analysed horizontal direction, from the design block of the case
+    of each direction (``design_by_dir``: S_DS, S_D1, S_1, T_L, I_e, the system, R; D27 decision 3).
 
     §12.9.1.4.1: V is the §12.8 base shear, computed by ``struct_load.calculate_elf_story_forces`` (the ELF code)
     with the period T of the mode that dominates the direction, limited to C_u T_a, h_n above the base
@@ -371,21 +373,11 @@ def _elf_base_shear_scaling(
     applies) and V_t < C_s W, displacements are multiplied by C_s W/V_t, with C_s of Eq. 12.8-7 and the same W.
     Where an ELF pattern of the model took W from another mass source (or W differs), a message names both.
     """
-    criteria = getattr(project, "seismic_criteria", None)
-    if criteria is None:
-        raise ValueError(
-            "Project.seismic_criteria is not set; call set_seismic_criteria before ASCE 7-22 §12.9.1.4 "
-            "base shear scaling."
-        )
-    if criteria.site is None:
-        raise ValueError(
-            "Project.seismic_criteria.site (S_DS, S_D1) is required for ASCE 7-22 §12.9.1.4 base shear scaling."
-        )
     raw_units = project.units
     if raw_units is None:
         raise ValueError("Units are required for ASCE 7-22 §12.9.1.4 base shear scaling.")
     from struct_core import parse_units
-    from struct_load import calculate_elf_story_forces, criteria_system, minimum_cs_eq_12_8_7, seismic_parameters
+    from struct_load import calculate_elf_story_forces, minimum_cs_eq_12_8_7, seismic_parameters
 
     units = parse_units(raw_units)
     per_direction: Dict[str, Any] = {}
@@ -397,13 +389,8 @@ def _elf_base_shear_scaling(
     geometry: Dict[str, float] = {}
     for d_dir, res in rsa_by_direction.items():
         dir_key = d_dir
-        sys_d = criteria_system(criteria, d_dir)
-        if sys_d.system_type is None:
-            raise ValueError(
-                f"Direction '{d_dir}' on Project.seismic_criteria has no system_type; ASCE 7-22 §12.9.1.4.1 "
-                "requires system_type to determine T_a (Table 12.8-2)."
-            )
-        params_d = seismic_parameters(criteria, d_dir)
+        sys_d = design_by_dir[d_dir]
+        params_d = seismic_parameters(sys_d)
         mmpr = np.asarray(res["mass_participation_ratio"], dtype=float)
         t_modal = float(np.asarray(res["periods"], dtype=float)[int(np.argmax(mmpr))])
         elf = calculate_elf_story_forces(
@@ -476,7 +463,6 @@ def _elf_pattern_weights(
     from .generated_loads import GENERATOR_SOURCE, elf_mass_source
 
     force = get_unit_labels(units).force
-    criteria = project.seismic_criteria
     out: List[Dict[str, Any]] = []
     for lc in project.model.load_patterns:
         rec = lc.elf_record
@@ -496,7 +482,7 @@ def _elf_pattern_weights(
                 continue
             try:
                 elf = calculate_elf_story_forces(
-                    project.model, {rec.direction: seismic_parameters(criteria, rec.direction)},
+                    project.model, {rec.direction: seismic_parameters(inputs.parameters)},
                     units=units, mass_source=elf_source, storage_live_cases=inputs.storage_live_cases,
                     partition_cases=inputs.partition_cases, snow_cases=inputs.snow_cases,
                     flat_roof_snow_pressure=inputs.flat_roof_snow_pressure,
@@ -964,7 +950,7 @@ def run_time_history(
         **({"messages": mass_messages} if mass_messages else {}),
     }
 
-    stamp_results(project, [analysis_result], DYNAMIC, criteria_read=None, mass_source=mass_source,
+    stamp_results(project, [analysis_result], DYNAMIC, mass_source=mass_source,
                   solver=resolved_solver, ground_motion=gm, direction=direction, damping_ratio=eff_damping,
                   n_modes_damping=n_modes_damping, method=method, envelope_member_forces=envelope_member_forces)
     return ToolResult.success(
@@ -1097,7 +1083,7 @@ def _build_3d_spectrum_points(
     mass_source: Any,
     include_shear_deformation: Optional[bool],
 ) -> List[Tuple[float, float]]:
-    """Build strictly increasing ``(T, Sa_in_g)`` points for ``ResponseSpectrumAnalysis.spectrum_points``."""
+    """Build strictly increasing ``(T, Sa_in_g)`` points for the temporary user function of an ad hoc run."""
     if isinstance(spectrum_curve, dict) and "T" in spectrum_curve and "Sa" in spectrum_curve:
         pairs = sorted(
             zip([float(t) for t in spectrum_curve["T"]], [float(s) for s in spectrum_curve["Sa"]]),
@@ -1131,7 +1117,7 @@ def _build_3d_spectrum_points(
         omega, _ = mdf.modal.modal_analysis(n_modes=n_modes)
         periods = np.unique(np.asarray(2.0 * np.pi / omega, dtype=float))
         if len(periods) == 0:
-            raise ValueError("Modal analysis returned no periods for spectrum_points evaluation.")
+            raise ValueError("Modal analysis returned no periods for the spectrum points of the ad hoc run.")
         if resolved_gm is not None:
             from structdyn.sdf.response_spectrum import ResponseSpectrum
 
@@ -1204,69 +1190,30 @@ def _validate_rsa_damping_and_modal_case(
 def _resolve_rsa_spectrum_and_scale(
     project: Any,
     *,
-    spectrum: Optional[str],
-    design_level: bool,
     spectrum_curve: Any,
     ground_motion: Any,
     Sa: Any,
     Sd: Any,
     dirs_to_run: List[str],
     spectrum_scale: float,
-) -> Tuple[str, bool, Optional[Any], Dict[str, float], Any]:
-    """Resolve spectrum ('design' vs 'user'), criteria requirements, and per-direction scale factors."""
+) -> Tuple[Dict[str, float], Any]:
+    """The per-direction scale factors (g * spectrum_scale) of an ad hoc run, which is elastic: a design-level run
+    names a stored case with a design block (D27 decision 3), never the project criteria."""
     has_user_input = spectrum_curve is not None or ground_motion is not None or Sa is not None or Sd is not None
-    if spectrum is None:
-        spec_mode = "user" if has_user_input else "design"
-    else:
-        spec_mode = str(spectrum).strip().lower()
-        if spec_mode not in ("design", "user"):
-            raise ValueError(f"spectrum must be 'design' or 'user', got {spectrum!r}.")
-    if spec_mode == "design" and has_user_input:
+    if not has_user_input:
         raise ValueError(
-            "Both spectrum='design' and a user spectrum / ground_motion / Sa / Sd were given; an analysis uses one spectrum."
-        )
-    if spec_mode == "user" and not has_user_input:
-        raise ValueError(
-            "spectrum='user' requires spectrum_curve, ground_motion, or Sa/Sd (or pass spectrum='design' for the site design spectrum)."
-        )
-    is_design_spectrum = spec_mode == "design"
-    is_design_level = is_design_spectrum or bool(design_level)
-    criteria = getattr(project, "seismic_criteria", None)
-    if is_design_level and criteria is None:
-        raise ValueError(
-            "Project.seismic_criteria is not set; call set_seismic_criteria before running a design-spectrum "
-            "or design-level response spectrum analysis (ASCE 7-22 §11.4, §12.2.1)."
-        )
-    if is_design_spectrum and criteria.site is None:
-        raise ValueError(
-            "An ASCE 7 design spectrum requires site accelerations sds and sd1 (ASCE 7-22 §11.4.4); "
-            "Project.seismic_criteria has no site values, so call set_seismic_criteria with sds and sd1."
+            "An ad hoc response spectrum run needs spectrum_curve, ground_motion, or Sa/Sd. For a design spectrum, "
+            "define a function (define_response_spectrum_function) and a case "
+            "(define_response_spectrum_analysis), then run the case by its ID."
         )
     u = project.units
     if u is None:
         raise ValueError("Units unknown: pass units= or use a Project")
     from struct_core.units import parse_units
-    from struct_load import check_rsa_design_scale_factor, criteria_system
 
     parsed_u = parse_units(u) if isinstance(u, (str, dict)) else u
     g = float(parsed_u.gravity_acceleration)
-    sf_by_dir: Dict[str, float] = {}
-    if is_design_level:
-        ie = float(criteria.importance_factor)
-        for d in dirs_to_run:
-            sys_d = criteria_system(criteria, d)
-            if not sys_d.has_system or sys_d.r_factor is None:
-                raise ValueError(
-                    f"Direction '{d}' on Project.seismic_criteria has no seismic force-resisting system; "
-                    "design-level RSA requires R (ASCE 7-22 §12.2.1, Table 12.2-1)."
-                )
-            sf_d = g * float(spectrum_scale) * ie / float(sys_d.r_factor)
-            check_rsa_design_scale_factor(criteria, d, sf_d, parsed_u)
-            sf_by_dir[d] = sf_d
-    else:
-        for d in dirs_to_run:
-            sf_by_dir[d] = g * float(spectrum_scale)
-    return spec_mode, is_design_level, criteria, sf_by_dir, parsed_u
+    return {d: g * float(spectrum_scale) for d in dirs_to_run}, parsed_u
 
 
 def _resolve_rsa_eccentricity(
@@ -1315,15 +1262,13 @@ def _resolve_rsa_eccentricity(
     return eff_ecc, z_diaphs
 
 
-def _make_2d_spectrum_curve(spectrum_curve: Any, criteria: Optional[Any], is_design_spectrum: bool) -> Any:
-    """Convert design criteria or user spectrum points/dicts/tuples to a callable Sa(T) for fem2d/structdyn."""
-    if is_design_spectrum:
-        from struct_load import evaluate_asce7_design_spectrum
+def _make_2d_spectrum_curve(spectrum_curve: Any, function: Optional[Any]) -> Any:
+    """The callable Sa(T) for fem2d/structdyn: the stored case's spectrum function (``fem3d.spectrum_function_curve``),
+    or an ad hoc curve (points, dicts, tuples, or a callable)."""
+    if function is not None:
+        from fem3d import spectrum_function_curve
 
-        sds_v = float(criteria.site.sds)
-        sd1_v = float(criteria.site.sd1)
-        tl_v = None if criteria.site.tl is None else float(criteria.site.tl)
-        return lambda t: evaluate_asce7_design_spectrum(float(t), sds=sds_v, sd1=sd1_v, tl=tl_v)
+        return spectrum_function_curve(function)
     if isinstance(spectrum_curve, dict) and "T" in spectrum_curve and "Sa" in spectrum_curve:
         pairs = sorted(zip([float(t) for t in spectrum_curve["T"]], [float(s) for s in spectrum_curve["Sa"]]))
         ts_a, sas_a = np.asarray([p[0] for p in pairs]), np.asarray([p[1] for p in pairs])
@@ -1347,8 +1292,6 @@ def run_response_spectrum(
     *,
     analysis_case_id: str,
     paired_case_id: Optional[str] = None,
-    spectrum: Optional[str] = None,
-    design_level: Optional[bool] = None,
     modal_case_id: Optional[str] = None,
     spectrum_curve: Optional[Any] = None,
     ground_motion: Any = None,
@@ -1370,19 +1313,19 @@ def run_response_spectrum(
 ) -> ToolResult:
     """
     Run linear dynamic Response Spectrum Analysis (RSA) using ``fem3d.solve_response_spectrum_from_core``
-    (3D) or ``structdyn`` bridged with ``fem2d`` (2D), reading design spectrum values, ``R``, ``I_e``,
-    and system types from ``Project.seismic_criteria``.
+    (3D) or ``structdyn`` bridged with ``fem2d`` (2D). ``Project.seismic_criteria`` is not read for the analysis:
+    a stored case names its spectrum function and holds its design parameters (D27 decisions 2 and 3).
 
     - Only visible strength combinations referencing stored cases are superposed for design.
     - Stored case(s): when ``analysis_case_id`` matches a stored ``ResponseSpectrumAnalysis`` case, runs it with
       its stored settings (refusing conflicting explicit arguments). Pass ``paired_case_id`` for an orthogonal X+Y
       pair of stored cases to run through ``direction='both'`` (100%-30% combinations).
-    - ``spectrum='design'``: ASCE 7-22 §11.4.5.2 two-period design spectrum from ``criteria.site``
-      (always design-level, divided by ``R/I_e`` per §12.9.1.2, scaled per §12.9.1.4; every output states
-      ``two-period design spectrum, ASCE 7-22 §11.4.5 Exception 2``).
-    - ``spectrum='user'``: user curve / ``ground_motion`` / ``Sa`` / ``Sd``; ``design_level=False`` (default,
-      approved Q8) runs elastic (no criteria required), while ``design_level=True`` divides by ``R/I_e``
-      from ``Project.seismic_criteria``.
+    - A stored case runs its spectrum function (``model.response_spectrum_functions``): the ASCE 7-22 two-period
+      design spectrum (§11.4.5 Exception 2, §11.4.5.2; every output states ``two-period design spectrum, ASCE 7-22
+      §11.4.5 Exception 2``) or a user spectrum. A case with a design block is design level: divided by ``R/I_e``
+      of its block (§12.9.1.2), scaled per §12.9.1.4 with V from its block; a case without one runs elastic.
+    - An ad hoc run (an ``analysis_case_id`` that names no stored case) is elastic: a user curve
+      (``spectrum_curve``), a ``ground_motion``, or ``Sa`` / ``Sd``.
     - Recorded spectra use samples in g times model gravity and ``spectrum_scale`` before any design
       reduction. Arrays require ``dt`` in seconds. Objects follow the time-history unit check.
     - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``
@@ -1390,7 +1333,7 @@ def run_response_spectrum(
       conflicting source is refused). Otherwise supply mass_source. A run without a source is
       refused (decision D17: none is built at run time). The same source gives the modal mass and W of §12.9.1.4 and
       §12.12.
-    - ASCE 7-22 §12.9.1.4 (design-level runs with site criteria, ``data["elf_scaling"]``): V of §12.8 from the ELF
+    - ASCE 7-22 §12.9.1.4 (design-level runs, ``data["elf_scaling"]``): V of §12.8 from the ELF
       code (``struct_load.calculate_elf_story_forces``) with that W, h_n above the base, and the modal period limited
       to C_u T_a. Forces are multiplied by V/V_t where V_t < V (§12.9.1.4.1). Where S_1 >= 0.6 and V_t < C_s W
       (C_s of Eq. 12.8-7), every displacement (the directional results, the summary result, the ``<id>_design``
@@ -1428,7 +1371,7 @@ def run_response_spectrum(
 
     from .. import defaults
     from .model_state import stamp_stored_rsa_results
-    from .rsa_cases import normalize_spectrum_points, resolve_stored_rsa_run, validate_diaphragm_ax_input
+    from .rsa_cases import normalize_curve_points, resolve_stored_rsa_run, validate_diaphragm_ax_input
 
     before = dict(project.analysis_results)
     applied_defaults: List[Any] = []
@@ -1445,8 +1388,7 @@ def run_response_spectrum(
             analysis_case_id=analysis_case_id,
             paired_case_id=paired_case_id,
             explicit={
-                "direction": direction, "spectrum": spectrum, "design_level": design_level,
-                "modal_case_id": modal_case_id, "n_modes": n_modes, "modal_combination": modal_combination,
+                "direction": direction, "modal_case_id": modal_case_id, "n_modes": n_modes, "modal_combination": modal_combination,
                 "damping_ratio": damping_ratio, "eccentricity_ratio": eccentricity_ratio,
                 "diaphragm_ax": diaphragm_ax,
                 "spectrum_scale": spectrum_scale, "spectrum_curve": spectrum_curve,
@@ -1465,16 +1407,19 @@ def run_response_spectrum(
             eff_ecc = stored_run["eff_ecc"]
             eff_diaph_ax = stored_run["eff_diaph_ax"]
             z_diaphs = stored_run["z_diaphs"]
-            spec_mode = stored_run["spec_mode"]
-            is_design_level = stored_run["is_design_level"]
-            criteria = stored_run["criteria"]
+            spectrum_fn = stored_run["function"]
+            design_by_dir = stored_run["design_by_dir"]
+            is_design_level = bool(design_by_dir)
             eff_spectrum_scale = stored_run["spectrum_scale"]
             sf_by_dir = stored_run["sf_by_dir"]
             r_by_dir = stored_run["r_by_dir"]
             importance_factor = stored_run["importance_factor"]
-            eff_spectrum_curve = stored_run["spectrum_points"]
-            eff_function_name = stored_run["function_name"]
+            eff_spectrum_curve = None
+            record_units = None  # a stored case takes no ground motion
         else:
+            spectrum_fn = None
+            design_by_dir = {}
+            is_design_level = False
             eff_direction = "x" if direction is None else direction
             if eff_direction not in ("x", "y", "z", "both"):
                 raise ValueError(f"direction must be 'x', 'y', 'z', or 'both' (lower case), got {direction!r}.")
@@ -1486,34 +1431,27 @@ def run_response_spectrum(
                 eff_combination = modal_combination
                 if eff_combination not in ("CQC", "SRSS", "ABS"):
                     raise ValueError(f"modal_combination must be 'CQC', 'SRSS', or 'ABS', got {modal_combination!r}.")
-            eff_design_level = False if design_level is None else bool(design_level)
             eff_spectrum_scale = 1.0 if spectrum_scale is None else float(spectrum_scale)
             if isinstance(spectrum_curve, (list, dict)) and not callable(spectrum_curve):
-                eff_spectrum_curve: Any = normalize_spectrum_points(spectrum_curve)
+                eff_spectrum_curve: Any = normalize_curve_points(spectrum_curve)
             else:
                 eff_spectrum_curve = spectrum_curve
-            eff_function_name = None
             eff_modal_id = modal_case_id
             effective_damping, effective_n_modes = _validate_rsa_damping_and_modal_case(
                 project, damping_ratio=damping_ratio, modal_case_id=modal_case_id, n_modes=n_modes,
                 applied_defaults=applied_defaults,
             )
-            spec_mode, is_design_level, criteria, sf_by_dir, record_units = _resolve_rsa_spectrum_and_scale(
-                project, spectrum=spectrum, design_level=eff_design_level, spectrum_curve=eff_spectrum_curve,
+            sf_by_dir, record_units = _resolve_rsa_spectrum_and_scale(
+                project, spectrum_curve=eff_spectrum_curve,
                 ground_motion=ground_motion, Sa=Sa, Sd=Sd, dirs_to_run=dirs_to_run, spectrum_scale=eff_spectrum_scale,
             )
             r_by_dir: Dict[str, float] = {}
             importance_factor: Optional[float] = None
-            if is_design_level and criteria is not None:
-                from struct_load import criteria_system
-
-                importance_factor = float(criteria.importance_factor)
-                r_by_dir = {d: float(criteria_system(criteria, d).r_factor) for d in dirs_to_run}
     except ValueError as exc:
         msg = str(exc)
         if msg.startswith("Unknown "):
             err_kind = "unknown_case"
-        elif "is not set" in msg or "has no site values" in msg or "requires spectrum_curve" in msg or "requires spectrum_points" in msg:
+        elif "needs spectrum_curve" in msg:
             err_kind = "missing_input"
         else:
             err_kind = "invalid_input"
@@ -1560,7 +1498,8 @@ def run_response_spectrum(
 
         eff_spectrum_curve = sampled_curve
 
-    is_design_spectrum = spec_mode == "design"
+    is_design_spectrum = spectrum_fn is not None and spectrum_fn.kind == "asce7_22_two_period"
+    criteria = getattr(project, "seismic_criteria", None)  # governs the design only: system limits, allowable drift
     # Use the same source in the solver and for W (§12.9.1.4, §12.12).
     from .analysis_cases import resolve_dynamic_mass_source
 
@@ -1683,7 +1622,7 @@ def run_response_spectrum(
             )
 
         try:
-            eff_curve_2d = _make_2d_spectrum_curve(eff_spectrum_curve, criteria, is_design_spectrum)
+            eff_curve_2d = _make_2d_spectrum_curve(eff_spectrum_curve, spectrum_fn)
             for d_dir in dirs_to_run:
                 sub_res = structure.response_spectrum_analysis(
                     params=None,
@@ -1735,6 +1674,7 @@ def run_response_spectrum(
             from fem3d import rsa_result_to_core, solve_response_spectrum_from_core
             from fem3d.adapters import model_from_core as fem3d_model_from_core
             from struct_core import ModalAnalysis as ScModalAnalysis, ResponseSpectrumAnalysis as ScResponseSpectrumAnalysis
+            from struct_core import UserSpectrumFunction
 
             diaph_ax = dict(eff_diaph_ax)
             existing_modal = any(
@@ -1753,26 +1693,25 @@ def run_response_spectrum(
                 solve_target = project
 
             shared_spectrum_points: Optional[List[Tuple[float, float]]] = None
-            if Sa is None and Sd is None and not is_design_spectrum and not resolved_gm_by_dir:
-                if stored_run is not None:
-                    shared_spectrum_points = list(eff_spectrum_curve)
-                else:
-                    shared_spectrum_points = _build_3d_spectrum_points(
-                        project,
-                        resolved_gm=None,
-                        spectrum_curve=eff_spectrum_curve,
-                        effective_damping=effective_damping,
-                        gm_scale_factor=sf_by_dir[dirs_to_run[0]],
-                        n_modes=effective_n_modes,
-                        mass_source=resolved_ms,
-                        include_shear_deformation=include_shear_deformation,
-                    )
+            if stored_run is None and Sa is None and Sd is None and not resolved_gm_by_dir:
+                shared_spectrum_points = _build_3d_spectrum_points(
+                    project,
+                    resolved_gm=None,
+                    spectrum_curve=eff_spectrum_curve,
+                    effective_damping=effective_damping,
+                    gm_scale_factor=sf_by_dir[dirs_to_run[0]],
+                    n_modes=effective_n_modes,
+                    mass_source=resolved_ms,
+                    include_shear_deformation=include_shear_deformation,
+                )
 
             case_id_for_dir: Dict[str, str] = {}
+            stored_case_for_dir: Dict[str, Any] = {}
             if stored_run is not None:
-                case_id_for_dir[stored_run["primary"].direction] = str(stored_run["primary"].id)
-                if stored_run["paired"] is not None:
-                    case_id_for_dir[stored_run["paired"].direction] = str(stored_run["paired"].id)
+                for stored_obj in (stored_run["primary"], stored_run["paired"]):
+                    if stored_obj is not None:
+                        case_id_for_dir[stored_obj.direction] = str(stored_obj.id)
+                        stored_case_for_dir[stored_obj.direction] = stored_obj
             elif len(dirs_to_run) == 1:
                 case_id_for_dir[dirs_to_run[0]] = analysis_case_id
 
@@ -1808,45 +1747,53 @@ def run_response_spectrum(
                         eccentricity_ratio=eff_ecc,
                         stiffness_basis=rsa_stiffness_basis,
                     )
+                elif d_dir in stored_case_for_dir:
+                    core_run = solve_response_spectrum_from_core(
+                        solve_target,
+                        stored_case_for_dir[d_dir],
+                        num_modes=effective_n_modes,
+                        mass_source=resolved_ms,
+                        include_shear_deformation=include_shear_deformation,
+                    )
+                    sub_res = core_run.rsa_output
+                    structure = core_run.structure
                 else:
-                    if Sa is None and Sd is None and not is_design_spectrum:
-                        if resolved_gm_by_dir:
-                            dir_spectrum_points = _build_3d_spectrum_points(
-                                project,
-                                resolved_gm=resolved_gm_by_dir[d_dir],
-                                spectrum_curve=eff_spectrum_curve,
-                                effective_damping=effective_damping,
-                                gm_scale_factor=sf_by_dir[d_dir],
-                                n_modes=effective_n_modes,
-                                mass_source=resolved_ms,
-                                include_shear_deformation=include_shear_deformation,
-                            )
-                        else:
-                            dir_spectrum_points = shared_spectrum_points
+                    if resolved_gm_by_dir:
+                        dir_spectrum_points = _build_3d_spectrum_points(
+                            project,
+                            resolved_gm=resolved_gm_by_dir[d_dir],
+                            spectrum_curve=eff_spectrum_curve,
+                            effective_damping=effective_damping,
+                            gm_scale_factor=sf_by_dir[d_dir],
+                            n_modes=effective_n_modes,
+                            mass_source=resolved_ms,
+                            include_shear_deformation=include_shear_deformation,
+                        )
                     else:
-                        dir_spectrum_points = None
+                        dir_spectrum_points = shared_spectrum_points
+                    # An ad hoc elastic run: its curve as a temporary user function of a model copy
+                    adhoc_fn = UserSpectrumFunction(id=f"{dir_case_id} (ad hoc curve)", points=dir_spectrum_points,
+                                                    damping_ratio=effective_damping)
                     rsa_case = ScResponseSpectrumAnalysis(
                         id=dir_case_id,
                         direction=d_dir,
                         modal_combination=eff_combination,
                         damping_ratio=effective_damping,
                         modal_case_id=eff_modal_id,
-
-                        spectrum="design" if is_design_spectrum else "user",
-                        design_level=is_design_level,
-                        function_name=eff_function_name,
-                        spectrum_points=dir_spectrum_points,
+                        function_id=adhoc_fn.id,
                         spectrum_scale=eff_spectrum_scale,
                         eccentricity_ratio=eff_ecc,
                         diaphragm_ax=diaph_ax,
                     )
+                    adhoc_target = solve_target.model_copy(deep=False)
+                    adhoc_target.model = solve_target.model.model_copy(update={
+                        "response_spectrum_functions": [*solve_target.model.response_spectrum_functions, adhoc_fn]})
                     core_run = solve_response_spectrum_from_core(
-                        solve_target,
+                        adhoc_target,
                         rsa_case,
                         num_modes=effective_n_modes,
                         mass_source=resolved_ms,
                         include_shear_deformation=include_shear_deformation,
-                        design_level=is_design_level,
                     )
                     sub_res = core_run.rsa_output
                     structure = core_run.structure
@@ -1879,17 +1826,18 @@ def run_response_spectrum(
                 ),
             )
 
-    # 4b. ASCE 7-22 §12.9.1.4.1: scale design-level spectrum forces up to the ELF base shear (when criteria.site is set)
+    # 4b. ASCE 7-22 §12.9.1.4.1: scale design-level spectrum forces up to the ELF base shear of the design blocks
     elf_scaling: Dict[str, Any] = {
         "applied": False,
-        "reason": "Not a design-level spectrum RSA with site criteria (Section 12.9.1.4 does not apply).",
+        "reason": "Not a design-level response spectrum case (no design block; Section 12.9.1.4 does not apply).",
     }
-    if is_design_level and ground_motion is None and criteria.site is not None and Sa is None and Sd is None:
+    if is_design_level:
         try:
             elf_scaling = _elf_base_shear_scaling(
                 project,
                 rsa_res_by_dir,
                 base_shear_by_direction,
+                design_by_dir=design_by_dir,
                 mass_source=resolved_ms,
                 mass_source_desc=mass_source_desc,
             )
@@ -1922,14 +1870,9 @@ def run_response_spectrum(
 
     from .seismic_criteria import rsa_summary
 
-    spectrum_summary = rsa_summary(
-        criteria,
-        dirs_to_run=dirs_to_run,
-        design_level=is_design_level,
-        is_design_spectrum=is_design_spectrum,
-    )
+    spectrum_summary = rsa_summary(criteria, design_by_dir=design_by_dir, function=spectrum_fn)
 
-    if is_design_level and criteria.site is not None and criteria.site.s1 is not None:
+    if is_design_level and criteria is not None and criteria.site is not None and criteria.site.s1 is not None:
         from struct_load import seismic_design_category
         from .seismic_criteria import _building_height_model_units, _evaluate_limitations
 
@@ -2081,7 +2024,7 @@ def run_response_spectrum(
     from .model_state import is_current as _is_current, model_fingerprints as _model_fps
 
     drift_status = rsa_drift_check_status(
-        design_level=is_design_level,
+        design=is_design_level,
         flexure=status, criteria=criteria, story_response=story_response,
     )
 
@@ -2156,7 +2099,8 @@ def run_response_spectrum(
                 try:
                     d_report, d_checks = _rsa_drift_checks(
                         project, {d_dir: story_response[d_dir]}, gravity_results,
-                        elf_scaling.get("drift_factors", {}), defaults_applied=applied_defaults,
+                        elf_scaling.get("drift_factors", {}), case_parameters=design_by_dir,
+                        defaults_applied=applied_defaults,
                     )
                 except Exception as exc:
                     return ToolResult.failure(
@@ -2179,7 +2123,7 @@ def run_response_spectrum(
             try:
                 drift_report, drift_checks = _rsa_drift_checks(
                     project, story_response, gravity_results, elf_scaling.get("drift_factors", {}),
-                    defaults_applied=applied_defaults,
+                    case_parameters=design_by_dir, defaults_applied=applied_defaults,
                 )
             except Exception as exc:
                 return ToolResult.failure(
@@ -2210,15 +2154,12 @@ def run_response_spectrum(
                 ),
             )
 
-    read = CRITERIA_ALL if is_design_level else None
     if stored_run is not None:
-        stamp_stored_rsa_results(project, before=before, stored_run=stored_run, mass_source=mass_source,
-                                 criteria_read=read)
+        stamp_stored_rsa_results(project, before=before, stored_run=stored_run, mass_source=mass_source)
     else:
         stamp_results(
             project, [analysis_result], DYNAMIC, modal_case_id=eff_modal_id, mass_source=mass_source,
-            criteria_read=read, solver=resolved_solver, spectrum=spec_mode, design_level=is_design_level,
-            spectrum_curve=samples if callable(eff_spectrum_curve) else eff_spectrum_curve, Sa=Sa, Sd=Sd,
+            solver=resolved_solver, spectrum_curve=samples if callable(eff_spectrum_curve) else eff_spectrum_curve, Sa=Sa, Sd=Sd,
             ground_motion=resolved_gm_by_dir, spectrum_scale=eff_spectrum_scale, directions=dirs_to_run,
             combination=eff_combination, damping_ratio=effective_damping,
             n_modes=effective_n_modes if eff_modal_id is None else None,
@@ -2233,7 +2174,9 @@ def run_response_spectrum(
         for d_dir, dir_res in stored_dir_results.items():
             dir_res.rsa_summary = build_rsa_run_summary(
                 project,
-                spectrum=spec_mode, design_level=is_design_level, spectrum_scale=eff_spectrum_scale,
+                function_id=None if spectrum_fn is None else spectrum_fn.id,
+                function_kind="user" if spectrum_fn is None else spectrum_fn.kind, design=is_design_level,
+                spectrum_scale=eff_spectrum_scale,
                 importance_factor=importance_factor if is_design_level else None, modal_combination=eff_combination,
                 mass_source_desc=mass_source_desc, elf_scaling=elf_scaling,
                 story_results={d_dir: story_results[d_dir]} if d_dir in story_results else {},
@@ -2245,7 +2188,9 @@ def run_response_spectrum(
     else:
         _store_rsa_summary(
             project, analysis_case_id, None,
-            spectrum=spec_mode, design_level=is_design_level, spectrum_scale=eff_spectrum_scale,
+            function_id=None if spectrum_fn is None else spectrum_fn.id,
+                function_kind="user" if spectrum_fn is None else spectrum_fn.kind, design=is_design_level,
+                spectrum_scale=eff_spectrum_scale,
             importance_factor=importance_factor if is_design_level else None, modal_combination=eff_combination,
             mass_source_desc=mass_source_desc, elf_scaling=elf_scaling, story_results=story_results,
             base_shear_by_direction=base_shear_by_direction,
@@ -2258,8 +2203,8 @@ def run_response_spectrum(
     out_data = {
         "analysis_case_id": analysis_case_id,
         "solver_used": resolved_solver,
-        "spectrum": spec_mode,
-        "design_level": is_design_level,
+        "function_id": None if spectrum_fn is None else spectrum_fn.id,
+        "design": is_design_level,
         "spectrum_scale": eff_spectrum_scale,
         **({"unit_conversion": record_units.gravity_acceleration} if resolved_gm_by_dir else {}),
         "acceleration_scale_factor": {d: float(sf_by_dir[d]) for d in dirs_to_run},
@@ -2432,11 +2377,12 @@ def _rsa_drift_checks(
     gravity_results: Dict[str, AnalysisResult],
     drift_factors: Dict[str, float],
     *,
+    case_parameters: Dict[str, Any],
     defaults_applied: List[Any],
 ) -> tuple:
     """
-    ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response, reading R, I_e,
-    and C_d from Project.seismic_criteria per direction (``drift_and_stability_checks``).
+    ASCE 7-22 drift (§12.12.1) and stability (§12.8.7) checks from the modal story response, with C_d and I_e of
+    the design block of the case of each direction (``case_parameters``; ``drift_and_stability_checks``).
 
     ``drift_factors`` are the §12.9.1.4.2 factors C_s W/V_t of ``_elf_base_shear_scaling`` (1.0 where it does not
     apply or did not run). The largest and the mean story drift are multiplied by them. The story shear of θ is
@@ -2454,7 +2400,8 @@ def _rsa_drift_checks(
             shears[(s_idx, direction)] = shear * factor
     dead_ids, live_ids = _dead_and_live_ids(project.model)
     px = gravity_story_load(project, gravity_results, dead_ids, live_ids)
-    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure="rsa")
+    return drift_and_stability_checks(project, drifts, shears, px, defaults_applied, procedure="rsa",
+                                      case_parameters=case_parameters)
 
 
 def _rsa_story_results(

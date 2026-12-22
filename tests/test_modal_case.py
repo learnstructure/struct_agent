@@ -42,6 +42,9 @@ from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.mcp_server.toolsets import CHANGES_PROJECT, TOOLSETS, TOOL_CLASSES
 from struct_agent.tools.analysis import modal_participation
 from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
+from rsa_helpers import run_design_rsa
+from rsa_helpers import asce7_function
+from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
 
 
 def _build_3d_agent_project(*, stories: int = 2, bays_x: int = 1, bays_y: int = 1) -> Project:
@@ -265,10 +268,12 @@ def test_define_and_delete_modal_analysis_case():
     # 5. delete_analysis_case refused while referenced by ELF period_modal_case_id or RSA modal_case_id
     res_elf = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", period_modal_case_id="MODAL", seismic_case_id="EQ_X")
     assert res_elf.ok, res_elf.error
+    fid = asce7_function(proj)
     proj.model.analysis_cases.append(
-        ResponseSpectrumAnalysis(design_level=True,
+        ResponseSpectrumAnalysis(
             id="RSA_X", direction="x", modal_combination="CQC", damping_ratio=0.05,
-            modal_case_id="MODAL", spectrum="design", spectrum_scale=1.0,
+            modal_case_id="MODAL", function_id=fid, spectrum_scale=1.0,
+            design=SeismicDesignParameters(**seismic_parameters_from_criteria(proj.seismic_criteria, "x")),
         )
     )
     res_del_ref = delete_analysis_case(proj, "MODAL")
@@ -325,8 +330,8 @@ def test_run_stored_modal_case_and_downstream_seismic_tools():
     # apply_seismic_loads(period_modal_case_id=...) and run_response_spectrum(modal_case_id=...)
     res_elf = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", period_modal_case_id="MOD_ALT", seismic_case_id="EQ_X")
     assert res_elf.ok, res_elf.error
-    res_rsa = run_response_spectrum(
-        proj, direction="x", spectrum="design", modal_case_id="MOD_ALT", analysis_case_id="RSA_X"
+    res_rsa = run_design_rsa(
+        proj, direction="x", modal_case_id="MOD_ALT", analysis_case_id="RSA_X"
     )
     assert res_rsa.ok, res_rsa.error
     assert proj.analysis_results["RSA_X"].analysis_case_id == "RSA_X"
@@ -418,6 +423,6 @@ def test_schemas_toolset_and_counts():
         assert name in tool_map
         assert TOOL_CLASSES[name] == CHANGES_PROJECT
         assert name in TOOLSETS["design"]
-    assert len(TOOL_CLASSES) == 57  # C28 adds ACI overwrite; C29 select_design_combinations; C32 set_second_order_method.
+    assert len(TOOL_CLASSES) == 58  # C28 adds ACI overwrite; C29 select_design_combinations; C32 set_second_order_method; D27 S3a define_response_spectrum_function.
     assert "define_modal_analysis" in DEFAULT_SYSTEM_PROMPT
     assert "delete_analysis_case" in DEFAULT_SYSTEM_PROMPT

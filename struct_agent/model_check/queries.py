@@ -248,7 +248,7 @@ def query_cases(project: Project, read_report: ModelReadReport) -> Dict[str, Any
                 {
                     "name": str(ac.id),
                     "case_type": str(getattr(ac, "type", "unknown")),
-                    "rsa_function": getattr(ac, "function_name", None),
+                    "rsa_function": getattr(ac, "function_id", None),
                     "rsa_function_type": None,
                     "sds": getattr(ac, "sds", None),
                     "imported": True,

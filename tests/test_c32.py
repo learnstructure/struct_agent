@@ -23,6 +23,7 @@ from struct_agent import (
 )
 from struct_agent.tools.dynamics import run_response_spectrum
 from struct_agent.tools.model_state import is_current
+from rsa_helpers import asce7_function
 
 
 def _rsa_3d_project(*, with_diaphragm: bool = True, cracked: bool = True):
@@ -46,10 +47,10 @@ def _rsa_3d_project(*, with_diaphragm: bool = True, cracked: bool = True):
     assert define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
     assert define_response_spectrum_analysis(
-        proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=25.0
+        proj, "RSX", "x", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=25.0
     ).ok
     assert define_response_spectrum_analysis(
-        proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=25.0, paired_case_id="RSX"
+        proj, "RSY", "y", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=25.0, paired_case_id="RSX"
     ).ok
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     return proj
@@ -174,10 +175,10 @@ def _b1_reviewer_probe_frame():
     ).ok
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
     assert define_response_spectrum_analysis(
-        proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=25.0
+        proj, "RSX", "x", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=25.0
     ).ok
     assert define_response_spectrum_analysis(
-        proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=25.0, paired_case_id="RSX"
+        proj, "RSY", "y", asce7_function(proj), modal_case_id="MODAL", spectrum_scale=25.0, paired_case_id="RSX"
     ).ok
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     return proj
@@ -275,10 +276,10 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
     assert define_mass_source(no_dead, name="MS1", include_element_mass=True, factors={}).ok
     assert define_modal_analysis(no_dead, "MODAL", num_modes=12, mass_source_id="MS1").ok
     assert define_response_spectrum_analysis(
-        no_dead, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=25.0
+        no_dead, "RSX", "x", asce7_function(no_dead), modal_case_id="MODAL", spectrum_scale=25.0
     ).ok
     assert define_response_spectrum_analysis(
-        no_dead, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=25.0, paired_case_id="RSX"
+        no_dead, "RSY", "y", asce7_function(no_dead), modal_case_id="MODAL", spectrum_scale=25.0, paired_case_id="RSX"
     ).ok
     ref = run_response_spectrum(no_dead, analysis_case_id="RSX", paired_case_id="RSY")
     assert not ref.ok
@@ -293,7 +294,9 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
     with pytest.raises(ValueError, match="Live"):
         gravity_story_load(proj, partial, ["Dead", "Superimposed Dead"], ["Live"])
     with pytest.raises(ValueError, match="Live"):
-        _rsa_drift_checks(proj, {"x": {0: (0.001, 0.001, 100.0)}}, partial, {"x": 1.0}, defaults_applied=[])
+        _rsa_drift_checks(proj, {"x": {0: (0.001, 0.001, 100.0)}}, partial, {"x": 1.0},
+                          case_parameters={"x": __import__("types").SimpleNamespace(cd=5.5, importance_factor=1.0)},
+                          defaults_applied=[])
 
     from struct_agent import apply_seismic_loads
     elf_proj = create_frame_model(

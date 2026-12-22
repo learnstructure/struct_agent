@@ -6,6 +6,7 @@ from struct_agent.tools.dynamics import run_response_spectrum
 from struct_core import Project
 from struct_agent.tools.design_selection import describe_design_combinations
 from test_rsa_summary_m3 import _elf_pair
+from rsa_helpers import user_function
 
 GRAVITY = {"Dead", "Superimposed Dead", "Live"}
 ELF = {"EQ_X", "EQ_Y", "EQ_X_ECC_POSY", "EQ_X_ECC_NEGY", "EQ_Y_ECC_POSX", "EQ_Y_ECC_NEGX"}
@@ -94,8 +95,7 @@ def test_independent_pairs(tmp_path):
     for x, y, scale in [("RS1", "RS2", 1.), ("RS3", "RS4", 2.)]:
         for cid, direction, partner in [(x, "x", None), (y, "y", x)]:
             res = define_response_spectrum_analysis(
-                p, cid, direction, "user", modal_case_id="MODAL", paired_case_id=partner,
-                spectrum_points=[[0., .4], [1., .4], [4., .1]], spectrum_scale=scale)
+                p, cid, direction, user_function(p, [[0., .4], [1., .4], [4., .1]]), modal_case_id="MODAL", paired_case_id=partner, spectrum_scale=scale)
             assert res.ok, res.error
         p.model.load_combinations.append(LoadCombination(
             id=x + "_strength", kind="strength", method="LRFD",

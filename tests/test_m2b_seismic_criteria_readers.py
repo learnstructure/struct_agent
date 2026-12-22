@@ -187,9 +187,10 @@ def test_site_less_and_system_less_criteria_q1_q2():
     # Drift and stability check on system-less criteria refuses naming C_d
     from struct_agent.tools.frame_stability import drift_and_stability_checks
     report, checks = drift_and_stability_checks(
-        proj, {(0, "x"): (0.01, 0.01)}, {(0, "x"): 50.0}, {0: 200.0}, [], procedure="elf"
+        proj, {(0, "x"): (0.01, 0.01)}, {(0, "x"): 50.0}, {0: 200.0}, [], procedure="elf",
+        case_parameters={"x": __import__("types").SimpleNamespace(cd=5.5, importance_factor=1.0)},
     )
-    assert report.unchecked_code == "no_system" and "C_d" in report.unchecked_reason and not checks
+    assert report.unchecked_code == "no_system" and "allowable drift" in report.unchecked_reason and not checks
 
 
 def test_results_drift_check_uses_criteria_without_overriding_program_values():

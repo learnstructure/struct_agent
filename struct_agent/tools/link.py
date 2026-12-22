@@ -823,7 +823,6 @@ def verify_with_csi(
                 proj_for_csi.model,
                 allow_partial_export=False,
                 writer_name="verify_with_csi",
-                criteria=proj_for_csi.seismic_criteria,
             )
         else:
             validate_sap2000_export(
@@ -831,7 +830,6 @@ def verify_with_csi(
                 allow_shells=False,
                 allow_partial_export=False,
                 writer_name="verify_with_csi",
-                criteria=proj_for_csi.seismic_criteria,
             )
     except ValueError as exc:
         return _unsupported_model(prog_label, exc)

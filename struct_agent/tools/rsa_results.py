@@ -10,11 +10,12 @@ from typing import Any, Dict, List, Optional
 
 
 def rsa_drift_check_status(
-    *, design_level: bool, flexure: Any, criteria: Any, story_response: Dict[str, Any]
+    *, design: bool, flexure: Any, criteria: Any, story_response: Dict[str, Any]
 ) -> str:
     """Why the story drift checks of a response spectrum run ran or not (``struct_core.RSA_DRIFT_CHECK_TEXT``), in
-    the order of the conditions ``run_response_spectrum`` tests."""
-    if not design_level:
+    the order of the conditions ``run_response_spectrum`` tests. ``design``: the case has a design block (C_d and
+    I_e of the drift); ``criteria`` give the system of the allowable drift (Table 12.12-1, §12.12.1.1)."""
+    if not design:
         return "elastic_spectrum"
     if flexure.status != "cracked":
         from .modifiers import stiffness_refusal
@@ -42,8 +43,9 @@ def _scaling(info: Dict[str, Any]) -> Any:
 def build_rsa_run_summary(
     project: Any,
     *,
-    spectrum: str,
-    design_level: bool,
+    function_id: Optional[str],
+    function_kind: str,
+    design: bool,
     spectrum_scale: float,
     importance_factor: Optional[float],
     modal_combination: str,
@@ -79,7 +81,7 @@ def build_rsa_run_summary(
             stories=[] if entry is None else [RsaStoryResult(**row) for row in entry["stories"]],
         ))
     return RsaRunSummary(
-        spectrum=spectrum, design_level=design_level, spectrum_scale=float(spectrum_scale),
+        function_id=function_id, function_kind=function_kind, design=design, spectrum_scale=float(spectrum_scale),
         importance_factor=importance_factor, modal_combination=modal_combination,
         mass_source_id=mass_source_desc,
         scaling_applied=applied, scaling_reason=elf_scaling["reason"],

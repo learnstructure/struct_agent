@@ -1,5 +1,5 @@
 """
-Deterministic model checks (MC01–MC10), results checks (RC01–RC06), read-only queries, and report writers for imported CSI models.
+Deterministic model checks (MC01–MC11), results checks (RC01–RC06), read-only queries, and report writers for imported CSI models.
 """
 
 from .combinations import check_mc08

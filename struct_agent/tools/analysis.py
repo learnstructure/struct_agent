@@ -241,7 +241,7 @@ def run_analysis(
         warnings=check,
     )
     if result.ok and analysis_type == "static":
-        stamp_results(project, new_results(project, before), STATIC, criteria_read=None, solver=resolved_solver,
+        stamp_results(project, new_results(project, before), STATIC, solver=resolved_solver,
                       pattern_id=pattern_id, include_self_weight=include_self_weight)
     if generated is not None:
         result.data["generated_loads"] = generated
@@ -643,7 +643,7 @@ def analyse_validated_model(
                 data={"analysis_case_id": analysis_case_id},
             )
 
-        stamp_results(project, [analysis_result], DYNAMIC, mass_source=mass_source, criteria_read=None,
+        stamp_results(project, [analysis_result], DYNAMIC, mass_source=mass_source,
                       stored_case_id=None if stored_case is None else str(stored_case.id),
                       solver=resolved_solver, num_modes=requested_modes)
     out_data: dict[str, Any] = {
@@ -790,7 +790,9 @@ def _dead_and_live_ids(model: Any) -> tuple:
 
 
 def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied: list, flexure: Any) -> None:
-    """Attach ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 drift/stability checks to each solved ELF lateral pattern."""
+    """Attach ASCE 7-22 §§12.8.6, 12.8.7 and 12.12.1 drift/stability checks to each solved ELF lateral pattern, with
+    the C_d and I_e of the pattern's own definition (``ElfInputs.parameters``, D27 decision 2). An imported ELF
+    pattern holds no definition: its drift is not checked (``no_case_parameters``)."""
     from struct_core import frame_stories
     from struct_interpret.asce7_22.drift_stability import unchecked_report
 
@@ -823,6 +825,10 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
     cases = {lc.id: lc for lc in model.load_patterns}
     seen_defaults = {(d.name, d.applies_to) for d in defaults_applied}
     for cid, direction in elf_pairs:
+        inputs = cases[cid].elf_record.inputs
+        if inputs is None:
+            case_results[cid].drift_stability = unchecked_report("elf", "no_case_parameters")
+            continue
         drifts, shears = {}, {}
         for story in stories:
             d = story_drifts(model, case_results[cid], story, direction)
@@ -832,7 +838,8 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
             drifts[key] = (d_max, d_mean)
             shears[key] = story_shear(model, cases[cid], story, direction)
         local_defaults: list = []
-        report, checks = drift_and_stability_checks(project, drifts, shears, px, local_defaults, procedure="elf")
+        report, checks = drift_and_stability_checks(project, drifts, shears, px, local_defaults, procedure="elf",
+                                                    case_parameters={direction: inputs.parameters})
         case_results[cid].drift_stability = report
         case_results[cid].code_checks = checks
         for d_item in local_defaults:

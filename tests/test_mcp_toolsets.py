@@ -56,7 +56,7 @@ def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_t
 def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
     placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
     assert sorted(n for n in REGISTRY + SERVER_TOOLS if placed[n] != 1) == []
-    assert len(REGISTRY) == 54 and sum(placed.values()) == 54 + len(SERVER_TOOLS)
+    assert len(REGISTRY) == 55 and sum(placed.values()) == 55 + len(SERVER_TOOLS)  # D27 S3a: define_response_spectrum_function
     for name in ("apply_roof_loads", "distribute_area_loads", "apply_aci_stiffness_modifiers", "select_design_combinations", "set_second_order_method"):
         assert name in TOOLSETS["design"] and TOOL_CLASSES[name] == CHANGES_PROJECT
     assert {"define_mass_source", "define_modal_analysis", "define_response_spectrum_analysis", "delete_analysis_case", "set_load_pattern_types"} <= set(TOOLSETS["design"])

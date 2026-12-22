@@ -7,6 +7,7 @@ from struct_agent.tools.analysis import run_analysis
 from struct_agent.tools.loads import apply_gravity_loads, generate_load_combinations
 from struct_agent.tools.model import create_frame_model, inspect_project
 from struct_agent.validation.model import validate_model
+from rsa_helpers import run_design_rsa
 
 
 def _portal():
@@ -57,7 +58,7 @@ def test_analysis_tools_refuse_a_model_with_shells_clearly():
     _add_roof_slab(project)
     for res in (
         run_analysis(project),
-        run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RS1", spectrum="design"),
+        run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RS1", spectrum_curve=[[0.0, 1.0]]),
         run_time_history(project, mass_source="MS_ASCE7", analysis_case_id="TH1", ground_motion="elcentro"),
     ):
         assert not res.ok

@@ -8,6 +8,7 @@ from struct_agent.tools.loads import apply_gravity_loads, generate_load_combinat
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.model_state import is_current
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
+from rsa_helpers import run_design_rsa
 
 
 def _portal():
@@ -25,7 +26,7 @@ def _analysed():
     project = _portal()
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
-    assert run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="R", spectrum="design").ok
+    assert run_design_rsa(project, mass_source="MS_ASCE7", analysis_case_id="R").ok
     assert run_analysis(project).ok
     return project
 

@@ -34,6 +34,18 @@ from struct_agent.tools.dynamics import (
     run_time_history,
 )
 from struct_agent.tools.model import create_project
+from rsa_helpers import asce7_function, run_design_rsa, user_function
+
+
+def elf_parameters(project):
+    """D27 S3a: the seismic parameters of the ELF patterns of each direction, filled from the project criteria by
+    the one struct_core mapping (struct_core.seismic_parameters_from_criteria)."""
+    from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
+
+    crit = project.seismic_criteria
+    return {d: SeismicDesignParameters(**seismic_parameters_from_criteria(crit, d))
+            for d, system in crit.systems.items() if system.has_system}
+
 
 
 def _build_2d_frame_project():
@@ -379,10 +391,9 @@ def test_run_response_spectrum_2d_and_design():
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
 
-    rsa_res = run_response_spectrum(
+    rsa_res = run_design_rsa(
         proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_Case_1",
-        spectrum="design",
         direction="x",
         modal_combination="CQC",
     )
@@ -402,10 +413,9 @@ def test_run_response_spectrum_3d():
     proj = _build_3d_frame_project()
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
 
-    rsa_res = run_response_spectrum(
+    rsa_res = run_design_rsa(
         proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_3D_Case",
-        spectrum="design",
         direction="x",
         modal_combination="CQC",
     )
@@ -436,7 +446,8 @@ def test_runner_response_spectrum_dispatch():
 
     res = runner._execute_tool(
         "run_response_spectrum",
-        {"mass_source": "MS_ASCE7", "analysis_case_id": "RSA_Runner", "spectrum": "design", "direction": "x"},
+        {"mass_source": "MS_ASCE7", "analysis_case_id": "RSA_Runner", "spectrum_curve": [[0.0, 1.0], [2.0, 0.5]],
+         "direction": "x"},
     )
     assert res.ok
     assert "RSA_Runner" in runner.project.analysis_results
@@ -469,14 +480,19 @@ def test_peer_earthquakes_integration():
 
 
 def test_run_response_spectrum_refuses_a_record_and_a_design_spectrum():
-    """qwen B06 passed the Loma Prieta record with design spectrum; one analysis takes one spectrum."""
+    """qwen B06 passed the Loma Prieta record with design spectrum; one analysis takes one spectrum. D27 S3a: a design
+    spectrum is a stored case's function, and a stored case takes no record."""
+    from struct_agent import define_response_spectrum_analysis
+    from struct_agent.tools.seismic_criteria import set_seismic_criteria
+
     proj = _build_2d_frame_project()
-    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_Both", ground_motion="northridge", spectrum="design",
-                                direction="x")
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert define_response_spectrum_analysis(proj, "RSA_Both", "x", asce7_function(proj)).ok
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_Both", ground_motion="northridge")
     assert not res.ok
-    assert res.error.error_type == "invalid_input" and "one spectrum" in res.error.message
+    assert res.error.error_type == "invalid_input" and "ad hoc argument ground_motion" in res.error.message
     assert "RSA_Both" not in proj.analysis_results
-    user_empty = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_Empty", spectrum="user", direction="x")
+    user_empty = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_Empty", direction="x")
     assert not user_empty.ok and user_empty.error.error_type == "missing_input"
     none = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_None", direction="x")
     assert not none.ok and none.error.error_type == "missing_input"
@@ -490,10 +506,9 @@ def test_run_response_spectrum_asce7_params():
         proj, sds=1.00, sd1=0.40, tl=8.0, site_class="D", risk_category="II",
         system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    rsa_res = run_response_spectrum(
+    rsa_res = run_design_rsa(
         proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_ASCE_Params",
-        spectrum="design",
         direction="x",
         modal_combination="CQC",
     )
@@ -511,15 +526,14 @@ def test_run_response_spectrum_multi_dir_and_r_factor():
     assert set_seismic_criteria(
         proj, sds=1.0, sd1=0.6, r_factor=5.0, system_type="rc_imf", redundancy_factor=1.0,
     ).ok
-    rsa_res = run_response_spectrum(
+    rsa_res = run_design_rsa(
         proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_MultiDir",
-        spectrum="design",
         direction="both",
         modal_combination="CQC",
     )
     assert rsa_res.ok, f"Multi-directional RSA failed: {rsa_res.error}"
-    assert "RSA_MultiDir" in proj.analysis_results
+    assert {"RSA_MultiDir_X", "RSA_MultiDir_Y"} <= set(proj.analysis_results)
     assert rsa_res.data["combined_base_shear"] > 0.0
 
 
@@ -570,8 +584,8 @@ def test_response_spectrum_bidirectional_reports_both_base_shears():
     ).data["project"]
     apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
-    res = run_response_spectrum(
-        proj, mass_source="MS_ASCE7", analysis_case_id="RSA2", spectrum="design", direction="both"
+    res = run_design_rsa(
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA2", direction="both"
     )
     assert res.ok, res.error
     vb = res.data["base_shear_by_direction"]
@@ -595,8 +609,8 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     proj = create_frame_model(fc=27580.0, num_bays=3, bay_width=6.0, num_stories=4, story_height=3.5, dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
-    res = run_response_spectrum(
-        proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x"
+    res = run_design_rsa(
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA", direction="x"
     )
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
@@ -634,8 +648,8 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
 
-    res = run_response_spectrum(
-        proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x"
+    res = run_design_rsa(
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA", direction="x"
     )
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
@@ -670,7 +684,7 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
         proj_elf, sds=1.0, sd1=0.6, site_class="D", risk_category="II", r_factor=8.0,
         system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    _, elf_res = LoadGenerator(units="kN, m").apply_lateral_seismic(proj_elf, direction="x")
+    _, elf_res = LoadGenerator(units="kN, m").apply_lateral_seismic(proj_elf, parameters=elf_parameters(proj_elf), direction="x")
     assert scaling["seismic_weight"]["x"] == elf_res.total_weight  # one code: the ELF's own W
     assert scaling["directions"]["x"]["elf_base_shear"] == pytest.approx(
         scaling["directions"]["x"]["cs"] * scaling["seismic_weight"]["x"], rel=1e-12
@@ -684,8 +698,8 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     assert ms_extra.total_mass["x"] == pytest.approx(ms.total_mass["x"] + 50.0, rel=1e-9)
     assert ms_extra.total_seismic_weight["x"] == pytest.approx(ms.total_seismic_weight["x"], rel=1e-12)
 
-    res_extra = run_response_spectrum(
-        proj_extra_base, mass_source="MS_ASCE7", analysis_case_id="RSA_BASE", spectrum="design", direction="x"
+    res_extra = run_design_rsa(
+        proj_extra_base, mass_source="MS_ASCE7", analysis_case_id="RSA_BASE", direction="x"
     )
     assert res_extra.ok, res_extra.error
     assert res_extra.data["elf_scaling"]["seismic_weight"] == {"x": pytest.approx(scaling["seismic_weight"]["x"], rel=1e-12)}
@@ -723,19 +737,22 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
     ).ok
 
     rsa_dummy = {"x": {"periods": [0.2], "mass_participation_ratio": [1.0]}}
+    from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
+
+    design = {"x": SeismicDesignParameters(**seismic_parameters_from_criteria(proj.seismic_criteria, "x"))}
     with pytest.raises(ValueError, match="above the base"):
         _elf_base_shear_scaling(
             proj,
             rsa_dummy,
             {"x": 10.0},
+            design_by_dir=design,
             mass_source=None, # no load patterns: element and added mass only
             mass_source_desc="element and added mass",
         )
 
-    res = run_response_spectrum(
+    res = run_design_rsa(
         proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_FLAT",
-        spectrum="design",
         direction="x",
     )
     assert not res.ok
@@ -746,12 +763,15 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
 def test_response_spectrum_design_spectrum_with_r_requires_system_type():
     from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
+    from struct_agent import define_response_spectrum_analysis, define_response_spectrum_function
+
     proj = _build_3d_frame_project()
-    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x")
+    res = define_response_spectrum_function(proj, "ASCE7", "asce7_22_two_period")
     assert not res.ok
     assert "set_seismic_criteria" in res.error.message
     assert set_seismic_criteria(proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
-    res2 = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA2", ground_motion="elcentro", design_level=True, direction="x")
+    fid = user_function(proj, [(0.0, 1.0), (2.0, 0.5)])
+    res2 = define_response_spectrum_analysis(proj, "RSA2", "x", fid, design={"sds": 1.0, "sd1": 0.6})
     assert not res2.ok and "system" in res2.error.message.lower()
 
 
@@ -765,7 +785,7 @@ def test_response_spectrum_refuses_too_few_modes():
     proj = _build_2d_frame_project()
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
-    spectrum = dict(spectrum="design", direction="x")
+    spectrum = dict(spectrum_curve=[[0.0, 1.0], [0.5, 1.0], [2.0, 0.3]], direction="x")
     full = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_all", **spectrum)
     assert full.ok, full.error
     assert full.data["cumulative_mass_participation"] >= MIN_MASS_PARTICIPATION
@@ -808,8 +828,8 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     ).data["project"]
     apply_gravity_loads(proj_eq, occupancy="office", superimposed_dead=1.5, two_way=True)
     assert set_seismic_criteria(proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
-    res_eq = run_response_spectrum(
-        proj_eq, mass_source="MS_ASCE7", analysis_case_id="RSA_EQ", spectrum="design", direction="both"
+    res_eq = run_design_rsa(
+        proj_eq, mass_source="MS_ASCE7", analysis_case_id="RSA_EQ", direction="both"
     )
     assert res_eq.ok, res_eq.error
     sw_eq = res_eq.data["elf_scaling"]["seismic_weight"]
@@ -824,8 +844,8 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     for n in proj_uneq.model.nodes:
         if n.z > 0.1:
             n.added_mass = NodalMass(ux=4000.0, uy=1000.0, uz=500.0)
-    res_uneq = run_response_spectrum(
-        proj_uneq, mass_source="MS_ASCE7", analysis_case_id="RSA_UNEQ", spectrum="design", direction="both"
+    res_uneq = run_design_rsa(
+        proj_uneq, mass_source="MS_ASCE7", analysis_case_id="RSA_UNEQ", direction="both"
     )
     assert res_uneq.ok, res_uneq.error
     sw_uneq = res_uneq.data["elf_scaling"]["seismic_weight"]

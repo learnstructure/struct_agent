@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from struct_core import (
+    UserSpectrumFunction,
     AppliedDefault,
     BeamElement,
     CircularSection,
@@ -176,13 +177,14 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         )
     ]
     ac = ResponseSpectrumAnalysis(
-        id="RSX", direction="x", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
+        id="RSX", direction="x", function_id="RSX_FN", spectrum_scale=1.0
     )
 
     model = StructuralModel(
+        response_spectrum_functions=[UserSpectrumFunction(id="RSX_FN", points=[(0.0, 0.8), (2.0, 0.2)],
+                                                          damping_ratio=0.05)],
         dimension="3D",
         vertical_axis="Z",
-
         base_elevation=0.0,
         stories=[Story(name="Story1", elevation=3.5), Story(name="Story2", elevation=7.0)],
         nodes=nodes,

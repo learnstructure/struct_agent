@@ -8,7 +8,7 @@ The agent decides *what* to load (occupancy, criteria); the tools deterministica
 from __future__ import annotations
 
 import math
-from typing import Any, Literal, Optional, Union
+from typing import Any, Dict, Literal, Optional, Union
 from .. import defaults
 from .base import AgentError, ToolResult
 from .mass_sources import keeps_generated_mass_source
@@ -296,14 +296,18 @@ def apply_seismic_loads(
     period_modal_case_id: Optional[str] = None,
     seismic_case_id: Optional[str] = None,
     existing_loads: Optional[str] = None,
+    parameters: Optional[Dict[str, Any]] = None,
 ) -> ToolResult:
     """
-    Generate the ASCE 7-22 Equivalent Lateral Force (ELF) story forces (§12.8) in seismic load patterns.
+    Define ASCE 7-22 Equivalent Lateral Force (ELF) load patterns and generate their story forces (§12.8).
 
-    Reads site accelerations, I_e, and the directional systems from ``Project.seismic_criteria`` (set via
-    ``set_seismic_criteria``) and computes the directional story seismic weights of §12.7.2. The inputs are stored on
-    each centered pattern (``ElfRecord.inputs``): every later analysis run recomputes the story forces from them,
-    the current model, and the current criteria (``recompute_generated_loads``), as SAP2000 and ETABS do.
+    The ELF pattern is the one object the user defines (D27 decision 2): its direction, eccentricity, mass source,
+    period options, and seismic parameters (S_DS, S_D1, S_1, T_L, I_e, the system, R, C_d). ``parameters`` gives
+    any of them explicitly (applied to every direction generated); the others are filled from
+    ``Project.seismic_criteria`` for each direction (``struct_core.seismic_parameters_from_criteria``) and reported
+    as "filled from Project.seismic_criteria". The definition is stored on each centered pattern
+    (``ElfRecord.inputs``): every later analysis run recomputes the story forces from it and the current model
+    (``recompute_generated_loads``), as SAP2000 and ETABS do, never from the project criteria.
 
     mass_source_id names the mass source that gives W. storage_live_cases,
     ``partition_cases``, ``snow_cases``, and ``flat_roof_snow_pressure`` instead state the pattern's own ASCE 7-22
@@ -317,7 +321,10 @@ def apply_seismic_loads(
     ``seismic_case_id`` names the target pattern (``EQ_X``/``EQ_Y`` when omitted; with ``direction="both"`` the ID
     gets the suffixes ``_X`` and ``_Y``).
     """
-    from struct_core import ElfInputs
+    from pydantic import ValidationError
+    from struct_core import ElfInputs, SeismicDesignParameters
+
+    from .spectrum_functions import parameters_message, resolve_seismic_parameters
 
     from .generated_loads import (
         GeneratedLoadsRefused,
@@ -335,15 +342,6 @@ def apply_seismic_loads(
 
     if project is None or getattr(project, "model", None) is None:
         return refuse("No valid Project provided to apply_seismic_loads.", "missing_input")
-    criteria = getattr(project, "seismic_criteria", None)
-    if criteria is None:
-        return refuse("Project seismic criteria are not set; call set_seismic_criteria first (ASCE 7-22 §11.4, "
-                      "§12.2.1).", "missing_input")
-    if criteria.site is None:
-        return refuse("Project.seismic_criteria has no site values (site values not given: S_DS and S_D1 are required "
-                      "for ELF per ASCE 7-22 §11.4.4 and §12.8.1.1); call set_seismic_criteria with sds and sd1.",
-                      "missing_input")
-
     from struct_load import detect_model_dimensionality
 
     is_3d = detect_model_dimensionality(project.model) == "3d"
@@ -380,8 +378,19 @@ def apply_seismic_loads(
                           "define_rigid_diaphragms defines them on named stories).")
     include_torsion = eff_ecc > 0.0
 
+    params_by_dir: dict[str, Any] = {}
+    param_reports: dict[str, Any] = {}
     try:
-        inputs = ElfInputs(
+        for d in active_dirs:
+            values, param_reports[d] = resolve_seismic_parameters(project, d, parameters)
+            params_by_dir[d] = SeismicDesignParameters(**values)
+    except ValidationError as exc:
+        return refuse("; ".join(str(e["msg"]) for e in exc.errors()))
+    except ValueError as exc:
+        return refuse(str(exc), "missing_input" if "is not set" in str(exc) else "invalid_input")
+
+    try:
+        common = dict(
             distribution=str(distribution or "").lower().strip(),
             mass_source_id=mass_source_id,
             storage_live_cases=storage_live_cases,
@@ -392,6 +401,8 @@ def apply_seismic_loads(
             custom_period=custom_period,
             period_modal_case_id=period_modal_case_id,
         )
+        inputs_by_dir = {d: ElfInputs(parameters=params_by_dir[d], **common) for d in active_dirs}
+        inputs = inputs_by_dir[active_dirs[0]]
         check_mass_source_id(project.model, mass_source_id)
     except ValueError as exc:
         return refuse(str(exc))
@@ -409,7 +420,7 @@ def apply_seismic_loads(
         modal = modal_periods(work, period_modal_case_id) if period_modal_case_id is not None else None
         for d in active_dirs:
             elf_by_dir[d], periods[d] = generate_elf_direction(
-                work, inputs, d, target_by_dir[d], include_torsion=include_torsion,
+                work, inputs_by_dir[d], d, target_by_dir[d], include_torsion=include_torsion,
                 eccentricity_ratio=eff_ecc if include_torsion else None, modal=modal, messages=gen_messages,
                 existing_loads=existing_loads,
             )
@@ -453,6 +464,11 @@ def apply_seismic_loads(
         note = period_message(cid, periods[d])
         if note:
             tool_messages.append(note)
+        tool_messages.append(parameters_message(f"ELF pattern {cid!r} ({d})", param_reports[d]))
+    results_data["seismic_parameters"] = {
+        cid: {"direction": d, **params_by_dir[d].model_dump(), **param_reports[d]}
+        for d, cid in zip(active_dirs, centered_ids)
+    }
 
     from .seismic_criteria import format_criteria_summary
 

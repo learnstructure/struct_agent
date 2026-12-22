@@ -36,6 +36,7 @@ from struct_agent.tools import (
 )
 from struct_agent.llm.schemas import get_tool_schemas, normalize_tool_arguments
 from struct_load import check_rigid_diaphragm_eligibility
+from rsa_helpers import run_design_rsa
 
 
 def _assert_floor_rigid_kinematics(model: Any, disp_map: Dict[Any, Any], tol: float = 1e-10) -> None:
@@ -403,10 +404,9 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
         _assert_floor_rigid_kinematics(proj.model, mode.displacements)
 
     # 3. Response spectrum analysis + _rsa_support_reactions + _rsa_story_response + _rsa_drift_checks
-    rsa_res = run_response_spectrum(
+    rsa_res = run_design_rsa(
         proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA",
-        spectrum="design",
         direction="both",
     )
     assert rsa_res.ok, rsa_res.error

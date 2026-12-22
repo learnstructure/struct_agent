@@ -12,6 +12,8 @@ from struct_agent import (
     export_to_etabs,
     validate_model,
 )
+from rsa_helpers import asce7_function
+from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
 
 
 @pytest.fixture
@@ -286,8 +288,9 @@ def test_verification_preflight_receives_design_criteria(program, tmp_path):
     project.model.analysis_cases = [
         ModalAnalysis(id="MODAL", num_modes=3, mass_source_id="MS_ASCE7"),
         ResponseSpectrumAnalysis(
-            id="RSX", direction="x", modal_case_id="MODAL",
-            spectrum="design", design_level=True, spectrum_scale=1.0,
+            id="RSX", direction="x", modal_case_id="MODAL", function_id=asce7_function(project),
+            design=SeismicDesignParameters(**seismic_parameters_from_criteria(project.seismic_criteria, "x")),
+            spectrum_scale=1.0,
         ),
     ]
     result = verify_with_csi(project, program=program, program_path=tmp_path / "missing.exe")

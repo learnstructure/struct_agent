@@ -1,6 +1,6 @@
 """
 Shared constants, Rule 8 dropped-item helpers, unit/default helpers, and geometry/material predicates
-for deterministic model checks MC01–MC10.
+for deterministic model checks MC01–MC11.
 """
 
 from __future__ import annotations

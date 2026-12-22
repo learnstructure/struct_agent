@@ -38,6 +38,7 @@ from struct_agent.tools.loads import (
 from struct_agent.tools.model import create_frame_model, modify_project
 from struct_agent.tools.model_state import is_current
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
+from rsa_helpers import run_design_rsa
 
 GAMMA = 0.150 * 157.087464  # kN/m3 (150 pcf)
 CRITERIA = dict(sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0)
@@ -345,7 +346,7 @@ def test_the_elf_inputs_survive_a_response_spectrum_run():
 
     proj = _portal()
     assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
-    rsa = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x")
+    rsa = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", direction="x")
     assert rsa.ok, rsa.error
     assert _case(proj, "EQ_X").elf_record.inputs is not None
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok

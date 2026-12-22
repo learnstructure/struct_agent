@@ -12,6 +12,7 @@ from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
 from struct_agent.tools.model_state import is_current
 from tests.test_modal_case import _build_2d_frame_project, _build_3d_agent_project
+from rsa_helpers import run_design_rsa
 
 DT = 0.02
 ACC = [0.05 * math.sin(2.0 * math.pi * i * DT) for i in range(50)]
@@ -65,13 +66,13 @@ def test_rsa_with_modal_case_uses_the_mass_source_of_that_case():
     """CSI Analysis Reference Manual §17.21.3: a response spectrum case uses the mass source of its modal case."""
     proj, w_ms2 = _project_with_ms2_modal_case(with_ms1=True)
     assert calculate_mass_source(proj, mass_source="MS1").total_seismic_weight["x"] > w_ms2 * 1.01
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
+    res = run_design_rsa(proj, analysis_case_id="RSA", modal_case_id="MODAL",
                                 direction="x")
     assert res.ok, res.error
     assert "MS1" in {ms.id for ms in proj.model.mass_sources}
 
     ref_proj, _ = _project_with_ms2_modal_case(with_ms1=False)
-    ref = run_response_spectrum(ref_proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
+    ref = run_design_rsa(ref_proj, analysis_case_id="RSA", modal_case_id="MODAL",
                                 direction="x")
     assert ref.ok, ref.error
     assert res.data["fundamental_period"] == pytest.approx(ref.data["fundamental_period"], rel=1e-9)
@@ -85,7 +86,7 @@ def test_rsa_with_modal_case_uses_the_mass_source_of_that_case():
 
 def test_rsa_refuses_a_mass_source_that_differs_from_its_modal_case():
     proj, _ = _project_with_ms2_modal_case(with_ms1=True)
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
+    res = run_design_rsa(proj, analysis_case_id="RSA", modal_case_id="MODAL",
                                 direction="x", mass_source="MS1")
     assert not res.ok
     assert "Conflicting mass sources" in res.error.message
@@ -111,11 +112,11 @@ def _assert_conflict_refusal(res):
 def test_a_modal_case_uses_its_own_source_and_refuses_another():
     """The referenced modal source governs the analysis."""
     proj = _project_with_ms1_modal_case()
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
+    res = run_design_rsa(proj, analysis_case_id="RSA", modal_case_id="MODAL",
                                 direction="x", mass_source="MS_ASCE7")
     _assert_conflict_refusal(res)
     assert "RSA" not in proj.analysis_results
-    same = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
+    same = run_design_rsa(proj, analysis_case_id="RSA", modal_case_id="MODAL",
                                  direction="x", mass_source="MS1")
     assert same.ok, same.error
     assert same.data["mass_source"] == "MS1"

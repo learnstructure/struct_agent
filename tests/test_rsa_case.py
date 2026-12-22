@@ -24,6 +24,7 @@ from struct_agent.tools.loads import apply_gravity_loads
 from struct_agent.tools.model import create_frame_model
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 from struct_core import ResponseSpectrumAnalysis, parse_units
+from rsa_helpers import asce7_function, user_function, run_design_rsa
 
 
 def _frame_2d():
@@ -87,12 +88,13 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     assert define_modal_analysis(proj, "MOD_1", num_modes=6, mass_source_id="MS1").ok
 
     # Design spectrum: defaults for modal_combination, damping_ratio, eccentricity_ratio reported; Ax=1.0 reported
-    res_d = define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD_1")
+    res_d = define_response_spectrum_analysis(proj, "RSA_X", "x", asce7_function(proj), modal_case_id="MOD_1")
     assert res_d.ok, res_d.error
     assert res_d.data["action"] == "created"
     assert res_d.data["direction"] == "x"
-    assert res_d.data["spectrum"] == "design"
-    assert res_d.data["design_level"] is True
+    assert res_d.data["function_id"] == "ASCE7"
+    assert res_d.data["design"]["r_factor"] == 8.0 and res_d.data["design"]["sds"] == 0.8  # filled from criteria
+    assert any("filled from Project.seismic_criteria" in m for m in res_d.data["messages"])
     assert res_d.data["modal_combination"] == "CQC"
     assert res_d.data["damping_ratio"] == pytest.approx(0.05)
     assert res_d.data["eccentricity_ratio"] == pytest.approx(0.05)
@@ -111,22 +113,22 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     assert stored.spectrum_scale == pytest.approx(1.0, rel=1e-12)
     assert res_d.data["spectrum_scale"] == pytest.approx(1.0, rel=1e-12)
 
-    # User spectrum: elastic default (design_level=False) and design_level=True store spectrum_scale cleanly
+    # User function: elastic by default; design={} makes it design level; spectrum_scale is stored as given
     pts = [[0.0, 0.4], [0.2, 1.0], [1.0, 0.5], [4.0, 0.1]]
     res_u = define_response_spectrum_analysis(
-        proj, "RSA_U_EL", "y", "user", spectrum_points=pts, modal_combination="SRSS", eccentricity_ratio=0.0,
+        proj, "RSA_U_EL", "y", user_function(proj, pts), modal_combination="SRSS", eccentricity_ratio=0.0,
         spectrum_scale=1.35,
     )
     assert res_u.ok, res_u.error
-    assert res_u.data["design_level"] is False
+    assert res_u.data["design"] is None
     assert res_u.data["spectrum_scale"] == pytest.approx(1.35, rel=1e-12)
-    assert res_u.data["n_spectrum_points"] == 4
+    assert len(proj.model.get_spectrum_function(res_u.data["function_id"]).points) == 4
 
     res_u_dl = define_response_spectrum_analysis(
-        proj, "RSA_U_DL", "y", "user", spectrum_points=pts, design_level=True, spectrum_scale=1.25,
+        proj, "RSA_U_DL", "y", user_function(proj, pts), design={}, spectrum_scale=1.25,
     )
     assert res_u_dl.ok, res_u_dl.error
-    assert res_u_dl.data["design_level"] is True
+    assert res_u_dl.data["design"]["cd"] == 5.5
     assert res_u_dl.data["spectrum_scale"] == pytest.approx(1.25, rel=1e-12)
 
     # Delete RSA case and verify referenced ModalAnalysis cannot be deleted while referenced
@@ -137,23 +139,25 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     assert delete_analysis_case(proj, "MOD_1").ok
 
     # Refusals
-    assert not define_response_spectrum_analysis(proj, "BAD_DIR", "both", "design").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_DIR2", "W", "design").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_MC", "x", "design", modal_case_id="MISSING").ok
-    proj.model.analysis_cases.append(
-        ResponseSpectrumAnalysis(id="OTHER_RSA", direction="x", spectrum="user", spectrum_points=[(0.0, 0.5)], spectrum_scale=1.0)
-    )
-    assert not define_response_spectrum_analysis(proj, "BAD_MC2", "x", "design", modal_case_id="OTHER_RSA").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_U_NOPTS", "x", "user").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_D_PTS", "x", "design", spectrum_points=pts).ok
-    assert not define_response_spectrum_analysis(proj, "BAD_D_FALSE", "x", "design", design_level=False).ok
-    assert not define_response_spectrum_analysis(proj, "BAD_AX", "x", "design", diaphragm_ax={"D1": 4.0, "D2": 1.0}).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_DIR", "both", asce7_function(proj)).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_DIR2", "W", asce7_function(proj)).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_MC", "x", asce7_function(proj), modal_case_id="MISSING").ok
+    other_fn = user_function(proj, [(0.0, 0.5)])
+    assert define_response_spectrum_analysis(proj, "OTHER_RSA", "x", other_fn, eccentricity_ratio=0.0).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_MC2", "x", asce7_function(proj), modal_case_id="OTHER_RSA").ok
+    no_fn = define_response_spectrum_analysis(proj, "BAD_FN", "x", "NO_SUCH_FUNCTION")
+    assert not no_fn.ok and "define_response_spectrum_function" in no_fn.error.message
+    vertical = define_response_spectrum_analysis(proj, "BAD_Z", "z", asce7_function(proj), eccentricity_ratio=0.0)
+    assert not vertical.ok and "horizontal direction" in vertical.error.message
+    assert not define_response_spectrum_analysis(proj, "BAD_AX", "x", asce7_function(proj), diaphragm_ax={"D1": 4.0, "D2": 1.0}).ok
+
+    from struct_agent import define_response_spectrum_function
 
     proj_no_crit = _frame_3d(set_criteria=False)
-    assert not define_response_spectrum_analysis(proj_no_crit, "NO_CRIT_D", "x", "design").ok
-    assert not define_response_spectrum_analysis(
-        proj_no_crit, "NO_CRIT_U", "x", "user", spectrum_points=pts, design_level=True
-    ).ok
+    assert not define_response_spectrum_function(proj_no_crit, "ASCE7", "asce7_22_two_period").ok
+    no_crit = define_response_spectrum_analysis(proj_no_crit, "NO_CRIT_U", "x", user_function(proj_no_crit, pts),
+                                                design={})
+    assert not no_crit.ok and "Project.seismic_criteria is not set" in no_crit.error.message
 
 
 def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_mass_source():
@@ -172,7 +176,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         proj_stored,
         "RSA_X",
         "x",
-        "design",
+        asce7_function(proj_stored),
         modal_case_id="MOD_LIGHT",
         modal_combination="CQC",
         damping_ratio=0.04,
@@ -184,10 +188,8 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         proj_stored,
         "RSA_USER_Y",
         "y",
-        "user",
+        user_function(proj_stored, pts),
         modal_case_id="MOD_HEAVY",
-        spectrum_points=pts,
-        design_level=False,
         spectrum_scale=1.1,
         modal_combination="SRSS",
         eccentricity_ratio=0.0,
@@ -200,10 +202,9 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
     assert res_s.data["stored_case_id"] == "RSA_X"
     assert res_s.data["mass_source"] == "MS_LIGHT"
 
-    res_e = run_response_spectrum(
+    res_e = run_design_rsa(
         proj_explicit,
         analysis_case_id="ADHOC_X",
-        spectrum="design",
         direction="x",
         modal_case_id="MOD_LIGHT",
         modal_combination="CQC",
@@ -230,9 +231,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
     res_eu = run_response_spectrum(
         proj_explicit,
         analysis_case_id="ADHOC_UY",
-        spectrum="user",
         spectrum_curve=pts,
-        design_level=False,
         spectrum_scale=1.1,
         direction="y",
         modal_case_id="MOD_HEAVY",
@@ -252,8 +251,6 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         {"damping_ratio": 0.05},
         {"eccentricity_ratio": 0.0},
         {"diaphragm_ax": {"D1": 1.0, "D2": 1.0}},
-        {"spectrum": "user"},
-        {"design_level": False},
         {"spectrum_scale": 1.5},
         {"modal_case_id": "MOD_HEAVY"},
         {"n_modes": 4},
@@ -277,7 +274,7 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
             proj_pair,
             cid,
             dir_ch,
-            "design",
+            asce7_function(proj_pair),
             modal_case_id="MOD1",
             modal_combination="CQC",
             damping_ratio=0.05,
@@ -293,10 +290,9 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
     assert res_pair.data["stored_case_id"] == "RSA_X"
     assert res_pair.data["paired_case_id"] == "RSA_Y"
 
-    res_both = run_response_spectrum(
+    res_both = run_design_rsa(
         proj_ref,
         analysis_case_id="RSA_X",
-        spectrum="design",
         direction="both",
         modal_case_id="MOD1",
         modal_combination="CQC",
@@ -307,7 +303,7 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
     assert res_both.ok, res_both.error
 
     # Identical stored keys, base shears, scaling, and forces
-    assert set(proj_ref.analysis_results) == {"RSA_X"}
+    assert set(proj_ref.analysis_results) == {"RSA_X_X", "RSA_X_Y"}  # the helper defines and runs a stored pair
     assert set(proj_pair.analysis_results) == {"RSA_X", "RSA_Y"}
     assert proj_pair.analysis_results["RSA_X"].rsa_centered_result is not None
     assert proj_pair.analysis_results["RSA_X"].rsa_static_torsion_result is not None
@@ -327,7 +323,7 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
 
     # Pairs differing in any field are refused naming the differing field
     assert define_response_spectrum_analysis(
-        proj_pair, "RSA_X2", "x", "design", modal_case_id="MOD1", diaphragm_ax={"D1": 1.0, "D2": 1.3}
+        proj_pair, "RSA_X2", "x", asce7_function(proj_pair), modal_case_id="MOD1", diaphragm_ax={"D1": 1.0, "D2": 1.3}
     ).ok
     same_dir = run_response_spectrum(proj_pair, analysis_case_id="RSA_X", paired_case_id="RSA_X2")
     assert not same_dir.ok
@@ -342,36 +338,37 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
         p = copy.deepcopy(proj_ref)
         base_kw = dict(modal_case_id="MOD1", modal_combination="CQC", damping_ratio=0.05, eccentricity_ratio=0.05,
                        diaphragm_ax={"D1": 1.0, "D2": 1.3})
-        assert define_response_spectrum_analysis(p, "RSA_X", "x", "design", **base_kw).ok
+        assert define_response_spectrum_analysis(p, "RSA_X", "x", asce7_function(p), **base_kw).ok
         base_kw.update(kwargs)
-        assert define_response_spectrum_analysis(p, "RSA_Y_DIFF", "y", "design", **base_kw).ok
+        assert define_response_spectrum_analysis(p, "RSA_Y_DIFF", "y", asce7_function(p), **base_kw).ok
         fail = run_response_spectrum(p, analysis_case_id="RSA_X", paired_case_id="RSA_Y_DIFF")
         assert not fail.ok
         assert expected_field in fail.error.message
 
     # spectrum_scale mismatch on both design and user pairs
     p_dl_sf = copy.deepcopy(proj_ref)
-    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DX", "x", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
-    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DY", "y", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.2).ok
+    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DX", "x", asce7_function(p_dl_sf), modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DY", "y", asce7_function(p_dl_sf), modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.2).ok
     fail_dl_sf = run_response_spectrum(p_dl_sf, analysis_case_id="RSA_DX", paired_case_id="RSA_DY")
     assert not fail_dl_sf.ok
     assert "spectrum_scale" in fail_dl_sf.error.message
 
     pts = [[0.0, 0.4], [1.0, 0.5]]
     p_sf = copy.deepcopy(proj_ref)
-    assert define_response_spectrum_analysis(p_sf, "RSA_UX", "x", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
-    assert define_response_spectrum_analysis(p_sf, "RSA_UY", "y", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.5).ok
+    assert define_response_spectrum_analysis(p_sf, "RSA_UX", "x", user_function(p_sf, pts), modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(p_sf, "RSA_UY", "y", user_function(p_sf, pts), modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.5).ok
     fail_sf = run_response_spectrum(p_sf, analysis_case_id="RSA_UX", paired_case_id="RSA_UY")
     assert not fail_sf.ok
     assert "spectrum_scale" in fail_sf.error.message
 
 
-def test_d14_design_rsa_follows_criteria_r_and_ie_change_at_run_time():
-    """D14 reproduction: R=8 -> R=5 in seismic_criteria marks case stale and scales unscaled base shear by 8/5."""
+def test_d14_design_rsa_follows_the_r_of_its_design_block_not_the_criteria():
+    """D27 S3a: R = 8 -> 5 in the criteria leaves the case current (it holds its own R) and lists it as differing;
+    defining the case again fills R = 5, stales it, and the unscaled base shear becomes 8/5 times larger (D14)."""
     proj = _frame_3d()
     g = float(parse_units(proj.units).gravity_acceleration)
     assert define_modal_analysis(proj, "MOD_1", mass_source_id="MS_ASCE7", num_modes=6).ok
-    res_def = define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD_1")
+    res_def = define_response_spectrum_analysis(proj, "RSA_X", "x", asce7_function(proj), modal_case_id="MOD_1")
     assert res_def.ok, res_def.error
     assert res_def.data["spectrum_scale"] == pytest.approx(1.0)
 
@@ -395,8 +392,14 @@ def test_d14_design_rsa_follows_criteria_r_and_ie_change_at_run_time():
         redundancy_factor=1.0,
     ).ok
     st = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
-    assert st["RSA_X"]["status"] == "stale"
-    assert st["RSA_X"]["reason_codes"] == ["seismic_criteria_changed"]  # C14: the criteria, not the model
+    assert st["RSA_X"]["status"] == "current"
+    from struct_core import seismic_definition_differences
+
+    assert {(r.definition_id, r.field) for r in seismic_definition_differences(proj)} == {
+        ("RSA_X", "system_type"), ("RSA_X", "r_factor"), ("RSA_X", "cd")}
+    assert define_response_spectrum_analysis(proj, "RSA_X", "x", "ASCE7", modal_case_id="MOD_1").ok
+    st = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
+    assert (st["RSA_X"]["status"], st["RSA_X"]["reason_codes"]) == ("stale", ["case_definition_changed"])
 
     # Re-run succeeds with updated R=5 and unscaled modal base shear = (8/5) * vt1
     r2 = run_response_spectrum(proj, analysis_case_id="RSA_X")
@@ -413,8 +416,8 @@ def test_rsa_analysis_case_statuses_lifecycle():
     proj = _frame_3d()
     assert define_mass_source(proj, name="MS1", factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MOD1", num_modes=6, mass_source_id="MS1").ok
-    assert define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD1").ok
-    assert define_response_spectrum_analysis(proj, "RSA_Y", "y", "design", modal_case_id="MOD1").ok
+    assert define_response_spectrum_analysis(proj, "RSA_X", "x", asce7_function(proj), modal_case_id="MOD1").ok
+    assert define_response_spectrum_analysis(proj, "RSA_Y", "y", asce7_function(proj), modal_case_id="MOD1").ok
 
     # not_run before running
     st0 = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
@@ -428,7 +431,7 @@ def test_rsa_analysis_case_statuses_lifecycle():
     assert st1["RSA_Y"]["status"] == "current"
 
     # Editing RSA_X case definition stales RSA_X (case_definition_changed)
-    assert define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD1", damping_ratio=0.03).ok
+    assert define_response_spectrum_analysis(proj, "RSA_X", "x", asce7_function(proj), modal_case_id="MOD1", damping_ratio=0.03).ok
     st2 = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
     assert st2["RSA_X"]["status"] == "stale"
     assert "case_definition_changed" in st2["RSA_X"]["reason_codes"]
@@ -452,12 +455,13 @@ def test_2d_rsa_result_type_and_spectrum_curve_through_llm_schema():
     by_name = {s["function"]["name"]: s for s in ENGINEERING_TOOL_SCHEMAS}
     rsa_props = by_name["run_response_spectrum"]["function"]["parameters"]["properties"]
     assert "spectrum_curve" in rsa_props
-    assert "spectrum_points" in by_name["define_response_spectrum_analysis"]["function"]["parameters"]["properties"]
-    assert "spectrum_points" not in rsa_props  # one name per tool; spectrum_curve on run_response_spectrum
+    assert "function_id" in by_name["define_response_spectrum_analysis"]["function"]["parameters"]["properties"]
+    assert "points" in by_name["define_response_spectrum_function"]["function"]["parameters"]["properties"]
+    assert "function_id" not in rsa_props  # an ad hoc run takes a curve; a stored case names its function
 
     norm, norm_warnings = normalize_tool_arguments(
         "run_response_spectrum",
-        {"analysis_case_id": "RSA_2D", "spectrum": "user", "spectrum_curve": pts, "direction": "x"},
+        {"analysis_case_id": "RSA_2D", "spectrum_curve": pts, "direction": "x"},
     )
     assert norm_warnings is None
     assert norm["spectrum_curve"] == pts

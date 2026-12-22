@@ -18,7 +18,7 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-22T00:35:59.201197+00:00"
+    "created_at": "2026-12-22T04:56:31.373390+00:00"
    },
    "model": {
     "dimension": "3D",
@@ -911,11 +911,30 @@
       "modal_combination": "CQC",
       "damping_ratio": 0.05,
       "modal_case_id": "MODAL",
-      "spectrum": "user",
-      "design_level": false,
+      "function_id": "ASCE7",
       "spectrum_scale": 1.0,
-      "function_name": "ASCE7",
-      "spectrum_points": [
+      "design": null,
+      "eccentricity_ratio": 0.0,
+      "diaphragm_ax": {},
+      "paired_case_id": null
+     }
+    ],
+    "mass_sources": [
+     {
+      "id": "MS1",
+      "name": "Default Mass Source",
+      "include_element_mass": true,
+      "include_added_mass": true,
+      "factors": [],
+      "lateral_only": false,
+      "generated_by": null
+     }
+    ],
+    "response_spectrum_functions": [
+     {
+      "kind": "user",
+      "id": "ASCE7",
+      "points": [
        [
         0.0,
         0.4
@@ -1537,20 +1556,7 @@
         0.032
        ]
       ],
-      "eccentricity_ratio": 0.0,
-      "diaphragm_ax": {},
-      "paired_case_id": null
-     }
-    ],
-    "mass_sources": [
-     {
-      "id": "MS1",
-      "name": "Default Mass Source",
-      "include_element_mass": true,
-      "include_added_mass": true,
-      "factors": [],
-      "lateral_only": false,
-      "generated_by": null
+      "damping_ratio": 0.05
      }
     ]
    },
@@ -1580,7 +1586,7 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-22T00:35:59.201197+00:00"
+    "created_at": "2026-12-22T04:56:31.373390+00:00"
    },
    "model": {
     "dimension": "3D",
@@ -2541,7 +2547,8 @@
       "lateral_only": false,
       "generated_by": null
      }
-    ]
+    ],
+    "response_spectrum_functions": []
    },
    "analysis_results": {},
    "design_results": {},
@@ -2569,7 +2576,7 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-22T00:35:59.201197+00:00"
+    "created_at": "2026-12-22T04:56:31.380176+00:00"
    },
    "model": {
     "dimension": "2D",
@@ -3220,7 +3227,8 @@
       "lateral_only": false,
       "generated_by": null
      }
-    ]
+    ],
+    "response_spectrum_functions": []
    },
    "analysis_results": {},
    "design_results": {},

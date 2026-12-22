@@ -162,8 +162,7 @@ def _unheld_named_values() -> list:
 
 def _json_default_problems() -> list:
     """A JSON "default" equals the tool's parameter default, or, where the tool takes None and applies a default of
-    defaults.py (and reports it), that default's value; for a user spectrum's ``design_level``, the tool's own rule
-    (None is elastic, False; the studio's RSA case editor reads it with ``schema_default``)."""
+    defaults.py (and reports it), that default's value."""
     from struct_agent.vision.schemas import FloorPlanDraft
     from tests.test_tool_contracts import _runner_tool_map
 
@@ -175,7 +174,6 @@ def _json_default_problems() -> list:
                     ("define_response_spectrum_analysis", "modal_combination"): D.MODAL_COMBINATION.value,
                     ("define_response_spectrum_analysis", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("define_response_spectrum_analysis", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
-                    ("define_response_spectrum_analysis", "design_level"): False,
                     ("create_model_from_plan_draft", "units"): FloorPlanDraft.model_fields["units"].default}
     # Reported, not changed in M2a: the plan draft's support, read by vision/schemas.py
     known = {("create_model_from_plan_draft", "base_support")}

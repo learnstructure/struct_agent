@@ -1,12 +1,9 @@
-"""A change of Project.seismic_criteria stales exactly the results that read the criteria (studio plan C14).
+"""A change of Project.seismic_criteria stales no analysis result (D27 S3a, decision 2).
 
-Before C14 the criteria were part of the stamp every analysis result shares (``model_state.model_fingerprint``): a
-change of R made every result stale as "the model changed", modal ones included, although a rerun gives the same
-periods (found by the Phase 3 chain test, M6). The criteria are now a named part of the case stamp of the runs that
-read them, with their own reason: a static run of a model with struct_load ELF patterns (``recompute_generated_loads``
-recomputes their story forces), a design-level response spectrum run (D14, §12.9.1.4), and an elastic response
-spectrum run with a design envelope (the combination values only: S_DS, SDC, E_v, rho). A modal or time history run,
-and a static run without ELF patterns, read none of them. Design results keep the criteria in their stamp.
+C14 made the criteria a named part of the case stamp of the runs that read them. Since D27 S3a no analysis reads
+them: every ELF pattern and design-level response spectrum case holds its own seismic parameters, which its own case
+stamp covers. The design still reads the criteria (Chapter 18 frame type, system limits, rho, E_v, allowable drift),
+so the design stamp keeps them, and run_design refuses a case whose parameters differ from the criteria.
 """
 
 from __future__ import annotations
@@ -26,8 +23,8 @@ from struct_agent.tools.loads import apply_seismic_loads, generate_load_combinat
 from struct_agent.tools.model_state import is_current, stale_reasons
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
 from tests.test_rsa_case import _frame_2d, _frame_3d
+from rsa_helpers import asce7_function
 
-CRITERIA_REASON = "seismic_criteria_changed"
 USER_SPECTRUM = [(0.0, 0.4), (0.5, 0.4), (1.0, 0.2), (3.0, 0.07)]  # Sa in g, elastic
 DT = 0.02
 ACC = [0.05 * math.sin(2.0 * math.pi * i * DT) for i in range(50)]
@@ -43,10 +40,10 @@ def _reasons(project, *keys):
 
 
 def _elastic_rsa(project, case_id, **kw):
-    res = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id=case_id, spectrum="user", spectrum_curve=USER_SPECTRUM,
+    res = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id=case_id, spectrum_curve=USER_SPECTRUM,
                                 direction="x", **kw)
     assert res.ok, res.error
-    assert res.data["design_level"] is False and res.data["elf_scaling"]["applied"] is False  # elastic, unscaled
+    assert res.data["design"] is False and res.data["elf_scaling"]["applied"] is False  # elastic, unscaled
     return res
 
 
@@ -58,12 +55,12 @@ def _frame_3d_with_elf_modal_and_rsa():
     assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="both").ok
     assert generate_load_combinations(project).ok
     assert define_modal_analysis(project, "MODAL", mass_source_id="MS_ASCE7", num_modes=6).ok
-    assert define_response_spectrum_analysis(project, "RSX", "x", "design", modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(project, "RSX", "x", asce7_function(project), modal_case_id="MODAL").ok
     assert generate_load_combinations(project).ok
     assert run_analysis(project).ok
     assert run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="MODAL", analysis_type="modal").ok
     rsx = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX")
-    assert rsx.ok and rsx.data["design_level"] is True and rsx.data["elf_scaling"]["applied"] is True
+    assert rsx.ok and rsx.data["design"] is True and rsx.data["elf_scaling"]["applied"] is True
     _elastic_rsa(project, "RU", modal_case_id="MODAL")
     assert "RU_design" not in project.analysis_results
     assert run_design(project, design_case_id="D").ok
@@ -71,35 +68,30 @@ def _frame_3d_with_elf_modal_and_rsa():
     return project
 
 
-def test_a_changed_r_stales_the_elf_static_and_design_level_rsa_results_and_leaves_modal_current():
+def test_a_changed_r_leaves_every_analysis_result_current_and_stales_the_design():
     project = _frame_3d_with_elf_modal_and_rsa()
-    static_keys = ("Dead", "EQ_X", "EQ_Y")
     assert set_seismic_criteria(project, r_factor_x=7.0).ok
 
     rows = _statuses(project)
-    assert (rows["MODAL"]["status"], rows["RU"]["status"]) == ("current", "current")
-    assert _reasons(project, "MODAL", "RU") == {"MODAL": [], "RU": []}
-    for key in (*static_keys, "RSX"):
-        assert (rows[key]["status"], rows[key]["reason_codes"], rows[key]["reason"]) == (
-            "stale", [CRITERIA_REASON], "the seismic criteria changed"), key
+    assert {k: rows[k]["status"] for k in ("MODAL", "RU", "RSX", "Dead", "EQ_X", "EQ_Y")} == dict.fromkeys(
+        ("MODAL", "RU", "RSX", "Dead", "EQ_X", "EQ_Y"), "current")
 
-    # The design keeps the criteria in its stamp (Chapter 18 reads them): stale, and run_design refuses S
+    # The design keeps the criteria in its stamp (Chapter 18 reads them): stale. run_design refuses first the cases
+    # whose parameters now differ from the criteria (the ELF patterns and RSX were filled with R = 8)
     assert stale_reasons(project, project.design_results["D"]) == ["model_changed"]
     refused = run_design(project, design_case_id="D2")
-    assert not refused.ok and "stale" in refused.error.message
+    assert not refused.ok and refused.error.error_type == "seismic_definition_differs"
+    assert "r_factor" in refused.error.message
 
-    # R back to 8 (now stated by the user, not read from Table 12.2-1): every analysis result is current again, since
-    # no analysis reads where a value came from (SeismicCriteria.sources)
+    # R back to 8: the definitions agree again and the design is current
     assert set_seismic_criteria(project, r_factor_x=8.0).ok
-    assert project.seismic_criteria.sources["systems.x.r_factor"].kind == "user"
     assert {s["status"] for s in _statuses(project).values()} == {"current"}
 
 
-def test_a_changed_rho_stales_an_elastic_rsa_with_a_design_envelope_and_leaves_modal_current():
+def test_a_changed_rho_leaves_the_analysis_results_current():
     project = _frame_3d_with_elf_modal_and_rsa()
     assert set_seismic_criteria(project, redundancy_factor_x=1.3).ok
-    assert _reasons(project, "MODAL", "RU", "RSX", "Dead") == {
-        "MODAL": [], "RU": [], "RSX": [CRITERIA_REASON], "Dead": [CRITERIA_REASON]}
+    assert _reasons(project, "MODAL", "RU", "RSX", "Dead") == dict.fromkeys(("MODAL", "RU", "RSX", "Dead"), [])
 
 
 def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_results_current():
@@ -116,7 +108,8 @@ def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_result
     assert {_statuses(project)[k]["status"] for k in keys} == {"current"}
 
     assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x").ok
-    assert _reasons(project, "Dead", "TH") == {"Dead": ["model_changed", "mass_source_changed"], "TH": ["model_changed"]}
+    # A new ELF pattern is a model change for every result; its mass source is a part of its own stamp only
+    assert _reasons(project, "Dead", "TH") == {"Dead": ["model_changed"], "TH": ["model_changed"]}
 
 
 def test_ad_hoc_elastic_rsa_does_not_read_criteria():

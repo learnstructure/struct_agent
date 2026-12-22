@@ -1,5 +1,5 @@
 """
-Registry and runner for deterministic model checks MC01–MC10.
+Registry and runner for deterministic model checks MC01–MC11.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from .common import CheckSpec, _dropped_by_kinds
 from .joints import check_mc01, check_mc02, check_mc03, check_mc04
 from .loads import check_mc05, check_mc07
 from .mass import check_mc06
+from .seismic_definitions import check_mc11
 from .stiffness import check_mc09, check_mc10
 
 CHECK_REGISTRY: Dict[str, CheckSpec] = {
@@ -75,6 +76,13 @@ CHECK_REGISTRY: Dict[str, CheckSpec] = {
         title="Rigid diaphragm assumption",
         basis="ASCE 7-22 §12.3.1.2, Table 12.3-1",
         func=check_mc10,
+    ),
+    "MC11": CheckSpec(
+        check_id="MC11",
+        title="Seismic definitions and the project criteria",
+        basis="D27 decision 2: each ELF pattern, design spectrum function, and design-level response spectrum case "
+              "holds its own parameters; ASCE 7-22 §11.4, §12.2.1 (project criteria)",
+        func=check_mc11,
     ),
 }
 

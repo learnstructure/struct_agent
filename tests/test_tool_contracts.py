@@ -231,7 +231,7 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     rsa_fn = by_name["run_response_spectrum"]
     rsa_desc = rsa_fn["description"]
     rsa_props = rsa_fn["parameters"]["properties"]
-    assert {"spectrum", "design_level", "modal_case_id"} <= set(rsa_props)
+    assert {"spectrum_curve", "modal_case_id"} <= set(rsa_props) and not {"spectrum", "design" + "_level"} & set(rsa_props)
     assert not (
         {"sds", "sd1", "tl", "site_class", "r_factor", "importance_factor", "system_type", "s1", "risk_category"}
         & set(rsa_props)
