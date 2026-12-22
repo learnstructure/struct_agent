@@ -367,7 +367,7 @@ def _build_3d_diaphragm_project(*, asymmetric_mass: bool = True):
                 n.added_mass = NodalMass(ux=2500.0, uy=2500.0, uz=2500.0)
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_seismic_loads(proj, direction="both").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok
     assert generate_load_combinations(proj).ok
     return proj
 
@@ -393,7 +393,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
 
     # 2. Modal analysis (uses structure.influence_vector & expand_displacements)
     mod_res = run_analysis(
-        proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=6
+        proj, mass_source="MS_ASCE7", analysis_case_id="MODAL", analysis_type="modal", num_modes=6
     )
     assert mod_res.ok, mod_res.error
     assert mod_res.data["n_modes"] == 6
@@ -404,7 +404,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
 
     # 3. Response spectrum analysis + _rsa_support_reactions + _rsa_story_response + _rsa_drift_checks
     rsa_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA",
         spectrum="design",
         direction="both",
@@ -422,6 +422,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
 
     st_chk = fem3d_model_from_core(
         proj,
+        mass_source="MS_ASCE7",
     )
     st_chk.number_dofs()
     st_chk.apply_boundary_conditions()
@@ -435,7 +436,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
 
     # 4. Time-history analysis (uses structure.expand_displacements & influence_vector)
     th_res = run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="TH_X",
         ground_motion="elcentro",
         direction="x",
@@ -449,18 +450,23 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
 
     # 5. Mocked verify_with_csi preserves diaphragms & cracked modifiers across deep-copy dispatch
     import struct_link.compare as cmp_mod
-    from struct_core import MassSource
+    from struct_core import MassSource, ModalAnalysis
     from struct_link.compare import CaseComparison, ComparisonReport, QuantityComparison
 
-    # proj carries Node.mass > 0 with MS_ASCE7 (include_element_mass=False, include_added_mass=True),
-    # which CSI export refuses because CSI couples element and added mass under mass sources.
-    blocked_res = verify_with_csi(proj, program="sap2000", include_modal=True)
+    # CSI couples element and added mass. Select an added-only source for the refusal check.
+    blocked = proj.model_copy(deep=True)
+    blocked.model.mass_sources.append(
+        MassSource(id="ADDED", include_element_mass=False, include_added_mass=True)
+    )
+    blocked.model.analysis_cases = [ModalAnalysis(id="MODAL", num_modes=6, mass_source_id="ADDED")]
+    blocked_res = verify_with_csi(blocked, program="sap2000", include_modal=True)
     assert not blocked_res.ok
+    assert blocked_res.error.error_type == "unsupported_model"
 
     proj_csi = _build_3d_diaphragm_project(asymmetric_mass=True)
-    proj_csi.model.mass_source = MassSource(
+    proj_csi.model.mass_sources.append(MassSource(
         id="MS_CSI", include_element_mass=True, include_added_mass=True
-    )
+    ))
     assert apply_aci_stiffness_modifiers(proj_csi, mode="aci_cracked").ok
     assert run_analysis(
         proj_csi,
@@ -468,7 +474,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
         load_case_id="EQ_X",
     ).ok
     assert run_analysis(
-        proj_csi,
+        proj_csi, mass_source="MS_CSI",
         analysis_case_id="MODAL",
         analysis_type="modal",
         num_modes=6,
@@ -550,11 +556,11 @@ def test_verify_with_csi_live_sap2000_with_rigid_diaphragms():
     assert len(proj.model.diaphragms) == 1
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_seismic_loads(proj, direction="x").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
     assert generate_load_combinations(proj).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert run_analysis(proj, analysis_type="static").ok
-    assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal", num_modes=3).ok
+    assert run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="MODAL", analysis_type="modal", num_modes=3).ok
 
     vres = verify_with_csi(proj, program="sap2000", include_modal=True)
     assert program_pids("SAP2000.exe") - pre == set()

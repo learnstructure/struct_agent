@@ -109,8 +109,8 @@ def _validate_entries(model: StructuralModel, patterns: Any) -> List[Tuple[LoadC
 
 
 def _all_mass_sources(model: StructuralModel) -> List[Any]:
-    """The active mass source and the defined ones, each object once."""
-    sources = ([model.mass_source] if model.mass_source is not None else []) + list(model.mass_sources)
+    """The defined mass sources, each object once."""
+    sources = model.mass_sources
     unique: List[Any] = []
     for ms in sources:
         if not any(ms is seen for seen in unique):

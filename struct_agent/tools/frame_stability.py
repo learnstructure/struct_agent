@@ -34,9 +34,8 @@ from struct_interpret.asce7_22.drift_stability import (
 )
 
 
-
 def _project_units(project: Any) -> Any:
-    units = getattr(project, "units", None) or getattr(getattr(project, "metadata", None), "units", None)
+    units = project.units
     return parse_units(units or "kN, m")
 
 

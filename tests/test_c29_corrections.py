@@ -62,7 +62,7 @@ def _build_3d_rsa_project(*, with_diaphragm: bool = False):
 
 def _max_abs_mz(res) -> float:
     return max(
-        abs(st.Mz)
+        abs(st.M3)
         for er in res.element_results.values()
         for st in er.forces
     )
@@ -82,7 +82,7 @@ def _round_trip_json(proj: Project) -> Project:
 def _station_tuple_map(res):
     return {
         str(eid): [
-            (round(s.station, 9), s.P, s.Vy, s.Vz, s.T, s.My, s.Mz)
+            (round(s.station, 9), s.P, s.V2, s.V3, s.T, s.M2, s.M3)
             for s in er.forces
         ]
         for eid, er in sorted(res.element_results.items(), key=lambda item: str(item[0]))
@@ -360,12 +360,11 @@ def test_b3_selected_rsa_combo_independent_of_active_case_and_preserves_footings
         LoadCombination(id=dup_id, factors=list(orig_comb.factors), kind="strength", method="LRFD")
     )
 
-    ref_my = _eval(proj, orig_id).element_results["C_1_1_1"].forces[0].My
+    ref_my = _eval(proj, orig_id).element_results["C_1_1_1"].forces[0].M2
     assert ref_my == pytest.approx(expected_my_col, rel=1e-9)
 
     designs = {}
     for ref_case in ("Static_1", "RSX", "RSY", None):
-        proj.active_analysis_case = ref_case
         label = f"D_{ref_case or 'NONE'}"
         dres = run_design(proj, design_case_id=label, combination_ids=[dup_id])
         assert dres.ok, (ref_case, dres.error)

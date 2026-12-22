@@ -130,7 +130,7 @@ def test_export_sap2000_allow_partial_export_flag(tmp_path):
     mat = ElasticMaterial(id="E1", E=3e7, nu=0.2)
     sec = RectangularSection(id="S1", material_id="E1", b=0.3, h=0.3)
     supports = [Support(node_id="1", ux=True, uy=True, uz=True, rx=True, ry=True, rz=True, ky=1000.0)]
-    model = StructuralModel(units="kN, m", nodes=nodes, materials=[mat], sections=[sec], supports=supports)
+    model = StructuralModel( nodes=nodes, materials=[mat], sections=[sec], supports=supports)
     proj = Project(model=model, units="kN, m")
 
     out_s2k = tmp_path / "spring_out.s2k"
@@ -186,7 +186,7 @@ def _build_analyzed_frame_project(
             redundancy_factor=1.0,
         ).ok
         assert apply_seismic_loads(
-            proj,
+            proj, mass_source_id="MS_ASCE7",
             direction="x",
             distribution="uniform",
         ).ok
@@ -204,7 +204,7 @@ def _build_analyzed_frame_project(
         proj.second_order_method = "aci_moment_magnification"
     if run_modal:
         assert run_analysis(
-            proj,
+            proj, mass_source="MS_ASCE7",
             analysis_case_id="MODAL",
             analysis_type="modal",
             include_shear_deformation=include_shear_deformation,
@@ -243,7 +243,7 @@ def _build_analyzed_3d_frame_project():
     assert r_stat.ok, r_stat.error
 
     r_mod = run_analysis(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="MODAL",
         analysis_type="modal",
         num_modes=6,
@@ -271,6 +271,27 @@ def test_verify_with_csi_refuses_missing_project_and_unsupported_program():
     assert not res_etabs_2d.ok
     assert res_etabs_2d.error.error_type == "unsupported_model"
     assert "3D" in res_etabs_2d.error.message or "vertical_axis" in res_etabs_2d.error.message
+
+
+@pytest.mark.parametrize("program", ["etabs", "sap2000"])
+def test_verification_preflight_receives_design_criteria(program, tmp_path):
+    from struct_agent import set_seismic_criteria, verify_with_csi
+    from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
+
+    project = _build_analyzed_3d_frame_project()
+    assert set_seismic_criteria(
+        project, sds=0.8, sd1=0.4, system_type="rc_smf", risk_category="II",
+        r_factor=8.0, redundancy_factor=1.0,
+    ).ok
+    project.model.analysis_cases = [
+        ModalAnalysis(id="MODAL", num_modes=3, mass_source_id="MS_ASCE7"),
+        ResponseSpectrumAnalysis(
+            id="RSX", direction="X", modal_case_id="MODAL",
+            spectrum="design", design_level=True, spectrum_scale=1.0,
+        ),
+    ]
+    result = verify_with_csi(project, program=program, program_path=tmp_path / "missing.exe")
+    assert result.error.error_type == "csi_unavailable", result.error.message
 
 
 def test_verify_with_csi_etabs_unavailable_and_mocked_dispatch(tmp_path, monkeypatch):
@@ -408,7 +429,7 @@ def test_verify_with_csi_refuses_unsupported_push_objects_before_sap2000_check(t
     from struct_agent import verify_with_csi
 
     model = StructuralModel(
-        units="kN, m",
+
         nodes=[Node(id="1", x=0.0, y=0.0), Node(id="2", x=4.0, y=0.0)],
         materials=[ElasticMaterial(id="M1", E=2e8, nu=0.3)],
         sections=[RectangularSection(id="S1", material_id="M1", b=0.2, h=0.2)],
@@ -438,7 +459,7 @@ def test_verify_with_csi_refuses_shell_models_before_sap2000_check(tmp_path):
     from struct_agent import verify_with_csi
 
     model = StructuralModel(
-        units="kN, m",
+
         dimension="3D",
         vertical_axis="Z",
         nodes=[
@@ -537,10 +558,10 @@ def test_verify_with_csi_uses_stored_cracked_results_and_modal_without_mutating_
     # Deep copy pushed to SAP2000 must carry ACI cracked I2/I3 modifiers and ModalAnalysis('MODAL')
     csi_model = captured["proj"].model
     assert any(ac.id == "MODAL" and ac.type == "modal" and ac.num_modes == 3 for ac in csi_model.analysis_cases)
-    # The stored MODAL result was solved with the automatic ASCE 7-22 source (no stored case, no active source); the
+    # The stored MODAL result used MS_ASCE7. The
     # program gets the same one as its only, default mass source (C13)
     assert captured["mass_source"].id == "MS_ASCE7"
-    assert csi_model.mass_source == captured["mass_source"] and csi_model.mass_sources == [captured["mass_source"]]
+    assert csi_model.mass_sources == [captured["mass_source"]]
     from struct_core import classify_frame_members
 
     roles = classify_frame_members(csi_model)
@@ -615,7 +636,6 @@ def test_verify_with_csi_second_order_magnified_combinations_and_runner_dispatch
             yield self.generate(messages)
 
     proj = _build_analyzed_frame_project(cracked=True, second_order=True, with_lateral=True)
-    proj.active_analysis_case = "Dead"
 
     def fake_verify(
         proj_arg,
@@ -779,7 +799,6 @@ def test_verify_with_csi_live_second_order_and_shear_override():
         with_lateral=True,
         include_shear_deformation=True,
     )
-    proj.active_analysis_case = "Dead"
 
     orig_mods = {el.id: dict(el.stiffness_modifiers or {}) for el in proj.model.elements}
     orig_shear = {el.id: el.include_shear_deformation for el in proj.model.elements}
@@ -829,9 +848,8 @@ def _build_unequal_3d_frame_project(*, lateral_only: bool = False):
         node.added_mass = am
 
     ms = MassSource(id="MS_DIR", include_element_mass=True, include_added_mass=True, lateral_only=lateral_only)
-    proj.model.mass_source = ms
     proj.model.mass_sources = [ms]
-    proj.model.analysis_cases = [ModalAnalysis(id="MODAL", num_modes=6)]
+    proj.model.analysis_cases = [ModalAnalysis(mass_source_id=ms.id, id="MODAL", num_modes=6)]
 
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, two_way=True).ok
     assert run_analysis(proj, analysis_type="static").ok
@@ -856,7 +874,7 @@ def test_verify_with_csi_forwards_six_components_and_lateral_only(monkeypatch):
 
     def fake_etabs_verify(project, **kwargs):
         captured["masses"] = {str(n.id): n.added_mass.components() for n in project.model.nodes}
-        captured["lateral_only"] = project.model.mass_source.lateral_only
+        captured["lateral_only"] = project.model.mass_sources[0].lateral_only
         return ComparisonReport(
             program="ETABS",
             program_version="23.3.2",

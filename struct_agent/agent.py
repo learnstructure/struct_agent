@@ -24,7 +24,6 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     DistributedLoad,
-    LinearStaticAnalysis,
     LoadCase,
     Node,
     Project,
@@ -211,7 +210,6 @@ class StructAgent:
             load_type="dead",
             element_loads=[DistributedLoad(element_id=2, wy=-25.0)],
         )
-        analysis_case = LinearStaticAnalysis(id="Static_1", load_case_id="Gravity")
 
         return StructuralModel(
             nodes=nodes,
@@ -220,7 +218,6 @@ class StructAgent:
             elements=elements,
             supports=supports,
             load_cases=[loads],
-            analysis_cases=[analysis_case],
         )
 
     # ------------------------------------------------------------------ #

@@ -139,7 +139,7 @@ def _project(
                       _drift("RSX", "Story1", 0.0015), _drift("RSX", "Story2", 0.0025)] if drifts is None else drifts,
         not_read=not_read or [],
     )
-    project = Project(model=_model(), metadata=Metadata(units=parse_units("kN, m")))
+    project = Project(units=parse_units("kN, m"), model=_model(), metadata=Metadata())
     project.read_report = ModelReadReport(program="ETABS", units="kN, m, C", inventory=inventory)
     project.results_read_report = rr
     return project

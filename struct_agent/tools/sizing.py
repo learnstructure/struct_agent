@@ -73,7 +73,7 @@ def preliminary_sizing(
             error_type="missing_input", message="No valid Project provided to preliminary_sizing."))
 
     model = project.model
-    units = parse_units(getattr(project.metadata, "units", None) or "kN, m")
+    units = parse_units(project.units)
     to_m = conversion_factor(units, "kN, m", "length")
     rules = SIZING_RULES["metric" if units.length in _METRIC_LENGTHS else "us"]
     step, beam_b_min, beam_h_min, col_min = (float(rule.in_units("kN, m")) for rule in rules)  # in metres

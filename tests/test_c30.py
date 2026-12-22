@@ -30,7 +30,6 @@ def test_full_strength_design(diaphragm, second):
     ids = [c.id for c in p.model.load_combinations
            if c.combination_type == "linear_add" and c.method == "LRFD" and c.kind == "strength"]
     assert len(ids) == 26
-    p.active_analysis_case = "Dead"
     with patch.object(fem3d.Structure, "solve", side_effect=AssertionError("extra solve")) as solve:
         result = frame.run_design(p, design_case_id="default")
         assert result.ok and result.data["selection_source"] == "all_eligible"
@@ -40,7 +39,7 @@ def test_full_strength_design(diaphragm, second):
         solve.assert_not_called()
     assert p.design_results["explicit"].selection_source == "selected"
     assert p.design_results["default"].model_copy(update={"selection_source": "selected"}) == p.design_results["explicit"]
-    assert p.active_analysis_case == "Dead"
+    assert "Dead" in p.analysis_results
 
 
 @pytest.mark.parametrize("second", [True, False])

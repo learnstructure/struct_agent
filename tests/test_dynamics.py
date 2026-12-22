@@ -150,7 +150,7 @@ def _with_mass_source(project):
 def test_2d_modal_analysis_structdyn():
     """Verify 2D modal analysis solves via structdyn MDF."""
     proj = _build_2d_frame_project()
-    res = run_analysis(proj, analysis_case_id="Modal_2D", analysis_type="modal", solver="auto", num_modes=3)
+    res = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="Modal_2D", analysis_type="modal", solver="auto", num_modes=3)
     assert res.ok, f"Modal analysis failed: {res.error}"
     assert res.data["solver_used"] == "fem2d"
     assert res.data["n_modes"] == 3
@@ -171,21 +171,21 @@ def test_modal_analysis_reports_mass_participation():
     """A03 and B03 ask for the cumulative modal mass participation; with only the periods reported, minimax and
     nemotron invented seismic parameters to read it from a response spectrum analysis."""
     proj = _build_2d_frame_project()
-    res = run_analysis(proj, analysis_case_id="Modal_2D", analysis_type="modal", solver="auto", num_modes=3)
+    res = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="Modal_2D", analysis_type="modal", solver="auto", num_modes=3)
     ratios, cumulative = res.data["mass_participation_x"], res.data["cumulative_mass_participation_x"]
     assert len(ratios) == 3 and "mass_participation_y" not in res.data  # 2D: Y is vertical
     assert cumulative == pytest.approx(np.cumsum(ratios), abs=1e-3) and 0.5 < cumulative[-1] <= 1.0
     assert inspect_dynamic_results(proj, "Modal_2D").data["cumulative_mass_participation_x"] == cumulative
     assert inspect_analysis_results(proj, "Modal_2D").data["modal"]["cumulative_mass_participation_x"] == cumulative
     proj3 = _build_3d_frame_project()
-    res3 = run_analysis(proj3, analysis_case_id="Modal_3D", analysis_type="modal", solver="auto", num_modes=3)
+    res3 = run_analysis(proj3, mass_source="MS_ASCE7", analysis_case_id="Modal_3D", analysis_type="modal", solver="auto", num_modes=3)
     assert len(res3.data["cumulative_mass_participation_y"]) == 3
 
 
 def test_3d_modal_analysis_structdyn():
     """Verify 3D modal analysis solves via structdyn MDF."""
     proj = _build_3d_frame_project()
-    res = run_analysis(proj, analysis_case_id="Modal_3D", analysis_type="modal", solver="auto", num_modes=3)
+    res = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="Modal_3D", analysis_type="modal", solver="auto", num_modes=3)
     assert res.ok, f"Modal analysis failed: {res.error}"
     assert res.data["solver_used"] == "fem3d"
     assert res.data["n_modes"] == 3
@@ -196,7 +196,7 @@ def test_2d_time_history_elcentro():
     """Verify 2D transient dynamic response under El Centro ground motion."""
     proj = _build_2d_frame_project()
     res = run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="TH_ElCentro_2D",
         ground_motion="elcentro",
         direction="x",
@@ -230,7 +230,7 @@ def test_3d_time_history_elcentro():
     """Verify 3D space frame transient dynamic response under El Centro ground motion."""
     proj = _build_3d_frame_project()
     res = run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="TH_ElCentro_3D",
         ground_motion="elcentro",
         direction="x",
@@ -257,9 +257,9 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     proj = create_frame_model(fc=27580.0, num_bays=2, bay_width=5.0, num_stories=2, story_height=3.2, dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
 
-    th = run_time_history(proj, analysis_case_id="TH_file", ground_motion=str(record), direction="x")
+    th = run_time_history(proj, mass_source="MS_ASCE7", analysis_case_id="TH_file", ground_motion=str(record), direction="x")
     assert th.ok, th.error
-    rsa = run_response_spectrum(proj, analysis_case_id="RSA_file", ground_motion=str(record), direction="x")
+    rsa = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_file", ground_motion=str(record), direction="x")
     assert rsa.ok, rsa.error
 
     run_analysis(proj, load_case_id="Dead")
@@ -273,10 +273,10 @@ def test_time_history_record_file_base_shear_and_asce7_mass():
     # Both runs use the active generated source MS_ASCE7 (D17): the self-weight pattern Dead is not listed, its mass is
     # the element mass; the superimposed dead and partition patterns are
     assert th.data["mass_source"] == rsa.data["mass_source"] == "MS_ASCE7"
-    ms = proj.model.mass_source
+    ms = proj.model.mass_sources[0]
     assert ms.generated_by == "asce7_mass_source"
     assert [(f.load_case_id, f.factor) for f in ms.factors] == [("Superimposed Dead", 1.0), ("PartitionWeight", 1.0)]
-    ms_res = calculate_mass_source(proj.model, mass_source=ms)
+    ms_res = calculate_mass_source(proj.model, units=proj.units, mass_source=ms)
     assert ms_res.total_mass["X"] * ms_res.gravity_accel == pytest.approx(w_dead + w_sdl + w_partition, rel=1e-6)
     assert ms_res.total_seismic_weight["X"] == pytest.approx(
         w_dead + w_sdl + w_partition - ms_res.story_weights["X"][0.0], rel=1e-6
@@ -292,7 +292,7 @@ def test_inspect_dynamic_results():
     """Verify inspect_dynamic_results tool outputs."""
     proj = _build_2d_frame_project()
     run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="TH_Case1",
         ground_motion="elcentro",
         direction="x",
@@ -316,7 +316,7 @@ def test_time_history_pipeline():
 
     # 1. Run transient time-history with envelope_member_forces=True
     th_res = run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="Earthquake_Envelope",
         ground_motion="elcentro",
         direction="x",
@@ -356,7 +356,7 @@ def test_agent_runner_tool_dispatch():
     # Dispatch run_time_history through runner's execution layer
     res = runner._execute_tool(
         "run_time_history",
-        {"analysis_case_id": "TH_Runner_Test", "ground_motion": "elcentro", "direction": "x"},
+        {"mass_source": "MS_ASCE7", "analysis_case_id": "TH_Runner_Test", "ground_motion": "elcentro", "direction": "x"},
     )
     assert res.ok
     assert "TH_Runner_Test" in runner.project.analysis_results
@@ -380,7 +380,7 @@ def test_run_response_spectrum_2d_and_design():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
 
     rsa_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_Case_1",
         spectrum="design",
         direction="x",
@@ -403,7 +403,7 @@ def test_run_response_spectrum_3d():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
 
     rsa_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_3D_Case",
         spectrum="design",
         direction="x",
@@ -436,7 +436,7 @@ def test_runner_response_spectrum_dispatch():
 
     res = runner._execute_tool(
         "run_response_spectrum",
-        {"analysis_case_id": "RSA_Runner", "spectrum": "design", "direction": "x"},
+        {"mass_source": "MS_ASCE7", "analysis_case_id": "RSA_Runner", "spectrum": "design", "direction": "x"},
     )
     assert res.ok
     assert "RSA_Runner" in runner.project.analysis_results
@@ -448,7 +448,7 @@ def test_peer_earthquakes_integration():
 
     # 1. run_time_history with Northridge record
     th_res = run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="TH_Northridge",
         ground_motion="northridge",
         direction="x",
@@ -458,7 +458,7 @@ def test_peer_earthquakes_integration():
 
     # 2. run_response_spectrum with Northridge record
     rsa_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_Northridge",
         ground_motion="northridge",
         direction="x",
@@ -471,14 +471,14 @@ def test_peer_earthquakes_integration():
 def test_run_response_spectrum_refuses_a_record_and_a_design_spectrum():
     """qwen B06 passed the Loma Prieta record with design spectrum; one analysis takes one spectrum."""
     proj = _build_2d_frame_project()
-    res = run_response_spectrum(proj, analysis_case_id="RSA_Both", ground_motion="northridge", spectrum="design",
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_Both", ground_motion="northridge", spectrum="design",
                                 direction="x")
     assert not res.ok
     assert res.error.error_type == "invalid_input" and "one spectrum" in res.error.message
     assert "RSA_Both" not in proj.analysis_results
-    user_empty = run_response_spectrum(proj, analysis_case_id="RSA_Empty", spectrum="user", direction="x")
+    user_empty = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_Empty", spectrum="user", direction="x")
     assert not user_empty.ok and user_empty.error.error_type == "missing_input"
-    none = run_response_spectrum(proj, analysis_case_id="RSA_None", direction="x")
+    none = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_None", direction="x")
     assert not none.ok and none.error.error_type == "missing_input"
 
 
@@ -491,7 +491,7 @@ def test_run_response_spectrum_asce7_params():
         system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     rsa_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_ASCE_Params",
         spectrum="design",
         direction="x",
@@ -500,7 +500,7 @@ def test_run_response_spectrum_asce7_params():
     assert rsa_res.ok, f"RSA with criteria failed: {rsa_res.error}"
     assert rsa_res.data["combined_base_shear"] > 0.0
     with pytest.raises(TypeError):
-        run_response_spectrum(proj, analysis_case_id="RSA_BAD_ARG", params={})
+        run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_BAD_ARG", params={})
 
 
 def test_run_response_spectrum_multi_dir_and_r_factor():
@@ -512,7 +512,7 @@ def test_run_response_spectrum_multi_dir_and_r_factor():
         proj, sds=1.0, sd1=0.6, r_factor=5.0, system_type="rc_imf", redundancy_factor=1.0,
     ).ok
     rsa_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_MultiDir",
         spectrum="design",
         direction="both",
@@ -536,7 +536,7 @@ def test_response_spectrum_design_envelope_combines_gravity():
     from rsa_fixture import visible_rsa
     visible_rsa(proj, "RSA")
     assert run_analysis(proj).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA")
     assert res.ok, res.error
 
     assert "RSA_design" not in proj.analysis_results
@@ -571,7 +571,7 @@ def test_response_spectrum_bidirectional_reports_both_base_shears():
     apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     res = run_response_spectrum(
-        proj, analysis_case_id="RSA2", spectrum="design", direction="both"
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA2", spectrum="design", direction="both"
     )
     assert res.ok, res.error
     vb = res.data["base_shear_by_direction"]
@@ -596,7 +596,7 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     res = run_response_spectrum(
-        proj, analysis_case_id="RSA", spectrum="design", direction="x"
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x"
     )
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
@@ -604,7 +604,7 @@ def test_response_spectrum_scaled_to_elf_base_shear():
     info = scaling["directions"]["x"]
 
     # Independent ELF base shear with T = min(T_modal, Cu * Ta)
-    w = calculate_mass_source(proj, mass_source=proj.model.mass_source).total_seismic_weight["X"]
+    w = calculate_mass_source(proj, mass_source=proj.model.mass_sources[0]).total_seismic_weight["X"]
     ta = approximate_fundamental_period(14.0, system_type="rc_smf", units="kN, m")
     t_used = min(info["modal_period"], 1.4 * ta)
     cs = calculate_seismic_response_coefficient(
@@ -635,7 +635,7 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
 
     res = run_response_spectrum(
-        proj, analysis_case_id="RSA", spectrum="design", direction="x"
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x"
     )
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
@@ -653,7 +653,7 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     n_cols = 4  # 3 bays -> 4 column lines
     w_base_hand = n_cols * (3.5 / 2.0) * (col_sec.b * col_sec.h) * col_mat.unit_weight
 
-    ms = calculate_mass_source(proj, mass_source=proj.model.mass_source)
+    ms = calculate_mass_source(proj, mass_source=proj.model.mass_sources[0])
     assert ms.story_weights["X"][0.0] == pytest.approx(w_base_hand, rel=1e-6)
     n_stories = len(proj.model.stories)
     # The ELF code rounds each story weight to 0.01 (struct_load.calculate_elf_story_forces)
@@ -680,12 +680,12 @@ def test_response_spectrum_scaling_w_excludes_restrained_base_and_matches_elf():
     proj_extra_base = proj.model_copy(deep=True)
     base_node = min(proj_extra_base.model.nodes, key=lambda n: n.y)
     base_node.added_mass = NodalMass(ux=50_000.0, uy=50_000.0)
-    ms_extra = calculate_mass_source(proj_extra_base, mass_source=proj_extra_base.model.mass_source)
+    ms_extra = calculate_mass_source(proj_extra_base, mass_source=proj_extra_base.model.mass_sources[0])
     assert ms_extra.total_mass["X"] == pytest.approx(ms.total_mass["X"] + 50.0, rel=1e-9)
     assert ms_extra.total_seismic_weight["X"] == pytest.approx(ms.total_seismic_weight["X"], rel=1e-12)
 
     res_extra = run_response_spectrum(
-        proj_extra_base, analysis_case_id="RSA_BASE", spectrum="design", direction="x"
+        proj_extra_base, mass_source="MS_ASCE7", analysis_case_id="RSA_BASE", spectrum="design", direction="x"
     )
     assert res_extra.ok, res_extra.error
     assert res_extra.data["elf_scaling"]["seismic_weight"] == {"X": pytest.approx(scaling["seismic_weight"]["X"], rel=1e-12)}
@@ -705,7 +705,7 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
     model = StructuralModel(
         dimension="2D",
         vertical_axis="Y",
-        units="kN, m",
+
         nodes=[
             Node(id="N1", x=0.0, y=0.0),
             Node(id="N2", x=4.0, y=0.0, added_mass=NodalMass(ux=5000.0, uy=5000.0)),
@@ -733,7 +733,7 @@ def test_elf_base_shear_scaling_refuses_single_elevation_model():
         )
 
     res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_FLAT",
         spectrum="design",
         direction="x",
@@ -747,11 +747,11 @@ def test_response_spectrum_design_spectrum_with_r_requires_system_type():
     from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
     proj = _build_3d_frame_project()
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x")
     assert not res.ok
     assert "set_seismic_criteria" in res.error.message
     assert set_seismic_criteria(proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
-    res2 = run_response_spectrum(proj, analysis_case_id="RSA2", ground_motion="elcentro", design_level=True, direction="x")
+    res2 = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA2", ground_motion="elcentro", design_level=True, direction="x")
     assert not res2.ok and "system" in res2.error.message.lower()
 
 
@@ -766,14 +766,14 @@ def test_response_spectrum_refuses_too_few_modes():
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     spectrum = dict(spectrum="design", direction="x")
-    full = run_response_spectrum(proj, analysis_case_id="RSA_all", **spectrum)
+    full = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_all", **spectrum)
     assert full.ok, full.error
     assert full.data["cumulative_mass_participation"] >= MIN_MASS_PARTICIPATION
 
     # The fewest modes that reach 90 % pass, one mode fewer is refused
     passing = None
     for n in range(1, 40):
-        res = run_response_spectrum(proj, analysis_case_id=f"RSA_{n}", n_modes=n, **spectrum)
+        res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id=f"RSA_{n}", n_modes=n, **spectrum)
         if res.ok:
             passing = n
             assert res.data["cumulative_mass_participation"] >= MIN_MASS_PARTICIPATION
@@ -809,11 +809,11 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
     apply_gravity_loads(proj_eq, occupancy="office", superimposed_dead=1.5, two_way=True)
     assert set_seismic_criteria(proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     res_eq = run_response_spectrum(
-        proj_eq, analysis_case_id="RSA_EQ", spectrum="design", direction="both"
+        proj_eq, mass_source="MS_ASCE7", analysis_case_id="RSA_EQ", spectrum="design", direction="both"
     )
     assert res_eq.ok, res_eq.error
     sw_eq = res_eq.data["elf_scaling"]["seismic_weight"]
-    ms_eq = calculate_mass_source(proj_eq, mass_source=proj_eq.model.mass_source)
+    ms_eq = calculate_mass_source(proj_eq, mass_source=proj_eq.model.mass_sources[0])
     assert set(sw_eq) == {"X", "Y"}
     n_eq = len(res_eq.data["story_results"]["x"]["stories"])  # the ELF rounds each story weight to 0.01
     assert abs(sw_eq["X"] - ms_eq.total_seismic_weight["X"]) <= 0.005 * n_eq + 1e-6
@@ -825,11 +825,11 @@ def test_response_spectrum_scaling_weight_always_reports_fixed_directional_shape
         if n.z > 0.1:
             n.added_mass = NodalMass(ux=4000.0, uy=1000.0, uz=500.0)
     res_uneq = run_response_spectrum(
-        proj_uneq, analysis_case_id="RSA_UNEQ", spectrum="design", direction="both"
+        proj_uneq, mass_source="MS_ASCE7", analysis_case_id="RSA_UNEQ", spectrum="design", direction="both"
     )
     assert res_uneq.ok, res_uneq.error
     sw_uneq = res_uneq.data["elf_scaling"]["seismic_weight"]
-    ms_uneq = calculate_mass_source(proj_uneq, mass_source=proj_uneq.model.mass_source)
+    ms_uneq = calculate_mass_source(proj_uneq, mass_source=proj_uneq.model.mass_sources[0])
     assert set(sw_uneq) == {"X", "Y"}
     assert abs(sw_uneq["X"] - ms_uneq.total_seismic_weight["X"]) <= 0.005 * n_eq + 1e-6
     assert abs(sw_uneq["Y"] - ms_uneq.total_seismic_weight["Y"]) <= 0.005 * n_eq + 1e-6

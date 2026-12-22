@@ -23,7 +23,6 @@ GENERATOR_SOURCE = "struct_load"
 # The W of an ELF pattern whose inputs state pattern lists or p_f (and no mass source): the ASCE 7-22 §12.7.2
 # selection those lists make, by load type for the other items (ElfInputs)
 ELF_STATED_SELECTION = "ASCE 7-22 §12.7.2 selection stated on the pattern"
-_ELF_LISTS = ("storage_live_cases", "partition_cases", "snow_cases", "flat_roof_snow_pressure")
 
 
 class GeneratedLoadsRefused(ValueError):
@@ -40,39 +39,29 @@ def work_copy(project: Any) -> Any:
 
 
 def check_mass_source_id(model: Any, mass_source_id: Optional[str]) -> None:
-    """Refuse a mass source ID that names no mass source of the model (defined or active)."""
+    """Refuse a mass source ID that names no mass source of the model."""
     if mass_source_id is None:
         return
     known = [str(ms.id) for ms in getattr(model, "mass_sources", None) or []]
-    active = getattr(model, "mass_source", None)
-    if active is not None:
-        known.append(str(active.id))
     if str(mass_source_id) not in known:
         raise GeneratedLoadsRefused(
             f"Mass source {mass_source_id!r} is not defined in the model (defined: {sorted(set(known)) or 'none'}). "
-            "Define it with define_mass_source, or leave mass_source_id out to use the active mass source."
+            "Define it with define_mass_source."
         )
 
 
 def elf_mass_source(project: Any, inputs: Any) -> Tuple[Any, str]:
-    """The mass source of an ELF pattern's W (decision D17: none is built at run time from the load types alone):
-    its ``mass_source_id``; else, when its inputs state pattern lists or p_f, None (struct_load builds the §12.7.2
-    selection they state, ``ELF_STATED_SELECTION``); else the active source. Returns the ``mass_source`` argument of
-    struct_load and its description. Raises ``GeneratedLoadsRefused`` when the model has no active source."""
-    from .mass_sources import generated_source_problem, no_active_source_message
+    """Resolve a named source or the stated §12.7.2 selection."""
+    from .mass_sources import generated_source_problem
 
-    model = project.model
-    if inputs.mass_source_id is not None:
-        return inputs.mass_source_id, str(inputs.mass_source_id)
-    if any(getattr(inputs, name) is not None for name in _ELF_LISTS):
+    if inputs.mass_source_id is None:
         return None, ELF_STATED_SELECTION
-    active = getattr(model, "mass_source", None)
-    if active is None:
-        raise GeneratedLoadsRefused(no_active_source_message("The ELF effective seismic weight W (ASCE 7-22 §12.7.2)"))
-    problem = generated_source_problem(project, active)
-    if problem is not None:
-        raise GeneratedLoadsRefused(f"The ELF effective seismic weight W (ASCE 7-22 §12.7.2): {problem}")
-    return active, str(active.id)
+    check_mass_source_id(project.model, inputs.mass_source_id)
+    source = next(ms for ms in project.model.mass_sources if ms.id == inputs.mass_source_id)
+    problem = generated_source_problem(project, source)
+    if problem:
+        raise GeneratedLoadsRefused(problem)
+    return source.id, source.id
 
 
 def rigid_z_diaphragms(model: Any) -> List[Any]:
@@ -161,8 +150,7 @@ def generate_elf_direction(
         period = {"source": "modal", "modal_case_id": inputs.period_modal_case_id, "mode": mode_no,
                   "period_input": period_input}
 
-    units = parse_units(getattr(work, "units", None) or getattr(work.metadata, "units", None)
-                        or defaults.UNITS.value)
+    units = parse_units(work.units)
     generator = LoadGenerator(units=units)
     mass_source, _ = elf_mass_source(work, inputs)
     kwargs: Dict[str, Any] = dict(
@@ -217,9 +205,7 @@ def solved_patterns(model: Any, load_case_id: Optional[str]) -> Optional[Set[str
 
 
 def _renewable_weight(lc: Any, load: Any) -> bool:
-    # A legacy materialization has no multiplier. With a multiplier only its
-    # generated copies may be refreshed, preserving separate assignments.
-    return load.is_self_weight and (not lc.self_weight_multiplier or load.self_weight_origin == "multiplier")
+    return lc.self_weight_multiplier > 0 and load.is_self_weight and load.self_weight_origin == "multiplier"
 
 
 def _self_weight_patterns(model: Any) -> List[Any]:
@@ -235,13 +221,11 @@ def _renew_self_weight(work: Any, failed: Dict[str, str]) -> Dict[str, Tuple[lis
     model check of the analysis refuses such a model with its own message."""
     from struct_load.engine.self_weight import _weight_loads
 
-    units = getattr(work.metadata, "units", None)
+    units = work.units
     out: Dict[str, Tuple[list, list]] = {}
     for lc in _self_weight_patterns(work.model):
         try:
-            # Before C16 materialization cleared the flag. Those explicit loads represent full weight.
-            scale = lc.self_weight_multiplier if lc.self_weight_multiplier > 0 else 1.0
-            fresh = _weight_loads(work.model, lc.id, scale, None, units, None)
+            fresh = _weight_loads(work.model, lc.id, lc.self_weight_multiplier, None, units, None)
         except ValueError as exc:  # e.g. a missing section or material: the model check refuses the run with it
             failed[str(lc.id)] = f"Member self-weight not recomputed: {exc}"
             continue

@@ -105,7 +105,7 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     } <= applied_names
     assert any("Ax = 1.0" in m for m in res_d.data["messages"])
 
-    g = float(parse_units(proj.metadata.units).gravity_acceleration)
+    g = float(parse_units(proj.units).gravity_acceleration)
     stored = next(ac for ac in proj.model.analysis_cases if ac.id == "RSA_X")
     assert isinstance(stored, ResponseSpectrumAnalysis)
     assert stored.spectrum_scale == pytest.approx(1.0, rel=1e-12)
@@ -163,7 +163,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
                               include_added_mass=False).ok
     assert define_mass_source(proj_stored, name="MS_HEAVY", factors={"Superimposed Dead": 1.0},
                               include_added_mass=True).ok
-    # Make MS_HEAVY the active model.mass_source so we prove stored RSA follows MOD_LIGHT -> MS_LIGHT instead
+    # Make MS_HEAVY the active model.mass_sources[0] so we prove stored RSA follows MOD_LIGHT -> MS_LIGHT instead
     assert define_modal_analysis(proj_stored, "MOD_LIGHT", num_modes=6, mass_source_id="MS_LIGHT").ok
     assert define_modal_analysis(proj_stored, "MOD_HEAVY", num_modes=6, mass_source_id="MS_HEAVY").ok
 
@@ -369,8 +369,8 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
 def test_d14_design_rsa_follows_criteria_r_and_ie_change_at_run_time():
     """D14 reproduction: R=8 -> R=5 in seismic_criteria marks case stale and scales unscaled base shear by 8/5."""
     proj = _frame_3d()
-    g = float(parse_units(proj.metadata.units).gravity_acceleration)
-    assert define_modal_analysis(proj, "MOD_1", num_modes=6).ok
+    g = float(parse_units(proj.units).gravity_acceleration)
+    assert define_modal_analysis(proj, "MOD_1", mass_source_id="MS_ASCE7", num_modes=6).ok
     res_def = define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD_1")
     assert res_def.ok, res_def.error
     assert res_def.data["spectrum_scale"] == pytest.approx(1.0)
@@ -479,7 +479,7 @@ def test_2d_rsa_result_type_and_spectrum_curve_through_llm_schema():
     assert "spectrum_curve" in inspect.signature(tool_map["run_response_spectrum"]).parameters
     assert any(s["function"]["name"] == "define_response_spectrum_analysis" for s in get_tool_schemas())
 
-    res = tool_map["run_response_spectrum"](proj, **norm)
+    res = tool_map["run_response_spectrum"](proj, mass_source="MS_ASCE7", **norm)
     assert res.ok, res.error
     assert res.data["solver_used"] == "fem2d"
     assert proj.analysis_results["RSA_2D"].result_type == "rsa"

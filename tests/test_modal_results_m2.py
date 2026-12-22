@@ -1,6 +1,5 @@
 """Tests for studio Phase 3 M2 Part A & Part B.1 in struct_agent:
-- Part A: define_modal_analysis(..., automatic_mass_source=True) stores None with an active source,
-  refuses True together with mass_source_id, and exposes automatic_mass_source in the LLM schema.
+- Modal cases name an existing mass source.
 - Part B.1: modal_participation and run_analysis(analysis_type="modal") compute ASCE 7-22 §12.9.1.1
   90% Exception status per horizontal direction (X in 2D; X and Y in 3D Z-vertical) and note that the
   basic 100% rule is not checked (no residual rigid mode is computed).
@@ -55,23 +54,18 @@ def _frame_3d(stories: int = 3):
     return proj
 
 
-# ── Part A: a modal case without a mass source uses the active one (D17; the automatic_mass_source flag is gone) ────
-
-def test_a_modal_case_without_a_source_uses_the_active_one_at_run_time():
-    """Decision D17: ``mass_source_id=None`` is the active source at run time, as in SAP2000 and ETABS (before D17 it
-    was the automatic §12.7.2 source built at run time, whatever source was active)."""
+def test_modal_case_keeps_its_named_source_until_redefined():
     from struct_core import ModalAnalysis
 
     proj = _frame_2d(stories=2)
-    proj.model.analysis_cases.append(ModalAnalysis(id="MOD_ACTIVE", num_modes=4))  # no mass_source_id
-    r_generated = run_analysis(proj, analysis_case_id="MOD_ACTIVE", analysis_type="modal")
+    proj.model.analysis_cases.append(ModalAnalysis(mass_source_id="MS_ASCE7", id="MOD_ACTIVE", num_modes=4))
+    r_generated = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="MOD_ACTIVE", analysis_type="modal")
     assert r_generated.ok, r_generated.error
     assert r_generated.data["mass_source"] == "MS_ASCE7"
-    assert any("uses the active mass source MS_ASCE7 (modal case MOD_ACTIVE names none)" in n
-               for n in r_generated.data["notes"])
-    # MS1 adds 0.5 Live mass, which §12.7.2 leaves out for office floors; made active, the same case follows it
     assert define_mass_source(proj, name="MS1", factors={"Superimposed Dead": 1.0, "Live": 0.5},
                               include_element_mass=True).ok
+    assert run_analysis(proj, analysis_case_id="MOD_ACTIVE", analysis_type="modal").data["mass_source"] == "MS_ASCE7"
+    assert define_modal_analysis(proj, "MOD_ACTIVE", num_modes=4, mass_source_id="MS1").ok
     r_ms1 = run_analysis(proj, analysis_case_id="MOD_ACTIVE", analysis_type="modal")
     assert r_ms1.ok and r_ms1.data["mass_source"] == "MS1"
     assert r_ms1.data["fundamental_period"] > r_generated.data["fundamental_period"]
@@ -92,7 +86,7 @@ def test_the_automatic_mass_source_flag_is_gone():
     assert "automatic_mass_source" not in schema["parameters"]["properties"]
     assert "automatic" not in schema["description"]
     with pytest.raises(TypeError):
-        define_modal_analysis(_frame_2d(stories=1), "M", automatic_mass_source=True)  # type: ignore[call-arg]
+        define_modal_analysis(_frame_2d(stories=1), "M", mass_source_id="MS_ASCE7", automatic_mass_source=True)  # type: ignore[call-arg]
     runner = AgentRunner(provider=_Idle())
     runner.project = _frame_2d(stories=1)
     refused = runner.apply_tool_call("define_modal_analysis", {"case_id": "M", "automatic_mass_source": True})
@@ -143,7 +137,7 @@ def test_asce7_12_9_1_1_independent_hand_calculation_and_basic_rule_note():
 def test_asce7_12_9_1_1_2d_frame_met_and_not_met():
     proj = _frame_2d(stories=4)
     # 1 mode on a 4-story frame carries < 90% X mass
-    res_low = run_analysis(proj, analysis_case_id="M2D_LOW", analysis_type="modal", num_modes=1)
+    res_low = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M2D_LOW", analysis_type="modal", num_modes=1)
     assert res_low.ok, res_low.error
     c_low = res_low.data["asce7_12_9_1_1"]
     assert list(c_low["directions"]) == ["X"]
@@ -155,7 +149,7 @@ def test_asce7_12_9_1_1_2d_frame_met_and_not_met():
     assert abs(c_low["directions"]["X"]["cumulative"] - sum(m.mass_participation_x for m in modes_low)) < 1e-12
 
     # 8 modes on a 4-story frame carries >= 90% X mass
-    res_ok = run_analysis(proj, analysis_case_id="M2D_OK", analysis_type="modal", num_modes=8)
+    res_ok = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M2D_OK", analysis_type="modal", num_modes=8)
     assert res_ok.ok, res_ok.error
     c_ok = res_ok.data["asce7_12_9_1_1"]
     assert list(c_ok["directions"]) == ["X"]
@@ -169,7 +163,7 @@ def test_asce7_12_9_1_1_2d_frame_met_and_not_met():
 def test_asce7_12_9_1_1_3d_frame_met_and_not_met():
     proj = _frame_3d(stories=4)
     # 2 modes on a 4-story 3D frame: one mode per horizontal direction -> < 90% in X and/or Y
-    res_low = run_analysis(proj, analysis_case_id="M3D_LOW", analysis_type="modal", num_modes=2)
+    res_low = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M3D_LOW", analysis_type="modal", num_modes=2)
     assert res_low.ok, res_low.error
     c_low = res_low.data["asce7_12_9_1_1"]
     assert list(c_low["directions"]) == ["X", "Y"]
@@ -177,7 +171,7 @@ def test_asce7_12_9_1_1_3d_frame_met_and_not_met():
     assert c_low["all_directions_met"] is False
 
     # 12 modes on a 4-story 3D frame meets >= 90% in both X and Y
-    res_ok = run_analysis(proj, analysis_case_id="M3D_OK", analysis_type="modal", num_modes=12)
+    res_ok = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M3D_OK", analysis_type="modal", num_modes=12)
     assert res_ok.ok, res_ok.error
     c_ok = res_ok.data["asce7_12_9_1_1"]
     assert list(c_ok["directions"]) == ["X", "Y"]

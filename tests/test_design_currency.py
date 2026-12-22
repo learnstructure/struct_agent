@@ -57,7 +57,7 @@ def test_static_refusal():
 
 def _edited_pair():
     p = _frame_3d()
-    assert define_modal_analysis(p, "MOD", num_modes=6).ok
+    assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=6).ok
     for edited in (False, True):
         for direction in "XY":
             assert define_response_spectrum_analysis(p, "RS" + direction, direction, "design",
@@ -67,7 +67,7 @@ def _edited_pair():
             from struct_agent import generate_load_combinations
             assert generate_load_combinations(p, orthogonal_seismic=True).ok
             assert run_analysis(p).ok
-            assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
+            assert run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY").ok
             assert run_design(p, design_case_id="D").ok
     assert stale_reasons(p, p.analysis_results["RSX"]) == ["case_definition_changed"]
     return p
@@ -77,7 +77,7 @@ def test_pair_edit_then_rerun():
     p = _edited_pair()
     for result in (p.design_results["D"], p.detailing_results["D"]):
         assert stale_reasons(p, result) == ["source_analysis_stale"]
-    assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
+    assert run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY").ok
     assert stale_reasons(p, p.design_results["D"]) == ["source_analysis_rerun"]
 
 

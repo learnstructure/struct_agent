@@ -162,7 +162,7 @@ def period_basis(project: Project, pattern: ProgramLoadPattern) -> Tuple[str, bo
         why = (f"the pattern states no {', '.join(missing)}" if missing
                else "the model has no story levels for the structural height h_n")
         return text + f"; C_u T_a is not checked: {why}.", False, why
-    units = project.metadata.units if project.metadata.units is not None else project.model.units
+    units = project.units
     h_ft = h_n * conversion_factor(parse_units(units), "kip, ft", "length")
     from struct_load import get_cu_coefficient
 

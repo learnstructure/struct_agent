@@ -101,13 +101,13 @@ def test_lateral_tool_loads_custom_patterns_and_combinations_use_them():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_seismic_loads(project, seismic_case_id="E")
+    res = apply_seismic_loads(project, mass_source_id="MS_ASCE7", seismic_case_id="E")
     assert res.ok, res.error
     assert res.data["seismic_case_ids"] == ["E_X", "E_Y"]
     wind = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0, wind_case_id="W")
     assert wind.ok, wind.error
     assert wind.data["wind_case_ids"] == ["W_X", "W_Y"]
-    assert project.seismic_analysis.lateral_case_ids == ["E_X", "E_Y"]
+    assert list(project.model.elf_patterns()) == ["E_X", "E_Y"]
 
     assert generate_load_combinations(project).ok
     factor_sets = _factor_sets(project)
@@ -122,7 +122,7 @@ def test_lateral_tool_default_ids_when_omitted():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_seismic_loads(project)
+    res = apply_seismic_loads(project, mass_source_id="MS_ASCE7")
     assert res.ok, res.error
     assert res.data["seismic_case_ids"] == ["EQ_X", "EQ_Y"]
     wind = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0)
@@ -134,17 +134,17 @@ def test_lateral_tool_refuses_a_target_of_another_load_type():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    res = apply_seismic_loads(project, direction="x", seismic_case_id="Live")
+    res = apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x", seismic_case_id="Live")
     assert not res.ok
     assert "load type 'live'" in res.error.message
-    assert project.seismic_analysis is None
+    assert not project.model.elf_patterns()
 
 
 def test_wind_tool_refuses_the_seismic_patterns_as_its_target():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    assert apply_seismic_loads(project, seismic_case_id="LAT").ok
+    assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", seismic_case_id="LAT").ok
     seismic = {lc.id: lc.model_dump() for lc in project.model.load_cases if lc.id.startswith("LAT")}
     res = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0, wind_case_id="LAT")
     assert not res.ok
@@ -157,7 +157,7 @@ def test_member_resize_recomputes_elf_into_the_custom_patterns():
     project = _build_3d_frame()
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
-    assert apply_seismic_loads(project, seismic_case_id="E").ok
+    assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", seismic_case_id="E").ok
     assert modify_project(project, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     report = recompute_generated_loads(project)
     assert sorted(report["elf"]) == ["E_X", "E_Y"]
@@ -227,7 +227,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     from struct_agent import evaluate_combination, run_analysis
     visible_rsa(proj, "RSA", modes=6)
     assert run_analysis(proj).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA")
     assert res.ok, res.error
     assert {"Finishes", "Occupancy", "RSA"} <= set(proj.analysis_results)
     assert not {"RSA_Finishes", "RSA_Occupancy", "RSA_design"} & set(proj.analysis_results)
@@ -260,7 +260,7 @@ def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
     for _ in range(2):
-        assert apply_seismic_loads(project).ok
+        assert apply_seismic_loads(project, mass_source_id="MS_ASCE7").ok
         assert apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0).ok
         assert apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated").ok
     assert sorted(_types(project)) == ["Dead", "EQ_X", "EQ_Y", "Live", "PartitionWeight", "RoofLive", "Snow",

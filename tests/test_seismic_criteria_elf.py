@@ -1,6 +1,6 @@
 """
 M2a tests: ``set_seismic_criteria`` and ELF reading ``Project.seismic_criteria`` per direction,
-``SeismicAnalysisRecord``, ``LoadCase.elf_record``, D8 old-file refusals, and member-resize ELF regeneration.
+LoadCase.elf_record and member-resize ELF regeneration.
 
 Hand calculations (ASCE 7-22):
 A 3D frame (kip, ft) with W = 1000 kip in each direction, S_DS = 1.0, S_D1 = 0.6, S_1 = 0.5,
@@ -56,7 +56,7 @@ def _3d_1000kip_frame() -> Project:
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kip, ft",
+
         nodes=nodes,
         elements=elems,
         materials=[mat],
@@ -96,7 +96,7 @@ def test_3d_smf_x_imf_y_hand_calc_and_non_refusal_limitation():
     assert d["system_limitations"]["y"]["status"] == "not_permitted"
     assert any("rc_imf" in w and "NOT PERMITTED" in w for w in d["warnings"])
 
-    elf_res = apply_seismic_loads(proj, direction="both", distribution="uniform")
+    elf_res = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert elf_res.ok, elf_res.error
     assert elf_res.data["seismic_base_shear"]["X"] == pytest.approx(125.0, rel=1e-4)
     assert elf_res.data["seismic_base_shear"]["Y"] == pytest.approx(200.0, rel=1e-4)
@@ -118,7 +118,7 @@ def test_seismic_without_criteria_and_criteria_without_system_are_refused():
     assert not hasattr(defaults, "SYSTEM_TYPE")
     proj = _3d_1000kip_frame()
 
-    no_crit = apply_seismic_loads(proj, direction="both")
+    no_crit = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both")
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
 
     no_sys = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, redundancy_factor=1.3)
@@ -146,7 +146,7 @@ def test_redundancy_factor_q4_and_update_staleness():
     # Passing rho = 1.3 succeeds, and ELF + static analysis run
     to_d = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, redundancy_factor=1.3)
     assert to_d.ok, to_d.error
-    assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
     assert generate_load_combinations(proj).ok
     assert run_analysis(proj).ok
 
@@ -161,13 +161,6 @@ def test_redundancy_factor_q4_and_update_staleness():
     assert rerun.ok and rerun.data["generated_loads"]["elf"]["EQ_X"]["changed"] is True
 
 
-def test_old_project_files_fail_with_d8_messages():
-    with pytest.raises(ValidationError, match="set_seismic_criteria"):
-        Project.model_validate_json('{"seismic_basis": null}')
-    with pytest.raises(ValidationError, match="elf_record"):
-        LoadCase.model_validate_json('{"id": "EQ_X", "seismic_params": null}')
-
-
 def test_resize_and_criteria_change_recompute_elf_at_the_next_analysis():
     proj = create_frame_model(
         fc=27580.0, num_bays=1, bay_width=5.0, num_stories=2, story_height=3.5, dimension="2d",
@@ -175,7 +168,7 @@ def test_resize_and_criteria_change_recompute_elf_at_the_next_analysis():
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0).ok
-    assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
 
     v_before = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record.base_shear
     assert set_seismic_criteria(proj, system_type="rc_imf").ok
@@ -205,10 +198,10 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
     assert no_site.data["site_status"] == "site values not given"
     assert no_site.data["unavailable_without_site"] == ["ELF", "design spectrum", "Seismic Design Category", "E_v"]
 
-    elf_refused = apply_seismic_loads(proj, direction="x")
+    elf_refused = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x")
     assert not elf_refused.ok and "site values not given" in elf_refused.error.message
     design_spec_rsa = run_response_spectrum(
-        proj, analysis_case_id="RSA_DS", spectrum="design", direction="x",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DS", spectrum="design", direction="x",
     )
     assert not design_spec_rsa.ok and "sds" in design_spec_rsa.error.message
     with pytest.raises(ValueError, match="criteria.site"):
@@ -222,7 +215,7 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
 
     criteria_before = proj.seismic_criteria.model_copy(deep=True)
     rec_no_ev = run_response_spectrum(
-        proj, analysis_case_id="RSA_REC_NO_EV", ground_motion="elcentro",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_REC_NO_EV", ground_motion="elcentro",
         design_level=True, direction="x",
     )
     assert rec_no_ev.ok
@@ -230,11 +223,10 @@ def test_criteria_without_site_supports_recorded_rsa_and_refuses_site_consumers(
 
     assert set_seismic_criteria(proj, vertical_seismic_effect="omit").ok
     rec_rsa = run_response_spectrum(
-        proj, analysis_case_id="RSA_REC", ground_motion="elcentro",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_REC", ground_motion="elcentro",
         design_level=True, direction="x",
     )
     assert rec_rsa.ok, rec_rsa.error
-    assert proj.seismic_analysis.procedure == "rsa"
     des_res = run_design(proj, design_case_id="D")
     assert not des_res.ok
 
@@ -249,7 +241,7 @@ def test_rsa_never_writes_criteria_checks_all_mismatches_and_preserves_analysis_
 
     # Design-level RSA without criteria is refused naming set_seismic_criteria
     no_crit = run_response_spectrum(
-        proj, analysis_case_id="RSA_NO_CRIT", spectrum="design", direction="x",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_NO_CRIT", spectrum="design", direction="x",
     )
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
     assert proj.seismic_criteria is None
@@ -258,19 +250,19 @@ def test_rsa_never_writes_criteria_checks_all_mismatches_and_preserves_analysis_
         proj, sds=1.0, sd1=0.6, s1=0.5, risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     criteria_before = proj.seismic_criteria.model_copy(deep=True)
-    assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
-    prior_analysis = proj.seismic_analysis.model_copy(deep=True)
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
+    prior_analysis = proj.model.elf_patterns()
 
     # Removed seismic value arguments are rejected; wrong scale factor (g*Ie/(2R)) is refused without mutating criteria
     with pytest.raises(TypeError):
-        run_response_spectrum(proj, analysis_case_id="RSA_BAD", sds=1.0, sd1=0.6, r_factor=8.0, direction="x")
+        run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_BAD", sds=1.0, sd1=0.6, r_factor=8.0, direction="x")
     bad_scale = run_response_spectrum(
-        proj, analysis_case_id="RSA_BAD_SCALE", spectrum="design", spectrum_scale=0.5, direction="x",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_BAD_SCALE", spectrum="design", spectrum_scale=0.5, direction="x",
     )
     assert not bad_scale.ok
     assert "implies R/I_e = 16" in bad_scale.error.message
     assert proj.seismic_criteria == criteria_before
-    assert proj.seismic_analysis == prior_analysis
+    assert proj.model.elf_patterns() == prior_analysis
 
 
 def test_elastic_recorded_rsa_without_criteria_runs_and_design_is_refused():
@@ -283,12 +275,11 @@ def test_elastic_recorded_rsa_without_criteria_runs_and_design_is_refused():
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
 
     elastic_res = run_response_spectrum(
-        proj, analysis_case_id="RSA_ELASTIC", ground_motion="elcentro", direction="x",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_ELASTIC", ground_motion="elcentro", direction="x",
     )
     assert elastic_res.ok, elastic_res.error
     assert proj.seismic_criteria is None
-    assert proj.seismic_analysis is not None and proj.seismic_analysis.procedure == "rsa"
-    assert proj.seismic_analysis.note == "elastic: no R/I_e reduction, no design spectrum"
+    assert elastic_res.data["rsa_summary"]["elastic"]
 
     design_refused = run_design(proj, design_case_id="D_EL")
     assert not design_refused.ok and "generate_load_combinations" in design_refused.error.message

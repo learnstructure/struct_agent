@@ -623,7 +623,6 @@ def create_frame_model(
                 supports=supports,
                 base_elevation=float(z_coords[0]),
                 stories=[Story(name=f"Story{i}", elevation=float(z)) for i, z in enumerate(z_coords[1:], start=1)],
-                units=active_units,
             )
             from .diaphragms import builder_rigid_diaphragms
 
@@ -645,7 +644,7 @@ def create_frame_model(
             if author:
                 project.metadata.author = author
             project.defaults_applied = list(applied)
-            mass_lines = create_generated_mass_source(project)  # D17: the active MS_ASCE7 from the start
+            mass_lines = create_generated_mass_source(project)  # D17: the generated MS_ASCE7 from the start
 
             return ToolResult.success(
                 "create_frame_model",
@@ -732,7 +731,6 @@ def create_frame_model(
             supports=supports,
             base_elevation=float(y_coords[0]),
             stories=[Story(name=f"Story{i}", elevation=float(y)) for i, y in enumerate(y_coords[1:], start=1)],
-            units=active_units,
         )
 
         project_title = title or f"{eff_bays_x}-Bay {num_stories}-Story Frame"
@@ -743,7 +741,7 @@ def create_frame_model(
         if author:
             project.metadata.author = author
         project.defaults_applied = list(applied)
-        mass_lines = create_generated_mass_source(project)  # D17: the active MS_ASCE7 from the start
+        mass_lines = create_generated_mass_source(project)  # D17: the generated MS_ASCE7 from the start
 
         return ToolResult.success(
             "create_frame_model",
@@ -881,14 +879,21 @@ def create_project(
     if units is not None:
         active_u = parse_units(units) if isinstance(units, (str, dict)) else units
         project.units = active_u
-    elif model_obj and getattr(model_obj, "units", None):
-        project.units = model_obj.units
+    elif isinstance(given, dict) and "units" in given:
+        project.units = parse_units(given["units"])
+    else:
+        # No units stated: the conventional unit system of defaults.py, reported (parse_model_dict has already
+        # recorded it for a model dictionary)
+        project.units = parse_units(defaults.UNITS.value)
+        if not any(d.name == defaults.UNITS.name for d in applied):
+            applied.append(defaults.UNITS.record())
+            project.defaults_applied = list(applied)
 
     out_data: Dict[str, Any] = {
         "project": project,
         "title": project.metadata.title,
         "author": project.metadata.author,
-        "units": project.metadata.units.short_label if (project.metadata and project.metadata.units) else None,
+        "units": project.units.short_label,
         "n_nodes": len(model_obj.nodes),
         "n_elements": len(model_obj.elements),
         "n_supports": len(model_obj.supports),
@@ -903,7 +908,6 @@ def create_project(
         data=out_data,
         next_suggested_stage="MODEL_CREATED",
     )
-
 
 
 def create_model_from_plan_draft(
@@ -969,7 +973,7 @@ def create_model_from_plan_draft(
                 "n_diaphragms": len(compiled_project.model.diaphragms),
                 "diaphragm_assumption": diaphragm_report,
                 "section_ids": sorted({str(e.section_id) for e in compiled_project.model.elements}),
-                "units": compiled_project.metadata.units.label,
+                "units": compiled_project.units.label,
                 "base_elevation": compiled_project.model.base_elevation,
                 "stories": [{"name": s.name, "elevation": s.elevation} for s in compiled_project.model.stories],
                 "materials": [_material_summary(m) for m in compiled_project.model.materials],
@@ -992,13 +996,10 @@ def create_model_from_plan_draft(
 
 
 def load_project(path: str) -> ToolResult:
-    """Load a previously serialized Project from disk. A project saved before decision D17 whose modal or response
-    spectrum cases or ELF patterns relied on the run-time automatic mass source gets ``MS_ASCE7``
-    (``mass_sources.migrate_mass_source``), reported in ``messages``."""
-    from .mass_sources import migrate_mass_source
+    """Load a schema 3.0.0 project."""
 
     try:
-        project = load_json(Project, path)
+        project = Project.load_json(path)
     except Exception as exc:
         return ToolResult.failure(
             "load_project",
@@ -1009,10 +1010,9 @@ def load_project(path: str) -> ToolResult:
             ),
         )
 
-    migrated = migrate_mass_source(project)
     return ToolResult.success(
         "load_project",
-        data={"project": project, "path": path, **({"messages": migrated} if migrated else {})},
+        data={"project": project, "path": path},
         next_suggested_stage="MODEL_CREATED",
     )
 
@@ -1058,7 +1058,7 @@ def inspect_project(project: Project) -> ToolResult:
             ),
         )
 
-    units_label = project.metadata.units.label
+    units_label = project.units.label
 
     model = project.model
     summary: Dict[str, Any] = {
@@ -1185,7 +1185,7 @@ def modify_project(
 
     # 2. Declarative modifications. IDs are checked before anything changes: a new section or material
     # must be assigned to members in the same call, otherwise it would change nothing in the model.
-    units = project.metadata.units
+    units = project.units
     materials = [dict(m) for m in materials or [] if isinstance(m, dict)]
     problem = _check_modification_ids(project.model, sections, member_assignments, materials)
     if problem:

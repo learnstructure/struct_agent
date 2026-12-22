@@ -186,7 +186,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     # D17: the generated MS_ASCE7 follows the new snow pattern at 15% and the roof tool reports why
     assert "Mass source MS_ASCE7 updated: Snow added ×0.15." in roof_hi.data["messages"]
     assert any("from snow pattern 'Snow' record" in m and "exceeds 45 psf" in m for m in roof_hi.data["messages"])
-    res_hi = apply_seismic_loads(heavy, direction="x")
+    res_hi = apply_seismic_loads(heavy, mass_source_id="MS_ASCE7", direction="x")
     assert res_hi.ok, res_hi.error
     assert res_hi.data["mass_source"] == "MS_ASCE7"
     assert res_hi.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * (2.8 * 5.0 * 6.0), abs=0.02)
@@ -209,7 +209,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     assert roof_lo.ok, roof_lo.error
     assert not any("updated" in m for m in roof_lo.data["mass_source_updates"])  # snow left out: no change
     assert any("['Snow']" in m and "does not exceed 45 psf" in m for m in roof_lo.data["messages"])
-    res_lo = apply_seismic_loads(light, direction="x")
+    res_lo = apply_seismic_loads(light, mass_source_id="MS_ASCE7", direction="x")
     assert res_lo.ok, res_lo.error
     assert res_lo.data["seismic_weight"]["X"] == pytest.approx(w_sw, abs=0.02)
 
@@ -223,7 +223,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     assert roof_multi.ok, roof_multi.error
     assert "Mass source MS_ASCE7 updated: SnowLow added ×0.15; SnowHigh added ×0.15." in roof_multi.data["messages"]
     assert any("largest of snow records" in m and "governing 'SnowHigh'" in m for m in roof_multi.data["messages"])
-    res_multi = apply_seismic_loads(multi, direction="x")
+    res_multi = apply_seismic_loads(multi, mass_source_id="MS_ASCE7", direction="x")
     assert res_multi.ok, res_multi.error
     # Total snow = (1.75 + 2.8) * 5.0 * 6.0 = 136.5 kN -> 15% = 20.475 kN
     assert res_multi.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * (1.75 + 2.8) * 5.0 * 6.0, abs=0.02)
@@ -238,7 +238,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     )
     # Added by hand, without a rebuild: the generated MS_ASCE7 no longer matches the patterns, and it cannot be
     # rebuilt without p_f, so the ELF is refused with the reason (D17: a stale generated source is never used)
-    refused = apply_seismic_loads(manual, direction="x")
+    refused = apply_seismic_loads(manual, mass_source_id="MS_ASCE7", direction="x")
     assert not refused.ok and "have no recorded flat roof snow load p_f" in refused.error.message
     assert "generated mass source MS_ASCE7 cannot be rebuilt" in refused.error.message
     stated = apply_seismic_loads(manual, direction="x", flat_roof_snow_pressure=2.8)

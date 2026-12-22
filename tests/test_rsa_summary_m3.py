@@ -29,7 +29,7 @@ def _frame_3d():
     assert generate_load_combinations(proj).ok
     assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, tl=8.0, site_class="D", risk_category="II",
                                 system_type="rc_smf", redundancy_factor=1.0).ok
-    assert define_modal_analysis(proj, "MODAL").ok
+    assert define_modal_analysis(proj, "MODAL", mass_source_id="MS_ASCE7").ok
     return proj
 
 
@@ -50,7 +50,7 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
     assert generate_load_combinations(proj, orthogonal_seismic=True).ok
     from struct_agent import run_analysis
     assert run_analysis(proj).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY")
     assert res.ok, res.error
     data = res.data
     summary_x = proj.analysis_results["RSX"].rsa_summary
@@ -96,7 +96,7 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
 def test_the_summary_survives_a_save_and_a_load(tmp_path):
     proj = _frame_3d()
     assert define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL").ok
-    assert run_response_spectrum(proj, analysis_case_id="RSX").ok
+    assert run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX").ok
     path = tmp_path / "rsa.json"
     proj.save_json(str(path))
     again = Project.load_json(str(path))
@@ -108,7 +108,7 @@ def test_an_elastic_user_spectrum_records_no_scaling():
     proj = _frame_3d()
     assert define_response_spectrum_analysis(proj, "RSU", "X", "user", modal_case_id="MODAL",
                                              spectrum_points=[[0.0, 0.4], [1.0, 0.4], [4.0, 0.1]]).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSU")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSU")
     assert res.ok, res.error
     summary = proj.analysis_results["RSU"].rsa_summary
     assert not summary.scaling_applied and summary.scaling_reason == res.data["elf_scaling"]["reason"]
@@ -121,10 +121,10 @@ def test_an_elastic_user_spectrum_records_no_scaling():
 def test_a_stored_pair_runs_only_together_and_is_unpaired_by_a_delete():
     proj = _frame_3d()
     _pair(proj, False)
-    alone = run_response_spectrum(proj, analysis_case_id="RSX")
+    alone = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX")
     assert not alone.ok and "paired_case_id='RSY'" in alone.error.message
     assert define_response_spectrum_analysis(proj, "RSY2", "Y", "design", modal_case_id="MODAL").ok
-    other = run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY2")
+    other = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY2")
     assert not other.ok and "is paired with 'RSY'" in other.error.message
     # Redefining a paired case without paired_case_id keeps its pair; pairing it with another case is refused
     again = define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL", damping_ratio=0.04)
@@ -142,7 +142,7 @@ def test_a_stored_pair_runs_only_together_and_is_unpaired_by_a_delete():
     deleted = delete_analysis_case(proj, "RSY")
     assert deleted.ok and deleted.data["unpaired_case_id"] == "RSX"
     assert next(c for c in proj.model.analysis_cases if str(c.id) == "RSX").paired_case_id is None
-    assert run_response_spectrum(proj, analysis_case_id="RSX").ok  # alone now
+    assert run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX").ok  # alone now
 
 
 def test_a_pair_needs_a_3d_model():
@@ -163,9 +163,9 @@ def _elf_pair():
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
     assert set_seismic_criteria(project, sds=0.8, sd1=0.45, tl=8., site_class="D", risk_category="II",
                                 system_type="rc_smf", redundancy_factor=1.).ok
-    assert apply_seismic_loads(project, direction="both", distribution="uniform").ok
+    assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="both", distribution="uniform").ok
     assert generate_load_combinations(project).ok
-    assert define_modal_analysis(project, "MODAL").ok
+    assert define_modal_analysis(project, "MODAL", mass_source_id="MS_ASCE7").ok
     _pair(project, cracked=True)
     assert generate_load_combinations(project, orthogonal_seismic=True).ok
     return project
@@ -187,25 +187,22 @@ def _static_checks(project):
 def test_c18_static_checks_across_pair(order, tmp_path):
     project = _elf_pair()
     baseline = _static_checks(_elf_pair() if order == "rsa_first" else project)
-    result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+    result = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY")
     assert result.ok, result.error
     if order == "reload":
         path = tmp_path / "pair.json"
         project.save_json(path)
         project = Project.load_json(path)
     assert _static_checks(project) == baseline
-    assert project.seismic_analysis.procedure == "rsa"
 
 
 def test_c18_partial_elf_after_pair():
     from struct_agent.tools.loads import apply_seismic_loads
 
     project = _elf_pair()
-    assert run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY").ok
-    assert apply_seismic_loads(project, direction="x", distribution="face").ok
-    assert project.seismic_analysis.lateral_case_ids == ["EQ_Y", "EQ_X"]
-    assert project.elf_analysis == project.seismic_analysis
-    assert project.elf_analysis.directions == ["y", "x"]
+    assert run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY").ok
+    assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x", distribution="face").ok
+    assert project.model.elf_patterns() == {"EQ_X": "x", "EQ_Y": "y"}
 
 
 @pytest.mark.parametrize("procedure,cracked", [("elf", True), ("elf", False), ("rsa", True), ("rsa", False)])
@@ -224,7 +221,7 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
         assert generate_load_combinations(project, orthogonal_seismic=True).ok
         from struct_agent import run_analysis
         assert run_analysis(project).ok
-        result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+        result = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY")
         keys = ["RSX", "RSY"]
         count = 4
     assert result.ok, result.error
@@ -267,7 +264,7 @@ def test_c19_elastic_pair(tmp_path):
             project, "RS" + axis, axis, "user", modal_case_id="MODAL", paired_case_id=pair,
             spectrum_points=[[0., .4], [1., .4], [4., .1]]).ok
     assert generate_load_combinations(project, orthogonal_seismic=True).ok
-    result = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+    result = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY")
     assert result.ok, result.error
     path = str(tmp_path / "elastic.json")
     project.save_json(path)
@@ -308,7 +305,7 @@ def test_c19_no_rsa_stories(monkeypatch):
     _pair(project, True)
     assert generate_load_combinations(project, orthogonal_seismic=True).ok
     monkeypatch.setattr(dynamics, "_rsa_story_response", lambda *args: {})
-    run = run_response_spectrum(project, analysis_case_id="RSX", paired_case_id="RSY")
+    run = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY")
     assert run.ok, run.error
     for key in ("RSX", "RSY"):
         assert project.analysis_results[key].drift_stability.unchecked_code == "no_frame_stories"

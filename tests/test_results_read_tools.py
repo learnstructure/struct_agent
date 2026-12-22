@@ -88,7 +88,7 @@ class _Provider(BaseLLMProvider):
 
 
 def _fake_session(calls, locked: bool):
-    project = Project(metadata=Metadata(title="open", units=parse_units("kN, m")), model=_model())
+    project = Project(units=parse_units("kN, m"), metadata=Metadata(title="open", ), model=_model())
     read_report = ModelReadReport(program="SAP2000", units="kN, m")
     report = ResultsReadReport(
         program="SAP2000", units="kN, m", read_time="2026-11-29T12:00:00+00:00", model_locked=locked,

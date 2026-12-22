@@ -59,7 +59,7 @@ def run_dynamic_pipeline():
     # -------------------------------------------------------------------------
     print("\n[Step 2] Running Eigenvalue Modal Analysis via structdyn MDF...")
     modal_res = run_analysis(
-        project,
+        project, mass_source="MS_ASCE7",
         analysis_case_id="Modal_Analysis",
         analysis_type="modal",
         solver="auto",
@@ -80,7 +80,7 @@ def run_dynamic_pipeline():
     # -------------------------------------------------------------------------
     print("\n[Step 3] Running 1940 El Centro Earthquake Time-History Analysis...")
     th_res = run_time_history(
-        project,
+        project, mass_source="MS_ASCE7",
         analysis_case_id="Earthquake_ElCentro",
         ground_motion="elcentro",
         direction="x",

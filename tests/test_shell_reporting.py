@@ -57,8 +57,8 @@ def test_analysis_tools_refuse_a_model_with_shells_clearly():
     _add_roof_slab(project)
     for res in (
         run_analysis(project),
-        run_response_spectrum(project, analysis_case_id="RS1", spectrum="design"),
-        run_time_history(project, analysis_case_id="TH1", ground_motion="elcentro"),
+        run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RS1", spectrum="design"),
+        run_time_history(project, mass_source="MS_ASCE7", analysis_case_id="TH1", ground_motion="elcentro"),
     ):
         assert not res.ok
         assert res.error.error_type == "unsupported_model"

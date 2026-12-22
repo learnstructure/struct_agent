@@ -99,38 +99,17 @@ def test_the_mass_source_and_period_modal_case_an_elf_pattern_names_stale_static
     assert stale_reasons(project, project.analysis_results["Dead"]) == ["case_definition_changed"]
 
 
-def test_changing_the_active_mass_source_stales_an_ad_hoc_run_that_used_it():
+def test_adding_a_source_keeps_named_ad_hoc_runs_current():
     project = _analysed()
-    assert run_analysis(project, analysis_case_id="AH", analysis_type="modal", num_modes=2).ok
+    assert run_analysis(project, analysis_case_id="AH", mass_source="MS1", analysis_type="modal", num_modes=2).ok
     assert run_analysis(project, analysis_case_id="AH1", analysis_type="modal", num_modes=2, mass_source="MS1").ok
     ah = project.analysis_results["AH"]
-    assert (ah.stored_case_id, ah.modal_case_id, ah.requested_mass_source_id) == (None, None, None)
+    assert (ah.stored_case_id, ah.modal_case_id, ah.requested_mass_source_id) == (None, None, "MS1")
     assert project.analysis_results["AH1"].requested_mass_source_id == "MS1"
     assert project.analysis_results["M1"].stored_case_id == "M1"
 
     assert define_mass_source(project, name="MS3", factors={"Dead": 0.7}).ok
-    assert _current(project, "AH", "AH1", "M1", "M2") == {"AH": False, "AH1": True, "M1": True, "M2": True}
-    assert stale_reasons(project, project.analysis_results["AH"]) == ["mass_source_changed"]
-
-
-def _as_saved_before_c8(result):
-    data = result.model_dump(exclude={"case_fingerprint", "run_kind", "stored_case_id", "modal_case_id",
-                                      "requested_mass_source_id"})
-    return AnalysisResult.model_validate(data)
-
-
-def test_a_result_stamped_before_c8_is_stale_and_does_not_block_current_combinations():
-    project = _portal()
-    assert run_analysis(project).ok
-    old = _as_saved_before_c8(project.analysis_results["Dead"])
-    assert old.model_fingerprint is not None and old.case_fingerprint is None
-    project.analysis_results["OLD"] = old
-    assert not is_current(project, old)
-    assert stale_reasons(project, old) == ["computed_before_per_case_staleness"]
-    assert run_design(project, design_case_id="D").ok
-    statuses = {r["case_id"]: r for r in analysis_case_statuses(project).data["rows"]}
-    assert statuses["OLD"]["status"] == "stale"
-    assert statuses["OLD"]["reason"] == "computed before per-case staleness; re-run"
+    assert all(_current(project, "AH", "AH1", "M1", "M2").values())
 
 
 def test_an_unstamped_result_behaves_as_before():
@@ -145,7 +124,7 @@ def test_an_unstamped_result_behaves_as_before():
 def test_analysis_case_statuses_reports_not_run_current_stale_ad_hoc_and_unknown_rows():
     project = _analysed()
     assert define_modal_analysis(project, "M3", num_modes=2, mass_source_id="MS2").ok
-    assert run_analysis(project, analysis_case_id="AH", analysis_type="modal", num_modes=2).ok
+    assert run_analysis(project, analysis_case_id="AH", mass_source="MS1", analysis_type="modal", num_modes=2).ok
     assert run_analysis(project, analysis_case_id="M2", analysis_type="modal").ok
     project.analysis_results["IMPORTED"] = AnalysisResult(analysis_case_id="IMPORTED")
     assert define_mass_source(project, name="MS1", factors={"Dead": 0.8}).ok
@@ -178,8 +157,8 @@ def test_analysis_case_statuses_reports_not_run_current_stale_ad_hoc_and_unknown
 
 def test_a_result_under_a_stored_case_id_from_an_ad_hoc_run_is_unknown_for_that_case():
     project = _portal()
-    assert run_analysis(project, analysis_case_id="MODAL", analysis_type="modal", num_modes=2).ok
-    assert define_modal_analysis(project, "MODAL", num_modes=2).ok
+    assert run_analysis(project, analysis_case_id="MODAL", analysis_type="modal", num_modes=2, mass_source="MS_ASCE7").ok
+    assert define_modal_analysis(project, "MODAL", mass_source_id="MS_ASCE7", num_modes=2).ok
     rows = {r["case_id"]: r for r in analysis_case_statuses(project).data["rows"]}
     assert rows["MODAL"]["source"] == "analysis_case" and rows["MODAL"]["status"] == "unknown"
     assert list(rows).count("MODAL") == 1

@@ -85,7 +85,7 @@ def _build_3d_frame():
     ]
     supports = [Support.fixed_3d(node_id=i) for i in (1, 2, 3, 4)]
     model = StructuralModel(nodes=nodes, elements=elements, materials=[mat], sections=[col, bm], supports=supports)
-    project = Project(model=model, metadata=Metadata(units=Units(length="m", force="kN")))
+    project = Project(units=Units(length="m", force="kN"), model=model, metadata=Metadata())
     # A hand-made model has no mass source (D17): the modeler defines the generated ASCE 7-22 §12.7.2 source
     from struct_agent.tools.loads import define_mass_source
 
@@ -131,11 +131,11 @@ def test_preliminary_sizing_and_loading_flow():
     # defined, and the refusal names the generated ASCE 7-22 §12.7.2 source
     from struct_agent.tools.loads import define_mass_source
 
-    refused = apply_seismic_loads(project)
-    assert not refused.ok and "define_mass_source(asce7_auto=True)" in refused.error.message
+    refused = apply_seismic_loads(project, mass_source_id="MS_ASCE7")
+    assert not refused.ok and "MS_ASCE7" in refused.error.message
     assert define_mass_source(project, asce7_auto=True).data["factors"] == {"Superimposed Dead": 1.0,
                                                                            "PartitionWeight": 1.0}
-    lat_res = apply_seismic_loads(project)
+    lat_res = apply_seismic_loads(project, mass_source_id="MS_ASCE7")
     assert lat_res.ok is True
     assert lat_res.data["mass_source"] == "MS_ASCE7"
     assert set(lat_res.data["seismic_base_shear"]) == {"X"}
@@ -221,7 +221,7 @@ def test_define_mass_source_tool():
     assert res.data["total_mass"]["X"] > 0.0
     assert res.data["total_mass"]["Y"] > 0.0
     assert len(res.data["story_masses"]["X"]) > 0
-    assert project.model.mass_source is not None
+    assert bool(project.model.mass_sources)
 
 
 def test_apply_seismic_loads_with_params_and_mass_source():
@@ -244,7 +244,7 @@ def test_apply_seismic_loads_with_params_and_mass_source():
     ).ok
 
     lat_res = apply_seismic_loads(
-        project,
+        project, mass_source_id="MS_ASCE7",
         direction="X",
         distribution="face",
     )
@@ -252,7 +252,6 @@ def test_apply_seismic_loads_with_params_and_mass_source():
     assert set(lat_res.data["seismic_base_shear"]) == {"X"}
     assert set(lat_res.data["seismic_story_forces"]) == {"X"}
     assert lat_res.data["seismic_base_shear"]["X"] > 0.0
-
 
 
 def test_gravity_pressures_reject_unit_mistakes():
@@ -331,14 +330,14 @@ def test_elf_weight_does_not_depend_on_an_earlier_modal_analysis():
     assert set_seismic_criteria(
         project, sds=1.2, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    before = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
-    source = project.model.mass_source.model_copy(deep=True)  # MS_ASCE7, active from create_frame_model (D17)
-    assert run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=3).ok
-    assert project.model.mass_source == source  # C7a: modal run does not mutate model.mass_source
-    after = apply_seismic_loads(project, direction="x", distribution="uniform").data["seismic_base_shear"]
+    before = apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").data["seismic_base_shear"]
+    source = project.model.mass_sources[0].model_copy(deep=True)  # MS_ASCE7, active from create_frame_model (D17)
+    assert run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal", num_modes=3).ok
+    assert project.model.mass_sources[0] == source  # C7a: modal run does not mutate model.mass_sources[0]
+    after = apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").data["seismic_base_shear"]
     assert set(after) == {"X"}
     assert after["X"] == pytest.approx(before["X"])
-    assert project.model.mass_source == source
+    assert project.model.mass_sources[0] == source
 
 
 def test_h2_agent_apply_gravity_loads_open_panel():
@@ -368,7 +367,7 @@ def test_h2_agent_apply_gravity_loads_open_panel():
     sec = RectangularSection(id='SEC', b=0.3, h=0.5, material_id='MAT')
     mat = ElasticMaterial(id='MAT', E=2.5e7, nu=0.2, unit_weight=24.0, rho=2400.0)
     model = StructuralModel(dimension='3D', nodes=nodes, elements=elements, sections=[sec], materials=[mat])
-    project = Project(model=model, metadata=Metadata(title='Open Bay Model', units=parse_units('kN, m')))
+    project = Project(units=parse_units('kN, m'), model=model, metadata=Metadata(title='Open Bay Model', ))
 
     # Refuses by default
     res = apply_gravity_loads(project, occupancy='office', superimposed_dead=1.5, two_way=True, allow_partial_floor=False)
@@ -405,7 +404,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert set_seismic_criteria(
         proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    lat_eq = apply_seismic_loads(proj_eq, direction="both", distribution="uniform")
+    lat_eq = apply_seismic_loads(proj_eq, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert lat_eq.ok, lat_eq.error
     assert set(lat_eq.data["seismic_base_shear"]) == {"X", "Y"}
     assert set(lat_eq.data["seismic_story_forces"]) == {"X", "Y"}
@@ -432,7 +431,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     ).ok
     lat_uneq = apply_seismic_loads(
         proj_uneq,
-        mass_source_id=proj_uneq.model.mass_source.id,
+        mass_source_id=ms_uneq.data["mass_source_id"],
         direction="both",
         distribution="uniform",
     )
@@ -456,7 +455,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert set_seismic_criteria(
         proj_2d, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
-    lat_2d = apply_seismic_loads(proj_2d, direction="both", distribution="uniform")
+    lat_2d = apply_seismic_loads(proj_2d, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert lat_2d.ok, lat_2d.error
     assert list(lat_2d.data["seismic_base_shear"].keys()) == ["X"]
     assert list(lat_2d.data["seismic_story_forces"].keys()) == ["X"]

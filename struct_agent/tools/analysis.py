@@ -409,7 +409,6 @@ def analyse_validated_model(
             solved_frame_checks.extend(res_lc.code_checks)
 
         analysis_result = case_results[targets[0].id]
-        project.active_analysis_case = solved_case_ids[0]
 
     elif analysis_type == "modal":
         try:
@@ -798,10 +797,7 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
     from .frame_stability import drift_and_stability_checks, gravity_story_load, story_drifts, story_shear
     from .modifiers import unchecked_stiffness
 
-    analysis = project.elf_analysis
-    if analysis is None or not analysis.lateral_case_ids:
-        return
-    elf_pairs = [(cid, direction) for cid, direction in zip(analysis.lateral_case_ids, analysis.directions)
+    elf_pairs = [(cid, direction) for cid, direction in project.model.elf_patterns().items()
                  if cid in case_results]
     if not elf_pairs:
         return
@@ -858,7 +854,7 @@ def _reaction_summary(project: Any, result: Any, details: bool) -> dict:
     reacs = result.node_reactions
     fz_sum = sum(r.fz for r in reacs)
     vertical = "fz" if abs(fz_sum) > 1e-4 or any(abs(r.fz) > 1e-4 for r in reacs) else "fy"
-    out: dict = {"force_unit": str(parse_units(getattr(project.metadata, "units", None) or "kN, m").force)}
+    out: dict = {"force_unit": str(parse_units(project.units).force)}
     n_combos = max((len(er.combination_forces or {}) for er in result.element_results.values()), default=0)
     if n_combos > 1:
         out["note"] = (f"Envelope of {n_combos} load combinations: each support's reaction comes from its governing "

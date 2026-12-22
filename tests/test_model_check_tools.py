@@ -48,8 +48,8 @@ def _sample_project(title: str = "open_demo") -> Project:
         supports=[Support(node_id=1, ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],
         load_cases=[LoadCase(id="DEAD", name="DEAD", load_type="dead", self_weight_multiplier=1.0)],
     )
-    return Project(
-        metadata=Metadata(title=title, units=parse_units("kip, ft")),
+    return Project(units=parse_units("kip, ft"),
+        metadata=Metadata(title=title, ),
         model=model,
     )
 

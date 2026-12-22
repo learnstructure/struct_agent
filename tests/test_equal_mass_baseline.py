@@ -1,7 +1,7 @@
 """Equal nodal masses give the agent tool outputs recorded before the directional-mass change
 (struct_core/DIRECTIONAL_MASS_PLAN.md, M0 baseline, tests/fixtures/equal_mass_baseline.json).
 
-The fixture holds the projects in the former schema (one translational mass m and one rotational inertia i per node).
+The fixture holds the projects in schema 3.0.0 with explicit directional masses.
 
 1. The former models, rebuilt with ux = uy = uz = m and rx = ry = rz = i (2D: ux = uy = m and rz = i, since a 2D model
    has no UZ, RX, RY, D3), give the fixture's tool outputs bitwise.
@@ -41,8 +41,7 @@ def rebuild(project_json: dict, *, d6: bool) -> Project:
     zeroed = {nid: _OUT_OF_PLANE[d.get("axis", "Z")] for d in model.get("diaphragms", [])
               for nid in d["node_ids"] if nid not in connected} if d6 else {}
     for n in model["nodes"]:
-        m, i = float(n.pop("mass")), float(n.pop("inertia"))
-        am = {"ux": m, "uy": m, "uz": m, "rx": i, "ry": i, "rz": i}
+        am = n["added_mass"]
         for c in (("uz", "rx", "ry") if is_2d else zeroed.get(n["id"], ())):
             am[c] = 0.0
         n["added_mass"] = am
@@ -56,7 +55,7 @@ def tool_outputs(p: Project) -> dict:
                            factors={"DEAD": 1.0} if any(lc.id == "DEAD" for lc in q.model.load_cases) else None)
     out["define_mass_source"] = {"status": r.status, "data": r.data}
     q = copy.deepcopy(p)
-    r = run_analysis(q, analysis_case_id="MODAL_BASE", analysis_type="modal", num_modes=6)
+    r = run_analysis(q, analysis_case_id="MODAL_BASE", analysis_type="modal", num_modes=6, mass_source="MS1")
     out["run_analysis_modal"] = {"status": r.status, "data": r.data}
     return json.loads(json.dumps(out, default=str))
 
@@ -73,12 +72,7 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     warnings = actual["run_analysis_modal"]["data"].pop("warnings", [])
     assert [w.startswith("validate_model: Node 'CM1' is an unconnected joint") for w in warnings] == (
         [True] if name == "diaphragm_3d" else [])
-    # Since C7a, ad hoc modal runs report the active mass source chosen (without changing model.mass_source)
     assert actual["run_analysis_modal"]["data"].pop("mass_source") == "MS1"
-    notes = actual["run_analysis_modal"]["data"].pop("notes", [])
-    # The former models hold MS1 as model.mass_source with model.mass_sources empty: the run notes it (C7a follow-up)
-    assert notes[0] == "modal case MODAL_BASE uses the active mass source MS1"
-    assert len(notes) == 2 and notes[1].startswith("The active mass source 'MS1' is not in model.mass_sources")
     # Since studio Phase 3 M2, modal_participation (and run_analysis modal data) carries asce7_12_9_1_1
     is_2d = model_dict.get("dimension") == "2D"
     expected_dirs = ("X",) if is_2d else ("X", "Y")

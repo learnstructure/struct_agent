@@ -63,7 +63,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     assert set_seismic_criteria(
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
-    res_def = apply_seismic_loads(proj, direction="both")
+    res_def = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both")
     assert res_def.ok, res_def.error
     assert res_def.data["eccentricity_ratio"] == pytest.approx(0.05)
     applied_names = {d["name"] for d in res_def.data["defaults_applied"]}
@@ -82,7 +82,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
         assert m_tot == pytest.approx(expected_mta, rel=1e-9), cid
 
     # User value 0.07: overrides default and is NOT reported in defaults_applied
-    res_user = apply_seismic_loads(proj, direction="both", eccentricity_ratio=0.07)
+    res_user = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", eccentricity_ratio=0.07)
     assert res_user.ok, res_user.error
     assert res_user.data["eccentricity_ratio"] == pytest.approx(0.07)
     applied_user = {d["name"] for d in res_user.data.get("defaults_applied", [])}
@@ -94,7 +94,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     assert m_pos_y == pytest.approx(1.0 * 0.07 * 4.0 * fx2, rel=1e-9)
 
     # User value 0.0: centered only
-    res_zero = apply_seismic_loads(proj, direction="both", eccentricity_ratio=0.0)
+    res_zero = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", eccentricity_ratio=0.0)
     assert res_zero.ok, res_zero.error
     assert res_zero.data["eccentricity_ratio"] == 0.0
     assert defaults.ECCENTRICITY_RATIO.name not in {d["name"] for d in res_zero.data.get("defaults_applied", [])}
@@ -107,10 +107,10 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     ).ok
 
     res_def_x = run_response_spectrum(
-        proj, analysis_case_id="RSA_DEF_X", spectrum="design", direction="x", combination="CQC",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DEF_X", spectrum="design", direction="x", combination="CQC",
     )
     res_def_y = run_response_spectrum(
-        proj, analysis_case_id="RSA_DEF_Y", spectrum="design", direction="y", combination="CQC",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DEF_Y", spectrum="design", direction="y", combination="CQC",
     )
     assert res_def_x.ok, res_def_x.error
     assert res_def_y.ok, res_def_y.error
@@ -127,7 +127,7 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     assert rec_y.accidental_moment == pytest.approx(rec_y.ax * 0.05 * 10.0 * rec_y.rsa_story_force, rel=1e-9)
 
     res_user = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_USER",
         spectrum="design",
         direction="x",
@@ -147,7 +147,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
 
     r_2 = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_2PCT",
         spectrum="design",
         direction="x",
@@ -159,7 +159,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
     assert r_2.data["damping_ratio"] == pytest.approx(0.02)
 
     r_10 = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_10PCT",
         spectrum="design",
         direction="x",
@@ -176,7 +176,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
     )
 
     th = run_time_history(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="TH_DAMP",
         ground_motion="elcentro",
         direction="x",
@@ -196,7 +196,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
 
     pts = list(zip(*asce7_design_spectrum_points(sds=0.8, sd1=0.45, tl=None)))
     tool_res = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_TOOL",
         spectrum="user",
         spectrum_curve=pts,
@@ -222,10 +222,10 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         diaphragm_ax=diaph_ax,
     )
     # The tool passes its resolved mass source (here the automatic ASCE 7-22 §12.7.2 one) and leaves
-    # model.mass_source unset, so the direct call names the same source
+    # model.mass_sources[0] unset, so the direct call names the same source
     from struct_load import create_asce7_mass_source
 
-    auto_ms = create_asce7_mass_source(proj.model, units=proj.metadata.units)
+    auto_ms = create_asce7_mass_source(proj.model, units=proj.units)
     core_run = solve_response_spectrum_from_core(proj, rsa_case, mass_source=auto_ms)
 
     got = proj.analysis_results["RSA_TOOL"]
@@ -255,7 +255,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
 
     # Cracked stiffness also matches direct solve_response_spectrum_from_core
     tool_cracked = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_CRACKED",
         spectrum="user",
         spectrum_curve=pts,
@@ -293,7 +293,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
     proj_2s = _make_3d_diaphragm_frame(num_stories=2)
     assert set_seismic_criteria(proj_2s, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
     too_few = run_response_spectrum(
-        proj_2s,
+        proj_2s, mass_source="MS_ASCE7",
         analysis_case_id="RSA_FEW",
         spectrum="design",
         n_modes=1,
@@ -307,7 +307,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
 
     # design-level RSA without seismic_criteria fails naming set_seismic_criteria
     missing_crit = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_MISSING_CRIT",
         spectrum="design",
     )
@@ -317,7 +317,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     # design-level recorded RSA without system_type in criteria fails naming system
     assert set_seismic_criteria(proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
     missing_sys = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_MISSING_SYS",
         ground_motion="elcentro",
         design_level=True,
@@ -329,7 +329,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     assert set_seismic_criteria(
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
-    assert apply_seismic_loads(proj, direction="x").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
     assert generate_load_combinations(proj).ok
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", None)
     with pytest.raises(ValueError, match="redundancy_factor"):
@@ -337,7 +337,7 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     object.__setattr__(proj.seismic_criteria.systems["x"], "redundancy_factor", 1.0)
 
     ok_elastic = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_EL",
         spectrum="design",
         direction="x",
@@ -378,7 +378,7 @@ def test_agent_rsa_damping_default_reporting_and_invalid_damping():
 
     # Omitting damping_ratio uses 0.05 and records it in defaults_applied
     res_omitted = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_DAMP_DEF",
         spectrum="design",
         direction="x",
@@ -390,7 +390,7 @@ def test_agent_rsa_damping_default_reporting_and_invalid_damping():
 
     # Explicit damping_ratio=0.05 is NOT recorded in defaults_applied
     res_explicit = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_DAMP_EXP",
         spectrum="design",
         direction="x",
@@ -402,7 +402,7 @@ def test_agent_rsa_damping_default_reporting_and_invalid_damping():
 
     # Out-of-range damping_ratio is refused
     res_bad = run_response_spectrum(
-        proj,
+        proj, mass_source="MS_ASCE7",
         analysis_case_id="RSA_BAD_DAMP",
         spectrum="design",
         damping_ratio=1.0,
@@ -430,7 +430,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         assert set_seismic_criteria(
         proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
-        elf_none = apply_seismic_loads(proj, direction=direc)
+        elf_none = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction=direc)
         assert elf_none.ok, elf_none.error
         assert elf_none.data["eccentricity_ratio"] == 0.0
         assert defaults.ECCENTRICITY_RATIO.name not in {
@@ -440,7 +440,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         assert any("Accidental torsion (ASCE 7-22 §12.8.4.2)" in m and "no horizontal rigid diaphragm" in m for m in msgs_elf)
 
         rsa_none = run_response_spectrum(
-            proj, analysis_case_id="RSA_NODIAPH", spectrum="design", direction="x"
+            proj, mass_source="MS_ASCE7", analysis_case_id="RSA_NODIAPH", spectrum="design", direction="x"
         )
         assert rsa_none.ok, rsa_none.error
         assert rsa_none.data["eccentricity_ratio"] == 0.0
@@ -450,13 +450,13 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
 
         # Explicit eccentricity_ratio > 0 fails naming input and clause without adding cases
         cases_before = [lc.id for lc in proj.model.load_cases]
-        elf_bad = apply_seismic_loads(proj, direction=direc, eccentricity_ratio=0.05)
+        elf_bad = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction=direc, eccentricity_ratio=0.05)
         assert not elf_bad.ok
         assert "eccentricity_ratio" in elf_bad.error.message and "12.8.4.2" in elf_bad.error.message
         assert [lc.id for lc in proj.model.load_cases] == cases_before
 
         rsa_bad = run_response_spectrum(
-            proj,
+            proj, mass_source="MS_ASCE7",
             analysis_case_id="RSA_BAD_ECC",
             spectrum="design",
             direction="x",

@@ -57,7 +57,7 @@ def _live_factor(project: Project, name: str) -> Tuple[Optional[float], str, Opt
     pressures = [abs(s.pressure) for s in lc.shell_loads] + [abs(a.pressure) for a in lc.area_loads]
     if not pressures:
         return None, "no loads", None
-    units = parse_units(project.metadata.units if project.metadata.units is not None else project.model.units)
+    units = parse_units(project.units)
     psf = [q * conversion_factor(units, "kip, ft", "pressure") * 1000.0 for q in pressures]
     kpa = [q * conversion_factor(units, "kN, m", "pressure") for q in pressures]
     heavy = [a > _HEAVY_LIVE_PSF and b > _HEAVY_LIVE_KPA for a, b in zip(psf, kpa)]

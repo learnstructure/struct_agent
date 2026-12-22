@@ -1,6 +1,5 @@
 """
-Project-level seismic design criteria tool (`set_seismic_criteria`) and seismic analysis run recording
-(`Project.seismic_analysis`, replacing `SeismicDesignBasis`, `struct_core/SEISMIC_PARAMETERS_PLAN.md` D1-D6, D9).
+Project seismic criteria and response spectrum summaries.
 """
 
 from __future__ import annotations
@@ -9,7 +8,6 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from struct_core import (
-    SeismicAnalysisRecord,
     SeismicCriteria,
     SeismicSite,
     SeismicSystem,
@@ -425,7 +423,7 @@ def format_criteria_summary(project: Any, directions: Optional[List[str]] = None
             ev_note = EV_SDC_B_MESSAGE
     else:
         sdc_reason = "S_1 is not set (ASCE 7-22 §11.6 requires S_1)."
-    units = parse_units(getattr(project, "units", None) or project.metadata.units)
+    units = parse_units(project.units)
     hn = _building_height_model_units(project.model)
     lims, lim_warnings = _evaluate_limitations(criteria, sdc, hn, units)
     missing_systems = [d for d in sorted(criteria.systems) if not criteria.systems[d].has_system]
@@ -598,59 +596,21 @@ def set_seismic_criteria(
     return ToolResult.success("set_seismic_criteria", data=data)
 
 
-def record_seismic_analysis(
-    project: Any,
-    *,
-    procedure: str,
-    lateral_case_ids: List[str],
-    directions: List[str],
-    note: Optional[str] = None,
-) -> SeismicAnalysisRecord:
-    """Keep the latest run and retain the ELF directions independently for static checks."""
-    previous = project.elf_analysis if procedure == "elf" else project.seismic_analysis
-    norm_dirs = [str(d).strip().lower() for d in directions]
-    rec = SeismicAnalysisRecord(
-        procedure=procedure,
-        lateral_case_ids=[str(c) for c in lateral_case_ids],
-        directions=norm_dirs,
-        note=note,
-    )
-    if previous is not None and previous.procedure == rec.procedure:
-        kept = [(c, d) for c, d in zip(previous.lateral_case_ids, previous.directions) if d not in rec.directions]
-        rec = SeismicAnalysisRecord(
-            procedure=rec.procedure,
-            lateral_case_ids=[c for c, _ in kept] + rec.lateral_case_ids,
-            directions=[d for _, d in kept] + rec.directions,
-            note=note,
-        )
-    if rec.procedure == "elf":
-        project.elf_analysis = rec
-    project.seismic_analysis = rec
-    return rec
-
-
-def build_rsa_analysis_record(
-    project: Any,
+def rsa_summary(
     criteria: Optional[SeismicCriteria],
     *,
-    analysis_case_id: str,
     dirs_to_run: List[str],
     design_level: bool,
     is_design_spectrum: bool,
 ) -> Dict[str, Any]:
-    """Record RSA ``SeismicAnalysisRecord`` without modifying ``Project.seismic_criteria``."""
+    """Summarize the response spectrum calculation."""
     horiz_dirs = [d for d in dirs_to_run if d in ("x", "y")]
-    case_ids = [f"{analysis_case_id}_E{d.upper()}" for d in horiz_dirs]
     if criteria is None:
         note = "elastic: no R/I_e reduction, no design spectrum"
-        if horiz_dirs:
-            record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs, note=note)
-        return {"recorded": True, "procedure": "rsa", "elastic": True, "note": note}
+        return {"procedure": "rsa", "elastic": True, "note": note}
     if not design_level:
         note = "elastic: no R/I_e reduction"
-        if horiz_dirs:
-            record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs, note=note)
-        return {"recorded": True, "procedure": "rsa", "elastic": True, "note": note}
+        return {"procedure": "rsa", "elastic": True, "note": note}
     from struct_load import seismic_design_category, seismic_system_coefficients
 
     systems_summary: Dict[str, Dict[str, Any]] = {}
@@ -673,15 +633,12 @@ def build_rsa_analysis_record(
                     f"Direction '{d}': R = {sys_d.r_factor:g} differs from ASCE 7-22 Table 12.2-1 value "
                     f"{r_table:g} for {sys_d.system_type}."
                 )
-    if horiz_dirs:
-        record_seismic_analysis(project, procedure="rsa", lateral_case_ids=case_ids, directions=horiz_dirs)
     sdc = (
         seismic_design_category(criteria)
         if criteria.site is not None and criteria.site.s1 is not None
         else None
     )
     out: Dict[str, Any] = {
-        "recorded": True,
         "procedure": "rsa",
         "systems": systems_summary,
         "seismic_design_category": sdc,

@@ -29,7 +29,6 @@ from .common import (
     _is_active_support,
     _node_coords_map,
     _record_applied_default,
-    _resolve_model_units,
     unit_label,
 )
 from .names import kind_names_text
@@ -198,7 +197,7 @@ def _resolve_mc02_tolerance(
     coincident_tolerance: Optional[float],
     defaults_applied: Optional[List[AppliedDefault]],
 ) -> Tuple[Optional[float], str, str, Optional[NotChecked]]:
-    units = _resolve_model_units(project, read_report)
+    units = project.units
     if coincident_tolerance is None:
         if units is None:
             return (

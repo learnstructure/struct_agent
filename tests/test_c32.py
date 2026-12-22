@@ -81,7 +81,7 @@ def test_stored_keys_are_case_ids_only_across_all_analyses():
         assert res.rsa_pattern_flexibility is not None and d in res.rsa_pattern_flexibility
     assert rs.data["flexibility_solves"] == 2
 
-    th = run_time_history(proj, analysis_case_id="TH1", ground_motion="elcentro", direction="x")
+    th = run_time_history(proj, mass_source="MS_ASCE7", analysis_case_id="TH1", ground_motion="elcentro", direction="x")
     assert th.ok, th.error
     assert set(proj.analysis_results) == expected_static | {"RSX", "RSY", "TH1"}
     assert "dynamic_envelope" not in proj.analysis_results
@@ -270,7 +270,7 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
     no_dead = _b1_reviewer_probe_frame()
     no_dead.model.load_cases = [lc for lc in no_dead.model.load_cases if lc.load_type not in ("dead", "super_dead")]
     no_dead.model.load_combinations = []
-    no_dead.model.mass_source = None
+    no_dead.model.mass_sources = []
     no_dead.model.mass_sources = []
     assert define_mass_source(no_dead, name="MS1", include_element_mass=True, factors={}).ok
     assert define_modal_analysis(no_dead, "MODAL", num_modes=12, mass_source_id="MS1").ok
@@ -304,7 +304,7 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
     assert set_seismic_criteria(
         elf_proj, sds=0.8, sd1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
     ).ok
-    assert apply_seismic_loads(elf_proj, direction="x", distribution="uniform").ok
+    assert apply_seismic_loads(elf_proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
     assert run_analysis(elf_proj, load_case_id="Dead").ok
     assert run_analysis(elf_proj, load_case_id="EQ_X").ok
     elf_partial = {k: v for k, v in elf_proj.analysis_results.items() if k != "Live"}
@@ -377,7 +377,7 @@ def test_c33_static_rejects_case_id():
 
 
 def test_c33_modal_requires_case_id():
-    result = run_analysis(_rsa_3d_project(), analysis_type="modal")
+    result = run_analysis(_rsa_3d_project(), mass_source="MS_ASCE7", analysis_type="modal")
     assert not result.ok and "analysis_case_id" in result.error.message
 
 

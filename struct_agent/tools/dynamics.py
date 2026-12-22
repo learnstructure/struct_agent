@@ -381,7 +381,7 @@ def _elf_base_shear_scaling(
         raise ValueError(
             "Project.seismic_criteria.site (S_DS, S_D1) is required for ASCE 7-22 §12.9.1.4 base shear scaling."
         )
-    raw_units = getattr(project, "units", None) or getattr(getattr(project, "metadata", None), "units", None)
+    raw_units = project.units
     if raw_units is None:
         raise ValueError("Units are required for ASCE 7-22 §12.9.1.4 base shear scaling.")
     from struct_core import parse_units
@@ -488,7 +488,7 @@ def _elf_pattern_weights(
             inputs = rec.inputs
             try:
                 elf_source, entry["mass_source"] = elf_mass_source(project, inputs)
-            except ValueError as exc:  # no active source: refused by GeneratedLoadsRefused
+            except ValueError as exc:  # missing source: refused by GeneratedLoadsRefused
                 entry.update(mass_source="none", seismic_weight=None, message=(
                     f"ELF pattern {str(lc.id)!r}: its W could not be computed for comparison with the ASCE 7-22 "
                     f"§12.9.1.4 W of this response spectrum: {exc}"))
@@ -632,9 +632,7 @@ def run_time_history(
     solver
         ``"auto"`` (detect 2D vs 3D), ``"fem2d"``, or ``"fem3d"``.
     mass_source
-        A ``MassSource`` or the ID of one in the model. When omitted, the active ``model.mass_source``; a model
-        without one is refused (decision D17, ``resolve_dynamic_mass_source``). The source used is reported in
-        ``data["mass_source"]``; ``model.mass_source`` is not changed.
+        Required mass source or ID for this run.
     include_shear_deformation
         None (default) uses each frame element's own ``include_shear_deformation`` flag, as ``run_analysis``;
         True or False overrides every element. ``data["shear_deformation"]`` states which elements had it (all,
@@ -677,7 +675,7 @@ def run_time_history(
         )
 
     # 1. Resolve Scale Factor
-    u = getattr(project, "units", None) or getattr(getattr(project, "metadata", None), "units", None)
+    u = project.units
     if u is None:
         raise ValueError("Units unknown: pass units= or use a Project")
     from struct_core.units import parse_units
@@ -697,7 +695,7 @@ def run_time_history(
     if isinstance(warnings, ToolResult):
         return warnings
 
-    # 2. Resolve the mass source (passed to the solver; model.mass_source is never assigned) & build the structure
+    # Resolve the mass source and build the structure.
     from .analysis_cases import resolve_dynamic_mass_source
 
     try:
@@ -926,7 +924,6 @@ def run_time_history(
     )
 
     project.analysis_results[analysis_case_id] = analysis_result
-    project.active_analysis_case = analysis_case_id
 
     validation = validate_analysis(analysis_result)
     if not validation.ok:
@@ -1245,7 +1242,7 @@ def _resolve_rsa_spectrum_and_scale(
             "An ASCE 7 design spectrum requires site accelerations sds and sd1 (ASCE 7-22 §11.4.4); "
             "Project.seismic_criteria has no site values, so call set_seismic_criteria with sds and sd1."
         )
-    u = getattr(project, "units", None) or getattr(getattr(project, "metadata", None), "units", None)
+    u = project.units
     if u is None:
         raise ValueError("Units unknown: pass units= or use a Project")
     from struct_core.units import parse_units
@@ -1390,10 +1387,9 @@ def run_response_spectrum(
       reduction. Arrays require ``dt`` in seconds. Objects follow the time-history unit check.
     - Mass source (``resolve_dynamic_mass_source``, reported in ``data["mass_source"]``): with ``modal_case_id``
       (or a stored case's modal case), that modal case's source (CSI Analysis Reference Manual §17.21.3; a
-      ``mass_source`` other than the case's source is refused; a case without ``mass_source_id`` uses the active
-      source); otherwise ``mass_source`` if given, else the active ``model.mass_source``. A run without a source is
+      conflicting source is refused). Otherwise supply mass_source. A run without a source is
       refused (decision D17: none is built at run time). The same source gives the modal mass and W of §12.9.1.4 and
-      §12.12; ``model.mass_source`` is not changed.
+      §12.12.
     - ASCE 7-22 §12.9.1.4 (design-level runs with site criteria, ``data["elf_scaling"]``): V of §12.8 from the ELF
       code (``struct_load.calculate_elf_story_forces``) with that W, h_n above the base, and the modal period limited
       to C_u T_a. Forces are multiplied by V/V_t where V_t < V (§12.9.1.4.1). Where S_1 >= 0.6 and V_t < C_s W
@@ -1564,8 +1560,7 @@ def run_response_spectrum(
         eff_spectrum_curve = sampled_curve
 
     is_design_spectrum = spec_mode == "design"
-    # The mass source is resolved here and passed to every solver call and to W (§12.9.1.4, §12.12); model.mass_source
-    # is never assigned. With modal_case_id, the modal case's source applies (CSI Analysis Reference Manual §17.21.3).
+    # Use the same source in the solver and for W (§12.9.1.4, §12.12).
     from .analysis_cases import resolve_dynamic_mass_source
 
     if stored_run is None:
@@ -1924,12 +1919,10 @@ def run_response_spectrum(
                     spectrum_note=cr.spectrum_note,
                 )
 
-    from .seismic_criteria import build_rsa_analysis_record
+    from .seismic_criteria import rsa_summary
 
-    seismic_analysis_summary = build_rsa_analysis_record(
-        project,
+    spectrum_summary = rsa_summary(
         criteria,
-        analysis_case_id=analysis_case_id,
         dirs_to_run=dirs_to_run,
         design_level=is_design_level,
         is_design_spectrum=is_design_spectrum,
@@ -1940,7 +1933,7 @@ def run_response_spectrum(
         from .seismic_criteria import _building_height_model_units, _evaluate_limitations
 
         hn_val = _building_height_model_units(project.model)
-        u_lim = parse_units(project.metadata.units)
+        u_lim = parse_units(project.units)
         sdc_lim = seismic_design_category(criteria)
         _, lim_warnings = _evaluate_limitations(criteria, sdc_lim, hn_val, u_lim)
         rsa_messages.extend(lim_warnings)
@@ -2087,7 +2080,7 @@ def run_response_spectrum(
     from .model_state import is_current as _is_current, model_fingerprints as _model_fps
 
     drift_status = rsa_drift_check_status(
-        recorded=seismic_analysis_summary["recorded"], design_level=is_design_level,
+        design_level=is_design_level,
         flexure=status, criteria=criteria, story_response=story_response,
     )
 
@@ -2151,7 +2144,6 @@ def run_response_spectrum(
             project.analysis_results[str(dir_res.analysis_case_id)] = dir_res
         if len(dirs_to_run) > 1 and stored_run is None:
             project.analysis_results[analysis_case_id] = analysis_result
-    project.active_analysis_case = analysis_case_id
 
     # 10. ASCE 7-22 story drift and stability attached per direction to each stored RSA case result
 
@@ -2279,7 +2271,9 @@ def run_response_spectrum(
         "combined_base_shear": combined_base_shear,
         "base_shear_by_direction": base_shear_by_direction,
         "elf_scaling": elf_scaling,
-        "seismic_analysis": seismic_analysis_summary,
+        "rsa_cases": {str(case.id): case.direction for case in project.model.analysis_cases
+                      if case.type == "response_spectrum"},
+        "rsa_summary": spectrum_summary,
         "stiffness_basis": rsa_stiffness_basis,
         "shear_deformation": shear_use,
         "displacement_basis": RSA_DISPLACEMENT_BASIS,

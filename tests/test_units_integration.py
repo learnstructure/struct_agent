@@ -18,8 +18,8 @@ def test_create_frame_model_units_propagation():
     project_si = res_si.data["project"]
     assert project_si.units.force == "kN"
     assert project_si.units.length == "m"
-    assert project_si.metadata.units.force == "kN"
-    assert project_si.metadata.units.length == "m"
+    assert project_si.units.force == "kN"
+    assert project_si.units.length == "m"
 
     # Test US Customary units
     res_us = create_frame_model(fc=4.0, num_bays=1, bay_width=240.0, num_stories=1, story_height=144.0, units="kip, in")
@@ -28,8 +28,8 @@ def test_create_frame_model_units_propagation():
     project_us = res_us.data["project"]
     assert project_us.units.force == "kip"
     assert project_us.units.length == "in"
-    assert project_us.metadata.units.force == "kip"
-    assert project_us.metadata.units.length == "in"
+    assert project_us.units.force == "kip"
+    assert project_us.units.length == "in"
 
 
 def test_create_project_units_propagation():
@@ -45,8 +45,8 @@ def test_create_project_units_propagation():
     project = res.data["project"]
     assert project.units.force == "kip"
     assert project.units.length == "ft"
-    assert project.metadata.units.force == "kip"
-    assert project.metadata.units.length == "ft"
+    assert project.units.force == "kip"
+    assert project.units.length == "ft"
 
 
 def test_set_project_units_conversion():
@@ -60,7 +60,7 @@ def test_set_project_units_conversion():
     assert res_conv.ok is True
     assert res_conv.data["units"] == "kip, in"
     assert project.units.short_label == "kip, in"
-    assert project.metadata.units.short_label == "kip, in"
+    assert project.units.short_label == "kip, in"
 
 
 def test_dynamics_gravity_acceleration_from_units():
@@ -162,7 +162,7 @@ def test_dynamic_tools_share_lumped_mass_periods():
     assert res_g.ok is True
 
     res_modal = run_analysis(
-        project,
+        project, mass_source="MS_ASCE7",
         analysis_case_id="modal",
         analysis_type="modal",
         num_modes=2,
@@ -174,7 +174,7 @@ def test_dynamic_tools_share_lumped_mass_periods():
 
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
     res_rsa = run_response_spectrum(
-        project,
+        project, mass_source="MS_ASCE7",
         analysis_case_id="rsa",
         spectrum="design",
     )
@@ -183,7 +183,7 @@ def test_dynamic_tools_share_lumped_mass_periods():
     assert t_rsa == pytest.approx(t_modal, rel=1e-5)
 
     res_tha = run_time_history(
-        project,
+        project, mass_source="MS_ASCE7",
         analysis_case_id="tha",
         ground_motion="elcentro",
     )
@@ -216,4 +216,3 @@ def test_plan_draft_uses_requested_default_sections_and_no_implicit_loads():
     ref_mat, _ = concrete_material("ref", fc=27600.0, units="kN, m")
     mat = project.model.materials[0]
     assert mat.E == pytest.approx(ref_mat.E)
-

@@ -4,7 +4,7 @@ The generated seismic mass source ``MS_ASCE7`` (decision D17 of ``struct_gui/IMP
 The seismic mass source is defined while modeling and is visible; nothing is built at run time:
 
 - ``create_generated_mass_source``: the model builders (``create_frame_model``, ``create_model_from_plan_draft``, and
-  the studio's wizards) make ``MS_ASCE7`` the active source when they create a model: element self-mass and added
+  the studio's wizards) define ``MS_ASCE7`` when they create a model: element self-mass and added
   mass, and the patterns of ASCE 7-22 §12.7.2 by load type (``struct_load.create_asce7_mass_source``: super_dead and
   partition ×1, storage_live ×0.25, snow ×0.15 where p_f > 45 psf, fluid ×1; equipment and roof gardens have no load
   type). A dead-type pattern that carries only member self-weight is not listed: its mass is the element self-mass.
@@ -13,11 +13,10 @@ The seismic mass source is defined while modeling and is visible; nothing is bui
   ``keeps_generated_mass_source``; the studio calls it once per committed edit (``ProjectDocument``). A rebuild that
   changes the source is logged ("MS_ASCE7 updated: Superimposed Dead added ×1.0"), and every rebuild names the
   dead-type patterns that carry self-weight and other loads.
-- Once the engineer edits the source (``define_mass_source`` on ``MS_ASCE7``, the studio's Mass Source dialog) or
-  makes another source active, it is theirs: the mark is cleared (logged once) and it is never rebuilt again.
+- Editing the generated source clears its mark.
   ``define_mass_source(asce7_auto=True)`` makes it generated again.
 
-The run-time automatic source is gone: a run without an active mass source is refused (``no_active_source_message``).
+Runs must identify the source explicitly.
 A run that reads a generated source checks that it still matches the load patterns (``generated_source_problem``):
 patterns changed without a rebuild (a direct edit of ``model.load_cases`` in Python), or a rebuild the builder
 refused, refuse the run with the reason. The check builds a source only to compare it; the run never uses it.
@@ -33,26 +32,13 @@ GENERATOR = "asce7_mass_source"
 GENERATED_MASS_SOURCE_NAME = "ASCE 7-22 Effective Seismic Weight"
 
 
-def no_active_source_message(subject: str) -> str:
-    """The refusal of a run that needs a mass source on a model without an active one (D17: no run-time source)."""
-    return (
-        f"{subject} needs the seismic mass, and the model has no active mass source (an imported or hand-made model). "
-        "No mass source is built at run time. Define one: define_mass_source(asce7_auto=True) defines the ASCE 7-22 "
-        f"§12.7.2 source {GENERATED_MASS_SOURCE_ID!r} (element and added mass, and the patterns by load type), kept up "
-        "to date as the load patterns change; or define_mass_source with factors per load pattern."
-    )
-
-
 def _registered(model: Any) -> List[Any]:
     return list(getattr(model, "mass_sources", None) or [])
 
 
 def generated_mass_source(model: Any) -> Optional[Any]:
-    """The generated source of ``model`` (``MassSource.generated_by`` set), active or registered; None when there is
+    """The generated source of ``model`` (``MassSource.generated_by`` set); None when there is
     none."""
-    active = getattr(model, "mass_source", None)
-    if active is not None and active.generated_by is not None:
-        return active
     return next((ms for ms in _registered(model) if ms.generated_by is not None), None)
 
 
@@ -67,13 +53,12 @@ def build_generated_mass_source(project: Any, *, like: Optional[Any] = None,
     flags = dict(include_element_mass=True, include_added_mass=True, lateral_only=False)
     if like is not None:
         flags = {key: bool(getattr(like, key)) for key in flags}
-    ms = create_asce7_mass_source(project.model, units=project.metadata.units, source_id=GENERATED_MASS_SOURCE_ID,
+    ms = create_asce7_mass_source(project.model, units=project.units, source_id=GENERATED_MASS_SOURCE_ID,
                                   name=GENERATED_MASS_SOURCE_NAME, messages=messages, **flags)
     return ms.model_copy(update={"generated_by": GENERATOR})
 
 
-def _store(model: Any, ms: Any, *, active: bool) -> None:
-    """Put ``ms`` in ``model.mass_sources`` (replacing the source with its ID) and, with ``active``, make it active."""
+def _store(model: Any, ms: Any) -> None:
     sources = _registered(model)
     index = next((i for i, s in enumerate(sources) if str(s.id) == str(ms.id)), None)
     if index is None:
@@ -81,8 +66,6 @@ def _store(model: Any, ms: Any, *, active: bool) -> None:
     else:
         sources[index] = ms
     model.mass_sources = sources
-    if active:
-        model.mass_source = ms
 
 
 def _factor_text(factor: float) -> str:
@@ -95,11 +78,11 @@ def _factors_text(ms: Any) -> str:
 
 
 def create_generated_mass_source(project: Any) -> List[str]:
-    """Create ``MS_ASCE7`` (generated) on the new model of ``project`` and make it the active source. Returns the log
+    """Create ``MS_ASCE7`` (generated) on the new model of ``project``. Returns the log
     lines. The builders call it when they create a model."""
     ms = build_generated_mass_source(project)
-    _store(project.model, ms, active=True)
-    return [f"Mass source {GENERATED_MASS_SOURCE_ID} created as the active source (ASCE 7-22 §12.7.2, generated): "
+    _store(project.model, ms)
+    return [f"Mass source {GENERATED_MASS_SOURCE_ID} created (ASCE 7-22 §12.7.2, generated): "
             f"element mass and added mass; patterns by load type: {_factors_text(ms)}. It follows the load patterns "
             "until it is edited."]
 
@@ -127,22 +110,19 @@ def _changes(old: Any, new: Any) -> List[str]:
 
 
 def release_generated_mass_source(model: Any, reason: str) -> List[str]:
-    """Clear the generated mark of the model's generated source (the engineer edited it or made another source
-    active): it is kept as it stands and never rebuilt again. Returns the line logged once; none when no source is
-    generated."""
+    """Clear the generated mark on edit and log the change once."""
     gen = generated_mass_source(model)
     if gen is None:
         return []
     released = gen.model_copy(update={"generated_by": None})
-    active = getattr(model, "mass_source", None)
-    _store(model, released, active=active is not None and str(active.id) == str(gen.id))
+    _store(model, released)
     return [f"Mass source {gen.id} is no longer generated ({reason}): it is kept as it stands and is not rebuilt from "
             "the load patterns again. define_mass_source(asce7_auto=True) makes it generated again."]
 
 
 class MassSourceRefresh(NamedTuple):
     """What ``refresh_generated_mass_source`` did: ``lines`` to log, and ``changed``: the generated source changed (its
-    factors), was released (another source is active), or could not be rebuilt."""
+    factors), or could not be rebuilt."""
 
     lines: List[str]
     changed: bool
@@ -153,16 +133,12 @@ def refresh_generated_mass_source(project: Any) -> MassSourceRefresh:
     ("Mass source MS_ASCE7 updated: ..."), when there is one; why it could not be rebuilt, when the builder refuses
     (the source then stays as it was, and the runs that need it are refused); and, at every rebuild, what the builder
     reported (the snow p_f basis, the patterns left out of W) and one line per dead-type pattern with self-weight and
-    other loads. When another source is active, the generated one becomes the engineer's (logged once). No lines and no
+    other loads. No lines and no
     change for a model without a generated source."""
     model = getattr(project, "model", None)
     gen = None if model is None else generated_mass_source(model)
     if gen is None:
         return MassSourceRefresh([], False)
-    active = getattr(model, "mass_source", None)
-    if active is None or str(active.id) != str(gen.id):
-        other = "no mass source is active" if active is None else f"the active mass source is {active.id}"
-        return MassSourceRefresh(release_generated_mass_source(model, other), True)
     notes: List[str] = []
     try:
         new = build_generated_mass_source(project, like=gen, messages=notes)
@@ -172,7 +148,7 @@ def refresh_generated_mass_source(project: Any) -> MassSourceRefresh:
     lines: List[str] = []
     changes = _changes(gen, new)
     if new != gen:
-        _store(model, new, active=True)
+        _store(model, new)
     if changes:
         lines.append(f"Mass source {gen.id} updated: {'; '.join(changes)}.")
     lines += notes  # what the builder reported: the snow p_f basis, the patterns left out of W and why
@@ -218,79 +194,3 @@ def keeps_generated_mass_source(tool: Callable[..., Any]) -> Callable[..., Any]:
         return result
 
     return wrapper
-
-
-def migrate_mass_source(project: Any) -> List[str]:
-    """Item 4 of C15a for a project saved before D17: a model without an active mass source whose modal or response
-    spectrum cases or ELF patterns relied on the run-time automatic source gets ``MS_ASCE7`` created (generated) and
-    active. Where an active source exists, cases and ELF patterns that relied on the automatic source (a modal case
-    with ``mass_source_id`` None, an ELF pattern without a source and without pattern lists) are pointed at
-    ``MS_ASCE7``, created from the load types as the engineer's source (not active), so their mass stays as before.
-    Loads are not moved (superimposed dead load in a self-weight pattern stays there; the log names it). Returns the
-    lines for the open messages; none when nothing relied on the automatic source."""
-    from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
-
-    model = getattr(project, "model", None)
-    if model is None:
-        return []
-    relying: List[str] = []
-    modal_none = [ac for ac in getattr(model, "analysis_cases", None) or []
-                  if isinstance(ac, ModalAnalysis) and ac.mass_source_id is None]
-    relying += [f"modal case {ac.id}" for ac in modal_none]
-    modal_ids = {str(ac.id) for ac in modal_none}
-    relying += [f"response spectrum case {ac.id}" for ac in getattr(model, "analysis_cases", None) or []
-                if isinstance(ac, ResponseSpectrumAnalysis)
-                and (ac.modal_case_id is None or str(ac.modal_case_id) in modal_ids)]
-    elf_none = []
-    for lc in getattr(model, "load_cases", None) or []:
-        inputs = None if lc.elf_record is None else lc.elf_record.inputs
-        if inputs is None or inputs.mass_source_id is not None:
-            continue
-        if any(getattr(inputs, n) is not None for n in ("storage_live_cases", "partition_cases", "snow_cases",
-                                                        "flat_roof_snow_pressure")):
-            continue  # the pattern states its own §12.7.2 selection
-        elf_none.append(lc)
-    relying += [f"ELF pattern {lc.id}" for lc in elf_none]
-    if not relying:
-        return []
-    active = getattr(model, "mass_source", None)
-    registered_ids = {str(ms.id) for ms in _registered(model)}
-    if active is not None and str(active.id) in registered_ids:
-        return []
-    taken = next((ms for ms in _registered(model) if str(ms.id) == GENERATED_MASS_SOURCE_ID), None)
-    if active is None:
-        if taken is not None:
-            return [f"The project was saved before December 2026 (decision D17): {', '.join(relying)} used the "
-                    "automatic ASCE 7-22 §12.7.2 source, which is no longer built at run time, and the model has no "
-                    f"active mass source. A mass source {GENERATED_MASS_SOURCE_ID} is defined but not active, so none "
-                    "was created: make one active (define_mass_source)."]
-        try:
-            lines = create_generated_mass_source(project)
-        except ValueError as exc:
-            return [f"The project was saved before December 2026 (decision D17): {', '.join(relying)} used the "
-                    "automatic ASCE 7-22 §12.7.2 source, which is no longer built at run time. "
-                    f"{GENERATED_MASS_SOURCE_ID} could not be created: {exc}"]
-        head = (f"The project was saved before December 2026 (decision D17): {', '.join(relying)} used the automatic "
-                "ASCE 7-22 §12.7.2 source, which is no longer built at run time. ")
-        return [head + lines[0], *mixed_pattern_lines(model)]
-    # An active source exists: the cases that used the automatic source keep it as a named source
-    if taken is None:
-        try:
-            ms = build_generated_mass_source(project).model_copy(update={"generated_by": None})
-        except ValueError as exc:
-            return [f"The project was saved before December 2026 (decision D17): {', '.join(relying)} used the "
-                    f"automatic ASCE 7-22 §12.7.2 source, not the active source {active.id}; "
-                    f"{GENERATED_MASS_SOURCE_ID} could not be created: {exc}"]
-        _store(model, ms, active=False)
-    for ac in modal_none:
-        index = model.analysis_cases.index(ac)
-        model.analysis_cases[index] = ac.model_copy(update={"mass_source_id": GENERATED_MASS_SOURCE_ID})
-    for lc in elf_none:
-        lc.elf_record = lc.elf_record.model_copy(update={
-            "inputs": lc.elf_record.inputs.model_copy(update={"mass_source_id": GENERATED_MASS_SOURCE_ID})})
-    return [f"The project was saved before December 2026 (decision D17): {', '.join(relying)} used the automatic "
-            f"ASCE 7-22 §12.7.2 source, not the active source {active.id}. They now name the source "
-            f"{GENERATED_MASS_SOURCE_ID} ({'created from the load types' if taken is None else 'defined'}), so their "
-            f"mass is unchanged; a case without a mass source would now use the active source.",
-            *mixed_pattern_lines(model)]
-

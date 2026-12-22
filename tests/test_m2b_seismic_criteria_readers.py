@@ -69,7 +69,7 @@ def test_m2a_3d_frame_combinations_drift_and_design_checks():
     assert crit.data["seismic_design_category"] == "D"
     assert crit.data["system_limitations"]["y"]["status"] == "not_permitted"
 
-    elf = apply_seismic_loads(proj, direction="both", distribution="uniform")
+    elf = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert elf.ok, elf.error
 
     combs = generate_load_combinations(proj, orthogonal_seismic=True)
@@ -117,7 +117,7 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
     assert crit.ok, crit.error
     assert crit.data["seismic_design_category"] == "B"
     assert crit.data["ev_note"] == EV_SDC_B_MESSAGE
-    assert apply_seismic_loads(proj, direction="both", distribution="uniform").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", distribution="uniform").ok
 
     combs = generate_load_combinations(proj, orthogonal_seismic=True)
     assert combs.ok, combs.error
@@ -175,7 +175,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
     assert {"Dead": 1.2, "Superimposed Dead": 1.2, "Live": 1.0, "EQx": 1.0} in _combo_factor_sets(proj)
 
     # ELF fails naming missing system / site
-    assert not apply_seismic_loads(proj, direction="x").ok
+    assert not apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
 
     # Non-second-order static analysis + ACI 318 design skips Chapter 18 and records note
     assert run_analysis(proj).ok

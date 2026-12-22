@@ -1,7 +1,7 @@
 """Deterministic selection and evaluation of LRFD strength combinations via ``evaluate_combination`` (C32).
 
 Never reads stored combinations or envelopes, never parses case names, labels, or suffixes, and never
-depends on ``active_analysis_case``.
+depends on the displayed analysis case.
 """
 
 from __future__ import annotations

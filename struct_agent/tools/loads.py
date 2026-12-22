@@ -139,7 +139,7 @@ def apply_gravity_loads(
 
     from ..unit_text import unit_label
 
-    model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
+    model_units = parse_units(project.units)
     pressures = {"superimposed_dead": superimposed_dead, "custom_live_load": custom_live_load,
                  "partition_weight": partition_weight}
     to_kpa = conversion_factor(model_units, "kN, m", "pressure")
@@ -251,7 +251,7 @@ def apply_gravity_loads(
             "unloaded_beams": getattr(generator, "unloaded_beams", []),
             # Resultant of each case (dead load includes the member self-weight entries), model force unit
             **totals,
-            "force_unit": str(parse_units(getattr(project.metadata, "units", None) or "kN, m").force),
+            "force_unit": str(parse_units(project.units).force),
             **({"defaults_applied": [d.model_dump() for d in applied]} if applied else {}),
             **({"messages": messages} if messages else {}),
         },
@@ -305,8 +305,7 @@ def apply_seismic_loads(
     each centered pattern (``ElfRecord.inputs``): every later analysis run recomputes the story forces from them,
     the current model, and the current criteria (``recompute_generated_loads``), as SAP2000 and ETABS do.
 
-    ``mass_source_id`` names the mass source that gives W; None uses the active mass source (decision D17: a model
-    without one is refused, and no source is built at run time from the load types). ``storage_live_cases``,
+    mass_source_id names the mass source that gives W. storage_live_cases,
     ``partition_cases``, ``snow_cases``, and ``flat_roof_snow_pressure`` instead state the pattern's own ASCE 7-22
     §12.7.2 selection (the other items by load type; when p_f is not stated and snow patterns are part of W, it is
     read from their recorded ``snow_record``, largest when several, and a snow pattern without a record is refused).
@@ -456,15 +455,9 @@ def apply_seismic_loads(
         if note:
             tool_messages.append(note)
 
-    from .seismic_criteria import format_criteria_summary, record_seismic_analysis
+    from .seismic_criteria import format_criteria_summary
 
-    analysis_rec = record_seismic_analysis(
-        project,
-        procedure="elf",
-        lateral_case_ids=centered_ids,
-        directions=[c.elf_record.direction for c in centered_cases],
-    )
-    results_data["seismic_analysis"] = analysis_rec.model_dump()
+    results_data["elf_patterns"] = project.model.elf_patterns()
     results_data["elf_records"] = {
         str(c.id): c.elf_record.model_dump(exclude_none=True) for c in centered_cases
     }
@@ -539,8 +532,7 @@ def apply_wind_loads(
     from .model import merge_defaults_applied
     from ..unit_text import unit_label
 
-    model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None)
-                              or defaults.UNITS.value)
+    model_units = parse_units(project.units)
     read_unit = read_unit_of(model_units)
     given_unit = read_unit if wind_speed_unit is None else str(wind_speed_unit).strip()
     if given_unit not in ("mph", "m/s"):
@@ -805,7 +797,7 @@ def apply_roof_loads(
     from .model import merge_defaults_applied
     from ..unit_text import unit_label
 
-    model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
+    model_units = parse_units(project.units)
     try:
         generator = LoadGenerator(units=model_units)
         created = generator.apply_roof_loads(
@@ -1002,7 +994,7 @@ def generate_load_combinations(
     Each load pattern needs its ``load_type``, and each wind or seismic pattern its ``direction``; neither
     is guessed from the pattern ID or name (``LoadGenerator.generate_combinations``). The combinations
     created carry ``generated_by='combinations'``; a rerun replaces only those and keeps every other
-    combination (the engineer's, an importer's, or one saved before the marker). A new combination ID
+    combination (the engineer's or an importer's). A new combination ID
     equal to a kept one is refused and nothing changes. The result lists the IDs created
     (``created_combination_ids``), replaced (``replaced_combination_ids``), and kept
     (``kept_combination_ids``).
@@ -1032,7 +1024,7 @@ def generate_load_combinations(
     # used to fall through to ASD combinations (ACI 318 has no ASD)
     method = "ASD" if "ASD" in str(standard).upper() else "LRFD"
     try:
-        model_units = parse_units(getattr(project, "units", None) or getattr(project.metadata, "units", None) or defaults.UNITS.value)
+        model_units = parse_units(project.units)
         generator = LoadGenerator(units=model_units)
         comb_kwargs: dict[str, Any] = dict(
             design_method=method,
@@ -1263,16 +1255,16 @@ def define_mass_source(
         carries only member self-weight is left out, since its mass is the element mass). A pattern without a load
         type is refused, and ``messages`` reports each pattern left out of W with the reason.
 
-    The defined source becomes the active one. ``MS_ASCE7`` defined with ``asce7_auto`` and no ``factors`` is the
+    ``MS_ASCE7`` defined with ``asce7_auto`` and no ``factors`` is the
     generated source of decision D17 (``MassSource.generated_by``): it is rebuilt from the load types whenever the
-    load patterns change (``mass_sources.refresh_generated_mass_source``). Any other definition of ``MS_ASCE7``, or
-    another source made active, makes the generated source the engineer's: it is not rebuilt again (reported once).
+    load patterns change (``mass_sources.refresh_generated_mass_source``). Any other definition of ``MS_ASCE7``
+    ends automatic updates for that ID.
 
     Returns
     -------
     ToolResult
         Success result with directional ``seismic_weight`` (seismic_weight: the effective seismic weight W of
-        ASCE 7-22 §12.7.2 per horizontal direction, computed from the active mass source above the base:
+        ASCE 7-22 §12.7.2 per horizontal direction, computed from the selected mass source above the base:
         the dead load plus only the load cases the mass source includes (storage live at 25%, partitions,
         permanent equipment, snow at 15% where p_f > 45 psf, roof-garden loads). A §12.7.2 item without a
         load case in the mass source is not included. It is not total_dead_load.), ``total_mass``, and
@@ -1330,14 +1322,14 @@ def define_mass_source(
                                include_added_mass=include_added_mass, lateral_only=lateral_only)
             ms = build_generated_mass_source(project, like=flags, messages=messages)
             messages.append(f"Mass source {name} is generated (decision D17): it is rebuilt from the load types "
-                            "whenever the load patterns change, until it is edited or another source is made active.")
+                            "whenever the load patterns change, until it is edited.")
         elif asce7_auto:
             ms = create_asce7_mass_source(
                 project.model,
                 include_element_mass=include_element_mass,
                 include_added_mass=include_added_mass,
                 lateral_only=lateral_only,
-                units=project.metadata.units,
+                units=project.units,
                 source_id=name,
                 name=f"ASCE 7-22 Effective Seismic Weight ({name})",
                 messages=messages,
@@ -1367,11 +1359,8 @@ def define_mass_source(
             )
 
         previous = generated_mass_source(project.model)
-        if previous is not None and ms.generated_by is None:
-            reason = ("it was defined again by define_mass_source" if str(previous.id) == str(ms.id)
-                      else f"mass source {ms.id} was made active")
-            messages.extend(release_generated_mass_source(project.model, reason))
-        project.model.mass_source = ms
+        if previous is not None and ms.generated_by is None and previous.id == ms.id:
+            messages.extend(release_generated_mass_source(project.model, "it was defined again by define_mass_source"))
         if not hasattr(project.model, "mass_sources") or project.model.mass_sources is None:
             project.model.mass_sources = []
         existing_idx = next((i for i, s in enumerate(project.model.mass_sources) if s.id == ms.id), None)

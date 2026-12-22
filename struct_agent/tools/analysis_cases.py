@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .. import defaults
 from .base import AgentError, ToolResult
-from .mass_sources import generated_source_problem, no_active_source_message
+from .mass_sources import generated_source_problem
 
 
 def _require_project_and_case_id(tool_name: str, project: Any, case_id: Any) -> Tuple[Optional[str], Optional[ToolResult]]:
@@ -37,8 +37,8 @@ def _resolve_modal_case_inputs(
     model: Any,
     cid: str,
     num_modes: Optional[int],
-    mass_source_id: Optional[str],
-) -> Tuple[int, Optional[str], str, List[Any], set, List[str]]:
+    mass_source_id: str,
+) -> Tuple[int, str, List[Any], set, List[str]]:
     """Resolve mode count, mass source ID, and messages for ``define_modal_analysis``."""
     applied_defaults: List[Any] = []
     overridden: set = set()
@@ -54,61 +54,26 @@ def _resolve_modal_case_inputs(
         overridden.add((defaults.MODAL_NUM_MODES.name, cid))
 
     defined_ids = [str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])]
-    eff_ms_id: Optional[str]
-    if mass_source_id is not None:
-        if not isinstance(mass_source_id, str) or not mass_source_id.strip():
-            raise ValueError(f"mass_source_id must be a non-empty string or None, got {mass_source_id!r}.")
-        ms_id = mass_source_id.strip()
-        if ms_id not in defined_ids:
-            raise ValueError(
-                f"Mass source {ms_id!r} is not defined in model.mass_sources "
-                f"(defined: {sorted(defined_ids) or 'none'}). Define it with define_mass_source first, or omit "
-                "mass_source_id."
-            )
-        eff_ms_id = ms_id
-        ms_desc = ms_id
-    else:
-        active = getattr(model, "mass_source", None)
-        if active is not None:
-            active_id = str(active.id)
-            if active_id not in defined_ids:
-                # Not adopted silently: a modal case names only a registered source
-                raise ValueError(
-                    f"Active mass source {active_id!r} is not in model.mass_sources "
-                    f"(defined: {sorted(defined_ids) or 'none'}). Pass mass_source_id of a source in "
-                    "model.mass_sources, or register the source with define_mass_source "
-                    f"(name={active_id!r}; for 'MS_ASCE7', asce7_auto=True rebuilds the ASCE 7-22 §12.7.2 "
-                    "source from the current load patterns). An older saved project holds the source this way, such "
-                    "as one saved after a response spectrum or time history run before 13 December 2026."
-                )
-            eff_ms_id = active_id
-            ms_desc = active_id
-            messages.append(f"modal case {cid} uses the active mass source {active_id}")
-        else:
-            eff_ms_id = None
-            ms_desc = "the active mass source at run time"
-            messages.append(
-                f"modal case {cid} uses the active mass source at run time; the model has none yet, so the case "
-                "cannot run until one is defined (define_mass_source(asce7_auto=True) defines the ASCE 7-22 "
-                "§12.7.2 source MS_ASCE7)"
-            )
-    return eff_modes, eff_ms_id, ms_desc, applied_defaults, overridden, messages
+    if not isinstance(mass_source_id, str) or not mass_source_id.strip():
+        raise ValueError("mass_source_id must be a non-empty string.")
+    eff_ms_id = mass_source_id.strip()
+    if eff_ms_id not in defined_ids:
+        raise ValueError(f"Mass source {eff_ms_id!r} is not defined in model.mass_sources (defined: {defined_ids}).")
+    return eff_modes, eff_ms_id, applied_defaults, overridden, messages
 
 
 def define_modal_analysis(
     project: Any,
     case_id: str,
     num_modes: Optional[int] = None,
-    mass_source_id: Optional[str] = None,
+    *,
+    mass_source_id: str,
     name: Optional[str] = None,
 ) -> ToolResult:
     """Create or replace a ``ModalAnalysis`` case on ``project.model.analysis_cases``.
 
     When ``num_modes`` is omitted, applies ``defaults.MODAL_NUM_MODES`` (12) and reports it in
-    ``defaults_applied``. When ``mass_source_id`` is omitted, the case names the active mass source
-    (``model.mass_source``); without one it stores ``None``, the active source at run time (decision D17: a run
-    without an active source is refused, and no source is built at run time). A named ``mass_source_id`` must exist
-    in ``model.mass_sources``.
+    ``defaults_applied``. The named source must exist in model.mass_sources.
     """
     from struct_core import ModalAnalysis
 
@@ -134,7 +99,7 @@ def define_modal_analysis(
         )
 
     try:
-        eff_modes, eff_ms_id, ms_desc, applied_defaults, overridden, messages = _resolve_modal_case_inputs(
+        eff_modes, eff_ms_id, applied_defaults, overridden, messages = _resolve_modal_case_inputs(
             model, cid, num_modes, mass_source_id
         )
         modal_case = ModalAnalysis(
@@ -162,7 +127,7 @@ def define_modal_analysis(
         "action": action,
         "num_modes": eff_modes,
         "mass_source_id": eff_ms_id,
-        "mass_source": ms_desc,
+        "mass_source": eff_ms_id,
         "name": modal_case.name,
         "messages": messages,
     }
@@ -283,13 +248,10 @@ def cap_modal_modes(mdf: Any, requested_modes: int) -> Tuple[int, Optional[str]]
 
 
 def _find_mass_source(model: Any, ms_id: str) -> Any:
-    """Look up a ``MassSource`` in ``model.mass_sources`` (or ``model.mass_source``), else raise ``ValueError``."""
+    """Look up a named model mass source."""
     for ms in getattr(model, "mass_sources", None) or []:
         if str(ms.id) == ms_id:
             return ms
-    active = getattr(model, "mass_source", None)
-    if active is not None and str(active.id) == ms_id:
-        return active
     defined = sorted({str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])})
     raise ValueError(
         f"Mass source {ms_id!r} is not defined in the model (defined: {defined or 'none'})."
@@ -320,44 +282,25 @@ def _resolve_dynamic_mass_source(
     stored_case: Optional[Any],
     explicit_mass_source: Optional[Any],
 ) -> Tuple[Any, str, List[str]]:
-    """Resolve the ``MassSource`` of a dynamic run (modal, response spectrum, time history) without modifying
-    ``project.model.mass_source``. The caller passes the result to the solver.
-
-    With ``stored_case`` (a ``ModalAnalysis``: the case run, or the modal case of a response spectrum case, CSI
-    Analysis Reference Manual §17.21.3), its ``mass_source_id`` applies (``None`` = the active source, as in SAP2000
-    and ETABS); an explicit mass source is refused unless it names that same source. Otherwise: the explicit mass
-    source, else the active ``model.mass_source``. With no source to use, ``ValueError`` names
-    ``define_mass_source(asce7_auto=True)``: no source is built at run time (decision D17). ``subject`` names the run
-    in the messages (e.g. ``"modal case MODAL"``). Returns the source, its description for the result, and the
-    messages.
-    """
+    """Use the stored modal source or the explicitly supplied run source."""
     model = project.model
     messages: List[str] = []
 
-    active = getattr(model, "mass_source", None)
     if stored_case is not None:
         # The stored case decides, with no exceptions (CSI Analysis Reference Manual §17.21.3).
         case_id = str(stored_case.id)
         case_source = stored_case.mass_source_id
         if explicit_mass_source is not None:
             exp_id = str(getattr(explicit_mass_source, "id", explicit_mass_source))
-            uses = (f"mass_source_id={case_source!r}" if case_source is not None
-                    else f"the active mass source ({'none' if active is None else repr(str(active.id))})")
-            if exp_id != (str(case_source) if case_source is not None else str(getattr(active, "id", ""))):
+            uses = f"mass_source_id={case_source!r}"
+            if exp_id != str(case_source):
                 raise ValueError(
                     f"Conflicting mass sources: modal case {case_id!r} uses {uses}, vs mass_source={exp_id!r}. The "
                     "modal case decides the mass source (CSI Analysis Reference Manual §17.21.3): omit mass_source, "
                     f"or redefine the case with define_modal_analysis(case_id={case_id!r}, mass_source_id={exp_id!r})."
                 )
-        if case_source is not None:
-            ms_obj = _find_mass_source(model, str(case_source))
-            return ms_obj, str(ms_obj.id), messages
-        if active is None:
-            raise ValueError(no_active_source_message(f"{subject} (modal case {case_id!r}, no mass_source_id)"))
-        messages.append(f"{subject} uses the active mass source {active.id} (modal case {case_id} names none)")
-        if str(active.id) not in {str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])}:
-            messages.append(_unregistered_active_note(str(active.id)))
-        return active, str(active.id), messages
+        ms_obj = _find_mass_source(model, str(case_source))
+        return ms_obj, str(ms_obj.id), messages
 
     if explicit_mass_source is not None:
         ms_obj = (
@@ -367,23 +310,7 @@ def _resolve_dynamic_mass_source(
         )
         return ms_obj, str(getattr(ms_obj, "id", explicit_mass_source)), messages
 
-    if active is not None:
-        messages.append(f"{subject} uses the active mass source {active.id}")
-        if str(active.id) not in {str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])}:
-            messages.append(_unregistered_active_note(str(active.id)))
-        return active, str(active.id), messages
-    raise ValueError(no_active_source_message(subject))
-
-
-def _unregistered_active_note(active_id: str) -> str:
-    """The note on an active mass source that ``model.mass_sources`` does not hold: an older saved project, such as
-    one saved after a response spectrum or time history run before 13 December 2026 (which attached the
-    source 'MS_ASCE7' as the active one)."""
-    return (
-        f"The active mass source {active_id!r} is not in model.mass_sources (an older saved project; a response "
-        "spectrum or time history run before 13 December 2026 attached the ASCE 7-22 §12.7.2 source this way as "
-        f"'MS_ASCE7'). Register it with define_mass_source (name={active_id!r}) to name it in a modal case."
-    )
+    raise ValueError(f"{subject} requires an explicit mass_source or a modal case.")
 
 
 _DYNAMIC_CASE_TYPES = {"modal": "modal", "response_spectrum": "response_spectrum", "time_history": "time_history"}

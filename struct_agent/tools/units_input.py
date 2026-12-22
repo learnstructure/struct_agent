@@ -1,7 +1,7 @@
 """
 Realistic range validation for tool inputs.
 
-Tool values are in the model's unit system (``project.metadata.units``). Input values
+Tool values are in the model's unit system (``project.units``). Input values
 outside their realistic engineering range are refused as unit slips (e.g., passing
 f'c in MPa when the project is in 'kN, m', which expects kPa).
 """

@@ -703,7 +703,7 @@ def resolve_stored_rsa_run(
         return None
 
     criteria = getattr(project, "seismic_criteria", None)
-    units = parse_units(project.metadata.units)
+    units = parse_units(project.units)
     modal_case, eff_modal_id = _resolve_modal_for_stored_rsa(model, primary)
     cases_to_check = [primary] + ([paired] if paired is not None else [])
     for c in cases_to_check:

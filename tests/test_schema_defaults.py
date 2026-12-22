@@ -338,7 +338,7 @@ def test_inspect_project_returns_the_listed_fields_in_typed_units():
     project = create_frame_model(num_bays=2, bay_width=20.0, num_stories=1, story_height=12.0, fc=576.0,
                                  units="kip, ft").data["project"]  # 4 ksi = 576 ksf
     data = inspect_project(project).data
-    assert data["units"] == project.metadata.units.label and data["units"].startswith("kip, ft")
+    assert data["units"] == project.units.label and data["units"].startswith("kip, ft")
     assert {s["id"]: (s["type"], s["material_id"], s["b"], s["h"]) for s in data["sections"]} == {
         s.id: ("rectangular", s.material_id, s.b, s.h) for s in project.model.sections}
     concrete = next(m for m in data["materials"] if m["type"] == "concrete")
@@ -430,3 +430,28 @@ def test_c16_pattern_report():
         result = apply_self_weight(project, target_case_id="D", self_weight_multiplier=scale)
         assert result.ok and result.data["patterns"] == [{"id": "D", "self_weight_multiplier": scale}]
         assert bool(project.model.load_cases[0].element_loads) == (scale > 0)
+
+
+@pytest.mark.parametrize("form", ["object", "empty", "dictionary", "stated"])
+def test_create_project_reports_the_unit_default_once_whenever_no_units_are_stated(form: str) -> None:
+    """The unit system of a project created without units is the conventional default of defaults.py, and the result
+    reports it once. Before D27 S1 review, a StructuralModel object or the empty model took the Project() default
+    silently; a model dictionary already reported it."""
+    from struct_core import Node, StructuralModel
+
+    args: Dict[str, Any] = {
+        "object": {"structural_model": StructuralModel(nodes=[Node(id="1", x=0.0, y=0.0)])},
+        "empty": {},
+        "dictionary": {"model": {"nodes": []}},
+        "stated": {"structural_model": StructuralModel(nodes=[Node(id="1", x=0.0, y=0.0)]), "units": "kip, in"},
+    }[form]
+    res = create_project(**args)
+    assert res.ok, res.error
+    project = res.data["project"]
+    recorded = [d for d in project.defaults_applied if d.name == D.UNITS.name]
+    if form == "stated":
+        assert project.units.short_label == "kip, in" and recorded == []
+        return
+    assert project.units.short_label == "kN, m"
+    assert [(d.value, d.source) for d in recorded] == [(D.UNITS.value, D.UNITS.source)]
+    assert [d["name"] for d in res.data["defaults_applied"]].count(D.UNITS.name) == 1

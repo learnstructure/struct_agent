@@ -35,7 +35,7 @@ FORMATS = {
 
 def _studio(dimension: str) -> Any:
     """The studio's model: the frame wizard, Floor Gravity (superimposed dead load in its own pattern), and the
-    default modal case on the active source (D13), with the generated MS_ASCE7 of D17."""
+    default modal case using the generated MS_ASCE7."""
     args: Dict[str, Any] = dict(fc=28000.0, num_stories=2, story_height=3.5, units="kN, m")
     if dimension == "3d":
         args.update(dimension="3d", bays_x=1, bay_width_x=6.0, bays_y=1, bay_width_y=5.0)
@@ -49,8 +49,8 @@ def _studio(dimension: str) -> Any:
         gravity["tributary_width"] = 5.0
     res = apply_gravity_loads(project, **gravity)
     assert res.ok, res.error
-    assert define_modal_analysis(project, case_id="MODAL", num_modes=6).ok
-    ms = project.model.mass_source
+    assert define_modal_analysis(project, mass_source_id="MS_ASCE7", case_id="MODAL", num_modes=6).ok
+    ms = project.model.mass_sources[0]
     assert (ms.id, ms.generated_by) == ("MS_ASCE7", "asce7_mass_source")
     assert {f.load_case_id: f.factor for f in ms.factors} == {SDL: 1.0, "PartitionWeight": 1.0}
     return project
@@ -67,11 +67,11 @@ def _round_trip(project: Any, fmt: str, tmp_path: Path) -> Tuple[Any, Dict[str, 
 
 
 def _mass(project: Any) -> Dict[str, float]:
-    return calculate_mass_source(project, project.model.mass_source).total_mass
+    return calculate_mass_source(project, project.model.mass_sources[0]).total_mass
 
 
 def _periods(project: Any) -> List[float]:
-    res = run_analysis(project, analysis_case_id="MODAL", analysis_type="modal")
+    res = run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="MODAL", analysis_type="modal")
     assert res.ok, res.error
     return [md.period for md in project.analysis_results["MODAL"].modal_result.modes]
 
@@ -96,13 +96,33 @@ def test_a_d17_model_round_trips_1_to_1(fmt: str, dimension: str, tmp_path: Path
     # Read back: the same patterns (the name with a space intact), the same source, the engineer's (not generated)
     assert [lc.id for lc in back.model.load_cases] == [lc.id for lc in project.model.load_cases]
     assert SDL in [lc.id for lc in back.model.load_cases]
-    ms0, ms1 = project.model.mass_source, back.model.mass_source
+    ms0, ms1 = project.model.mass_sources[0], back.model.mass_sources[0]
     assert (ms1.id, ms1.include_element_mass, ms1.include_added_mass, ms1.lateral_only) == (
         ms0.id, ms0.include_element_mass, ms0.include_added_mass, ms0.lateral_only)
     assert [(f.load_case_id, f.factor) for f in ms1.factors] == [(f.load_case_id, f.factor) for f in ms0.factors]
     assert ms1.generated_by is None
     assert [ms.id for ms in back.model.mass_sources] == ["MS_ASCE7"]
     _assert_same_mass_and_periods(project, back)
+
+
+def test_the_modal_source_is_read_by_reference_when_etabs_lists_its_template_first(tmp_path: Path) -> None:
+    """ETABS 23 keeps its template ``MsSrc1`` (lateral only, story lumping, not the default) when it opens a written
+    .e2k, and its ``File.ExportFile`` lists it before ``MS_ASCE7``. The modal case names no source, so the import takes
+    the one the program flags ``ISDEFAULT``: the source read back is MS_ASCE7, selected by reference, not position."""
+    project = _studio("3d")
+    path = tmp_path / "model.e2k"
+    assert export_to_etabs(project.model_copy(deep=True), output_path=path).ok
+    text = path.read_text(encoding="utf-8")
+    written = '  MASSSOURCE  "MS_ASCE7"'
+    assert text.count(written) == 1
+    template = ('  MASSSOURCE  "MsSrc1"    INCLUDEELEMENTS "Yes"    INCLUDEADDEDMASS "Yes"    INCLUDELOADS "No"    '
+                'INCLUDEMOVE "No"    INCLUDELATERALMASS "Yes"    INCLUDEVERTICALMASS "No"    LUMPATSTORIES "Yes"  \n')
+    path.write_text(text.replace(written, template + written), encoding="utf-8")
+    back = import_from_etabs(path)
+    assert back.ok, back.error
+    model = back.data["project"].model
+    assert [ms.id for ms in model.mass_sources] == ["MsSrc1", "MS_ASCE7"]
+    _assert_source_as_written(back.data["project"])
 
 
 @pytest.mark.parametrize("fmt", ["s2k", "e2k"])
@@ -120,7 +140,7 @@ def test_dead_with_an_extra_load_gets_a_reported_mass_only_pattern(fmt: str, tmp
     dead = next(lc for lc in model.load_cases if lc.id == "Dead")
     dead.element_loads.append(DistributedLoad(element_id=beam.id, wz=-4.0))  # an extra line load in Dead
     refresh_generated_mass_source(project)
-    assert {f.load_case_id: f.factor for f in project.model.mass_source.factors} == {
+    assert {f.load_case_id: f.factor for f in project.model.mass_sources[0].factors} == {
         "Dead": 1.0, SDL: 1.0, "PartitionWeight": 1.0}
     back, report, text = _round_trip(project, fmt, tmp_path)
     (entry,) = report["mass_only_patterns"]
@@ -143,9 +163,12 @@ def test_dead_with_an_extra_load_gets_a_reported_mass_only_pattern(fmt: str, tmp
 # ── Live: SAP2000 27 and ETABS 23 (pytest --csi) ──────────────────────────────────────────────────────────────────
 
 def _assert_source_as_written(project: Any) -> None:
-    """The mass source read back from the program is MS_ASCE7 as written, and the pattern names are intact."""
+    """The mass source the program's modal case uses, read back, is MS_ASCE7 as written, and the pattern names are
+    intact. The source is selected by the case's ``mass_source_id``, not by list position: ETABS keeps its template
+    ``MsSrc1`` (not the default) when it opens an .e2k and lists it first."""
     assert SDL in [lc.id for lc in project.model.load_cases]
-    ms = project.model.mass_source
+    modal = next(c for c in project.model.analysis_cases if c.id == "MODAL")
+    ms = next(s for s in project.model.mass_sources if s.id == modal.mass_source_id)
     assert (ms.id, ms.include_element_mass, ms.include_added_mass, ms.lateral_only, ms.generated_by) == (
         "MS_ASCE7", True, True, False, None)
     assert [(f.load_case_id, f.factor) for f in ms.factors] == [(SDL, 1.0), ("PartitionWeight", 1.0)]

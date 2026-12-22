@@ -20,7 +20,6 @@ from struct_agent import (
 from struct_agent.tools.diaphragms import define_rigid_diaphragms
 from struct_agent.tools.dynamics import run_response_spectrum, run_time_history
 from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, generate_load_combinations
-from struct_agent.tools.mass_sources import migrate_mass_source
 from struct_agent.tools.model import create_frame_model, load_project
 from struct_agent.tools.model_state import is_current
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
@@ -29,8 +28,6 @@ from structdyn import GroundMotion
 
 from test_rsa_case import _frame_2d, _frame_3d
 from test_run_inputs import ACC, DT
-
-FIXTURE_PRE_D17 = Path(__file__).parent / "fixtures" / "project_saved_before_d17.json"
 
 
 def _compare_element_results(actual: dict, expected: dict) -> None:
@@ -52,15 +49,15 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
     p_both = _frame_3d()
 
     rx = run_response_spectrum(
-        p_x, analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_x, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
         direction="x",
     )
     ry = run_response_spectrum(
-        p_y, analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_y, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
         direction="y",
     )
     rb = run_response_spectrum(
-        p_both, analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_both, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
         direction="both",
     )
     assert rx.ok, rx.error
@@ -86,7 +83,7 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
     # C23 ad hoc run-input stamp captures both directional components deterministically
     p_both_2 = _frame_3d()
     rb2 = run_response_spectrum(
-        p_both_2, analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
+        p_both_2, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="elcentro",
         direction="both",
     )
     assert rb2.ok, rb2.error
@@ -94,7 +91,7 @@ def test_c27_bidirectional_3d_recorded_rsa_matches_separate_runs_and_stamps_both
 
     p_north = _frame_3d()
     rn = run_response_spectrum(
-        p_north, analysis_case_id="RSA", spectrum="user", ground_motion="northridge",
+        p_north, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="user", ground_motion="northridge",
         direction="both",
     )
     assert rn.ok, rn.error
@@ -117,7 +114,7 @@ def test_c27_bidirectional_refuses_single_component_or_missing_hor2(tmp_path):
     for gm, comp, dt in cases:
         proj = _frame_3d()
         res = run_response_spectrum(
-            proj, analysis_case_id="RSA_BAD", spectrum="user", ground_motion=gm,
+            proj, mass_source="MS_ASCE7", analysis_case_id="RSA_BAD", spectrum="user", ground_motion=gm,
             component=comp, dt=dt, direction="both",
         )
         assert not res.ok, f"Expected refusal for ground_motion={gm!r}, component={comp!r}"
@@ -126,7 +123,7 @@ def test_c27_bidirectional_refuses_single_component_or_missing_hor2(tmp_path):
     # Single-direction Y on a single-component event lacking hor2 is also refused
     proj_y = _frame_3d()
     res_y = run_response_spectrum(
-        proj_y, analysis_case_id="RSA_CHOPRA_Y", spectrum="user", ground_motion="elcentro_chopra",
+        proj_y, mass_source="MS_ASCE7", analysis_case_id="RSA_CHOPRA_Y", spectrum="user", ground_motion="elcentro_chopra",
         direction="y",
     )
     assert not res_y.ok
@@ -138,8 +135,8 @@ def test_ground_motion_gravity_tolerance_0p1_percent():
     p_ref = _frame_2d()
     p_tol = _frame_2d()
 
-    th_ref = run_time_history(p_ref, analysis_case_id="TH", ground_motion=GroundMotion(ACC, DT, scale_factor=1.0))
-    th_tol = run_time_history(p_tol, analysis_case_id="TH", ground_motion=GroundMotion(ACC, DT, scale_factor=9.81))
+    th_ref = run_time_history(p_ref, mass_source="MS_ASCE7", analysis_case_id="TH", ground_motion=GroundMotion(ACC, DT, scale_factor=1.0))
+    th_tol = run_time_history(p_tol, mass_source="MS_ASCE7", analysis_case_id="TH", ground_motion=GroundMotion(ACC, DT, scale_factor=9.81))
     assert th_ref.ok, th_ref.error
     assert th_tol.ok, th_tol.error
     assert th_tol.data["unit_conversion"] == pytest.approx(9.80665, rel=1e-12)
@@ -147,11 +144,11 @@ def test_ground_motion_gravity_tolerance_0p1_percent():
     assert th_tol.data["peak_base_shear"] == pytest.approx(th_ref.data["peak_base_shear"], rel=1e-9)
 
     rsa_ref = run_response_spectrum(
-        p_ref, analysis_case_id="RS", spectrum="user", direction="x",
+        p_ref, mass_source="MS_ASCE7", analysis_case_id="RS", spectrum="user", direction="x",
         ground_motion=GroundMotion(ACC, DT, scale_factor=1.0),
     )
     rsa_tol = run_response_spectrum(
-        p_tol, analysis_case_id="RS", spectrum="user", direction="x",
+        p_tol, mass_source="MS_ASCE7", analysis_case_id="RS", spectrum="user", direction="x",
         ground_motion=GroundMotion(ACC, DT, scale_factor=9.81),
     )
     assert rsa_ref.ok, rsa_ref.error
@@ -163,9 +160,9 @@ def test_ground_motion_gravity_tolerance_0p1_percent():
     for bad_sf in (9.7, 386.4):
         p_bad = _frame_2d()
         gm_bad = GroundMotion(ACC, DT, scale_factor=bad_sf)
-        assert not run_time_history(p_bad, analysis_case_id="TH", ground_motion=gm_bad).ok
+        assert not run_time_history(p_bad, mass_source="MS_ASCE7", analysis_case_id="TH", ground_motion=gm_bad).ok
         assert not run_response_spectrum(
-            p_bad, analysis_case_id="RS", spectrum="user", direction="x",
+            p_bad, mass_source="MS_ASCE7", analysis_case_id="RS", spectrum="user", direction="x",
             ground_motion=gm_bad,
         ).ok
         assert not p_bad.analysis_results
@@ -173,90 +170,19 @@ def test_ground_motion_gravity_tolerance_0p1_percent():
     # kip, in: exact g = 386.08858...; 386.4 differs by 0.081% (accepted); 9.81 (refused)
     p_in = create_frame_model(fc=4.0, num_bays=1, bay_width=240.0, num_stories=1, story_height=144.0,
                               units="kip, in", dimension="2d").data["project"]
-    assert run_time_history(p_in, analysis_case_id="TH_IN", ground_motion=GroundMotion(ACC, DT, scale_factor=386.4)).ok
-    assert not run_time_history(p_in, analysis_case_id="TH_BAD", ground_motion=GroundMotion(ACC, DT, scale_factor=9.81)).ok
-
-
-def _analyzed_post_d17_project(*, user_edited_active: bool = False):
-    p = create_frame_model(
-        bays_x=2, bay_width_x=6.0, bays_y=1, bay_width_y=5.0, num_stories=2, story_height=3.5,
-        fc=28000.0, units="kN, m", dimension="3d", support_type="fixed",
-    ).data["project"]
-    assert define_rigid_diaphragms(p, "all", slab_type="concrete_slab", diaphragm_opening_ratio=None).ok
-    assert apply_gravity_loads(p, occupancy="office", superimposed_dead=1.5, include_self_weight=True,
-                               allow_partial_floor=False).ok
-    assert set_seismic_criteria(
-        p, sds=0.8, sd1=0.45, s1=0.45, tl=8.0, site_class="D",
-        system_type_x="rc_smf", system_type_y="rc_smf",
-        redundancy_factor_x=1.0, redundancy_factor_y=1.0,
-    ).ok
-    if user_edited_active:
-        assert define_mass_source(
-            p, name="USER_MS", factors={"Superimposed Dead": 1.0},
-            include_element_mass=True, include_added_mass=True,
-        ).ok
-    # Explicitly store mass_source_id=None on MODAL and ELF patterns (meaning "active source at run time")
-    assert define_modal_analysis(p, case_id="MODAL").ok
-    idx = next(i for i, ac in enumerate(p.model.analysis_cases) if ac.id == "MODAL")
-    p.model.analysis_cases[idx] = p.model.analysis_cases[idx].model_copy(update={"mass_source_id": None})
-    assert apply_seismic_loads(p, direction="both", distribution="face").ok
-    assert run_analysis(p, solver="fem3d", analysis_type="static").ok
-    assert run_analysis(p, analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok
-    return p
-
-
-@pytest.mark.parametrize("user_edited_active", [False, True])
-def test_migrate_mass_source_preserves_post_d17_active_registered_source(tmp_path, user_edited_active):
-    proj = _analyzed_post_d17_project(user_edited_active=user_edited_active)
-    assert migrate_mass_source(proj) == []
-    modal = next(ac for ac in proj.model.analysis_cases if ac.id == "MODAL")
-    assert modal.mass_source_id is None
-    checked_elf = []
-    for lc in proj.model.load_cases:
-        if lc.elf_record is not None and lc.elf_record.inputs is not None:
-            assert lc.elf_record.inputs.mass_source_id is None
-            checked_elf.append(lc.id)
-    assert len(checked_elf) >= 2
-
-    saved = tmp_path / "post_d17.json"
-    saved.write_text(proj.model_dump_json(), encoding="utf-8")
-    loaded_res = load_project(str(saved))
-    assert loaded_res.ok, loaded_res.error
-    loaded = loaded_res.data["project"]
-    assert not any("saved before December 2026" in m for m in loaded_res.data.get("messages", []))
-
-    modal_loaded = next(ac for ac in loaded.model.analysis_cases if ac.id == "MODAL")
-    assert modal_loaded.mass_source_id is None
-    loaded_elf = []
-    for lc in loaded.model.load_cases:
-        if lc.elf_record is not None and lc.elf_record.inputs is not None:
-            assert lc.elf_record.inputs.mass_source_id is None
-            loaded_elf.append(lc.id)
-    assert loaded_elf == checked_elf
-    for key, res in loaded.analysis_results.items():
-        assert is_current(loaded, res), f"Result {key!r} unexpectedly stale after load_project"
-
-
-def test_migrate_mass_source_still_migrates_pre_d17_fixture():
-    raw = json.loads(FIXTURE_PRE_D17.read_text(encoding="utf-8"))
-    assert raw["model"]["mass_source"] is None and raw["model"]["mass_sources"] == []
-    loaded_res = load_project(str(FIXTURE_PRE_D17))
-    assert loaded_res.ok, loaded_res.error
-    loaded = loaded_res.data["project"]
-    assert loaded.model.mass_source is not None
-    assert loaded.model.mass_source.id == "MS_ASCE7"
-    assert any("saved before December 2026 (decision D17)" in m for m in loaded_res.data["messages"])
+    assert run_time_history(p_in, mass_source="MS_ASCE7", analysis_case_id="TH_IN", ground_motion=GroundMotion(ACC, DT, scale_factor=386.4)).ok
+    assert not run_time_history(p_in, mass_source="MS_ASCE7", analysis_case_id="TH_BAD", ground_motion=GroundMotion(ACC, DT, scale_factor=9.81)).ok
 
 
 def test_analysis_case_statuses_dedups_dynamic_envelope_after_json_roundtrip():
     p = _frame_3d()
     assert define_rigid_diaphragms(p, "all", slab_type="concrete_slab", diaphragm_opening_ratio=None).ok
-    assert define_modal_analysis(p, case_id="MODAL").ok
+    assert define_modal_analysis(p, mass_source_id="MS_ASCE7", case_id="MODAL").ok
     assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MODAL").ok
     assert define_response_spectrum_analysis(p, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
     from struct_agent import generate_load_combinations
     assert generate_load_combinations(p, orthogonal_seismic=True).ok
-    rsa = run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")
+    rsa = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")
     assert rsa.ok, rsa.error
     assert set(p.analysis_results) == {"RSX", "RSY"}
     assert "RSX_design" not in p.analysis_results and "dynamic_envelope" not in p.analysis_results

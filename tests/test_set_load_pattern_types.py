@@ -48,7 +48,7 @@ def _imported_style_project():
             point_loads=[PointLoad(node_id=proj.model.nodes[-1].id, fx=10.0, fy=5.0)],
         ),
     ]
-    proj.model.mass_source, proj.model.mass_sources = None, []
+    proj.model.mass_sources = []
     return proj
 
 
@@ -68,10 +68,10 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
     assert "set_load_pattern_types" in source_before.error.message
     assert "Model > Load Patterns" not in source_before.error.message
 
-    elf_before = apply_seismic_loads(proj, direction="x", seismic_case_id="EQ_ELF_X")
-    assert not elf_before.ok and "no active mass source" in elf_before.error.message
-    modal_before = run_analysis(proj, analysis_case_id="MODAL_1", analysis_type="modal", num_modes=3)
-    assert not modal_before.ok and "define_mass_source(asce7_auto=True)" in modal_before.error.message
+    elf_before = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", seismic_case_id="EQ_ELF_X")
+    assert not elf_before.ok and "MS_ASCE7" in elf_before.error.message
+    modal_before = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="MODAL_1", analysis_type="modal", num_modes=3)
+    assert not modal_before.ok and "MS_ASCE7" in modal_before.error.message
 
     # Match IDs without letter case
     res = set_load_pattern_types(proj, [
@@ -103,9 +103,9 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
     source_after = define_mass_source(proj, asce7_auto=True)
     assert source_after.ok, source_after.error
     assert source_after.data["factors"] == {}  # DEAD_IMP holds the self-weight alone: its mass is the element mass
-    elf_after = apply_seismic_loads(proj, direction="x", seismic_case_id="EQ_ELF_X")
+    elf_after = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", seismic_case_id="EQ_ELF_X")
     assert elf_after.ok, elf_after.error
-    modal_after = run_analysis(proj, analysis_case_id="MODAL_1", analysis_type="modal", num_modes=3)
+    modal_after = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="MODAL_1", analysis_type="modal", num_modes=3)
     assert modal_after.ok, modal_after.error
 
 
@@ -195,10 +195,10 @@ def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources
             factors=[LoadCaseFactor(load_case_id="SDL", factor=1.0)],
         ),
     ]
-    proj.model.mass_source = MassSource(
+    proj.model.mass_sources.append(MassSource(
         id="MS_CUSTOM",
         factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)],
-    )
+    ))
 
     res = set_load_pattern_types(proj, [
         {"pattern_id": "DEAD_IMP", "load_type": "dead"},
@@ -214,7 +214,7 @@ def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources
     # Did not regenerate combinations or mass source
     assert [c.id for c in proj.model.load_combinations] == ["COMB_GEN", "COMB_MAN"]
     assert proj.model.load_combinations[0].factors[0].factor == 1.2
-    assert proj.model.mass_source.factors[0].load_case_id == "SDL"
+    assert proj.model.mass_sources[0].factors[0].load_case_id == "SDL"
 
 
 def test_runner_and_schema_expose_set_load_pattern_types() -> None:

@@ -21,7 +21,7 @@ from ._query_helpers import (
     _note,
     _shell_geometry_maps,
 )
-from .common import _resolve_model_units, unit_label
+from .common import unit_label
 
 VALID_TOPICS: Tuple[str, ...] = (
     "sections",
@@ -82,7 +82,7 @@ def query_sections(project: Project, read_report: ModelReadReport) -> Dict[str, 
     """List every frame and shell section with its type, material, and objects counted by story."""
     model = project.model
     resolver = _StoryResolver.from_model(model, read_report)
-    units = _resolve_model_units(project, read_report)
+    units = project.units
     mat_types = {str(m.id): str(getattr(m, "type", "unknown")) for m in model.materials}
 
     frame_usage, missing_f = _collect_section_usage(
@@ -148,7 +148,7 @@ def _unimported_pattern_entry(lp: Any) -> Dict[str, Any]:
 def query_load_patterns(project: Project, read_report: ModelReadReport) -> Dict[str, Any]:
     """List each inventory load pattern with its program type, import status, and story/global load totals."""
     model = project.model
-    units = _resolve_model_units(project, read_report)
+    units = project.units
     is_2d = detect_model_dimensionality(model) == "2d"
     v_axis = resolve_vertical_axis(model, is_3d=not is_2d)
     resolver = _StoryResolver.from_model(model, read_report)
@@ -347,8 +347,7 @@ def query_mass_source(project: Project, read_report: ModelReadReport) -> Dict[st
     return {
         "topic": "mass_source",
         "program_mass_sources": prog_sources,
-        "mapped_mass_source": _serialize_core_mass_source(getattr(model, "mass_source", None)),
-        "mapped_mass_sources": [_serialize_core_mass_source(ms) for ms in (getattr(model, "mass_sources", None) or [])],
+        "mapped_mass_sources": [_serialize_core_mass_source(ms) for ms in model.mass_sources],
         "not_included": _format_dropped_entries(read_report, ("mass_source", "joint_mass", "load", "area_property")),
     }
 
@@ -356,7 +355,7 @@ def query_mass_source(project: Project, read_report: ModelReadReport) -> Dict[st
 def query_materials(project: Project, read_report: ModelReadReport) -> Dict[str, Any]:
     """List every material in the model with its properties and the sections/objects using it."""
     model = project.model
-    units = _resolve_model_units(project, read_report)
+    units = project.units
 
     frame_secs: Dict[str, List[str]] = {}
     for sec in model.sections:
@@ -425,7 +424,7 @@ def _count_story_objects(
 def query_stories(project: Project, read_report: ModelReadReport) -> Dict[str, Any]:
     """List story levels, base elevation, heights, object counts per level, and diaphragms."""
     model = project.model
-    units = _resolve_model_units(project, read_report)
+    units = project.units
     resolver = _StoryResolver.from_model(model, read_report)
 
     unassigned_objs: List[str] = []

@@ -49,7 +49,7 @@ def _project(model_file: Path) -> Project:
         supports=[Support(node_id=1, ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],
         load_cases=[LoadCase(id="DEAD", name="DEAD", load_type="dead", self_weight_multiplier=1.0)],
     )
-    project = Project(metadata=Metadata(title="edits_report_demo", units=parse_units("kip, ft")), model=model)
+    project = Project(units=parse_units("kip, ft"), metadata=Metadata(title="edits_report_demo", ), model=model)
     project.read_report = ModelReadReport(program="ETABS", version="23.3.2", model_file=str(model_file),
                                           units="kip, ft")
     return project

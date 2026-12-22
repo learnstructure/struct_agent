@@ -25,19 +25,16 @@ COMBO_TYPE_NAMES = [COMBO_TYPES[code] for code in sorted(COMBO_TYPES)]
 
 _SEISMIC_WEIGHT_DESC = (
     "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
-    "computed from the mass source of the analysis (that of `modal_case_id`, else the active mass source; a model "
+    "computed from the mass source of the analysis (that of `modal_case_id`, else a named mass source; a model "
     "without one is refused) above the base: the dead load plus only the load cases the "
     "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
     "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
     "included. It is not total_dead_load."
 )
-# The seismic weight of apply_seismic_loads (C2, D17): from a named mass source, else the active one
+# ELF seismic weight selection
 _ELF_SEISMIC_WEIGHT_DESC = (
     "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction above the base, "
-    "from the mass source named by mass_source_id, or else from the active mass source (MS_ASCE7 on a model built "
-    "by `create_frame_model`: element mass plus the patterns by load type: superimposed dead, storage live at 25%, "
-    "partitions, snow at 15% where p_f > 45 psf, and the other §12.7.2 items); a model without an active source is "
-    "refused. It is not total_dead_load."
+    "from mass_source_id or a stated §12.7.2 selection."
 )
 # The pattern lists of a stated §12.7.2 selection of apply_seismic_loads (C6): by load type unless listed
 _ELF_PATTERN_LIST_DESC = (
@@ -512,7 +509,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "apply_gravity_loads",
-            "description": "Calculate and apply building-code-compliant gravity dead and live loads per ASCE 7 / IBC based on building occupancy. The member self-weight goes into the dead pattern and the superimposed dead load into its own pattern (super_dead_case_id). Returns total_dead_load: the unfactored dead-load resultant (member self-weight plus superimposed dead load) over the whole model including the base, and total_super_dead_load, the superimposed dead part. It is not the seismic weight (seismic_weight). The active generated mass source MS_ASCE7 follows the new patterns (reported in messages).",
+            "description": "Calculate and apply building-code-compliant gravity dead and live loads per ASCE 7 / IBC based on building occupancy. The member self-weight goes into the dead pattern and the superimposed dead load into its own pattern (super_dead_case_id). Returns total_dead_load: the unfactored dead-load resultant (member self-weight plus superimposed dead load) over the whole model including the base, and total_super_dead_load, the superimposed dead part. It is not the seismic weight (seismic_weight). The generated mass source MS_ASCE7 follows the new patterns (reported in messages).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -635,11 +632,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "direction": {"type": "string", "enum": ["both", "x", "y"], "description": "Load direction", "default": "both"},
                     "distribution": {"type": "string", "enum": ["face", "uniform"], "description": "Seismic force distribution across story nodes: 'face' for exterior perimeter nodes or 'uniform' across all floor nodes", "default": "face"},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%).", "default": D.ECCENTRICITY_RATIO.value},
-                    "mass_source_id": {"type": "string", "description": "ID of a mass source defined with define_mass_source that gives W. Omit it for the active mass source; a model without one is refused (define_mass_source(asce7_auto=True))."},
-                    "storage_live_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Storage live patterns of a stated §12.7.2 selection (instead of the active mass source), included at 25% (item 1)", load_type="storage_live")},
-                    "partition_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Partition patterns of a stated §12.7.2 selection (instead of the active mass source), included at 100% (item 2)", load_type="partition")},
-                    "snow_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Snow patterns of a stated §12.7.2 selection (instead of the active mass source), included at 15% where p_f > 45 psf (item 4)", load_type="snow")},
-                    "flat_roof_snow_pressure": {"type": "number", "description": "Flat roof snow load p_f in the model pressure unit: the snow patterns enter W at 15% only where p_f exceeds 45 psf (2.16 kN/m², ASCE 7-22 §12.7.2 item 4). It states a §12.7.2 selection instead of the active mass source. When it is not given, p_f is read from the snow patterns' recorded snow_record (largest when several, reported); a snow pattern without a record and without a stated p_f is refused."},
+                    "mass_source_id": {"type": "string", "description": "ID of a mass source defined with define_mass_source that gives W. Required unless stating a §12.7.2 selection."},
+                    "storage_live_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Storage live patterns of a stated §12.7.2 selection (instead of a named mass source), included at 25% (item 1)", load_type="storage_live")},
+                    "partition_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Partition patterns of a stated §12.7.2 selection (instead of a named mass source), included at 100% (item 2)", load_type="partition")},
+                    "snow_cases": {"type": "array", "items": {"type": "string"}, "description": _ELF_PATTERN_LIST_DESC.format(what="Snow patterns of a stated §12.7.2 selection (instead of a named mass source), included at 15% where p_f > 45 psf (item 4)", load_type="snow")},
+                    "flat_roof_snow_pressure": {"type": "number", "description": "Flat roof snow load p_f in the model pressure unit: the snow patterns enter W at 15% only where p_f exceeds 45 psf (2.16 kN/m², ASCE 7-22 §12.7.2 item 4). It states a §12.7.2 selection instead of a named mass source. When it is not given, p_f is read from the snow patterns' recorded snow_record (largest when several, reported); a snow pattern without a record and without a stated p_f is refused."},
                     "custom_period": {"type": "number", "description": "Fundamental period T in seconds from a substantiated analysis; limited to C_u T_a (ASCE 7-22 §12.8.2), and the result says when the limit applied. Omit it to use T_a."},
                     "period_modal_case_id": {"type": "string", "description": "ID of a modal analysis case of the model: before each ELF computation it is run on the current model and T is the period of the mode with the largest mass participation in the direction, limited to C_u T_a (§12.8.2). Not with custom_period."},
                     "seismic_case_id": {"type": "string", "description": "Load pattern for the ELF loads; 'EQ_X' or 'EQ_Y' when omitted. With direction 'both' the ID gets the suffixes _X and _Y. An existing pattern must be a seismic pattern of the same direction."},
@@ -687,11 +684,11 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "define_mass_source",
             "description": (
                 "Define a dynamic/seismic MassSource (m = sum c_i * W_i / g) on the model, store it in "
-                "model.mass_sources, and set it as the active model.mass_source. Either supply explicit load pattern "
+                "model.mass_sources. Either supply explicit load pattern "
                 "factors or set asce7_auto=True to build the ASCE 7-22 §12.7.2 source by pattern load_type (unknown "
                 "or untyped patterns are refused). asce7_auto=True without name and factors defines MS_ASCE7 as the "
-                "generated source, rebuilt whenever the load patterns change; any other definition of MS_ASCE7, or "
-                "another source made active, ends that. Returns directional seismic_weight, total_mass, "
+                "generated source, rebuilt whenever the load patterns change; any other definition of MS_ASCE7 "
+                "ends that. Returns directional seismic_weight, total_mass, "
                 "center_of_mass, story_masses, and generated."
             ),
             "parameters": {
@@ -717,21 +714,18 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "define_modal_analysis",
             "description": (
                 "Define or replace a ModalAnalysis case on model.analysis_cases. When num_modes is omitted, uses "
-                f"default {value_text(D.MODAL_NUM_MODES)} ({D.MODAL_NUM_MODES.source}). When mass_source_id is "
-                "omitted and the model has an active mass source, uses that source's ID and reports it; with no "
-                "active source, stores None (the active source at run time; the run is refused until one is "
-                "defined, e.g. define_mass_source(asce7_auto=True)). A named mass_source_id must exist in "
-                "model.mass_sources."
+                f"default {value_text(D.MODAL_NUM_MODES)} ({D.MODAL_NUM_MODES.source}). "
+                "Required mass_source_id must exist in model.mass_sources."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string", "description": "Unique identifier for the modal analysis case (e.g. 'MODAL'). Replaces an existing modal case with the same ID."},
                     "num_modes": {"type": "integer", "description": f"Number of natural modes to compute (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs at run time)", "default": D.MODAL_NUM_MODES.value},
-                    "mass_source_id": {"type": "string", "description": "ID of a MassSource in model.mass_sources; when omitted, the active mass source."},
+                    "mass_source_id": {"type": "string", "description": "ID of a MassSource in model.mass_sources."},
                     "name": {"type": "string", "description": "Optional human-readable modal case name"},
                 },
-                "required": ["case_id"],
+                "required": ["case_id", "mass_source_id"],
             },
         },
     },
@@ -926,6 +920,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "mass_source": {"type": "string", "description": "Mass source ID for a dynamic run without a stored modal case."},
                     "analysis_case_id": {"type": "string", "description": "Required for modal analysis. Omit for static analysis. For analysis_type='modal', passing a stored ModalAnalysis case ID runs it with its stored num_modes and mass source."},
                     "analysis_type": {
                         "type": "string",
@@ -976,6 +971,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "mass_source": {"type": "string", "description": "Mass source ID for a dynamic run without a stored modal case."},
                     "analysis_case_id": {"type": "string", "description": "Unique ID for storing time-history results (e.g. 'TH_ElCentro')"},
                     "ground_motion": {"type": "string", "description": "Ground motion record: a file path to a PEER '.AT2' or a two-column '.csv' (time [s], acceleration [g]) record, or a built-in event name, e.g. 'elcentro', 'loma_prieta', 'loma_prieta:hor2'"},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files)"},
@@ -1009,6 +1005,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "mass_source": {"type": "string", "description": "Mass source ID for a dynamic run without a stored modal case."},
                     "analysis_case_id": {"type": "string", "description": "ID of a stored ResponseSpectrumAnalysis case to run with its stored settings, or a new ID for an ad hoc run (e.g. 'RSA_ASCE_X')"},
                     "paired_case_id": {"type": "string", "description": "Optional ID of a second stored ResponseSpectrumAnalysis case (orthogonal X+Y pair with identical settings) to run together through direction='both' for 100%-30% combinations (ASCE 7-22 §12.5.1.2(a)). Required for a stored case paired by define_response_spectrum_analysis (paired_case_id), and must name its stored partner."},
                     "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' uses the two-period design spectrum (ASCE 7-22 §11.4.5 Exception 2) from Project.seismic_criteria.site and always runs at design level (divided by R/Ie); 'user' uses ground_motion, spectrum_curve, or Sa/Sd (for ad hoc runs: defaults to 'design' when no user spectrum input is given, or 'user' when one is; omit when running a stored case)"},
@@ -1095,9 +1092,10 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "design_case_id": {"type": "string", "description": "Optional identifier of the design check / detailing case to inspect"},
+                    "design_case_id": {"type": "string", "description": "Identifier of the design check / detailing case to inspect"},
                     **_filter_properties(DESIGN_MEMBER_TYPES),
                 },
+                "required": ["design_case_id"],
             },
         },
     },
@@ -1105,7 +1103,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_drawings",
-            "description": "Generate production-grade CAD structural drawings in DXF format. In 'auto' mode (default), generates a complete composite structural drawing set containing the General Arrangement floor framing plan, frame elevations in each orthogonal direction (for 3D buildings), and reinforced concrete rebar detailing (if design was performed). Standard drafting scales (1:100 plan, 1:50 elevation, 1:20 detailing) and engineering unit systems are applied automatically.",
+            "description": "Generate production-grade CAD structural drawings in DXF format. In 'auto' mode (default), generates a complete composite structural drawing set containing the General Arrangement floor framing plan, frame elevations in each orthogonal direction (for 3D buildings), and reinforced concrete rebar detailing (supply design_case_id when a design exists). Standard drafting scales (1:100 plan, 1:50 elevation, 1:20 detailing) and engineering unit systems are applied automatically.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1113,7 +1111,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "drawing_type": {
                         "type": "string",
                         "enum": ["auto", "detailing", "framing"],
-                        "description": "Drawing type: 'auto' (default: complete composite sheet with framing plan, elevations in each direction, and detailing if designed), 'framing' (GA framing plans & elevations only), or 'detailing' (RC rebar detailing only)",
+                        "description": "Drawing type: 'auto' (default: complete composite sheet with framing plan, elevations in each direction, and detailing by design_case_id), 'framing' (GA framing plans & elevations only), or 'detailing' (RC rebar detailing only)",
                         "default": "auto",
                     },
                     "design_case_id": {"type": "string", "description": "Design case identifier when generating detailing drawings (e.g. 'ACI318_19')"},

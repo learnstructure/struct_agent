@@ -20,8 +20,8 @@ def frame():
     return p
 
 
-def spectrum(p, curve, **kw):
-    out = run_response_spectrum(p, analysis_case_id="RU", spectrum="user", spectrum_curve=curve, **kw)
+def spectrum(p, curve, *, mass_source="MS_ASCE7", **kw):
+    out = run_response_spectrum(p, mass_source=mass_source, analysis_case_id="RU", spectrum="user", spectrum_curve=curve, **kw)
     assert out.ok, out.error
     return p.analysis_results["RU"]
 
@@ -62,9 +62,9 @@ def test_callable_samples():
 @pytest.mark.parametrize("record", [ACC, GroundMotion(ACC, DT, scale_factor=9.80665)])
 def test_record_scale_and_envelope(record):
     p = frame()
-    assert run_time_history(p, analysis_case_id="TH", ground_motion=record, dt=DT).ok
+    assert run_time_history(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="TH", ground_motion=record, dt=DT).ok
     prior = p.analysis_results["TH"]
-    assert run_time_history(p, analysis_case_id="TH", ground_motion=record, dt=DT, record_scale=2.).ok
+    assert run_time_history(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="TH", ground_motion=record, dt=DT, record_scale=2.).ok
     latest = p.analysis_results["TH"]
     assert latest.case_fingerprint != prior.case_fingerprint
     assert is_current(p, latest) and not is_current(p, prior)
@@ -73,7 +73,7 @@ def test_record_scale_and_envelope(record):
 
 
 def history(p, record, amplitude):
-    out = run_time_history(p, analysis_case_id="TH", ground_motion=record, dt=DT, record_scale=amplitude)
+    out = run_time_history(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="TH", ground_motion=record, dt=DT, record_scale=amplitude)
     assert out.ok, out.error
     return out.data
 
@@ -119,7 +119,7 @@ def test_c24_factors(form, tmp_path):
 
 def test_c24_mismatched_object():
     p = _cantilever_project(units="kip, in", dimension="2D", mass_mode="tip", n_elements=1)
-    out = run_time_history(p, analysis_case_id="TH", ground_motion=GroundMotion(ACC, DT, scale_factor=9.81))
+    out = run_time_history(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="TH", ground_motion=GroundMotion(ACC, DT, scale_factor=9.81))
     assert not out.ok and not p.analysis_results
     assert out.error.message == (
         f"GroundMotion.scale_factor is 9.81. The model requires {9.80665 / 0.0254} in/s² per g. "
@@ -129,11 +129,11 @@ def test_c24_mismatched_object():
 
 def test_c24_removed_keyword():
     with pytest.raises(TypeError, match="unexpected keyword argument 'scale_factor'"):
-        run_time_history(frame(), analysis_case_id="TH", ground_motion=ACC, dt=DT, scale_factor=2)
+        run_time_history(frame(), mass_source="MS_ASCE7", analysis_case_id="TH", ground_motion=ACC, dt=DT, scale_factor=2)
 
 
 def recorded_rsa(p, record, scale, **kw):
-    out = run_response_spectrum(p, analysis_case_id="RS", spectrum="user", direction="x",
+    out = run_response_spectrum(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="RS", spectrum="user", direction="x",
                                 ground_motion=record, spectrum_scale=scale, **kw)
     assert out.ok, out.error
     return out.data
@@ -185,15 +185,15 @@ def test_c25_kip_in():
 @pytest.mark.parametrize("dt", [None, 0, -DT, float("nan")])
 def test_c25_array_requires_valid_step(dt):
     p = frame()
-    out = run_response_spectrum(p, analysis_case_id="RS", ground_motion=ACC, dt=dt)
+    out = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RS", ground_motion=ACC, dt=dt)
     assert not out.ok and "dt" in out.error.message and not p.analysis_results
 
 
 def test_c25_wrong_conversion():
     p = frame()
     gm = GroundMotion(ACC, DT, scale_factor=386.09)
-    th = run_time_history(p, analysis_case_id="TH", ground_motion=gm)
-    rsa = run_response_spectrum(p, analysis_case_id="RS", ground_motion=gm, spectrum_scale=2)
+    th = run_time_history(p, mass_source=p.model.mass_sources[0].id, analysis_case_id="TH", ground_motion=gm)
+    rsa = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RS", ground_motion=gm, spectrum_scale=2)
     assert not rsa.ok and not p.analysis_results
     assert rsa.error.message == th.error.message
     assert "386.09" in rsa.error.message and "9.80665" in rsa.error.message
@@ -224,10 +224,10 @@ def test_c25_design_record_conversion_before_reduction():
 
 def test_modal_modes_independent_of_rsa():
     p = frame()
-    assert run_analysis(p, analysis_type="modal", analysis_case_id="M", num_modes=2).ok
+    assert run_analysis(p, mass_source="MS_ASCE7", analysis_type="modal", analysis_case_id="M", num_modes=2).ok
     old = p.analysis_results["M"]
     rsa = spectrum(p, USER_SPECTRUM)
-    assert run_analysis(p, analysis_type="modal", analysis_case_id="M", num_modes=3).ok
+    assert run_analysis(p, mass_source="MS_ASCE7", analysis_type="modal", analysis_case_id="M", num_modes=3).ok
     assert old.case_fingerprint != p.analysis_results["M"].case_fingerprint
     assert is_current(p, rsa)  # RSA solves its own modes
 
@@ -244,7 +244,7 @@ def test_bidirectional_ax_and_named_modal_definition():
     from tests.test_rsa_case import _frame_3d
 
     p = _frame_3d()
-    assert define_modal_analysis(p, "MOD", num_modes=6).ok
+    assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=6).ok
 
     def run(ax, **options):
         out = run_response_spectrum(p, analysis_case_id="R", spectrum="design", direction="both",
@@ -257,35 +257,5 @@ def test_bidirectional_ax_and_named_modal_definition():
     first = run({"D1": 1., "D2": 1.3})
     assert run({"D2": 1.3, "D1": 1.}, n_modes=6) == first
     assert run({"D1": 1., "D2": 1.2}) != first
-    assert define_modal_analysis(p, "MOD", num_modes=5).ok
+    assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=5).ok
     assert stale_reasons(p, p.analysis_results["R"]) == ["case_definition_changed"]
-
-
-def test_saved_stamps():
-    saved = json.loads(Path(__file__).with_name("pre_c23_stamps.json").read_text())
-    p = frame()
-    assert define_modal_analysis(p, "MOD", num_modes=6).ok
-    assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MOD").ok
-    assert run_analysis(p, analysis_case_id="MOD", analysis_type="modal").ok
-    assert run_response_spectrum(p, analysis_case_id="RSX").ok
-    for k, result in p.analysis_results.items():
-        assert is_current(p, result)
-        if k == "MOD":
-            assert result.case_fingerprint == saved[k]
-        else:
-            # C28 removed a field from the stored RSA definition. Its old stamp requires a rerun.
-            old = result.model_copy(update={"case_fingerprint": saved[k]})
-            assert stale_reasons(p, old) == ["case_definition_changed"]
-    assert run_analysis(p).ok
-    assert run_analysis(p, analysis_case_id="M", analysis_type="modal", num_modes=2).ok
-    assert run_time_history(p, analysis_case_id="TH", ground_motion=ACC, dt=DT).ok
-    spectrum(p, USER_SPECTRUM)
-    for key, src_key in (("S", "Dead"), ("M", "M"), ("TH", "TH"), ("RU", "RU")):
-        result = p.analysis_results[src_key]
-        assert is_current(p, result)
-        result.case_fingerprint = saved[key]
-        reasons = stale_reasons(p, result)
-        if key == "RU":
-            assert reasons and all(r.startswith("computed_before_") for r in reasons)
-        else:
-            assert reasons == ["computed_before_run_inputs"]

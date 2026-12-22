@@ -146,7 +146,7 @@ def test_generate_drawings_auto_with_design_includes_framing_and_detailing(tmp_p
 
     # Default generate_drawings (no drawing_type passed, defaults to 'auto')
     dxf_out = tmp_path / "composite_framing_and_detailing.dxf"
-    res_draw = generate_drawings(project, output_path=str(dxf_out))
+    res_draw = generate_drawings(project, design_case_id="case1", output_path=str(dxf_out))
 
     assert res_draw.status == "success"
     assert dxf_out.exists()
@@ -164,5 +164,3 @@ def test_generate_drawings_auto_with_design_includes_framing_and_detailing(tmp_p
     assert "FRAMING PLAN" in text_content
     assert "FRAME ELEVATION" in text_content
     assert any("COLUMN" in t or "BEAM" in t or "SEC" in t for t in texts)
-
-

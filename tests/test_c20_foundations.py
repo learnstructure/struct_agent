@@ -15,7 +15,7 @@ ELF = {"EQ_X", "EQ_Y", "EQ_X_ECC_POSY", "EQ_X_ECC_NEGY", "EQ_Y_ECC_POSX", "EQ_Y_
 def both():
     p = _elf_pair()
     assert run_analysis(p).ok
-    assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
+    assert run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY").ok
     return p
 
 
@@ -78,7 +78,7 @@ def test_static_after_pair(both, tmp_path):
 
 def test_pair_after_static_rerun(tmp_path):
     p = _elf_pair()
-    assert run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY").ok
+    assert run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY").ok
     assert run_analysis(p).ok
     for directions in ({"RSX"}, {"RSX", "RSY"}):
         s = _check(p, _ids(p, directions), tmp_path)
@@ -103,7 +103,7 @@ def test_independent_pairs(tmp_path):
                      for cid, factor in [("Dead", 1.2), ("Superimposed Dead", 1.2), (x, 1.), (y, .3)]]))
     assert run_analysis(p).ok
     for x, y in [("RS1", "RS2"), ("RS3", "RS4")]:
-        res = run_response_spectrum(p, analysis_case_id=x, paired_case_id=y)
+        res = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id=x, paired_case_id=y)
         assert res.ok, res.error
     s = _check(p, ["RS1_strength"], tmp_path)
     assert s.service_source_keys == sorted(GRAVITY | {"RS1", "RS2"})
@@ -130,7 +130,7 @@ def test_rsa_requires_static_weather_and_roof_patterns():
     from struct_agent import generate_load_combinations
     assert generate_load_combinations(p).ok
     assert run_analysis(p).ok
-    spectrum(p, USER_SPECTRUM)
+    spectrum(p, USER_SPECTRUM, mass_source="Default")
     for key in ("Roof", "Snow", "Wind"):
         del p.analysis_results[key]
     result = run_design(p, design_case_id="D", combination_ids=["COMB_1.4D"])

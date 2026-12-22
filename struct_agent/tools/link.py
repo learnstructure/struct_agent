@@ -420,9 +420,6 @@ def _select_verification_inputs(
     current_modal = {k: r for k, r in stored_modal.items() if is_current(project, r)}
     stale_modal = {k: r for k, r in stored_modal.items() if k not in current_modal}
 
-    active_key = getattr(project, "active_analysis_case", None)
-    active_res = results.get(active_key) if active_key is not None else None
-
     def _basis_of(res: Any) -> Optional[str]:
         val = getattr(res, "stiffness_basis", None)
         if val in STIFFNESS_BASIS_VALUES:
@@ -432,19 +429,16 @@ def _select_verification_inputs(
     # Infer stiffness basis from the agent's analysis (prefer current active/static/modal,
     # using a stale result only to recover the shear override for a rerun).
     stiffness_basis = "gross"
-    if active_res is not None and is_current(project, active_res) and _basis_of(active_res):
-        stiffness_basis = _basis_of(active_res)  # type: ignore[assignment]
+    for group in (current_static, current_modal):
+        chosen = next((_basis_of(r) for r in group.values() if _basis_of(r)), None)
+        if chosen:
+            stiffness_basis = chosen
+            break
     else:
-        for group in (current_static, current_modal):
-            chosen = next((_basis_of(r) for r in group.values() if _basis_of(r)), None)
-            if chosen:
-                stiffness_basis = chosen
+        for candidate in (*stale_static.values(), *stale_modal.values()):
+            if candidate is not None and _basis_of(candidate):
+                stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
                 break
-        else:
-            for candidate in (active_res, *stale_static.values(), *stale_modal.values()):
-                if candidate is not None and _basis_of(candidate):
-                    stiffness_basis = _basis_of(candidate)  # type: ignore[assignment]
-                    break
 
     # A rerun keeps the shear override, but always uses the current model for flexure.
     _, shear = parse_stiffness_basis(stiffness_basis)
@@ -550,29 +544,25 @@ def _verification_mass_source(
     """The one mass source of the modal and response spectrum cases that ``verify_with_csi`` pushes.
 
     Each case takes the source the analysis tools give it (``resolve_dynamic_mass_source``): a modal case its
-    ``mass_source_id``, else the active source (decision D17: there is no run-time source, and a case without either is
-    refused); a response spectrum case the source of its modal case (CSI Analysis Reference Manual §17.21.3).
-    SAP2000 and ETABS solve every modal case with the default mass source (the export refuses another one,
-    ``_check_modal_case_mass_source``), so one source is pushed: the model's default mass source
-    (``mapping.default_mass_source``, the active one) if a case uses it, else the source of the first case. Each case
+    mass_source_id, a response spectrum case the source of its modal case (CSI Analysis Reference Manual §17.21.3).
+    SAP2000 and ETABS use one default mass source for these modal cases,
+    so the first case identifies the source to push. Each case
     on another source is returned as not comparable, with the reason.
 
     Returns ``(mass_source or None when no case is pushed, {case ID: reason not compared}, notes)``. Raises
-    ``ValueError`` when a case has no source (no ``mass_source_id`` and no active source, an undefined source, or a
+    ValueError when a case has no valid source (an undefined source or a
     generated source that no longer matches the load patterns).
     """
     from struct_core import ModalAnalysis, ResponseSpectrumAnalysis
-    from struct_link.backends.csi.mapping import default_mass_source
 
     from .analysis_cases import resolve_dynamic_mass_source
     from .rsa_cases import _resolve_modal_for_stored_rsa
 
-    stored_by_id = {str(ac.id): ac for ac in (getattr(project.model, "analysis_cases", None) or [])}
     resolved: List[tuple[str, str, Any]] = []  # (case ID, kind, source)
     for ac in getattr(csi_model, "analysis_cases", None) or []:
         if isinstance(ac, ModalAnalysis):
             # A stored result of a case not in the model was solved without a stored case (run_analysis)
-            stored = stored_by_id.get(str(ac.id))
+            stored = ac
             kind, subject = "modal case", f"modal case {ac.id}"
         elif isinstance(ac, ResponseSpectrumAnalysis):
             stored, _ = _resolve_modal_for_stored_rsa(project.model, ac)
@@ -584,11 +574,7 @@ def _verification_mass_source(
     if not resolved:
         return None, {}, []
 
-    model_default = default_mass_source(project.model)
-    if model_default is not None and any(ms == model_default for _, _, ms in resolved):
-        chosen, basis = model_default, "the model's default mass source"
-    else:
-        chosen, basis = resolved[0][2], f"the mass source of {resolved[0][1]} {resolved[0][0]}, the first case"
+    chosen, basis = resolved[0][2], f"the mass source of {resolved[0][1]} {resolved[0][0]}, the first case"
     not_comparable = {
         cid: (
             f"not compared: {kind} {cid} uses mass source {ms.id}, and {prog_label} solves every modal case with its "
@@ -644,8 +630,7 @@ def verify_with_csi(
 
     Forwards all six components of each node's ``added_mass`` (``ux, uy, uz, rx, ry, rz``). The modal and response
     spectrum cases are compared with the mass source the analysis tools solve them with
-    (``resolve_dynamic_mass_source``; a modal case without ``mass_source_id`` uses the active source, and a model
-    without one is refused, decision D17), pushed as the program's default mass source in the form whose program mass equals the ecosystem's
+    (resolve_dynamic_mass_source), pushed as the program's default mass source in the form whose program mass equals the ecosystem's
     (element self-mass, load patterns times factors without their self-weight, joint added masses, and
     ``lateral_only`` for ETABS; SAP2000 refuses ``lateral_only=True``). The programs solve every modal case with one
     default mass source, so a case on another source is listed as not compared, with the reason.
@@ -725,18 +710,14 @@ def verify_with_csi(
         )
 
     model = project.model
-    units = (
-        project.metadata.units
-        if getattr(project, "metadata", None) is not None and project.metadata.units is not None
-        else getattr(model, "units", None)
-    )
+    units = project.units
     if units is None:
         return ToolResult.failure(
             "verify_with_csi",
             AgentError(
                 error_type="missing_input",
                 message="Project units are not set; call set_project_units before verify_with_csi.",
-                possible_causes=["Project metadata and StructuralModel both lack units"],
+                possible_causes=["Missing project units"],
             ),
         )
 
@@ -808,8 +789,11 @@ def verify_with_csi(
             if n_modes <= 0:
                 continue
             if case_id not in existing_modal:
+                if not res.requested_mass_source_id:
+                    return ToolResult.failure("verify_with_csi", AgentError(
+                        error_type="invalid_input", message=f"Modal result {case_id!r} states no mass source."))
                 proj_for_csi.model.analysis_cases.append(
-                    ModalAnalysis(id=case_id, num_modes=n_modes)
+                    ModalAnalysis(id=case_id, num_modes=n_modes, mass_source_id=res.requested_mass_source_id)
                 )
             elif int(getattr(existing_modal[case_id], "num_modes", 0)) != n_modes:
                 existing_modal[case_id].num_modes = n_modes
@@ -827,7 +811,6 @@ def verify_with_csi(
         proj_for_csi.model.analysis_cases = [
             ac for ac in proj_for_csi.model.analysis_cases if str(ac.id) not in mass_not_comparable
         ]
-        proj_for_csi.model.mass_source = dynamic_ms
         proj_for_csi.model.mass_sources = [dynamic_ms]
         not_compared_cases = {**not_compared_cases, **mass_not_comparable}
         if stored_results is not None:
@@ -840,6 +823,7 @@ def verify_with_csi(
                 proj_for_csi.model,
                 allow_partial_export=False,
                 writer_name="verify_with_csi",
+                criteria=proj_for_csi.seismic_criteria,
             )
         else:
             validate_sap2000_export(
@@ -847,6 +831,7 @@ def verify_with_csi(
                 allow_shells=False,
                 allow_partial_export=False,
                 writer_name="verify_with_csi",
+                criteria=proj_for_csi.seismic_criteria,
             )
     except ValueError as exc:
         return _unsupported_model(prog_label, exc)
@@ -874,11 +859,11 @@ def verify_with_csi(
     else:
         try:
             eco_res, eco_applied = run_ecosystem_with_loads(
-                project,
+                proj_for_csi,
                 include_modal=include_modal,
                 include_shear_deformation=shear_override,
                 stiffness_basis=stiffness_basis,
-                mass_source=dynamic_ms,
+                mass_source=dynamic_ms.id if dynamic_ms is not None else None,
             )
             eco_res = {k: r for k, r in eco_res.items() if k not in mass_not_comparable}
         except Exception as exc:
@@ -1012,7 +997,7 @@ def _add_reinforcement(project: Any, fy: Optional[float], fyt: Optional[float], 
     from .units_input import check_realistic
 
     model = project.model
-    units = project.metadata.units
+    units = project.units
     concrete = {m.id for m in model.materials if getattr(m, "type", None) == "concrete"}
     bare = [i for i, sec in enumerate(model.sections)
             if sec.material_id in concrete and hasattr(sec, "cover") and sec.rebar_material_id is None]

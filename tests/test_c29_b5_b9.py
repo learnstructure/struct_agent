@@ -43,7 +43,7 @@ def _design(proj, name, ids):
 
 
 def _max_abs_mz(res) -> float:
-    return max(abs(st.Mz) for er in res.element_results.values() for st in er.forces)
+    return max(abs(st.M3) for er in res.element_results.values() for st in er.forces)
 
 
 def _eval(proj, cid):

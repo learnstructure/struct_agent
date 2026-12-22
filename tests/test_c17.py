@@ -33,12 +33,12 @@ def test_elf_refresh_keeps_manual_loads_in_their_own_patterns():
     from test_generated_loads import _3d_frame, _case
 
     project = _3d_frame(slab=True)
-    assert loads.apply_seismic_loads(project, direction="x").ok
+    assert loads.apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x").ok
     center = PointLoad(node_id=project.model.nodes[-1].id, fx=7.)
     eccentric = center.model_copy(update={"fx": 11.})
     _case(project, "EQ_X").point_loads.append(center)
     _case(project, "EQ_X_ECC_POSY").point_loads.append(eccentric)
-    assert loads.apply_seismic_loads(project, direction="x", existing_loads="add").ok
+    assert loads.apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x", existing_loads="add").ok
     recompute_generated_loads(project)
     for cid, manual in [("EQ_X", [center]), ("EQ_X_ECC_POSY", [eccentric]), ("EQ_X_ECC_NEGY", [])]:
         assert [p for p in _case(project, cid).point_loads if p.generated_by is None] == manual

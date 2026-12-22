@@ -211,7 +211,7 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
 
     expected_sw = (
         "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
-        "computed from the mass source of the analysis (that of `modal_case_id`, else the active mass source; a model "
+        "computed from the mass source of the analysis (that of `modal_case_id`, else a named mass source; a model "
         "without one is refused) above the base: the dead load plus only the load cases "
         "the "
         "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
@@ -238,23 +238,20 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     )
     doc_norm = re.sub(r"\s+", " ", define_mass_source.__doc__ or "")
 
-    # ELF (apply_seismic_loads, C2, D17): W from the named mass source, else the active one (no run-time source)
+    # ELF uses a named source or an explicit selection.
     expected_elf_sw = (
         "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction above the base, "
-        "from the mass source named by mass_source_id, or else from the active mass source (MS_ASCE7 on a model built "
-        "by `create_frame_model`: element mass plus the patterns by load type: superimposed dead, storage live at 25%, "
-        "partitions, snow at 15% where p_f > 45 psf, and the other §12.7.2 items); a model without an active source is "
-        "refused. It is not total_dead_load."
+        "from mass_source_id or a stated §12.7.2 selection."
     )
     assert _ELF_SEISMIC_WEIGHT_DESC == expected_elf_sw
     assert expected_elf_sw in lat_desc and expected_sw not in lat_desc
     assert expected_elf_sw in DEFAULT_SYSTEM_PROMPT
     assert expected_sw in rsa_desc
     assert DEFAULT_SYSTEM_PROMPT.count(expected_sw) == 1
-    # define_mass_source reports W of the source it defines and makes active
+    # The definition reports its own W.
     assert expected_sw.replace(
-        "the mass source of the analysis (that of `modal_case_id`, else the active mass source; a model without one is "
-        "refused)", "the active mass source"
+        "the mass source of the analysis (that of `modal_case_id`, else a named mass source; a model without one is "
+        "refused)", "the selected mass source"
     ) in doc_norm
 
     for text in (lat_desc, rsa_desc, DEFAULT_SYSTEM_PROMPT, doc_norm):
@@ -330,5 +327,3 @@ def test_governing_frame_summary_fails_on_failing_torsion_finding_without_changi
     summary_clean = governing_frame_summary(dr_no_torsion)
     assert summary_clean["passed"] is True
     assert summary_clean["procedural_findings"] == []
-
-

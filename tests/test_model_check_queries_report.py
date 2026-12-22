@@ -182,7 +182,7 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         base_elevation=0.0,
         stories=[Story(name="Story1", elevation=3.5), Story(name="Story2", elevation=7.0)],
         nodes=nodes,
@@ -196,12 +196,12 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         load_cases=load_cases,
         load_combinations=combos,
         analysis_cases=[ac],
-        mass_source=MassSource(
+        mass_sources=[MassSource(
             id="MS1",
             include_element_mass=True,
             include_added_mass=True,
             factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)],
-        ),
+        )],
     )
     project = Project(units="kN, m", model=model)
 
@@ -359,7 +359,7 @@ def test_query_cases_combinations_mass_source_and_dispatcher():
 
     ms_res = query_mass_source(project, rr)
     assert ms_res["program_mass_sources"][0]["include_elements"] is False
-    assert ms_res["mapped_mass_source"]["include_element_mass"] is True
+    assert ms_res["mapped_mass_sources"][0]["include_element_mass"] is True
 
     for topic in VALID_TOPICS:
         res = describe_model_topic(project, rr, topic)
@@ -480,7 +480,7 @@ def _flagged_frames_project() -> tuple[Project, ModelReadReport]:
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=nodes,
         elements=frames,
         materials=[mat],

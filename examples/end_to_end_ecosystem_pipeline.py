@@ -19,7 +19,6 @@ from struct_core import (
     DistributedLoad,
     ConcreteMaterial,
     RebarMaterial,
-    LinearStaticAnalysis,
     LoadCase,
     Node,
     PointLoad,
@@ -86,7 +85,6 @@ def run_pipeline():
         element_loads=[DistributedLoad(element_id=2, wy=-25.0)],
     )
 
-    analysis_case = LinearStaticAnalysis(id="Static_1", load_case_id="Gravity")
 
     model = StructuralModel(
         nodes=nodes,
@@ -95,7 +93,7 @@ def run_pipeline():
         elements=elements,
         supports=supports,
         load_cases=[loads],
-        analysis_cases=[analysis_case],
+
     )
 
     validate_structural_model(model)
@@ -118,10 +116,10 @@ def run_pipeline():
     structure.solve()
 
     # Convert fem2d output -> struct_core.AnalysisResult
-    analysis_result = result_to_core(structure, analysis_case_id="Static_1")
+    analysis_result = result_to_core(structure, analysis_case_id="Gravity")
 
-    project.analysis_results["Static_1"] = analysis_result
-    print(f"      Analysis complete. AnalysisResult attached for case 'Static_1'.")
+    project.analysis_results["Gravity"] = analysis_result
+    print(f"      Analysis complete. AnalysisResult attached for case 'Gravity'.")
 
     # -------------------------------------------------------------------------
     # STEP 3: Perform RC Design & Detailing via aci318
@@ -171,7 +169,7 @@ def run_pipeline():
     # -------------------------------------------------------------------------
     print("\n[4/5] Rendering Structural Drawings via struct_draw...")
 
-    draw_output = draw_from_core(project)
+    draw_output = draw_from_core(detail_res, design_result=design_res, model_or_project=project)
     dxf_doc = draw_output["drawing"]
 
     output_dxf_path = os.path.join(os.path.dirname(__file__), "portal_frame_detailing.dxf")

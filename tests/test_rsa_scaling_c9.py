@@ -132,7 +132,7 @@ def _drift_run(s1: float, monkeypatch):
     from struct_agent import run_analysis
     visible_rsa(proj, "RSA")
     assert run_analysis(proj).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA")
     assert res.ok, res.error
     return res, proj, captured
 
@@ -208,12 +208,12 @@ def test_rsa_and_time_history_follow_the_element_shear_flags():
     equal those of a modal run_analysis, and differ from the runs that override every element. stiffness_basis
     records an override only; data["shear_deformation"] says 'mixed' on a mixed model."""
     proj = _mixed_shear_frame()
-    assert run_analysis(proj, analysis_case_id="MODAL", analysis_type="modal").ok
+    assert run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="MODAL", analysis_type="modal").ok
     t_flags = proj.analysis_results["MODAL"].modal_result.modes[0].period
 
     periods = {}
     for flag in (None, True, False):
-        res = run_response_spectrum(proj, analysis_case_id=f"RSA_{flag}", spectrum="design", direction="x",
+        res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id=f"RSA_{flag}", spectrum="design", direction="x",
                                     include_shear_deformation=flag)
         assert res.ok, res.error
         periods[flag] = res.data["fundamental_period"]
@@ -229,13 +229,13 @@ def test_rsa_and_time_history_follow_the_element_shear_flags():
     assert periods[None] == pytest.approx(t_flags, rel=1e-9)
     assert periods[True] > periods[None] > periods[False]
 
-    th = run_time_history(proj, analysis_case_id="TH", ground_motion="elcentro", direction="x",
+    th = run_time_history(proj, mass_source="MS_ASCE7", analysis_case_id="TH", ground_motion="elcentro", direction="x",
                           envelope_member_forces=False)
     assert th.ok, th.error
     assert th.data["fundamental_period"] == pytest.approx(t_flags, rel=1e-9)
     assert th.data["shear_deformation"]["elements"] == "mixed"
     assert proj.analysis_results["TH"].stiffness_basis == "gross" == th.data["stiffness_basis"]
-    th_off = run_time_history(proj, analysis_case_id="TH0", ground_motion="elcentro", direction="x",
+    th_off = run_time_history(proj, mass_source="MS_ASCE7", analysis_case_id="TH0", ground_motion="elcentro", direction="x",
                               include_shear_deformation=False, envelope_member_forces=False)
     assert th_off.ok, th_off.error
     assert proj.analysis_results["TH0"].stiffness_basis == "gross, no_shear"
@@ -255,7 +255,7 @@ def test_rsa_story_results_table():
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     from struct_agent import run_analysis
     assert run_analysis(proj).ok
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="both")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="both")
     assert res.ok, res.error
     checks = proj.analysis_results["RSA"].code_checks
     for d in ("x", "y"):

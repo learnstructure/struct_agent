@@ -3,6 +3,7 @@ Cracked-section analysis, ACI 318-25 slenderness (Section 6.6.4), ASCE 7-22 drif
 checks, and the frame-level design checks (joints, Chapter 18).
 """
 
+from struct_core import MassSource
 from struct_agent import apply_aci_stiffness_modifiers
 import pytest
 
@@ -29,7 +30,7 @@ def _elf_frame(system="rc_smf", r=8.0, *, gravity_ids=None, seismic_id=None):
     crit = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, r_factor=r, system_type=system, risk_category="II",
                                 redundancy_factor=1.0)
     assert crit.ok, crit.error
-    res = apply_seismic_loads(proj, direction="x", distribution="uniform", seismic_case_id=seismic_id)
+    res = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform", seismic_case_id=seismic_id)
     assert res.ok, res.error
     generate_load_combinations(proj)
     return proj
@@ -109,9 +110,9 @@ def test_cracked_modifiers_follow_aci_table_6_6_3_1_1():
 def test_elf_records_seismic_basis_with_table_12_2_1_coefficients():
     proj = _elf_frame("rc_imf", 5.0)
     sys_x = proj.seismic_criteria.systems["x"]
-    analysis = proj.seismic_analysis
+    analysis = proj.model.elf_patterns()
     assert (sys_x.system_type, sys_x.r_factor, sys_x.omega_0, sys_x.cd) == ("rc_imf", 5.0, 3.0, 4.5)
-    assert analysis.procedure == "elf" and analysis.lateral_case_ids == ["EQ_X"] and analysis.directions == ["x"]
+    assert analysis == {"EQ_X": "x"}
     assert seismic_design_category(proj.seismic_criteria) == "D"
 
 
@@ -129,7 +130,7 @@ def test_seismic_system_is_validated_not_dropped():
     # Design-level RSA needs a system (R) in criteria
     no_sys_proj = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], story_heights=[3.5, 3.5]).data["project"]
     assert set_seismic_criteria(no_sys_proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
-    rsa = run_response_spectrum(no_sys_proj, analysis_case_id="rsa", ground_motion="elcentro", design_level=True, direction="x")
+    rsa = run_response_spectrum(no_sys_proj, mass_source="MS_ASCE7", analysis_case_id="rsa", ground_motion="elcentro", design_level=True, direction="x")
     assert not rsa.ok and "system" in rsa.error.message.lower()
 
 
@@ -229,7 +230,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
-    apply_seismic_loads(proj, direction="x", distribution="uniform")
+    apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform")
     generate_load_combinations(proj)
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     run_analysis(proj)
@@ -253,9 +254,9 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
     assert run_analysis(proj).ok
     from rsa_fixture import visible_rsa
     visible_rsa(proj, "RSA")
-    res = run_response_spectrum(proj, analysis_case_id="RSA")
+    res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA")
     assert res.ok, res.error
-    assert res.data["seismic_analysis"]["recorded"] and proj.seismic_analysis.procedure == "rsa"
+    assert res.data["rsa_summary"]["procedure"] == "rsa"
     checks = proj.analysis_results["RSA"].code_checks
     assert sum(c.clause == "ASCE 7-22 §12.12.1" for c in checks) == 3
     assert res.data["stiffness_basis"] == "cracked"
@@ -288,7 +289,7 @@ def test_resizing_changes_elf_story_forces_at_the_next_analysis():
     apply_gravity_loads(fresh, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(fresh, sds=1.0, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
-    ref = apply_seismic_loads(fresh, direction="x", distribution="uniform")
+    ref = apply_seismic_loads(fresh, mass_source_id="MS_ASCE7", direction="x", distribution="uniform")
     assert ref.data["seismic_base_shear"] == {"X": pytest.approx(v_after, abs=1e-3)}
     assert [lc.id for lc in proj.model.load_cases].count("EQ_X") == 1
 
@@ -306,9 +307,9 @@ def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
     for dist_y in ("uniform", "face"):
         proj = frame(0.40)
         assert set_seismic_criteria(proj, **crit).ok
-        assert apply_seismic_loads(proj, direction="x", distribution="uniform").ok
-        assert apply_seismic_loads(proj, direction="y", distribution=dist_y).ok
-        assert proj.seismic_analysis.lateral_case_ids == ["EQ_X", "EQ_Y"]
+        assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
+        assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="y", distribution=dist_y).ok
+        assert list(proj.model.elf_patterns()) == ["EQ_X", "EQ_Y"]
         assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
         run = run_analysis(proj)
         assert run.ok, run.error
@@ -316,8 +317,8 @@ def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
 
         ref = frame(0.60)
         assert set_seismic_criteria(ref, **crit).ok
-        v_x = apply_seismic_loads(ref, direction="x", distribution="uniform").data["seismic_base_shear"]["X"]
-        v_y = apply_seismic_loads(ref, direction="y", distribution=dist_y).data["seismic_base_shear"]["Y"]
+        v_x = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").data["seismic_base_shear"]["X"]
+        v_y = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="y", distribution=dist_y).data["seismic_base_shear"]["Y"]
         cases = {lc.id: lc for lc in proj.model.load_cases}
         assert sum(abs(pl.fx) for pl in cases["EQ_X"].point_loads) == pytest.approx(v_x, rel=1e-4)
         assert sum(abs(pl.fy) for pl in cases["EQ_Y"].point_loads) == pytest.approx(v_y, rel=1e-4)
@@ -360,7 +361,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
         assert set_seismic_criteria(
             proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0,
         ).ok
-        res = apply_seismic_loads(proj, direction="both", distribution="uniform")
+        res = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
         assert res.ok, res.error
         generate_load_combinations(proj, orthogonal_seismic=True)
         assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
@@ -372,7 +373,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
     asym_proj = _build_3d_case(with_unequal_mass=True)
 
     # Confirm EQ_X and EQ_Y have very different seismic weights and base shears (W_X != W_Y)
-    ms_asym = calculate_mass_source(asym_proj)
+    ms_asym = calculate_mass_source(asym_proj, units="kN, m", mass_source=MassSource(include_element_mass=True, include_added_mass=True))
     assert ms_asym.total_seismic_weight["X"] > 1.5 * ms_asym.total_seismic_weight["Y"]
     vx_asym = sum(pl.fx for lc in asym_proj.model.load_cases if lc.id == "EQ_X" for pl in lc.point_loads)
     vy_asym = sum(pl.fy for lc in asym_proj.model.load_cases if lc.id == "EQ_Y" for pl in lc.point_loads)

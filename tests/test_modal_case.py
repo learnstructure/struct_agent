@@ -94,7 +94,7 @@ def _build_2d_frame_project(*, stories: int = 2) -> Project:
     model = StructuralModel(
         dimension="2D",
         vertical_axis="Y",
-        units="kN, m",
+
         nodes=nodes,
         supports=[Support.fixed("N0_0"), Support.fixed("N1_0")],
         materials=[
@@ -183,14 +183,14 @@ def _cantilever_project(
     model = StructuralModel(
         dimension=dimension,
         vertical_axis=v_axis,
-        units=units,
+
         nodes=nodes,
         supports=[support],
         materials=[ElasticMaterial(id="MAT", E=E, nu=0.2, rho=rho)],
         sections=[RectangularSection(id="COL", material_id="MAT", b=b, h=h)],
         elements=elements,
         load_cases=[LoadCase(id="DEAD", load_type="dead")],
-        mass_source=MassSource(id="MS1", include_element_mass=(mass_mode == "rho"), include_added_mass=True),
+
         mass_sources=[MassSource(id="MS1", include_element_mass=(mass_mode == "rho"), include_added_mass=True)],
     )
     return Project(model=model, units=units)
@@ -199,7 +199,7 @@ def _cantilever_project(
 def test_run_analysis_modal_default_12_and_cap():
     # 5-story 2D frame has 10 free nodes x 2 translational DOFs = 20 dynamic DOFs (> 12)
     proj_big = _build_2d_frame_project(stories=5)
-    res_def = run_analysis(proj_big, analysis_case_id="MODAL_BIG", analysis_type="modal")
+    res_def = run_analysis(proj_big, mass_source="MS_ASCE7", analysis_case_id="MODAL_BIG", analysis_type="modal")
     assert res_def.ok, res_def.error
     assert res_def.data["n_modes"] == MODAL_NUM_MODES.value == 12
     assert len(res_def.data["periods"]) == 12
@@ -207,7 +207,7 @@ def test_run_analysis_modal_default_12_and_cap():
 
     # 1-story 2D frame has 2 free nodes x 2 translational DOFs = 4 dynamic DOFs (< 20)
     proj_small = _build_2d_frame_project(stories=1)
-    res_cap = run_analysis(proj_small, analysis_case_id="MODAL_SMALL", analysis_type="modal", num_modes=20)
+    res_cap = run_analysis(proj_small, mass_source="MS_ASCE7", analysis_case_id="MODAL_SMALL", analysis_type="modal", num_modes=20)
     assert res_cap.ok, res_cap.error
     assert res_cap.data["n_modes"] == 4
     assert len(res_cap.data["periods"]) == 4
@@ -219,7 +219,7 @@ def test_run_time_history_uses_modal_default_12():
     proj = _build_2d_frame_project(stories=4)
     dt = 0.02
     acc = [0.05 * math.sin(2.0 * math.pi * i * dt) for i in range(50)]
-    res = run_time_history(proj, ground_motion=acc, dt=dt, direction="x", analysis_case_id="TH1")
+    res = run_time_history(proj, mass_source="MS_ASCE7", ground_motion=acc, dt=dt, direction="x", analysis_case_id="TH1")
     assert res.ok, res.error
     th_res = proj.analysis_results["TH1"]
     assert len(th_res.modal_result.modes) == 12
@@ -229,31 +229,25 @@ def test_run_time_history_uses_modal_default_12():
 def test_define_and_delete_modal_analysis_case():
     proj = _build_3d_agent_project(stories=2)
 
-    # 1. create_frame_model made MS_ASCE7 the active source (D17): the case names it. Without an active source the
-    # case stores None, the active source at run time, and says that it cannot run yet
-    assert proj.model.mass_source.id == "MS_ASCE7"
+    # The case names the generated source.
+    assert proj.model.mass_sources[0].id == "MS_ASCE7"
     bare = proj.model_copy(deep=True)
-    bare.model.mass_source, bare.model.mass_sources = None, []
-    res_auto = define_modal_analysis(proj, "MOD_AUTO")
+    bare.model.mass_sources = []
+    res_auto = define_modal_analysis(proj, "MOD_AUTO", mass_source_id="MS_ASCE7")
     assert res_auto.ok, res_auto.error
     assert res_auto.data["action"] == "created"
     assert res_auto.data["num_modes"] == 12
     assert res_auto.data["mass_source_id"] == "MS_ASCE7"
     assert any(d["name"] == "num_modes" and d["value"] == 12 for d in res_auto.data["defaults_applied"])
-    res_none = define_modal_analysis(bare, "MOD_NONE")
-    assert res_none.ok and res_none.data["mass_source_id"] is None
-    assert any("cannot run until one is defined" in m for m in res_none.data["messages"])
-    refused = run_analysis(bare, analysis_case_id="MOD_NONE", analysis_type="modal")
-    assert not refused.ok and "define_mass_source(asce7_auto=True)" in refused.error.message
+    res_none = define_modal_analysis(bare, "MOD_NONE", mass_source_id="MS_ASCE7")
+    assert not res_none.ok and "MS_ASCE7" in res_none.error.message
 
-    # 2. Define active mass source MS1 and second mass source MS2
+    # Define two named sources.
     assert define_mass_source(proj, name="MS1", include_element_mass=True).ok
-    # define_mass_source sets model.mass_source = MS1; define another custom one without changing active
     proj.model.mass_sources.append(MassSource(id="MS2", name="MS2", include_element_mass=True))
-    res_active = define_modal_analysis(proj, "MODAL")
+    res_active = define_modal_analysis(proj, "MODAL", mass_source_id="MS1")
     assert res_active.ok, res_active.error
     assert res_active.data["mass_source_id"] == "MS1"
-    assert "modal case MODAL uses the active mass source MS1" in res_active.data["messages"]
 
     # 3. Replacing an existing modal case updates num_modes and mass_source_id
     res_rep = define_modal_analysis(proj, "MODAL", num_modes=15, mass_source_id="MS2", name="Modal Case 2")
@@ -269,10 +263,10 @@ def test_define_and_delete_modal_analysis_case():
     assert not res_bad_ms.ok
 
     # 5. delete_analysis_case refused while referenced by ELF period_modal_case_id or RSA modal_case_id
-    res_elf = apply_seismic_loads(proj, direction="x", period_modal_case_id="MODAL", seismic_case_id="EQ_X")
+    res_elf = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", period_modal_case_id="MODAL", seismic_case_id="EQ_X")
     assert res_elf.ok, res_elf.error
     proj.model.analysis_cases.append(
-        ResponseSpectrumAnalysis(
+        ResponseSpectrumAnalysis(design_level=True,
             id="RSA_X", direction="X", combination="CQC", damping_ratio=0.05,
             modal_case_id="MODAL", spectrum="design", spectrum_scale=1.0,
         )
@@ -299,7 +293,6 @@ def test_run_stored_modal_case_and_downstream_seismic_tools():
     res_alt = define_mass_source(proj, name="MS_ALT", factors={"Dead": 0.5}, include_element_mass=True)
     assert res_alt.ok
     active_ms = next(ms for ms in proj.model.mass_sources if ms.id == "MS_ACTIVE")
-    proj.model.mass_source = active_ms
 
     # Define stored modal case using MS_ALT (non-active) and 9 modes
     assert define_modal_analysis(proj, "MOD_ALT", num_modes=9, mass_source_id="MS_ALT").ok
@@ -315,23 +308,22 @@ def test_run_stored_modal_case_and_downstream_seismic_tools():
     assert stored.analysis_case_id == "MOD_ALT"
     assert len(stored.modal_result.modes) == 9
 
-    # Running modal analysis must NOT change project.model.mass_source
-    assert proj.model.mass_source is not None and proj.model.mass_source.id == "MS_ACTIVE"
+    # Running modal analysis must NOT change project.model.mass_sources[0]
+    assert active_ms in proj.model.mass_sources
 
-    # An ad-hoc modal run uses the active source (MS_ASCE7 of create_frame_model) and leaves it as it is; with no
-    # active source the run is refused and nothing is built (D17)
+    # An ad hoc run requires an explicit source.
     proj_no_ms = _build_3d_agent_project(stories=2)
-    generated = proj_no_ms.model.mass_source
-    res_adhoc = run_analysis(proj_no_ms, analysis_case_id="MOD_ADHOC", analysis_type="modal")
+    generated = proj_no_ms.model.mass_sources[0]
+    res_adhoc = run_analysis(proj_no_ms, mass_source="MS_ASCE7", analysis_case_id="MOD_ADHOC", analysis_type="modal")
     assert res_adhoc.ok, res_adhoc.error
-    assert res_adhoc.data["mass_source"] == "MS_ASCE7" and proj_no_ms.model.mass_source == generated
+    assert res_adhoc.data["mass_source"] == "MS_ASCE7" and generated in proj_no_ms.model.mass_sources
     assert res_adhoc.data["n_modes"] == 12
-    proj_no_ms.model.mass_source, proj_no_ms.model.mass_sources = None, []
-    res_refused = run_analysis(proj_no_ms, analysis_case_id="MOD_ADHOC2", analysis_type="modal")
-    assert not res_refused.ok and proj_no_ms.model.mass_source is None
+    proj_no_ms.model.mass_sources = []
+    res_refused = run_analysis(proj_no_ms, mass_source="MS_ASCE7", analysis_case_id="MOD_ADHOC2", analysis_type="modal")
+    assert not res_refused.ok and not proj_no_ms.model.mass_sources
 
     # apply_seismic_loads(period_modal_case_id=...) and run_response_spectrum(modal_case_id=...)
-    res_elf = apply_seismic_loads(proj, direction="x", period_modal_case_id="MOD_ALT", seismic_case_id="EQ_X")
+    res_elf = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", period_modal_case_id="MOD_ALT", seismic_case_id="EQ_X")
     assert res_elf.ok, res_elf.error
     res_rsa = run_response_spectrum(
         proj, direction="x", spectrum="design", modal_case_id="MOD_ALT", analysis_case_id="RSA_X"
@@ -352,8 +344,8 @@ def test_modal_closed_form_cantilever_kn_m_and_kip_in():
     for dim in ("2D", "3D"):
         p_si = _cantilever_project(units="kN, m", dimension=dim, mass_mode="tip", n_elements=1)
         p_us = _cantilever_project(units="kip, in", dimension=dim, mass_mode="tip", n_elements=1)
-        r_si = run_analysis(p_si, analysis_case_id="MOD_SI", analysis_type="modal", num_modes=2, include_shear_deformation=False)
-        r_us = run_analysis(p_us, analysis_case_id="MOD_US", analysis_type="modal", num_modes=2, include_shear_deformation=False)
+        r_si = run_analysis(p_si, mass_source="MS1", analysis_case_id="MOD_SI", analysis_type="modal", num_modes=2, include_shear_deformation=False)
+        r_us = run_analysis(p_us, mass_source="MS1", analysis_case_id="MOD_US", analysis_type="modal", num_modes=2, include_shear_deformation=False)
         assert r_si.ok and r_us.ok
         t1_si = p_si.analysis_results["MOD_SI"].modal_result.modes[0].period
         t1_us = p_us.analysis_results["MOD_US"].modal_result.modes[0].period
@@ -367,8 +359,8 @@ def test_modal_closed_form_cantilever_kn_m_and_kip_in():
     t1_unif_hand = (2.0 * math.pi * (L_m ** 2) / (beta1_L ** 2)) * math.sqrt(rho_A / ((E_kpa * 1000.0) * I_m4))
     p_rho_si = _cantilever_project(units="kN, m", dimension="2D", mass_mode="rho", n_elements=16)
     p_rho_us = _cantilever_project(units="kip, in", dimension="2D", mass_mode="rho", n_elements=16)
-    r_rho_si = run_analysis(p_rho_si, analysis_case_id="MOD_RHO_SI", analysis_type="modal", num_modes=2, include_shear_deformation=False)
-    r_rho_us = run_analysis(p_rho_us, analysis_case_id="MOD_RHO_US", analysis_type="modal", num_modes=2, include_shear_deformation=False)
+    r_rho_si = run_analysis(p_rho_si, mass_source="MS1", analysis_case_id="MOD_RHO_SI", analysis_type="modal", num_modes=2, include_shear_deformation=False)
+    r_rho_us = run_analysis(p_rho_us, mass_source="MS1", analysis_case_id="MOD_RHO_US", analysis_type="modal", num_modes=2, include_shear_deformation=False)
     assert r_rho_si.ok and r_rho_us.ok
     t1_rho_si = p_rho_si.analysis_results["MOD_RHO_SI"].modal_result.modes[0].period
     t1_rho_us = p_rho_us.analysis_results["MOD_RHO_US"].modal_result.modes[0].period
@@ -378,7 +370,7 @@ def test_modal_closed_form_cantilever_kn_m_and_kip_in():
 
 def test_modal_participation_vertical_axis_2d_y_and_3d_z():
     proj_2d = _build_2d_frame_project(stories=2)
-    res_2d = run_analysis(proj_2d, analysis_case_id="MOD2D", analysis_type="modal", num_modes=4)
+    res_2d = run_analysis(proj_2d, mass_source="MS_ASCE7", analysis_case_id="MOD2D", analysis_type="modal", num_modes=4)
     assert res_2d.ok, res_2d.error
     modes_2d = proj_2d.analysis_results["MOD2D"].modal_result.modes
     part_2d = modal_participation(proj_2d, modes_2d)
@@ -387,7 +379,7 @@ def test_modal_participation_vertical_axis_2d_y_and_3d_z():
     assert part_2d["asce7_12_9_1_1"]["all_directions_met"] is True
 
     proj_3d = _build_3d_agent_project(stories=2)
-    res_3d = run_analysis(proj_3d, analysis_case_id="MOD3D", analysis_type="modal", num_modes=6)
+    res_3d = run_analysis(proj_3d, mass_source="MS_ASCE7", analysis_case_id="MOD3D", analysis_type="modal", num_modes=6)
     assert res_3d.ok, res_3d.error
     modes_3d = proj_3d.analysis_results["MOD3D"].modal_result.modes
     part_3d = modal_participation(proj_3d, modes_3d)

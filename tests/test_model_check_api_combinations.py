@@ -65,7 +65,7 @@ def _frame(combinations: List[LoadCombination]) -> Project:
         load_combinations=combinations,
     )
     project = Project(model=model)
-    project.metadata.units = "kN, m"
+    project.units = "kN, m"
     return project
 
 

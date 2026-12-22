@@ -16,7 +16,6 @@ from struct_core import (
     ModelReadReport,
     NotChecked,
     Project,
-    parse_units,
 )
 
 from ..unit_text import unit_label  # noqa: F401 - re-exported for check modules
@@ -58,16 +57,6 @@ def _format_dropped_sample(items: Sequence[DroppedItem]) -> str:
 
 
 # ── Shared unit, default, geometry, support, material, and case helpers ────────
-
-def _resolve_model_units(project: Project, read_report: ModelReadReport) -> Any:
-    if project.metadata is not None and project.metadata.units is not None:
-        return project.metadata.units
-    if project.model is not None and project.model.units is not None:
-        return project.model.units
-    if read_report.units:
-        return parse_units(read_report.units)
-    return None
-
 
 def _record_applied_default(
     project: Project,

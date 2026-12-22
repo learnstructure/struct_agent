@@ -13,7 +13,7 @@ def test_partial(procedure):
         member.stiffness_modifiers = {"I3": .5}
     missing = str(project.model.elements[0].id)
     solve = run_analysis if procedure == "static" else run_response_spectrum
-    kwargs = {} if procedure == "static" else {"analysis_case_id": "E", "spectrum": "design", "direction": "x"}
+    kwargs = {} if procedure == "static" else {"mass_source": "MS_ASCE7", "analysis_case_id": "E", "spectrum": "design", "direction": "x"}
     result = solve(project, **kwargs)
     assert result.ok, result.error
     target_key = "EQ_X" if procedure == "static" else "E"

@@ -71,7 +71,7 @@ def _3d_frame(*, slab: bool, num_stories: int = 2) -> Project:
 # 1 -------------------------------------------------------------------------------------------------------------------
 def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
     proj = _portal()
-    gen = apply_seismic_loads(proj, direction="x")
+    gen = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x")
     assert gen.ok, gen.error
     assert gen.data["seismic_weight"]["X"] == pytest.approx(GAMMA * 1.31, abs=0.01)  # 30.868 kN
     assert gen.data["seismic_base_shear"]["X"] == pytest.approx(0.125 * GAMMA * 1.31, abs=0.002)  # 3.8585 kN
@@ -98,8 +98,8 @@ def test_resize_changes_w_v_and_the_story_force_at_the_next_analysis_by_hand():
 # 2 -------------------------------------------------------------------------------------------------------------------
 def test_separate_x_and_y_calls_with_different_inputs_both_follow_a_resize():
     proj = _3d_frame(slab=False)
-    assert apply_seismic_loads(proj, direction="x", distribution="uniform", seismic_case_id="EX").ok
-    assert apply_seismic_loads(proj, direction="y", distribution="face", seismic_case_id="EY").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform", seismic_case_id="EX").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="y", distribution="face", seismic_case_id="EY").ok
     before = {cid: _case(proj, cid).elf_record.base_shear for cid in ("EX", "EY")}
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     run = run_analysis(proj)
@@ -113,8 +113,8 @@ def test_separate_x_and_y_calls_with_different_inputs_both_follow_a_resize():
     # Same as a model built with the new columns from the start
     ref = _3d_frame(slab=False)
     assert modify_project(ref, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
-    v_x = apply_seismic_loads(ref, direction="x", distribution="uniform").data["seismic_base_shear"]["X"]
-    v_y = apply_seismic_loads(ref, direction="y", distribution="face").data["seismic_base_shear"]["Y"]
+    v_x = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").data["seismic_base_shear"]["X"]
+    v_y = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="y", distribution="face").data["seismic_base_shear"]["Y"]
     assert elf["EX"]["base_shear"] == pytest.approx(v_x) and elf["EY"]["base_shear"] == pytest.approx(v_y)
 
 
@@ -144,7 +144,7 @@ def test_a_mass_source_by_id_follows_its_redefinition_and_its_removal_refuses_by
     assert elf["mass_source"] == ms_id
 
     proj.model.mass_sources = []
-    proj.model.mass_source = None  # no tool removes a mass source yet (ROADMAP §2, P3)
+    proj.model.mass_sources = []
     eq_before = _case(proj, "EQ_X").model_dump()
     refused = run_analysis(proj, load_case_id="EQ_X")
     assert not refused.ok and refused.error.error_type == "generated_loads_refused"
@@ -155,7 +155,7 @@ def test_a_mass_source_by_id_follows_its_redefinition_and_its_removal_refuses_by
 # 4 -------------------------------------------------------------------------------------------------------------------
 def test_imported_elf_patterns_are_not_recomputed_and_are_listed():
     proj = _portal()
-    assert apply_seismic_loads(proj, direction="x").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
     top = next(n.id for n in proj.model.nodes if n.y > 3.4)
     proj.model.load_cases += [
         LoadCase(id="EQX", load_type="seismic", direction="X", point_loads=[PointLoad(node_id=top, fx=5.0)],
@@ -183,6 +183,7 @@ def test_imported_e2k_eccentric_elf_not_recomputed_and_keeps_final_base_case_id(
                               story_height=3.5, dimension="3d").data["project"]
     assert define_rigid_diaphragms(proj, "all").ok
     assert define_mass_source(proj, name="MS1", include_element_mass=True).ok
+    proj.model.analysis_cases.append(ModalAnalysis(id="MODAL", num_modes=3, mass_source_id="MS1"))
     proj.model.load_cases.append(LoadCase(id="Dead", load_type="dead", self_weight_multiplier=1.0))
     path = tmp_path / "ecc.e2k"
     EtabsFileWriter().write_model(proj, path)
@@ -225,7 +226,7 @@ def test_an_unchanged_model_keeps_results_current_and_adds_no_default_twice():
 
     proj = _3d_frame(slab=True)
     for _ in range(2):
-        assert apply_seismic_loads(proj, direction="both").ok  # the 5% eccentricity default each time
+        assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok  # the 5% eccentricity default each time
     assert generate_load_combinations(proj).ok
     first = run_analysis(proj)
     assert first.ok, first.error
@@ -243,7 +244,7 @@ def test_a_wind_call_leaves_the_seismic_patterns_untouched():
     from struct_agent.llm.schemas import get_tool_schemas
 
     proj = _3d_frame(slab=False)
-    assert apply_seismic_loads(proj, direction="both").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok
     seismic = {lc.id: lc.model_dump() for lc in proj.model.load_cases if lc.load_type == "seismic"}
     assert set_seismic_criteria(proj, sds=0.6).ok  # a wind call regenerated ELF against these criteria before C2
     wind = apply_wind_loads(proj, wind_speed=40.0, tributary_width=4.0)
@@ -260,35 +261,35 @@ def test_stated_period_is_limited_to_cu_ta_by_hand_and_the_modal_period_follows_
                               dimension="2d").data["project"]
     assert set_seismic_criteria(proj, **CRITERIA).ok
 
-    ta = apply_seismic_loads(proj, direction="x")
+    ta = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x")
     assert ta.data["period"]["X"]["period_used"] == pytest.approx(0.501)  # T_a = 0.0466 x 14^0.9
     assert ta.data["elf_records"]["EQ_X"]["cs_used"] == pytest.approx(0.125)
 
-    capped = apply_seismic_loads(proj, direction="x", custom_period=1.0)
+    capped = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=1.0)
     period = capped.data["period"]["X"]
     assert (period["cu"], period["cu_ta"], period["period_used"]) == (1.4, pytest.approx(0.7014), pytest.approx(0.7014))
     assert period["limited_to_cu_ta"] is True
     assert capped.data["elf_records"]["EQ_X"]["cs_used"] == pytest.approx(0.6 / (0.7014 * 8), abs=1e-4)  # 0.1069
     assert any("exceeds C_u T_a = 1.4 × 0.501 = 0.7014 s" in m for m in capped.data["messages"])
 
-    below = apply_seismic_loads(proj, direction="x", custom_period=0.65)
+    below = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=0.65)
     assert below.data["period"]["X"]["period_used"] == pytest.approx(0.65)
     assert below.data["period"]["X"]["limited_to_cu_ta"] is False
     assert below.data["elf_records"]["EQ_X"]["cs_used"] == pytest.approx(0.6 / (0.65 * 8), abs=1e-4)  # 0.1154
 
-    both = apply_seismic_loads(proj, direction="x", custom_period=0.65, period_modal_case_id="MODAL")
+    both = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=0.65, period_modal_case_id="MODAL")
     assert not both.ok and "not both" in both.error.message
 
     # The modal case is run first; T_mode is the period of the mode with the largest X participation, then limited
-    proj.model.analysis_cases.append(ModalAnalysis(id="MODAL", num_modes=3))
+    proj.model.analysis_cases.append(ModalAnalysis(mass_source_id="MS_ASCE7", id="MODAL", num_modes=3))
 
     def modal_reference(project):
-        assert run_analysis(project, analysis_case_id="REF", analysis_type="modal", num_modes=3).ok
+        assert run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="REF", analysis_type="modal", num_modes=3).ok
         modes = project.analysis_results["REF"].modal_result.modes
         return max(modes, key=lambda m: m.mass_participation_x).period
 
     t_ref = modal_reference(proj)
-    modal = apply_seismic_loads(proj, direction="x", period_modal_case_id="MODAL")
+    modal = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", period_modal_case_id="MODAL")
     assert modal.ok, modal.error
     assert modal.data["period"]["X"]["source"] == "modal"
     assert modal.data["period"]["X"]["period_input"] == pytest.approx(t_ref, rel=1e-6)
@@ -305,7 +306,7 @@ def test_stated_period_is_limited_to_cu_ta_by_hand_and_the_modal_period_follows_
 # 8 -------------------------------------------------------------------------------------------------------------------
 def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused():
     proj = _3d_frame(slab=True)
-    assert apply_seismic_loads(proj, direction="both").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok
     eccentric = [lc.id for lc in proj.model.load_cases if lc.elf_record and lc.elf_record.base_case_id]
     assert sorted(eccentric) == ["EQ_X_ECC_NEGY", "EQ_X_ECC_POSY", "EQ_Y_ECC_NEGX", "EQ_Y_ECC_POSX"]
     assert all(_case(proj, cid).elf_record.inputs is None for cid in eccentric)
@@ -329,12 +330,12 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
     from struct_agent.tools.diaphragms import define_rigid_diaphragms
 
     plain = _3d_frame(slab=False)
-    assert apply_seismic_loads(plain, direction="both").ok  # no rigid diaphragm: no accidental torsion
+    assert apply_seismic_loads(plain, mass_source_id="MS_ASCE7", direction="both").ok  # no rigid diaphragm: no accidental torsion
     assert define_rigid_diaphragms(plain, "all").ok
     refused = run_analysis(plain)
     assert not refused.ok and "accidental torsion is required (ASCE 7-22 §12.8.4.2)" in refused.error.message
     declined = _3d_frame(slab=True)
-    assert apply_seismic_loads(declined, direction="both", eccentricity_ratio=0.0).ok  # the engineer's 0.0
+    assert apply_seismic_loads(declined, mass_source_id="MS_ASCE7", direction="both", eccentricity_ratio=0.0).ok  # the engineer's 0.0
     assert run_analysis(declined).ok
 
 
@@ -343,10 +344,9 @@ def test_the_elf_inputs_survive_a_response_spectrum_run():
     from struct_agent.tools.dynamics import run_response_spectrum
 
     proj = _portal()
-    assert apply_seismic_loads(proj, direction="x").ok
-    rsa = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
+    rsa = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSA", spectrum="design", direction="x")
     assert rsa.ok, rsa.error
-    assert proj.seismic_analysis.procedure == "rsa"
     assert _case(proj, "EQ_X").elf_record.inputs is not None
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     run = run_analysis(proj, load_case_id="EQ_X")
@@ -355,23 +355,6 @@ def test_the_elf_inputs_survive_a_response_spectrum_run():
 
 
 # 10 ------------------------------------------------------------------------------------------------------------------
-def test_an_elf_pattern_from_an_older_file_is_refused_at_analysis():
-    proj = _portal()
-    assert apply_seismic_loads(proj, direction="x").ok
-    data = proj.model_dump(mode="json")
-    # As saved before December 2026: the replay inputs on the run record, none on the pattern
-    data["seismic_analysis"]["elf_inputs"] = {"distribution": "face", "direction": "x"}
-    for lc in data["model"]["load_cases"]:
-        if lc.get("elf_record"):
-            lc["elf_record"].pop("inputs", None)
-    old = Project.model_validate(data)
-    refused = run_analysis(old, load_case_id="EQ_X")
-    assert not refused.ok and refused.error.error_type == "generated_loads_refused"
-    assert "ELF pattern 'EQ_X' has no stored generation inputs" in refused.error.message
-    assert "Call apply_seismic_loads again" in refused.error.message
-
-
-# 11 ------------------------------------------------------------------------------------------------------------------
 def test_unit_conversion_keeps_the_elf_inputs_and_the_base_shear():
     from struct_agent.tools.model import set_project_units
 
@@ -391,7 +374,7 @@ def test_an_export_writes_the_recomputed_story_forces(tmp_path):
     from struct_agent.tools.link import export_to_sap2000
 
     proj = _portal()
-    assert apply_seismic_loads(proj, direction="x").ok
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}]).ok
     res = export_to_sap2000(proj, output_path=tmp_path / "portal.s2k")
     assert res.ok, res.error

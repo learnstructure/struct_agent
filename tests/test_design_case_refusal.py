@@ -25,7 +25,7 @@ def _analysed():
     project = _portal()
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
-    assert run_response_spectrum(project, analysis_case_id="R", spectrum="design").ok
+    assert run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="R", spectrum="design").ok
     assert run_analysis(project).ok
     return project
 
@@ -40,7 +40,7 @@ def test_is_current_with_precomputed_fingerprints_agrees_and_computes_none(monke
     from struct_agent.tools.model_state import model_fingerprints
 
     project = _analysed()
-    assert run_analysis(project, analysis_case_id="M", analysis_type="modal").ok
+    assert run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal").ok
     assert run_design(project, design_case_id="D").ok
     stale = _resized(project)
     results = [r for r in [*project.analysis_results.values(), *project.design_results.values()]

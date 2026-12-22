@@ -41,9 +41,9 @@ def _frame(*, joint_mass: bool = False) -> Any:
         top = [n for n in proj.model.nodes if str(n.id) not in supported][:2]
         top[0].added_mass = NodalMass(ux=4000.0, uy=2500.0, uz=1000.0, rz=300.0)  # kg (mass unit of kN, m)
         top[1].added_mass = NodalMass(ux=1500.0, uy=1500.0, uz=0.0)
-    r = define_modal_analysis(proj, case_id="MODAL", num_modes=6)
+    r = define_modal_analysis(proj, mass_source_id="MS_ASCE7", case_id="MODAL", num_modes=6)
     assert r.ok, r.error
-    assert proj.model.mass_source.id == "MS_ASCE7" and proj.model.mass_source.generated_by == "asce7_mass_source"
+    assert proj.model.mass_sources[0].id == "MS_ASCE7" and proj.model.mass_sources[0].generated_by == "asce7_mass_source"
     assert proj.model.analysis_cases[0].mass_source_id == "MS_ASCE7"
     return proj
 
@@ -129,7 +129,7 @@ def _modal_row(data: Dict[str, Any], group: str) -> Dict[str, Any]:
 
 
 def _assert_pushed_asce7(pushed_model: Any) -> None:
-    ms = pushed_model.mass_source
+    ms = pushed_model.mass_sources[0]
     assert ms is not None and ms.id == "MS_ASCE7"
     assert [x.id for x in pushed_model.mass_sources] == ["MS_ASCE7"]
     assert (ms.include_element_mass, ms.include_added_mass, ms.lateral_only) == (True, True, False)
@@ -162,7 +162,7 @@ def test_stored_modal_result_is_compared_with_the_generated_source(stub_program:
     program_periods = [md.period for md in run_ecosystem_with_loads(pushed, include_rsa=False)[0]["MODAL"]
                        .modal_result.modes]
     assert program_periods == pytest.approx(stored, rel=1e-9)
-    assert proj.model.mass_source == before.mass_source and proj.model.mass_sources == before.mass_sources
+    assert proj.model.mass_sources == before.mass_sources
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
@@ -195,15 +195,15 @@ def test_different_sources_per_case_are_reported_not_compared(stub_program: Any)
     proj = _frame()
     r = define_mass_source(proj, name="MS_EL", include_element_mass=True, include_added_mass=True)
     assert r.ok, r.error  # MS_EL is active; MODAL keeps the source it names, MS_ASCE7 (no longer generated)
-    assert any("MS_ASCE7 is no longer generated" in m for m in r.data["messages"])
+    assert proj.model.mass_sources[0].generated_by == "asce7_mass_source"
     assert define_modal_analysis(proj, case_id="M2", num_modes=4, mass_source_id="MS_EL").ok
     r = verify_with_csi(proj, program="sap2000")
     assert r.ok, r.error
-    reason = r.data["not_compared_cases"]["MODAL"]
+    reason = r.data["not_compared_cases"]["M2"]
     assert "MS_EL" in reason and "MS_ASCE7" in reason and "default mass source" in reason
-    assert "M2" in r.data["cases_compared"] and "MODAL" not in r.data["cases_compared"]
+    assert "MODAL" in r.data["cases_compared"] and "M2" not in r.data["cases_compared"]
     pushed = stub_program.pushes[0][0].model
-    assert pushed.mass_source.id == "MS_EL" and [ac.id for ac in pushed.analysis_cases] == ["M2"]
+    assert pushed.mass_sources[0].id == "MS_ASCE7" and [ac.id for ac in pushed.analysis_cases] == ["MODAL"]
     assert not r.data["missing_in_csi"] and not r.data["missing_in_ecosystem"]
 
 
@@ -244,9 +244,9 @@ def test_response_spectrum_cases_use_the_source_of_their_modal_case(stub_program
     _rsa(proj, "RS2", "M2")
     r = verify_with_csi(proj, program="sap2000")
     assert r.ok, r.error
-    assert set(r.data["not_compared_cases"]) == {"MODAL", "RSX"}  # MS_EL is the model's default and M2 uses it
-    assert "response spectrum case RSX" in r.data["not_compared_cases"]["RSX"]
-    assert [ac.id for ac in stub_program.pushes[0][0].model.analysis_cases] == ["M2", "RS2"]
+    assert set(r.data["not_compared_cases"]) == {"M2", "RS2"}
+    assert "response spectrum case RS2" in r.data["not_compared_cases"]["RS2"]
+    assert [ac.id for ac in stub_program.pushes[0][0].model.analysis_cases] == ["MODAL", "RSX"]
 
 
 # ── The pushed form: the program's mass equals the ecosystem's ────────────────────────────────────────────────────

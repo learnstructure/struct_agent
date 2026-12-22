@@ -5,135 +5,206 @@
  },
  "projects": {
   "diaphragm_3d": {
+   "units": {
+    "length": "m",
+    "force": "kN",
+    "time": "s",
+    "mass": "kg",
+    "temperature": "C"
+   },
    "metadata": {
-    "schema_version": "2.0.0",
-    "title": "diaphragm_3d_static_modal_rsa_standalone",
+    "schema_version": "3.0.0",
+    "title": null,
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-11-23T19:21:08.831626+00:00",
-    "units": {
-     "length": "m",
-     "force": "kN",
-     "time": "s",
-     "mass": "kg",
-     "temperature": "C"
-    }
+    "created_at": "2026-12-21T10:05:31.896281+00:00"
    },
    "model": {
     "dimension": "3D",
     "vertical_axis": "Z",
-    "units": {
-     "length": "m",
-     "force": "kN",
-     "time": "s",
-     "mass": "kg",
-     "temperature": "C"
-    },
     "nodes": [
      {
       "id": "1",
       "x": 0.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "2",
       "x": 6.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "3",
       "x": 6.0,
       "y": 5.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "4",
       "x": 0.0,
       "y": 5.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "5",
       "x": 0.0,
       "y": 0.0,
       "z": 3.5,
-      "mass": 15000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 15000.0,
+       "uy": 15000.0,
+       "uz": 15000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "6",
       "x": 6.0,
       "y": 0.0,
       "z": 3.5,
-      "mass": 10000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 10000.0,
+       "uy": 10000.0,
+       "uz": 10000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "7",
       "x": 6.0,
       "y": 5.0,
       "z": 3.5,
-      "mass": 20000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 20000.0,
+       "uy": 20000.0,
+       "uz": 20000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "8",
       "x": 0.0,
       "y": 5.0,
       "z": 3.5,
-      "mass": 12000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 12000.0,
+       "uy": 12000.0,
+       "uz": 12000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "CM1",
       "x": 3.0,
       "y": 2.5,
       "z": 3.5,
-      "mass": 8000.0,
-      "inertia": 2500.0
+      "added_mass": {
+       "ux": 8000.0,
+       "uy": 8000.0,
+       "uz": 8000.0,
+       "rx": 2500.0,
+       "ry": 2500.0,
+       "rz": 2500.0
+      }
      },
      {
       "id": "9",
       "x": 0.0,
       "y": 0.0,
       "z": 7.0,
-      "mass": 11000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 11000.0,
+       "uy": 11000.0,
+       "uz": 11000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "10",
       "x": 6.0,
       "y": 0.0,
       "z": 7.0,
-      "mass": 9000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 9000.0,
+       "uy": 9000.0,
+       "uz": 9000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "11",
       "x": 6.0,
       "y": 5.0,
       "z": 7.0,
-      "mass": 14000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 14000.0,
+       "uy": 14000.0,
+       "uz": 14000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "12",
       "x": 0.0,
       "y": 5.0,
       "z": 7.0,
-      "mass": 10000.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 10000.0,
+       "uy": 10000.0,
+       "uz": 10000.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      }
     ],
     "elements": [
@@ -601,6 +672,7 @@
     "sections": [
      {
       "id": "COL",
+      "stiffness_modifiers": null,
       "name": null,
       "material_id": "C30",
       "type": "general",
@@ -613,6 +685,7 @@
      },
      {
       "id": "BM",
+      "stiffness_modifiers": null,
       "name": null,
       "material_id": "C30",
       "type": "general",
@@ -698,6 +771,9 @@
       "name": null,
       "load_type": "dead",
       "direction": null,
+      "eccentricity_axis": null,
+      "eccentricity_sign": null,
+      "eccentricity_ratio": null,
       "point_loads": [],
       "element_loads": [
        {
@@ -717,15 +793,18 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        }
       ],
       "element_point_loads": [],
       "area_loads": [],
       "shell_loads": [],
-      "include_self_weight": true,
+      "self_weight_multiplier": 1.0,
       "auto_load": null,
       "elf_record": null,
+      "snow_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      },
@@ -733,7 +812,10 @@
       "id": "ECC_LAT",
       "name": null,
       "load_type": "seismic",
-      "direction": null,
+      "direction": "X",
+      "eccentricity_axis": null,
+      "eccentricity_sign": null,
+      "eccentricity_ratio": null,
       "point_loads": [
        {
         "node_id": "CM1",
@@ -742,7 +824,8 @@
         "fz": 0.0,
         "mx": 0.0,
         "my": 0.0,
-        "mz": 45.0
+        "mz": 45.0,
+        "generated_by": null
        },
        {
         "node_id": "9",
@@ -751,22 +834,23 @@
         "fz": 0.0,
         "mx": 0.0,
         "my": 0.0,
-        "mz": 0.0
+        "mz": 0.0,
+        "generated_by": null
        }
       ],
       "element_loads": [],
       "element_point_loads": [],
       "area_loads": [],
       "shell_loads": [],
-      "include_self_weight": false,
+      "self_weight_multiplier": 0.0,
       "auto_load": null,
       "elf_record": null,
+      "snow_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      }
     ],
     "load_combinations": [],
-    "area_loads": [],
     "base_elevation": 0.0,
     "stories": [
      {
@@ -790,7 +874,9 @@
        "CM1"
       ],
       "axis": "Z",
-      "rigidity": "rigid"
+      "rigidity": "rigid",
+      "dimension_x": null,
+      "dimension_y": null
      },
      {
       "id": "D2",
@@ -802,7 +888,9 @@
        "12"
       ],
       "axis": "Z",
-      "rigidity": "rigid"
+      "rigidity": "rigid",
+      "dimension_x": null,
+      "dimension_y": null
      }
     ],
     "groups": [],
@@ -812,7 +900,8 @@
       "id": "MODAL",
       "name": null,
       "type": "modal",
-      "num_modes": 6
+      "num_modes": 6,
+      "mass_source_id": "MS1"
      },
      {
       "id": "RSX",
@@ -821,11 +910,11 @@
       "direction": "X",
       "combination": "CQC",
       "damping_ratio": 0.05,
-      "scale_factor": 9.80665,
-      "function_name": "ASCE7",
-      "spectrum": "user",
       "modal_case_id": "MODAL",
-      "cracked_sections": false,
+      "spectrum": "user",
+      "design_level": false,
+      "spectrum_scale": 1.0,
+      "function_name": "ASCE7",
       "spectrum_points": [
        [
         0.0,
@@ -1447,149 +1536,223 @@
         10.0,
         0.032
        ]
-      ]
+      ],
+      "eccentricity_ratio": 0.0,
+      "diaphragm_ax": {},
+      "paired_case_id": null
      }
     ],
-    "mass_source": {
-     "id": "MS1",
-     "name": "Default Mass Source",
-     "include_element_mass": true,
-     "include_added_mass": true,
-     "factors": [],
-     "lateral_only": false
-    },
-    "mass_sources": []
+    "mass_sources": [
+     {
+      "id": "MS1",
+      "name": "Default Mass Source",
+      "include_element_mass": true,
+      "include_added_mass": true,
+      "factors": [],
+      "lateral_only": false,
+      "generated_by": null
+     }
+    ]
    },
    "analysis_results": {},
    "design_results": {},
    "detailing_results": {},
-   "active_analysis_case": null,
-   "seismic_analysis": null,
+   "second_order_method": null,
+   "design_combinations": null,
    "seismic_criteria": null,
-   "defaults_applied": []
+   "defaults_applied": [],
+   "read_report": null,
+   "model_check_report": null,
+   "results_read_report": null,
+   "results_check_report": null
   },
   "frame_3d": {
+   "units": {
+    "length": "m",
+    "force": "kN",
+    "time": "s",
+    "mass": "kg",
+    "temperature": "C"
+   },
    "metadata": {
-    "schema_version": "2.0.0",
-    "title": "frame_3d_nodal_inertia",
+    "schema_version": "3.0.0",
+    "title": null,
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-11-23T19:21:08.832618+00:00",
-    "units": {
-     "length": "m",
-     "force": "kN",
-     "time": "s",
-     "mass": "kg",
-     "temperature": "C"
-    }
+    "created_at": "2026-12-21T10:05:31.896281+00:00"
    },
    "model": {
     "dimension": "3D",
     "vertical_axis": "Z",
-    "units": {
-     "length": "m",
-     "force": "kN",
-     "time": "s",
-     "mass": "kg",
-     "temperature": "C"
-    },
     "nodes": [
      {
       "id": "1",
       "x": 0.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "2",
       "x": 6.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "3",
       "x": 6.0,
       "y": 4.5,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "4",
       "x": 0.0,
       "y": 4.5,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "5",
       "x": 0.0,
       "y": 0.0,
       "z": 3.2,
-      "mass": 11500.0,
-      "inertia": 1450.0
+      "added_mass": {
+       "ux": 11500.0,
+       "uy": 11500.0,
+       "uz": 11500.0,
+       "rx": 1450.0,
+       "ry": 1450.0,
+       "rz": 1450.0
+      }
      },
      {
       "id": "6",
       "x": 6.0,
       "y": 0.0,
       "z": 3.2,
-      "mass": 12000.0,
-      "inertia": 1500.0
+      "added_mass": {
+       "ux": 12000.0,
+       "uy": 12000.0,
+       "uz": 12000.0,
+       "rx": 1500.0,
+       "ry": 1500.0,
+       "rz": 1500.0
+      }
      },
      {
       "id": "7",
       "x": 6.0,
       "y": 4.5,
       "z": 3.2,
-      "mass": 12500.0,
-      "inertia": 1550.0
+      "added_mass": {
+       "ux": 12500.0,
+       "uy": 12500.0,
+       "uz": 12500.0,
+       "rx": 1550.0,
+       "ry": 1550.0,
+       "rz": 1550.0
+      }
      },
      {
       "id": "8",
       "x": 0.0,
       "y": 4.5,
       "z": 3.2,
-      "mass": 13000.0,
-      "inertia": 1600.0
+      "added_mass": {
+       "ux": 13000.0,
+       "uy": 13000.0,
+       "uz": 13000.0,
+       "rx": 1600.0,
+       "ry": 1600.0,
+       "rz": 1600.0
+      }
      },
      {
       "id": "9",
       "x": 0.0,
       "y": 0.0,
       "z": 6.4,
-      "mass": 13500.0,
-      "inertia": 1650.0
+      "added_mass": {
+       "ux": 13500.0,
+       "uy": 13500.0,
+       "uz": 13500.0,
+       "rx": 1650.0,
+       "ry": 1650.0,
+       "rz": 1650.0
+      }
      },
      {
       "id": "10",
       "x": 6.0,
       "y": 0.0,
       "z": 6.4,
-      "mass": 14000.0,
-      "inertia": 1700.0
+      "added_mass": {
+       "ux": 14000.0,
+       "uy": 14000.0,
+       "uz": 14000.0,
+       "rx": 1700.0,
+       "ry": 1700.0,
+       "rz": 1700.0
+      }
      },
      {
       "id": "11",
       "x": 6.0,
       "y": 4.5,
       "z": 6.4,
-      "mass": 14500.0,
-      "inertia": 1750.0
+      "added_mass": {
+       "ux": 14500.0,
+       "uy": 14500.0,
+       "uz": 14500.0,
+       "rx": 1750.0,
+       "ry": 1750.0,
+       "rz": 1750.0
+      }
      },
      {
       "id": "12",
       "x": 0.0,
       "y": 4.5,
       "z": 6.4,
-      "mass": 15000.0,
-      "inertia": 1800.0
+      "added_mass": {
+       "ux": 15000.0,
+       "uy": 15000.0,
+       "uz": 15000.0,
+       "rx": 1800.0,
+       "ry": 1800.0,
+       "rz": 1800.0
+      }
      }
     ],
     "elements": [
@@ -2057,6 +2220,7 @@
     "sections": [
      {
       "id": "COL",
+      "stiffness_modifiers": null,
       "name": null,
       "material_id": "C30",
       "rebar_material_id": null,
@@ -2068,6 +2232,7 @@
      },
      {
       "id": "BM",
+      "stiffness_modifiers": null,
       "name": null,
       "material_id": "C30",
       "rebar_material_id": null,
@@ -2152,6 +2317,9 @@
       "name": null,
       "load_type": "dead",
       "direction": null,
+      "eccentricity_axis": null,
+      "eccentricity_sign": null,
+      "eccentricity_ratio": null,
       "point_loads": [],
       "element_loads": [
        {
@@ -2171,7 +2339,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B01",
@@ -2190,7 +2360,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B02",
@@ -2209,7 +2381,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B03",
@@ -2228,7 +2402,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B10",
@@ -2247,7 +2423,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B11",
@@ -2266,7 +2444,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B12",
@@ -2285,7 +2465,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B13",
@@ -2304,21 +2486,23 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        }
       ],
       "element_point_loads": [],
       "area_loads": [],
       "shell_loads": [],
-      "include_self_weight": true,
+      "self_weight_multiplier": 1.0,
       "auto_load": null,
       "elf_record": null,
+      "snow_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      }
     ],
     "load_combinations": [],
-    "area_loads": [],
     "base_elevation": 0.0,
     "stories": [
      {
@@ -2338,130 +2522,184 @@
       "id": "MODAL",
       "name": null,
       "type": "modal",
-      "num_modes": 8
+      "num_modes": 8,
+      "mass_source_id": "MS1"
      }
     ],
-    "mass_source": {
-     "id": "MS1",
-     "name": "Default Mass Source",
-     "include_element_mass": true,
-     "include_added_mass": true,
-     "factors": [
-      {
-       "load_case_id": "DEAD",
-       "factor": 1.0
-      }
-     ],
-     "lateral_only": false
-    },
-    "mass_sources": []
+    "mass_sources": [
+     {
+      "id": "MS1",
+      "name": "Default Mass Source",
+      "include_element_mass": true,
+      "include_added_mass": true,
+      "factors": [
+       {
+        "load_case_id": "DEAD",
+        "factor": 1.0
+       }
+      ],
+      "lateral_only": false,
+      "generated_by": null
+     }
+    ]
    },
    "analysis_results": {},
    "design_results": {},
    "detailing_results": {},
-   "active_analysis_case": null,
-   "seismic_analysis": null,
+   "second_order_method": null,
+   "design_combinations": null,
    "seismic_criteria": null,
-   "defaults_applied": []
+   "defaults_applied": [],
+   "read_report": null,
+   "model_check_report": null,
+   "results_read_report": null,
+   "results_check_report": null
   },
   "frame_2d": {
+   "units": {
+    "length": "m",
+    "force": "kN",
+    "time": "s",
+    "mass": "kg",
+    "temperature": "C"
+   },
    "metadata": {
-    "schema_version": "2.0.0",
-    "title": "frame_2d_nodal_inertia",
+    "schema_version": "3.0.0",
+    "title": null,
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-11-23T19:21:08.832618+00:00",
-    "units": {
-     "length": "m",
-     "force": "kN",
-     "time": "s",
-     "mass": "kg",
-     "temperature": "C"
-    }
+    "created_at": "2026-12-21T10:05:31.896281+00:00"
    },
    "model": {
     "dimension": "2D",
     "vertical_axis": "Y",
-    "units": {
-     "length": "m",
-     "force": "kN",
-     "time": "s",
-     "mass": "kg",
-     "temperature": "C"
-    },
     "nodes": [
      {
       "id": "1",
       "x": 0.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "2",
       "x": 5.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "3",
       "x": 10.0,
       "y": 0.0,
       "z": 0.0,
-      "mass": 0.0,
-      "inertia": 0.0
+      "added_mass": {
+       "ux": 0.0,
+       "uy": 0.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 0.0
+      }
      },
      {
       "id": "4",
       "x": 0.0,
       "y": 3.0,
       "z": 0.0,
-      "mass": 7200.0,
-      "inertia": 960.0
+      "added_mass": {
+       "ux": 7200.0,
+       "uy": 7200.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 960.0
+      }
      },
      {
       "id": "5",
       "x": 5.0,
       "y": 3.0,
       "z": 0.0,
-      "mass": 7500.0,
-      "inertia": 1000.0
+      "added_mass": {
+       "ux": 7500.0,
+       "uy": 7500.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 1000.0
+      }
      },
      {
       "id": "6",
       "x": 10.0,
       "y": 3.0,
       "z": 0.0,
-      "mass": 7800.0,
-      "inertia": 1040.0
+      "added_mass": {
+       "ux": 7800.0,
+       "uy": 7800.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 1040.0
+      }
      },
      {
       "id": "7",
       "x": 0.0,
       "y": 6.0,
       "z": 0.0,
-      "mass": 8100.0,
-      "inertia": 1080.0
+      "added_mass": {
+       "ux": 8100.0,
+       "uy": 8100.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 1080.0
+      }
      },
      {
       "id": "8",
       "x": 5.0,
       "y": 6.0,
       "z": 0.0,
-      "mass": 8400.0,
-      "inertia": 1120.0
+      "added_mass": {
+       "ux": 8400.0,
+       "uy": 8400.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 1120.0
+      }
      },
      {
       "id": "9",
       "x": 10.0,
       "y": 6.0,
       "z": 0.0,
-      "mass": 8700.0,
-      "inertia": 1160.0
+      "added_mass": {
+       "ux": 8700.0,
+       "uy": 8700.0,
+       "uz": 0.0,
+       "rx": 0.0,
+       "ry": 0.0,
+       "rz": 1160.0
+      }
      }
     ],
     "elements": [
@@ -2761,6 +2999,7 @@
     "sections": [
      {
       "id": "COL",
+      "stiffness_modifiers": null,
       "name": null,
       "material_id": "C30",
       "rebar_material_id": null,
@@ -2772,6 +3011,7 @@
      },
      {
       "id": "BM",
+      "stiffness_modifiers": null,
       "name": null,
       "material_id": "C30",
       "rebar_material_id": null,
@@ -2840,6 +3080,9 @@
       "name": null,
       "load_type": "dead",
       "direction": null,
+      "eccentricity_axis": null,
+      "eccentricity_sign": null,
+      "eccentricity_ratio": null,
       "point_loads": [],
       "element_loads": [
        {
@@ -2859,7 +3102,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B01",
@@ -2878,7 +3123,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B10",
@@ -2897,7 +3144,9 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        },
        {
         "element_id": "B11",
@@ -2916,21 +3165,23 @@
         "start": 0.0,
         "end": 1.0,
         "is_local": false,
-        "is_self_weight": false
+        "is_self_weight": false,
+        "self_weight_origin": null,
+        "generated_by": null
        }
       ],
       "element_point_loads": [],
       "area_loads": [],
       "shell_loads": [],
-      "include_self_weight": true,
+      "self_weight_multiplier": 1.0,
       "auto_load": null,
       "elf_record": null,
+      "snow_record": null,
       "loaded_floor_area": null,
       "unloaded_beams": null
      }
     ],
     "load_combinations": [],
-    "area_loads": [],
     "base_elevation": 0.0,
     "stories": [
      {
@@ -2950,31 +3201,38 @@
       "id": "MODAL",
       "name": null,
       "type": "modal",
-      "num_modes": 6
+      "num_modes": 6,
+      "mass_source_id": "MS1"
      }
     ],
-    "mass_source": {
-     "id": "MS1",
-     "name": "Default Mass Source",
-     "include_element_mass": true,
-     "include_added_mass": true,
-     "factors": [
-      {
-       "load_case_id": "DEAD",
-       "factor": 1.0
-      }
-     ],
-     "lateral_only": false
-    },
-    "mass_sources": []
+    "mass_sources": [
+     {
+      "id": "MS1",
+      "name": "Default Mass Source",
+      "include_element_mass": true,
+      "include_added_mass": true,
+      "factors": [
+       {
+        "load_case_id": "DEAD",
+        "factor": 1.0
+       }
+      ],
+      "lateral_only": false,
+      "generated_by": null
+     }
+    ]
    },
    "analysis_results": {},
    "design_results": {},
    "detailing_results": {},
-   "active_analysis_case": null,
-   "seismic_analysis": null,
+   "second_order_method": null,
+   "design_combinations": null,
    "seismic_criteria": null,
-   "defaults_applied": []
+   "defaults_applied": [],
+   "read_report": null,
+   "model_check_report": null,
+   "results_read_report": null,
+   "results_check_report": null
   }
  },
  "results": {

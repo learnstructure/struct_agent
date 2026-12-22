@@ -114,7 +114,7 @@ def generate_drawings(
         "framing" (always produces GA framing plans/elevations), or
         "detailing" (produces rebar detailing for the specified design case).
     design_case_id
-        Which ``DesignResult`` to render when generating detailing drawings.
+        Required for detailing. Identifies the design to render.
     detailing_case_id
         Which ``DetailingResult`` to render. Defaults to ``design_case_id``.
     view_mode
@@ -169,21 +169,13 @@ def generate_drawings(
         )
 
     target_case_id = design_case_id
-    if target_case_id is None and getattr(project, "design_results", None):
-        target_case_id = list(project.design_results.keys())[-1]
+    if target_case_id is None:
+        return ToolResult.failure(
+            "generate_drawings",
+            AgentError(error_type="invalid_input", message="Supply design_case_id for detailing drawings."),
+        )
 
     if not getattr(project, "design_results", None) or target_case_id not in project.design_results:
-        if mode_type == "auto" and design_case_id is None:
-            return _render_framing_drawings(
-                project=project,
-                output_path=output_path,
-                view_mode=view_mode,
-                story_level=story_level,
-                grid_line=grid_line,
-                title=title,
-                scale=scale,
-                unit=unit,
-            )
         return ToolResult.failure(
             "generate_drawings",
             AgentError(

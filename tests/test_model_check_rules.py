@@ -131,7 +131,7 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units=units,
+
         nodes=nodes,
         elements=elements,
         materials=[mat],
@@ -141,12 +141,12 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
         supports=supports,
         load_cases=load_cases,
         load_combinations=combos,
-        mass_source=MassSource(
+        mass_sources=[MassSource(
             id="MS1",
             include_element_mass=True,
             include_added_mass=True,
             factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)],
-        ),
+        )],
     )
     project = Project(units=units, model=model)
     inventory = ProgramInventory(
@@ -268,7 +268,7 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     assert any("dropped item" in nc.reason.lower() for nc in not_checked)
 
     # All joints dropped -> not checked
-    empty_proj = Project(units="kN, m", model=StructuralModel(dimension="3D", vertical_axis="Z", units="kN, m"))
+    empty_proj = Project(units="kN, m", model=StructuralModel(dimension="3D", vertical_axis="Z", ))
     empty_rr = ModelReadReport(
         program="SAP2000",
         units="kN, m",
@@ -498,7 +498,7 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
     assert check_mc06(clean_proj, clean_rr) == ([], [])
 
     # 1. Double-counted self-mass: inventory include_elements=True + DEAD (sw=1) in loads -> error
-    #    (even though mapped model.mass_source might not list DEAD)
+    #    (even though mapped model.mass_sources[0] might not list DEAD)
     dbl_proj, dbl_rr = _clean_3d_project()
     dbl_rr.inventory.mass_sources[0].loads.append(ProgramMassSourceLoad(load_pattern="DEAD", multiplier=1.0))
     f_dbl, nc_dbl = check_mc06(dbl_proj, dbl_rr)

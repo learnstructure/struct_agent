@@ -135,7 +135,7 @@ def _service_results(project: Any, keys: _ServiceKeys) -> tuple[list, set[str]]:
     if _has_eccentric_seismic_cases(model):
         gen_kwargs["include_eccentric_seismic"] = True
     service_proj = project.model_copy(update={"model": model})
-    combinations = LoadGenerator(units=project.metadata.units).generate_combinations(
+    combinations = LoadGenerator(units=project.units).generate_combinations(
         service_proj, **gen_kwargs)
     results = []
     used = set()
@@ -257,7 +257,7 @@ def run_design(
         )
 
     # Foundation inputs: the given values, else the defaults (recorded)
-    units = project.metadata.units
+    units = project.units
     applied = []
     try:
         check_realistic("allowable_bearing_pressure", allowable_bearing_pressure, units)
@@ -617,7 +617,7 @@ def inspect_design_results(
 
     from struct_core import conversion_factor
 
-    units = getattr(getattr(project, "metadata", None), "units", None)
+    units = project.units
     to_model = conversion_factor("kip, in", units, "length") if units is not None else None
     elements: dict[str, Any] = {}
     for elem_id, elem_des in design_res.element_results.items():
@@ -659,7 +659,7 @@ def inspect_design_results(
 
 def inspect_detailing_results(
     project: Any,
-    design_case_id: Optional[str] = None,
+    design_case_id: str,
     element_ids: Optional[List[str]] = None,
     stories: Optional[List[str]] = None,
     member_types: Optional[List[str]] = None,
@@ -682,9 +682,6 @@ def inspect_detailing_results(
         )
 
     target_case_id = design_case_id
-    if target_case_id is None:
-        target_case_id = next(iter(project.detailing_results.keys()))
-
     detail_res = project.detailing_results.get(target_case_id)
     if detail_res is None:
         available = list(project.detailing_results.keys())

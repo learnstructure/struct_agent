@@ -53,10 +53,10 @@ def test_c26_rsa_envelope_solves_fluid_and_refuses_soil():
     from struct_agent.tools.loads import define_mass_source
     assert define_mass_source(p, factors={"Dead": 1.0}).ok
     from rsa_fixture import visible_rsa
-    visible_rsa(p, "RS")
+    visible_rsa(p, "RS", source="Default")
     assert run_analysis(p).ok
     assert "Tank" in p.analysis_results
-    rsa = run_response_spectrum(p, analysis_case_id="RS")
+    rsa = run_response_spectrum(p, mass_source="Default", analysis_case_id="RS")
     assert rsa.ok, rsa.error
     from struct_agent.tools.design import service_result_keys, _service_results
     keys = service_result_keys(p, ("RS",))
@@ -157,7 +157,7 @@ def test_rsa_refuses_an_untyped_gravity_pattern():
     # A stated mass source, so the automatic §12.7.2 one (which refuses an untyped pattern too) is not built
     assert define_mass_source(proj, factors={"Dead": 1.0}).ok
     next(lc for lc in proj.model.load_cases if lc.id == "Live").load_type = None
-    res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", direction="x")
+    res = run_response_spectrum(proj, mass_source="Default", analysis_case_id="RSA", spectrum="design", direction="x")
     assert not res.ok
     assert res.error.error_type == "design_envelope_failed"
     assert "without a load_type: ['Live']" in res.error.message

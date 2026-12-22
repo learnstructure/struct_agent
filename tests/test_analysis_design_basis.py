@@ -37,8 +37,8 @@ def _dynamic(tool: str, project):
     """The response spectrum (design spectrum, with the gravity cases of its design envelope) or the time history
     (El Centro, x) of ``project``, called directly."""
     if tool == "run_response_spectrum":
-        return run_response_spectrum(_seismic(project), analysis_case_id="DYN", spectrum="design")
-    return run_time_history(project, analysis_case_id="DYN", ground_motion="elcentro")
+        return run_response_spectrum(_seismic(project), mass_source="MS_ASCE7", analysis_case_id="DYN", spectrum="design")
+    return run_time_history(project, mass_source="MS_ASCE7", analysis_case_id="DYN", ground_motion="elcentro")
 
 
 def _count_validations(monkeypatch) -> list:
@@ -105,7 +105,7 @@ def test_mass_on_a_dof_without_stiffness_warns_also_in_a_modal_analysis():
     project.model.nodes.append(Node(id="CM", x=3.0, y=3.0, z=level))
     project.model.nodes[-1].added_mass.ux = project.model.nodes[-1].added_mass.uz = 1.0
     diaphragm.node_ids.append("CM")
-    result = run_analysis(project, analysis_case_id="M", analysis_type="modal", num_modes=2)
+    result = run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal", num_modes=2)
     assert result.ok, result.error
     (warning,) = result.data["warnings"]
     assert warning.startswith("validate_model: Node 'CM' is an unconnected joint of rigid diaphragm")
@@ -162,7 +162,7 @@ def test_a_response_spectrum_checks_the_model_once(monkeypatch):
     under one of their own."""
     project = _seismic(_frame())
     calls = _count_validations(monkeypatch)
-    result = run_response_spectrum(project, analysis_case_id="R", spectrum="design")
+    result = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="R", spectrum="design")
     assert result.ok, result.error
     assert len(calls) == 1
 

@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 
 def rsa_drift_check_status(
-    *, recorded: bool, design_level: bool, flexure: Any, criteria: Any, story_response: Dict[str, Any]
+    *, design_level: bool, flexure: Any, criteria: Any, story_response: Dict[str, Any]
 ) -> str:
     """Why the story drift checks of a response spectrum run ran or not (``struct_core.RSA_DRIFT_CHECK_TEXT``), in
     the order of the conditions ``run_response_spectrum`` tests."""
@@ -21,7 +21,7 @@ def rsa_drift_check_status(
         return stiffness_refusal(flexure)[0]
     if criteria is None or not all(d in criteria.systems and criteria.systems[d].has_system for d in story_response):
         return "no_system"
-    if not recorded or not any(story_response.values()):
+    if not any(story_response.values()):
         return "no_frame_stories"
     return "checked"
 

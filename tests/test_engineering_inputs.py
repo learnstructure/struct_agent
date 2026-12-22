@@ -97,7 +97,7 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     from rsa_fixture import visible_rsa
     visible_rsa(project, "RSA")
     assert run_analysis(project).ok
-    res = run_response_spectrum(project, analysis_case_id="RSA")
+    res = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSA")
     assert res.ok, res.error
     e = project.analysis_results["RSA"]
     dead = project.analysis_results["Dead"]
@@ -167,7 +167,7 @@ def test_lateral_loads_need_site_accelerations():
     project = _frame()
     res = set_seismic_criteria(project, sds=1.0, system_type="rc_smf")
     assert not res.ok and "sd1" in res.error.message
-    no_crit = apply_seismic_loads(project, direction="x")
+    no_crit = apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x")
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
 
 

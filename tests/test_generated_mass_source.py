@@ -3,10 +3,10 @@ modeling and is visible; nothing is built at run time.
 
 - The gravity generator puts the superimposed dead load in its own pattern ``Superimposed Dead`` (load type
   super_dead, ``defaults.SUPER_DEAD_CASE_ID``), reported as a default; ``Dead`` keeps the member self-weight.
-- ``MS_ASCE7`` (``MassSource.generated_by``) is the active source from model creation and follows the load patterns
+- ``MS_ASCE7`` (``MassSource.generated_by``) is generated at model creation and follows the load patterns
   (ASCE 7-22 §12.7.2 by load type); a dead pattern with the self-weight alone is not listed (its mass is the element
-  mass, CSI Analysis Reference Manual §17.21.1). An edit by the engineer, or another active source, ends that.
-- A run without an active source is refused; a project saved before D17 gets ``MS_ASCE7`` on open.
+  mass, CSI Analysis Reference Manual §17.21.1). An edit by the engineer ends that.
+- A run needs a stated source or a modal reference.
 - The numbers do not change: the M6 chain frame (struct_gui/tests/test_phase3_chain.py) gives the values recorded with
   the code before C15a (git HEAD of 15 December 2026, run from a ``git archive`` copy).
 """
@@ -31,7 +31,6 @@ from struct_agent.tools.loads import (
 )
 from struct_agent.tools.model import create_frame_model, create_model_from_plan_draft, load_project
 
-FIXTURE = Path(__file__).parent / "fixtures" / "project_saved_before_d17.json"
 SDL = "Superimposed Dead"
 
 
@@ -53,7 +52,7 @@ def refresh_generated_mass_source(project):
 
 
 def _factors(project):
-    return {f.load_case_id: f.factor for f in project.model.mass_source.factors}
+    return {f.load_case_id: f.factor for f in project.model.mass_sources[0].factors}
 
 
 # ── Item 1: the superimposed dead load in its own pattern ─────────────────────────────────────────────────────────
@@ -112,22 +111,22 @@ def test_the_combinations_factor_the_superimposed_dead_pattern_as_dead_load():
 
 # ── Item 2: MS_ASCE7 from model creation, rebuilt with the patterns ───────────────────────────────────────────────
 
-def test_ms_asce7_is_the_active_generated_source_from_model_creation():
+def test_ms_asce7_is_the_generated_source_from_model_creation():
     res = _frame()
     project = res.data["project"]
-    ms = project.model.mass_source
+    ms = project.model.mass_sources[0]
     assert ms.id == "MS_ASCE7" and ms.generated_by == "asce7_mass_source"
     assert (ms.include_element_mass, ms.include_added_mass, ms.lateral_only, ms.factors) == (True, True, False, [])
     assert project.model.mass_sources == [ms]
-    assert res.data["messages"][0].startswith("Mass source MS_ASCE7 created as the active source")
+    assert res.data["messages"][0].startswith("Mass source MS_ASCE7 created")
     draft = create_model_from_plan_draft(dict(
         title="Plan", units="kN, m", fc=28000.0, grids_x=[{"label": "A", "spacing_to_next": 6.0}, {"label": "B"}],
         grids_y=[{"label": "1", "spacing_to_next": 5.0}, {"label": "2"}], stories=[{"name": "S1", "height": 3.5}],
         dead_load=10.0, live_load=5.0))
     assert draft.ok, draft.error
     plan = draft.data["project"]
-    assert plan.model.mass_source.generated_by == "asce7_mass_source"
-    assert {f.load_case_id for f in plan.model.mass_source.factors} == {"DEAD"}  # a dead pattern without self-weight
+    assert plan.model.mass_sources[0].generated_by == "asce7_mass_source"
+    assert {f.load_case_id for f in plan.model.mass_sources[0].factors} == {"DEAD"}  # a dead pattern without self-weight
 
 
 def test_every_pattern_change_rebuilds_ms_asce7_and_logs_it():
@@ -175,10 +174,10 @@ def test_a_dead_pattern_with_self_weight_only_is_not_listed_and_one_with_other_l
     # its self-weight still counts once: the mass grows by the 20 kN point load only
     from struct_load import calculate_mass_source
 
-    with_load = calculate_mass_source(project, mass_source=project.model.mass_source).total_mass["X"]
+    with_load = calculate_mass_source(project, mass_source=project.model.mass_sources[0]).total_mass["X"]
     dead.point_loads.clear()
     refresh_generated_mass_source(project)
-    without = calculate_mass_source(project, mass_source=project.model.mass_source).total_mass["X"]
+    without = calculate_mass_source(project, mass_source=project.model.mass_sources[0]).total_mass["X"]
     assert with_load - without == pytest.approx(20.0 / 9.80665, rel=1e-9)
 
 
@@ -188,7 +187,7 @@ def test_an_edit_by_the_engineer_stops_the_rebuild_and_asce7_auto_restores_it():
     edited = define_mass_source(project, name="MS_ASCE7", factors={SDL: 1.0})
     assert edited.ok and edited.data["generated"] is False
     assert sum("MS_ASCE7 is no longer generated" in m for m in edited.data["messages"]) == 1
-    assert project.model.mass_source.generated_by is None
+    assert project.model.mass_sources[0].generated_by is None
     res = apply_gravity_loads(project, occupancy="office", superimposed_dead=2.0)  # rerun: no rebuild, no line
     assert not any("MS_ASCE7" in m for m in res.data.get("messages", []))
     assert _factors(project) == {SDL: 1.0}  # PartitionWeight is not added back: the source is the engineer's
@@ -197,31 +196,30 @@ def test_an_edit_by_the_engineer_stops_the_rebuild_and_asce7_auto_restores_it():
     assert restored.ok and restored.data["mass_source_id"] == "MS_ASCE7" and restored.data["generated"] is True
     assert _factors(project) == {SDL: 1.0, "PartitionWeight": 1.0}
 
-    # Another source made active: the generated one is the engineer's, kept as it is (logged once)
+    # Adding another source leaves the generator attached to its own definition.
     other = define_mass_source(project, name="MS_OTHER", factors={SDL: 1.0})
-    assert sum("MS_ASCE7 is no longer generated" in m for m in other.data["messages"]) == 1
+    assert other.ok
     kept = next(ms for ms in project.model.mass_sources if ms.id == "MS_ASCE7")
-    assert kept.generated_by is None and {f.load_case_id for f in kept.factors} == {SDL, "PartitionWeight"}
-    assert refresh_generated_mass_source(project).lines == []
+    assert kept.generated_by == "asce7_mass_source"
+    assert not refresh_generated_mass_source(project).changed
 
 
 # ── Item 3: no run-time source ────────────────────────────────────────────────────────────────────────────────────
 
-def test_a_run_without_an_active_source_is_refused_and_names_the_remedy():
+def test_a_run_without_a_source_is_refused_and_names_the_remedy():
     from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
     project = _frame().data["project"]
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
     assert set_seismic_criteria(project, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
-    project.model.mass_source, project.model.mass_sources = None, []  # as an imported or hand-made model
-    for res in (run_analysis(project, analysis_case_id="M", analysis_type="modal"),
-                apply_seismic_loads(project, direction="x")):
+    project.model.mass_sources = []  # as an imported or hand-made model
+    for res in (run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal"),
+                apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x")):
         assert not res.ok
-        assert "no active mass source" in res.error.message
-        assert "define_mass_source(asce7_auto=True)" in res.error.message
-    assert project.model.mass_source is None  # nothing was built
+        assert "MS_ASCE7" in res.error.message
+    assert not project.model.mass_sources  # nothing was built
     assert define_mass_source(project, asce7_auto=True).ok
-    assert run_analysis(project, analysis_case_id="M", analysis_type="modal").ok
+    assert run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal").ok
 
 
 def test_a_generated_source_that_no_longer_matches_the_patterns_is_refused_not_used():
@@ -229,45 +227,11 @@ def test_a_generated_source_that_no_longer_matches_the_patterns_is_refused_not_u
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
     project.model.load_cases.append(LoadCase(id="Tank", load_type="fluid", element_loads=[
         DistributedLoad(element_id=project.model.elements[-1].id, wz=-5.0)]))  # no rebuild: a direct edit
-    res = run_analysis(project, analysis_case_id="M", analysis_type="modal")
+    res = run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal")
     assert not res.ok and "does not match the load patterns" in res.error.message and "Tank added ×1.0" in (
         res.error.message)
     refresh_generated_mass_source(project)
-    assert run_analysis(project, analysis_case_id="M", analysis_type="modal").ok
-
-
-# ── Item 4: a project saved before D17 ────────────────────────────────────────────────────────────────────────────
-
-# The fixture was saved with the code before C15a: MODAL (no mass_source_id), RSX on MODAL, and ELF patterns EQ_X and
-# EQ_Y relied on the automatic source; the superimposed dead load is in Dead with the self-weight. Its MODAL periods
-# with that code (first three, s):
-PRE_D17_PERIODS = [0.1894346318501793, 0.18231143730530588, 0.1717810807861429]
-
-
-def test_a_project_saved_before_d17_gets_ms_asce7_and_keeps_its_numbers():
-    raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    assert raw["model"]["mass_source"] is None and raw["model"]["mass_sources"] == []
-    res = load_project(str(FIXTURE))
-    assert res.ok, res.error
-    project = res.data["project"]
-    (head, mixed) = res.data["messages"]
-    assert head.startswith("The project was saved before December 2026 (decision D17): modal case MODAL, response "
-                           "spectrum case RSX, ELF pattern EQ_X, ELF pattern EQ_Y used the automatic ASCE 7-22")
-    assert "Mass source MS_ASCE7 created as the active source" in head
-    assert mixed.startswith("Dead carries self-weight and other loads")  # not moved, only named
-    assert project.model.mass_source.generated_by == "asce7_mass_source"
-    assert _factors(project) == {"Dead": 1.0, "PartitionWeight": 1.0}
-    modal = run_analysis(project, analysis_case_id="MODAL", analysis_type="modal")
-    assert modal.ok, modal.error
-    periods = [m.period for m in project.analysis_results["MODAL"].modal_result.modes][:3]
-    assert periods == pytest.approx(PRE_D17_PERIODS, rel=1e-9)
-    # A project without anything that relied on the automatic source is not changed
-    plain = Project.model_validate_json(FIXTURE.read_text(encoding="utf-8"))
-    plain.model.analysis_cases = []
-    plain.model.load_cases = [lc for lc in plain.model.load_cases if lc.elf_record is None]
-    from struct_agent.tools.mass_sources import migrate_mass_source
-
-    assert migrate_mass_source(plain) == [] and plain.model.mass_source is None
+    assert run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal").ok
 
 
 # ── Item 6: the numbers of the M6 chain frame are those of the code before C15a ───────────────────────────────────
@@ -290,18 +254,18 @@ def test_the_m6_chain_frame_gives_the_numbers_of_the_code_before_c15a():
                            col_b=0.5, col_h=0.5, beam_b=0.35, beam_h=0.6, fc=28000.0, units="kN, m", dimension="3d",
                            support_type="fixed").data["project"]
     assert define_rigid_diaphragms(p, "all", slab_type="concrete_slab", diaphragm_opening_ratio=None).ok
-    assert define_modal_analysis(p, case_id="MODAL").ok
+    assert define_modal_analysis(p, mass_source_id="MS_ASCE7", case_id="MODAL").ok
     assert apply_gravity_loads(p, occupancy="office", superimposed_dead=1.5, include_self_weight=True,
                                allow_partial_floor=False).ok
     assert set_seismic_criteria(p, sds=1.0, sd1=0.6, s1=0.6, ss=1.5, tl=8.0, site_class="D", system_type_x="rc_smf",
                                 system_type_y="rc_smf", redundancy_factor_x=1.0, redundancy_factor_y=1.0).ok
-    assert apply_seismic_loads(p, direction="both", distribution="face").ok
+    assert apply_seismic_loads(p, mass_source_id="MS_ASCE7", direction="both", distribution="face").ok
     assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MODAL").ok
     assert define_response_spectrum_analysis(p, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
     static = run_analysis(p, solver="fem3d", analysis_type="static")
     assert static.ok, static.error
-    assert run_analysis(p, analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok
-    rsa = run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")
+    assert run_analysis(p, mass_source="MS_ASCE7", analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok
+    rsa = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")
     assert rsa.ok, rsa.error
 
     periods = [m.period for m in p.analysis_results["MODAL"].modal_result.modes]
