@@ -23,7 +23,7 @@ from struct_agent.tools.loads import apply_gravity_loads, apply_seismic_loads, g
 from struct_agent.tools.model import create_frame_model, load_project
 from struct_agent.tools.model_state import is_current
 from struct_agent.tools.seismic_criteria import set_seismic_criteria
-from struct_core import DistributedLoad, LoadCase, Project, parse_units
+from struct_core import DistributedLoad, LoadPattern, Project, parse_units
 from structdyn import GroundMotion
 
 from test_rsa_case import _frame_2d, _frame_3d
@@ -178,8 +178,8 @@ def test_analysis_case_statuses_dedups_dynamic_envelope_after_json_roundtrip():
     p = _frame_3d()
     assert define_rigid_diaphragms(p, "all", slab_type="concrete_slab", diaphragm_opening_ratio=None).ok
     assert define_modal_analysis(p, mass_source_id="MS_ASCE7", case_id="MODAL").ok
-    assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MODAL").ok
-    assert define_response_spectrum_analysis(p, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
+    assert define_response_spectrum_analysis(p, "RSX", "x", "design", modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(p, "RSY", "y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
     from struct_agent import generate_load_combinations
     assert generate_load_combinations(p, orthogonal_seismic=True).ok
     rsa = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY", solver="fem3d")

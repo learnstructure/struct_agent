@@ -376,7 +376,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     proj = _build_3d_diaphragm_project(asymmetric_mass=True)
 
     # 1. Static analysis (gross and cracked + 2nd-order) + inspect_analysis_results
-    st_gross = run_analysis(proj, analysis_type="static", load_case_id="EQ_X")
+    st_gross = run_analysis(proj, analysis_type="static", pattern_id="EQ_X")
     assert st_gross.ok, st_gross.error
     assert st_gross.data["solver_used"] == "fem3d"
     assert st_gross.data["reactions"]["base_shear_x"] > 0.0
@@ -471,7 +471,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     assert run_analysis(
         proj_csi,
         analysis_type="static",
-        load_case_id="EQ_X",
+        pattern_id="EQ_X",
     ).ok
     assert run_analysis(
         proj_csi, mass_source="MS_CSI",

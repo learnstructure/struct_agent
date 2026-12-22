@@ -2,7 +2,7 @@
 Frame-level stability checks evaluated with the analysis:
 
 - ACI 318-25 Section 6.6.4 slenderness by moment magnification: the sway moments of the lateral
-  load cases are magnified by the story delta_s = 1/(1 - Q) (Eq. 6.6.4.6.2a), and every column
+  load patterns are magnified by the story delta_s = 1/(1 - Q) (Eq. 6.6.4.6.2a), and every column
   moment by the member-curvature magnifier delta (Eq. 6.6.4.5.2) with M2 >= M2,min. The limits of
   Sections 6.6.4.6.2 (delta_s <= 1.5 for Eq. a), 6.6.4.5.2 (Pu < 0.75 Pc), and 6.2.5.3
   (second-order end moments <= 1.4 first-order) are reported as code checks.
@@ -45,7 +45,7 @@ def _horizontal(axis: str) -> Tuple[str, ...]:
 
 def classify_lateral_cases(model: Any, case_results: Dict[str, AnalysisResult]) -> Dict[str, str]:
     """
-    Lateral load cases and their direction ('x' or 'y'), from the support reactions: a case is
+    Lateral load patterns and their direction ('x' or 'y'), from the support reactions: a case is
     lateral when its horizontal reaction resultant exceeds its vertical reaction resultant.
     """
     axis = vertical_axis(model)
@@ -150,9 +150,9 @@ def magnify_sway_cases(
 
     for direction in sorted(set(lateral_cases.values())):
         combos = [
-            {f.load_case_id: float(f.factor) for f in c.factors if f.load_case_id not in sign_less}
+            {f.case_id: float(f.factor) for f in c.factors if f.case_id not in sign_less}
             for c in combinations
-            if any(lateral_cases.get(f.load_case_id) == direction for f in c.factors)
+            if any(lateral_cases.get(f.case_id) == direction for f in c.factors)
         ]
         if not combos:
             continue
@@ -255,7 +255,7 @@ def magnify_member_curvature(
     stories = frame_stories(model)
     story_of_column = {eid: s.index for s in stories for eid in s.column_ids}
     dead_ids = set(dead_case_ids)
-    comb_factors = {c.id: {f.load_case_id: float(f.factor) for f in c.factors} for c in combinations}
+    comb_factors = {c.id: {f.case_id: float(f.factor) for f in c.factors} for c in combinations}
 
     beam_depths: Dict[Any, float] = {}
     for el in model.elements:
@@ -346,9 +346,9 @@ def static_flexibility(
     case_results: Dict[str, AnalysisResult],
     lateral_cases: Dict[str, str],
 ) -> Dict[Tuple[int, str], float]:
-    """Story flexibility delta_o / Vus from the lateral load cases (mean drift of the column lines)."""
+    """Story flexibility delta_o / Vus from the lateral load patterns (mean drift of the column lines)."""
     model = project.model
-    cases = {lc.id: lc for lc in model.load_cases}
+    cases = {lc.id: lc for lc in model.load_patterns}
     flexibility: Dict[Tuple[int, str], float] = {}
     for cid, direction in lateral_cases.items():
         res = case_results[cid]
@@ -370,10 +370,10 @@ def pattern_flexibility(
     """
     Story flexibility delta_o / Vus from an auxiliary lateral pattern (story forces proportional to
     height, applied equally to the column-top nodes of each level). Used where the lateral effect is
-    a response spectrum rather than a static load case. ``solve_case`` analyses a LoadCase on the
+    a response spectrum rather than a static load pattern. ``solve_case`` analyses a LoadPattern on the
     cracked model and returns its AnalysisResult.
     """
-    from struct_core import LoadCase, PointLoad
+    from struct_core import LoadPattern, PointLoad
 
     model = project.model
     stories = frame_stories(model)
@@ -384,7 +384,8 @@ def pattern_flexibility(
             tops = sorted({column_ends(model, eid)[1] for eid in story.column_ids}, key=str)
             for nid in tops:
                 point_loads.append(PointLoad(node_id=nid, **{f"f{direction}": story.top / len(tops)}))
-        case = LoadCase(id=f"_stability_pattern_{direction}", point_loads=point_loads)
+        # an auxiliary analysis pattern, not a physical load of the model (load type 'other', no direction)
+        case = LoadPattern(id=f"_stability_pattern_{direction}", load_type="other", point_loads=point_loads)
         res = solve_case(case)
         for story in stories:
             v = story_shear(model, case, story, direction)

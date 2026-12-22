@@ -52,11 +52,11 @@ def test_a_kip_ft_frame_reads_v_in_mph_and_gives_the_hand_story_forces():
     assert res.ok, res.error
     assert res.data["wind_speed_used"] == {"value": 115.0, "unit": "mph"} and "wind_speed_given" not in res.data
     q_per_kz = 0.00256 * 115.0 ** 2 / 1000.0  # ksf per unit K_z
-    for d, cp in (("X", -0.3), ("Y", -0.5)):
+    for d, cp in (("x", -0.3), ("y", -0.5)):
         hand = _hand_forces(q_per_kz, KZ_B, cp, 30.0 * 20.0)
         assert res.data["wind_story_forces"][d] == pytest.approx(hand, rel=0.006)  # Table K_z to two decimals
         assert res.data["wind_base_shear"][d] == pytest.approx(sum(hand.values()), rel=0.006)
-    assert res.data["wind_story_forces"]["X"] == pytest.approx({1: 10.934, 2: 12.343, 3: 13.400}, rel=0.006)
+    assert res.data["wind_story_forces"]["x"] == pytest.approx({1: 10.934, 2: 12.343, 3: 13.400}, rel=0.006)
     vp = res.data["velocity_pressure"]
     assert vp["unit"] == "ksf" and vp["K_z"] == pytest.approx(KZ_B, abs=0.005)
     assert vp["q_z"][1] == pytest.approx(0.00256 * vp["K_z"][1] * 115.0 ** 2 / 1000.0, rel=1e-5)
@@ -72,7 +72,7 @@ def test_the_same_v_in_m_s_with_wind_speed_unit_gives_the_same_forces_within_the
     assert ms.data["wind_speed_given"] == {"value": 51.4, "unit": "m/s"}
     assert any("converted to 115 mph" in m and "Eq. 26.10-1 " in m for m in ms.data["messages"])
     ratio = (v_used / 115.0) ** 2
-    for d in ("X", "Y"):
+    for d in ("x", "y"):
         assert ms.data["wind_base_shear"][d] == pytest.approx(ratio * mph.data["wind_base_shear"][d], rel=1e-9)
         assert ms.data["wind_base_shear"][d] == pytest.approx(mph.data["wind_base_shear"][d], rel=5e-4)
 
@@ -84,10 +84,10 @@ def test_a_kn_m_frame_reads_v_in_m_s_and_gives_the_hand_story_forces():
     assert res.ok, res.error
     assert res.data["wind_speed_used"] == {"value": 51.4, "unit": "m/s"}
     q_per_kz = 0.613 * 51.4 ** 2 / 1000.0  # kPa per unit K_z
-    for d, cp in (("X", -0.3), ("Y", -0.5)):
+    for d, cp in (("x", -0.3), ("y", -0.5)):
         hand = _hand_forces(q_per_kz, KZ_B, cp, 9.0 * 6.1)
         assert res.data["wind_story_forces"][d] == pytest.approx(hand, rel=0.006)
-    assert res.data["wind_story_forces"]["X"] == pytest.approx({1: 47.857, 2: 54.024, 3: 58.650}, rel=0.006)
+    assert res.data["wind_story_forces"]["x"] == pytest.approx({1: 47.857, 2: 54.024, 3: 58.650}, rel=0.006)
     with_mph = apply_wind_loads(_frame("kN, m"), wind_speed=115.0, wind_speed_unit="mph", tributary_width=9.0)
     assert with_mph.data["wind_speed_used"]["value"] == pytest.approx(51.4096, abs=1e-4)
 
@@ -123,7 +123,7 @@ def test_exposure_c_changes_kz_by_table_26_10_1():
     assert b.data["velocity_pressure"]["K_z"] == pytest.approx(KZ_B, abs=0.005)
     assert c.data["wind_factors"]["exposure_category"] == {"value": "C", "source": "given"}
     hand = _hand_forces(0.00256 * 115.0 ** 2 / 1000.0, KZ_C, -0.3, 30.0 * 20.0)
-    assert c.data["wind_story_forces"]["X"] == pytest.approx(hand, rel=0.006)
+    assert c.data["wind_story_forces"]["x"] == pytest.approx(hand, rel=0.006)
 
 
 def test_a_two_to_one_plan_gives_the_leeward_cp_of_l_over_b_2_and_0_5():
@@ -131,11 +131,11 @@ def test_a_two_to_one_plan_gives_the_leeward_cp_of_l_over_b_2_and_0_5():
     roof (level 3, q_h = 28.10 psf): X p = 0.7225 (0.8 + 0.3)(28.10) = 22.33 psf, Y p = 0.7225 (1.3)(28.10) = 26.39."""
     res = apply_wind_loads(_frame("kip, ft"), wind_speed=115.0, tributary_width=30.0)
     plan = res.data["wind_plan"]
-    assert plan["X"] == {"L": 60.0, "B": 30.0, "L_over_B": 2.0, "leeward_Cp": -0.3, "windward_Cp": 0.8}
-    assert plan["Y"] == {"L": 30.0, "B": 60.0, "L_over_B": 0.5, "leeward_Cp": -0.5, "windward_Cp": 0.8}
+    assert plan["x"] == {"L": 60.0, "B": 30.0, "L_over_B": 2.0, "leeward_Cp": -0.3, "windward_Cp": 0.8}
+    assert plan["y"] == {"L": 30.0, "B": 60.0, "L_over_B": 0.5, "leeward_Cp": -0.5, "windward_Cp": 0.8}
     qh = 0.00256 * 0.83 * 115.0 ** 2  # psf
-    assert res.data["wind_story_forces"]["X"][3] == pytest.approx(KD_G * 1.1 * qh * 600.0 / 1000.0, rel=0.006)
-    assert res.data["wind_story_forces"]["Y"][3] == pytest.approx(KD_G * 1.3 * qh * 600.0 / 1000.0, rel=0.006)
+    assert res.data["wind_story_forces"]["x"][3] == pytest.approx(KD_G * 1.1 * qh * 600.0 / 1000.0, rel=0.006)
+    assert res.data["wind_story_forces"]["y"][3] == pytest.approx(KD_G * 1.3 * qh * 600.0 / 1000.0, rel=0.006)
 
 
 def test_the_result_reports_kd_g_kzt_ke_with_their_sources_and_the_rigid_assumption():
@@ -156,7 +156,7 @@ def test_the_result_reports_kd_g_kzt_ke_with_their_sources_and_the_rigid_assumpt
                               ground_elevation_factor_ke=0.96)
     assert stated.ok, stated.error
     assert stated.data["wind_factors"]["K_zt"] == {"value": 1.2, "source": "given"}
-    assert stated.data["wind_base_shear"]["X"] == pytest.approx(1.2 * 0.96 * res.data["wind_base_shear"]["X"])
+    assert stated.data["wind_base_shear"]["x"] == pytest.approx(1.2 * 0.96 * res.data["wind_base_shear"]["x"])
     assert {d.name for d in project.defaults_applied} >= {"exposure_category"}
     assert not {d.name for d in project.defaults_applied} & {"topographic_factor_kzt", "ground_elevation_factor_ke"}
     refused = apply_wind_loads(project, wind_speed=115.0, tributary_width=30.0, topographic_factor_kzt=0.8)
@@ -168,7 +168,7 @@ def test_a_plane_frame_without_plan_extent_is_refused():
     res = apply_wind_loads(project, wind_speed=40.0, tributary_width=6.0)
     assert not res.ok and "no plan extent along" in res.error.message and "Fig. 27.3-1" in res.error.message
     assert "building_width" in res.error.message
-    assert not any(lc.load_type == "wind" for lc in project.model.load_cases)
+    assert not any(lc.load_type == "wind" for lc in project.model.load_patterns)
 
 
 def test_a_2d_frame_with_building_width_gives_hand_l_over_b_cp_and_story_forces():
@@ -178,23 +178,23 @@ def test_a_2d_frame_with_building_width_gives_hand_l_over_b_cp_and_story_forces(
     res = apply_wind_loads(project, wind_speed=115.0, tributary_width=30.0, building_width=30.0)
     assert res.ok, res.error
     assert res.data["wind_plan"] == {
-        "X": {"L": 60.0, "B": 30.0, "L_over_B": 2.0, "leeward_Cp": -0.3, "windward_Cp": 0.8}
+        "x": {"L": 60.0, "B": 30.0, "L_over_B": 2.0, "leeward_Cp": -0.3, "windward_Cp": 0.8}
     }
     q_per_kz = 0.00256 * 115.0 ** 2 / 1000.0
     hand = _hand_forces(q_per_kz, KZ_B, -0.3, 30.0 * 20.0)
-    assert res.data["wind_story_forces"]["X"] == pytest.approx(hand, rel=0.006)
-    assert res.data["wind_story_forces"]["X"] == pytest.approx({1: 10.934, 2: 12.343, 3: 13.400}, rel=0.006)
-    assert res.data["wind_base_shear"]["X"] == pytest.approx(sum(hand.values()), rel=0.006)
+    assert res.data["wind_story_forces"]["x"] == pytest.approx(hand, rel=0.006)
+    assert res.data["wind_story_forces"]["x"] == pytest.approx({1: 10.934, 2: 12.343, 3: 13.400}, rel=0.006)
+    assert res.data["wind_base_shear"]["x"] == pytest.approx(sum(hand.values()), rel=0.006)
 
     # Wide building_width = 120 ft -> L/B = 0.5 -> leeward Cp = -0.5
     wide = apply_wind_loads(_frame("kip, ft", dimension="2d"), wind_speed=115.0, tributary_width=30.0,
                             building_width=120.0)
     assert wide.ok, wide.error
-    assert wide.data["wind_plan"]["X"] == {
+    assert wide.data["wind_plan"]["x"] == {
         "L": 60.0, "B": 120.0, "L_over_B": 0.5, "leeward_Cp": -0.5, "windward_Cp": 0.8
     }
     hand_wide = _hand_forces(q_per_kz, KZ_B, -0.5, 30.0 * 20.0)
-    assert wide.data["wind_story_forces"]["X"] == pytest.approx(hand_wide, rel=0.006)
+    assert wide.data["wind_story_forces"]["x"] == pytest.approx(hand_wide, rel=0.006)
 
     # 3D frame with plan extent in both directions refuses building_width
     frame3d = _frame("kip, ft", dimension="3d")

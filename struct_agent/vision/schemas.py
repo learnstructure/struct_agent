@@ -22,7 +22,7 @@ class GridLineDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     label: str = Field(description="Grid mark label, e.g. '1', '2', '3' or 'A', 'B', 'C'")
-    direction: Literal["X", "Y"] = Field(description="Direction of grid line or axis perpendicular to it")
+    direction: Literal["x", "y"] = Field(description="Global direction of the grid line, or of the axis perpendicular to it (lower case)")
     spacing_to_next: float = Field(default=0.0, description="Span distance to the next adjacent grid line in the draft's length unit")
     coordinate: Optional[float] = Field(default=None, description="Explicit coordinate offset along axis (optional)")
 
@@ -90,8 +90,8 @@ class FloorPlanDraft(BaseModel):
     cover: Optional[float] = Field(default=None, description=f"Clear cover in model length units (default {value_text(D.COVER)})")
     dead_load: float = Field(default=0.0, description="Line dead load on every beam (force/length; 0 = none, use apply_gravity_loads)")
     live_load: float = Field(default=0.0, description="Line live load on every beam (force/length; 0 = none, use apply_gravity_loads)")
-    dead_case: str = Field(default="DEAD", description="Dead load case name")
-    live_case: str = Field(default="LIVE", description="Live load case name")
+    dead_case: str = Field(default="DEAD", description="Dead load pattern name")
+    live_case: str = Field(default="LIVE", description="Live load pattern name")
     rigid_diaphragm: Optional[Union[bool, str]] = Field(
         default=None,
         description="Rigid floor diaphragm option (None/'auto' checks ASCE 7-22 §12.3.1.2, False opts out, True forces rigid Z diaphragms)",
@@ -124,7 +124,7 @@ def normalize_floor_plan_dict(raw: dict) -> FloorPlanDraft:
             grids_x.append(
                 GridLineDraft(
                     label=str(item.get("name") or item.get("label") or ""),
-                    direction="X",
+                    direction="x",
                     spacing_to_next=float(item.get("spacing_to_next") or item.get("spacing") or 0.0),
                     coordinate=float(item["coordinate"]) if ("coordinate" in item and item["coordinate"] is not None) else None,
                 )
@@ -140,7 +140,7 @@ def normalize_floor_plan_dict(raw: dict) -> FloorPlanDraft:
             grids_y.append(
                 GridLineDraft(
                     label=str(item.get("name") or item.get("label") or ""),
-                    direction="Y",
+                    direction="y",
                     spacing_to_next=float(item.get("spacing_to_next") or item.get("spacing") or 0.0),
                     coordinate=float(item["coordinate"]) if ("coordinate" in item and item["coordinate"] is not None) else None,
                 )

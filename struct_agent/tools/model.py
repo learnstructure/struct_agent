@@ -637,10 +637,8 @@ def create_frame_model(
             validate_structural_model(model)
 
             project_title = title or f"3D {bays_x}x{bays_y} Frame ({num_stories} Stories)"
-            project = Project(model=model)
+            project = Project(model=model, units=active_units)
             project.metadata.title = project_title
-            if active_units:
-                project.units = active_units
             if author:
                 project.metadata.author = author
             project.defaults_applied = list(applied)
@@ -652,7 +650,7 @@ def create_frame_model(
                     "project": project,
                     "messages": mass_lines,
                     "title": project.metadata.title,
-                    "units": active_units.short_label if active_units else "kN, m",
+                    "units": active_units.short_label,
                     "n_nodes": len(nodes),
                     "n_elements": len(elements),
                     "n_columns": (bays_x + 1) * (bays_y + 1) * num_stories,
@@ -734,10 +732,8 @@ def create_frame_model(
         )
 
         project_title = title or f"{eff_bays_x}-Bay {num_stories}-Story Frame"
-        project = Project(model=model)
+        project = Project(model=model, units=active_units)
         project.metadata.title = project_title
-        if active_units:
-            project.units = active_units
         if author:
             project.metadata.author = author
         project.defaults_applied = list(applied)
@@ -749,7 +745,7 @@ def create_frame_model(
                 "project": project,
                 "messages": mass_lines,
                 "title": project.metadata.title,
-                "units": active_units.short_label if active_units else "kN, m",
+                "units": active_units.short_label,
                 "n_nodes": len(nodes),
                 "n_elements": len(elements),
                 "n_columns": (eff_bays_x + 1) * num_stories,
@@ -869,25 +865,22 @@ def create_project(
     if refused is not None:
         return refused
 
-    project = Project(model=model_obj)
+    if units is not None:
+        active_u = parse_units(units) if isinstance(units, (str, dict)) else units
+    elif isinstance(given, dict) and "units" in given:
+        active_u = parse_units(given["units"])
+    else:
+        # No units stated: the conventional unit system of defaults.py, reported (parse_model_dict has already
+        # recorded it for a model dictionary)
+        active_u = parse_units(defaults.UNITS.value)
+        if not any(d.name == defaults.UNITS.name for d in applied):
+            applied.append(defaults.UNITS.record())
+    project = Project(model=model_obj, units=active_u)
     project.defaults_applied = list(applied)
     if title:
         project.metadata.title = title
     if author:
         project.metadata.author = author
-
-    if units is not None:
-        active_u = parse_units(units) if isinstance(units, (str, dict)) else units
-        project.units = active_u
-    elif isinstance(given, dict) and "units" in given:
-        project.units = parse_units(given["units"])
-    else:
-        # No units stated: the conventional unit system of defaults.py, reported (parse_model_dict has already
-        # recorded it for a model dictionary)
-        project.units = parse_units(defaults.UNITS.value)
-        if not any(d.name == defaults.UNITS.name for d in applied):
-            applied.append(defaults.UNITS.record())
-            project.defaults_applied = list(applied)
 
     out_data: Dict[str, Any] = {
         "project": project,
@@ -1070,7 +1063,7 @@ def inspect_project(project: Project) -> ToolResult:
         "n_materials": len(model.materials),
         "n_sections": len(model.sections),
         "n_supports": len(model.supports),
-        "n_load_cases": len(model.load_cases),
+        "n_load_patterns": len(model.load_patterns),
         "n_load_combinations": len(model.load_combinations),
         "n_analysis_cases": len(model.analysis_cases),
         "n_analysis_results": len(project.analysis_results),
@@ -1080,10 +1073,10 @@ def inspect_project(project: Project) -> ToolResult:
                       **{dim: getattr(sec, dim) for dim in _SECTION_DIMENSIONS[sec.type]}}
                      for sec in model.sections],
         "materials": [_material_summary(m) for m in model.materials],
-        "load_cases": [{"id": lc.id, "load_type": lc.load_type,
+        "load_patterns": [{"id": lc.id, "load_type": lc.load_type,
                         "n_loads": len(lc.point_loads) + len(lc.element_loads) + len(lc.element_point_loads)
                         + len(lc.area_loads) + len(lc.shell_loads),
-                        "self_weight_multiplier": lc.self_weight_multiplier} for lc in model.load_cases],
+                        "self_weight_multiplier": lc.self_weight_multiplier} for lc in model.load_patterns],
         "load_combination_ids": [c.id for c in model.load_combinations],
         "analysis_case_ids": [ac.id for ac in model.analysis_cases],
     }

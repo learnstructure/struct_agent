@@ -111,9 +111,9 @@ def test_asce7_12_9_1_1_independent_hand_calculation_and_basic_rule_note():
     assert check["basic_100pct_checked"] is False
     assert "100%" in check["basic_rule_note"] and "not checked" in check["basic_rule_note"].lower()
     assert "rigid mode" in check["basic_rule_note"].lower()
-    assert list(check["directions"]) == ["X"]
+    assert list(check["directions"]) == ["x"]
     assert check["all_directions_met"] is True
-    dx = check["directions"]["X"]
+    dx = check["directions"]["x"]
     assert dx["first_mode_reaching_90pct"] == 3
     assert dx["last_mode"] == 4
     assert abs(dx["cumulative"] - 0.95) < 1e-12
@@ -127,7 +127,7 @@ def test_asce7_12_9_1_1_independent_hand_calculation_and_basic_rule_note():
     part_fail = modal_participation(proj, modes_not_met)
     check_fail = part_fail["asce7_12_9_1_1"]
     assert check_fail["all_directions_met"] is False
-    dx_fail = check_fail["directions"]["X"]
+    dx_fail = check_fail["directions"]["x"]
     assert dx_fail["first_mode_reaching_90pct"] is None
     assert dx_fail["last_mode"] == 2
     assert abs(dx_fail["cumulative"] - 0.89) < 1e-12
@@ -140,24 +140,24 @@ def test_asce7_12_9_1_1_2d_frame_met_and_not_met():
     res_low = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M2D_LOW", analysis_type="modal", num_modes=1)
     assert res_low.ok, res_low.error
     c_low = res_low.data["asce7_12_9_1_1"]
-    assert list(c_low["directions"]) == ["X"]
+    assert list(c_low["directions"]) == ["x"]
     assert c_low["basic_100pct_checked"] is False
     assert c_low["all_directions_met"] is False
-    assert c_low["directions"]["X"]["first_mode_reaching_90pct"] is None
-    assert c_low["directions"]["X"]["exception_90pct_met"] is False
+    assert c_low["directions"]["x"]["first_mode_reaching_90pct"] is None
+    assert c_low["directions"]["x"]["exception_90pct_met"] is False
     modes_low = proj.analysis_results["M2D_LOW"].modal_result.modes
-    assert abs(c_low["directions"]["X"]["cumulative"] - sum(m.mass_participation_x for m in modes_low)) < 1e-12
+    assert abs(c_low["directions"]["x"]["cumulative"] - sum(m.mass_participation_x for m in modes_low)) < 1e-12
 
     # 8 modes on a 4-story frame carries >= 90% X mass
     res_ok = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M2D_OK", analysis_type="modal", num_modes=8)
     assert res_ok.ok, res_ok.error
     c_ok = res_ok.data["asce7_12_9_1_1"]
-    assert list(c_ok["directions"]) == ["X"]
+    assert list(c_ok["directions"]) == ["x"]
     assert c_ok["all_directions_met"] is True
-    assert c_ok["directions"]["X"]["exception_90pct_met"] is True
-    assert 1 <= c_ok["directions"]["X"]["first_mode_reaching_90pct"] <= 8
+    assert c_ok["directions"]["x"]["exception_90pct_met"] is True
+    assert 1 <= c_ok["directions"]["x"]["first_mode_reaching_90pct"] <= 8
     modes_ok = proj.analysis_results["M2D_OK"].modal_result.modes
-    assert abs(c_ok["directions"]["X"]["cumulative"] - sum(m.mass_participation_x for m in modes_ok)) < 1e-12
+    assert abs(c_ok["directions"]["x"]["cumulative"] - sum(m.mass_participation_x for m in modes_ok)) < 1e-12
 
 
 def test_asce7_12_9_1_1_3d_frame_met_and_not_met():
@@ -166,7 +166,7 @@ def test_asce7_12_9_1_1_3d_frame_met_and_not_met():
     res_low = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M3D_LOW", analysis_type="modal", num_modes=2)
     assert res_low.ok, res_low.error
     c_low = res_low.data["asce7_12_9_1_1"]
-    assert list(c_low["directions"]) == ["X", "Y"]
+    assert list(c_low["directions"]) == ["x", "y"]
     assert c_low["basic_100pct_checked"] is False
     assert c_low["all_directions_met"] is False
 
@@ -174,11 +174,11 @@ def test_asce7_12_9_1_1_3d_frame_met_and_not_met():
     res_ok = run_analysis(proj, mass_source="MS_ASCE7", analysis_case_id="M3D_OK", analysis_type="modal", num_modes=12)
     assert res_ok.ok, res_ok.error
     c_ok = res_ok.data["asce7_12_9_1_1"]
-    assert list(c_ok["directions"]) == ["X", "Y"]
+    assert list(c_ok["directions"]) == ["x", "y"]
     assert c_ok["basic_100pct_checked"] is False
     assert c_ok["all_directions_met"] is True
     modes_ok = proj.analysis_results["M3D_OK"].modal_result.modes
-    for axis, key in (("X", "mass_participation_x"), ("Y", "mass_participation_y")):
+    for axis, key in (("x", "mass_participation_x"), ("y", "mass_participation_y")):
         d = c_ok["directions"][axis]
         assert d["exception_90pct_met"] is True
         assert 1 <= d["first_mode_reaching_90pct"] <= len(modes_ok)

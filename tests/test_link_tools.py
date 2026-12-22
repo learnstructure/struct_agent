@@ -89,7 +89,7 @@ def test_import_sap2000_with_self_weight(fixtures_dir):
     assert res.ok
     project = res.data["project"]
     # Element loads should have been augmented with self-weight
-    dead_case = next(lc for lc in project.model.load_cases if lc.id == "DEAD")
+    dead_case = next(lc for lc in project.model.load_patterns if lc.id == "DEAD")
     assert len(dead_case.element_loads) >= 1
     assert dead_case.self_weight_multiplier == 1.0
 
@@ -286,7 +286,7 @@ def test_verification_preflight_receives_design_criteria(program, tmp_path):
     project.model.analysis_cases = [
         ModalAnalysis(id="MODAL", num_modes=3, mass_source_id="MS_ASCE7"),
         ResponseSpectrumAnalysis(
-            id="RSX", direction="X", modal_case_id="MODAL",
+            id="RSX", direction="x", modal_case_id="MODAL",
             spectrum="design", design_level=True, spectrum_scale=1.0,
         ),
     ]
@@ -417,7 +417,7 @@ def test_verify_with_csi_refuses_when_sap2000_absent(tmp_path):
 def test_verify_with_csi_refuses_unsupported_push_objects_before_sap2000_check(tmp_path):
     from struct_core import (
         ElasticMaterial,
-        LoadCase,
+        LoadPattern,
         Node,
         PointLoad,
         Project,
@@ -435,7 +435,7 @@ def test_verify_with_csi_refuses_unsupported_push_objects_before_sap2000_check(t
         sections=[RectangularSection(id="S1", material_id="M1", b=0.2, h=0.2)],
         elements=[TrussElement(id="T1", start_node="1", end_node="2", section_id="S1")],
         supports=[Support(node_id="1", ux=True, uy=True), Support(node_id="2", uy=True)],
-        load_cases=[LoadCase(id="DEAD", point_loads=[PointLoad(node_id="2", fx=10.0)])],
+        load_patterns=[LoadPattern(id="DEAD", load_type="dead", point_loads=[PointLoad(node_id="2", fx=10.0)])],
     )
     proj = Project(model=model, units="kN, m")
 
@@ -448,7 +448,7 @@ def test_verify_with_csi_refuses_unsupported_push_objects_before_sap2000_check(t
 def test_verify_with_csi_refuses_shell_models_before_sap2000_check(tmp_path):
     from struct_core import (
         ElasticMaterial,
-        LoadCase,
+        LoadPattern,
         Node,
         Project,
         ShellElement,
@@ -472,7 +472,7 @@ def test_verify_with_csi_refuses_shell_models_before_sap2000_check(tmp_path):
         shell_sections=[ShellSection(id="SH1", material_id="M1", thickness=0.2)],
         shell_elements=[ShellElement(id="A1", node_ids=["1", "2", "3", "4"], section_id="SH1")],
         supports=[Support(node_id="1", ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],
-        load_cases=[LoadCase(id="DEAD")],
+        load_patterns=[LoadPattern(load_type="dead", id="DEAD")],
     )
     proj = Project(model=model, units="kN, m")
 

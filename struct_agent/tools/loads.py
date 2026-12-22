@@ -15,8 +15,8 @@ from .mass_sources import keeps_generated_mass_source
 
 
 def _has_eccentric_seismic_cases(model: Any) -> bool:
-    """Return True if ``model.load_cases`` contains any eccentric seismic load case."""
-    for lc in getattr(model, "load_cases", None) or []:
+    """Return True if ``model.load_patterns`` contains any eccentric seismic load pattern."""
+    for lc in getattr(model, "load_patterns", None) or []:
         ecc_ratio = getattr(lc, "eccentricity_ratio", None)
         ecc_axis = getattr(lc, "eccentricity_axis", None)
         ecc_sign = getattr(lc, "eccentricity_sign", None)
@@ -113,7 +113,7 @@ def apply_gravity_loads(
     Returns
     -------
     ToolResult
-        Success result with load cases information, or structured AgentError.
+        Success result with load patterns information, or structured AgentError.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -263,17 +263,17 @@ _MAX_FLOOR_PRESSURE_KPA = 50.0
 
 
 def _case_total(project: Any, case_id: str) -> float:
-    """Total vertical load of one load case (sum of its loads, in the model force unit)."""
+    """Total vertical load of one load pattern (sum of its loads, in the model force unit)."""
     from struct_core import vertical_axis
     from struct_link.compare import model_applied_resultant
 
     # Report the stored gravity takeoff. Between resizing and the next analysis
     # the generated loads still describe the previous sections (D9).
     model = project.model
-    case = next((lc for lc in model.load_cases if lc.id == case_id), None)
+    case = next((lc for lc in model.load_patterns if lc.id == case_id), None)
     if case is not None and any(load.self_weight_origin for load in (*case.element_loads, *case.shell_loads)):
         stored = case.model_copy(update={"self_weight_multiplier": 0.0})
-        model = model.model_copy(update={"load_cases": [stored]})
+        model = model.model_copy(update={"load_patterns": [stored]})
     resultant = model_applied_resultant(model, case_id)
     if resultant is None:
         raise ValueError(f"Unknown gravity pattern {case_id!r}.")
@@ -313,7 +313,7 @@ def apply_seismic_loads(
     period T is T_a (§12.8.2.1) unless ``custom_period`` (s) or ``period_modal_case_id`` (a ModalAnalysis case, run
     first: the period of the mode with the largest mass participation in the direction) is given; either is limited
     to C_u T_a (§12.8.2), and the result says so. ``seismic_base_shear`` and ``seismic_story_forces`` are directional
-    dictionaries (``{"X": ...}`` in 2D or one direction, ``{"X": ..., "Y": ...}`` in 3D ``direction="both"``).
+    dictionaries (``{"x": ...}`` in 2D or one direction, ``{"x": ..., "y": ...}`` in 3D ``direction="both"``).
     ``seismic_case_id`` names the target pattern (``EQ_X``/``EQ_Y`` when omitted; with ``direction="both"`` the ID
     gets the suffixes ``_X`` and ``_Y``).
     """
@@ -347,7 +347,7 @@ def apply_seismic_loads(
     from struct_load import detect_model_dimensionality
 
     is_3d = detect_model_dimensionality(project.model) == "3d"
-    dir_choice = str(direction or "").strip().lower()
+    dir_choice = direction
     if dir_choice not in ("both", "x", "y"):
         return refuse(f"direction must be 'x', 'y', or 'both', got {direction!r}.")
     if dir_choice == "y" and not is_3d:
@@ -398,18 +398,17 @@ def apply_seismic_loads(
 
     from struct_load.engine.target_patterns import check_target_patterns, directional_case_ids, seismic_targets
 
-    upper = [d.upper() for d in active_dirs]
-    target_by_dir = {d.lower(): cid for d, cid in directional_case_ids(seismic_case_id, "EQ", upper).items()}
+    target_by_dir = directional_case_ids(seismic_case_id, "EQ", list(active_dirs))
     work = work_copy(project)
     gen_messages: list[str] = []
     elf_by_dir: dict[str, Any] = {}
     periods: dict[str, Any] = {}
     try:
-        plan = check_target_patterns(work.model, seismic_targets({d.upper(): c for d, c in target_by_dir.items()},
+        plan = check_target_patterns(work.model, seismic_targets(dict(target_by_dir),
                                                           include_torsion), ignore_case=False, existing_loads=existing_loads)
         modal = modal_periods(work, period_modal_case_id) if period_modal_case_id is not None else None
         for d in active_dirs:
-            elf_by_dir[d.upper()], periods[d.upper()] = generate_elf_direction(
+            elf_by_dir[d], periods[d] = generate_elf_direction(
                 work, inputs, d, target_by_dir[d], include_torsion=include_torsion,
                 eccentricity_ratio=eff_ecc if include_torsion else None, modal=modal, messages=gen_messages,
                 existing_loads=existing_loads,
@@ -421,16 +420,16 @@ def apply_seismic_loads(
 
     # Write the generated patterns to the project: centered ones first, then the eccentric ones, as one change
     centered_ids = [target_by_dir[d] for d in active_dirs]
-    work_by_id = {str(lc.id): lc for lc in work.model.load_cases}
-    eccentric_ids = [str(lc.id) for cid in centered_ids for lc in work.model.load_cases
+    work_by_id = {str(lc.id): lc for lc in work.model.load_patterns}
+    eccentric_ids = [str(lc.id) for cid in centered_ids for lc in work.model.load_patterns
                      if lc.elf_record is not None and lc.elf_record.base_case_id == cid]
     for cid in centered_ids + eccentric_ids:
         new = work_by_id[cid]
-        index = next((i for i, lc in enumerate(project.model.load_cases) if str(lc.id) == cid), None)
+        index = next((i for i, lc in enumerate(project.model.load_patterns) if str(lc.id) == cid), None)
         if index is None:
-            project.model.load_cases.append(new)
+            project.model.load_patterns.append(new)
         else:
-            project.model.load_cases[index] = new
+            project.model.load_patterns[index] = new
     centered_cases = [work_by_id[c] for c in centered_ids]
 
     results_data: dict[str, Any] = {}
@@ -450,7 +449,7 @@ def apply_seismic_loads(
             "S1 was not given, so the Cs lower bound 0.5 S1/(R/Ie) of ASCE 7-22 Eq. 12.8-7 "
             "(required where S1 >= 0.6) was not evaluated."
         )
-    for d, cid in zip(upper, centered_ids):
+    for d, cid in zip(active_dirs, centered_ids):
         note = period_message(cid, periods[d])
         if note:
             tool_messages.append(note)
@@ -507,8 +506,8 @@ def apply_wind_loads(
     ``building_width`` (model length unit, normal to the frame's plane) on planar models; ``building_width`` is
     refused for models with plan extent in both horizontal directions. ``wind_case_id`` names the target pattern
     (``Wind_X``/``Wind_Y`` when omitted; with ``direction="both"`` the ID gets the suffixes ``_X`` and ``_Y``). Seismic
-    patterns are not touched. ``wind_base_shear`` and ``wind_story_forces`` are directional dictionaries (``{"X": ...}``
-    or ``{"X": ..., "Y": ...}``), as those of ``apply_seismic_loads``.
+    patterns are not touched. ``wind_base_shear`` and ``wind_story_forces`` are directional dictionaries (``{"x": ...}``
+    or ``{"x": ..., "y": ...}``), as those of ``apply_seismic_loads``.
     """
     from struct_load.codes.asce7_wind import GUST_FACTOR_RIGID, GUST_FACTOR_SOURCE, KD_MWFRS_BUILDINGS, KD_SOURCE
 
@@ -549,7 +548,7 @@ def apply_wind_loads(
         return refuse(str(exc))
     speed_used = convert_wind_speed(speed, given_unit, read_unit)
 
-    dir_choice = str(direction or "").strip().lower()
+    dir_choice = direction
     if dir_choice not in ("both", "x", "y"):
         return refuse(f"direction must be 'x', 'y', or 'both', got {direction!r}.")
     if dir_choice == "y" and detect_model_dimensionality(project.model) != "3d":
@@ -601,7 +600,7 @@ def apply_wind_loads(
     except Exception as exc:
         return refuse(f"Failed to apply wind loads: {exc}", "load_generation_failure")
     cases = w_result if isinstance(w_result, list) else [w_result]
-    by_dir = wind_res if isinstance(wind_res, dict) else {str(cases[0].direction).upper(): wind_res}
+    by_dir = wind_res if isinstance(wind_res, dict) else {cases[0].direction: wind_res}
 
     results_data: dict[str, Any] = {}
     if len(cases) > 1:
@@ -832,7 +831,7 @@ def apply_roof_loads(
 
     data: dict[str, Any] = {
         "cases_created": list(created.keys()),
-        "load_case_ids": [c.id for c in created.values()],
+        "pattern_ids": [c.id for c in created.values()],
     }
     if "snow" in created and created["snow"].snow_record is not None:
         snow_rec = created["snow"].snow_record
@@ -987,7 +986,7 @@ def generate_load_combinations(
     reduce_live_in_seismic: bool = False,
 ) -> ToolResult:
     """
-    Scan existing load cases in the project model and generate standard factored load combinations.
+    Scan existing load patterns in the project model and generate standard factored load combinations.
     Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect
     from ``Project.seismic_criteria`` per ASCE 7-22 Section 12.4 and Section 12.5.1.2(a) (p. 122).
 
@@ -1070,7 +1069,7 @@ def apply_self_weight(
     self_weight_multiplier: Optional[float] = None,
 ) -> ToolResult:
     """
-    Materialize member self-weight distributed loads for any load case where self_weight_multiplier > 0.
+    Materialize member self-weight distributed loads for any load pattern where self_weight_multiplier > 0.
     """
     if project is None or getattr(project, "model", None) is None:
         return ToolResult.failure(
@@ -1104,14 +1103,14 @@ def apply_self_weight(
             ),
         )
 
-    n_loads = sum(len(lc.element_loads) for lc in project.model.load_cases)
+    n_loads = sum(len(lc.element_loads) for lc in project.model.load_patterns)
     return ToolResult.success(
         "apply_self_weight",
         data={
-            "n_load_cases": len(project.model.load_cases),
+            "n_load_patterns": len(project.model.load_patterns),
             "total_element_loads": n_loads,
             "patterns": [{"id": lc.id, "self_weight_multiplier": lc.self_weight_multiplier}
-                         for lc in project.model.load_cases],
+                         for lc in project.model.load_patterns],
         },
         next_suggested_stage="LOADS_APPLIED",
     )
@@ -1237,7 +1236,7 @@ def define_mass_source(
     name : str, optional
         Identifier for this mass source definition. Omitted: 'MS_ASCE7' with ``asce7_auto``, else 'Default'.
     factors : dict[str, float], optional
-        Load case factors converting load to mass (e.g. {"DEAD": 1.0, "STORAGE_LIVE": 0.25, "PARTITION": 1.0}).
+        Load pattern factors converting load to mass (e.g. {"DEAD": 1.0, "STORAGE_LIVE": 0.25, "PARTITION": 1.0}).
         Note: Per ASCE 7-22 Section 12.7.2, 25% live load factor applies strictly to storage areas;
         general floor live load (office, residential, school) is 0% in seismic weight. An ID that names no
         load pattern of the model is refused. With ``asce7_auto`` they replace the automatic factors of those
@@ -1265,9 +1264,9 @@ def define_mass_source(
     ToolResult
         Success result with directional ``seismic_weight`` (seismic_weight: the effective seismic weight W of
         ASCE 7-22 §12.7.2 per horizontal direction, computed from the selected mass source above the base:
-        the dead load plus only the load cases the mass source includes (storage live at 25%, partitions,
+        the dead load plus only the load patterns the mass source includes (storage live at 25%, partitions,
         permanent equipment, snow at 15% where p_f > 45 psf, roof-garden loads). A §12.7.2 item without a
-        load case in the mass source is not included. It is not total_dead_load.), ``total_mass``, and
+        load pattern in the mass source is not included. It is not total_dead_load.), ``total_mass``, and
         ``story_masses`` (``{"X": ...}`` in 2D, ``{"X": ..., "Y": ...}`` in 3D), plus ``center_of_mass``,
         or structured AgentError.
     """
@@ -1292,7 +1291,7 @@ def define_mass_source(
             ),
         )
 
-    pattern_ids = {lc.id for lc in project.model.load_cases}
+    pattern_ids = {lc.id for lc in project.model.load_patterns}
     unknown = [lc_id for lc_id in (factors or {}) if lc_id not in pattern_ids]
     if unknown:
         return ToolResult.failure(
@@ -1335,9 +1334,9 @@ def define_mass_source(
                 messages=messages,
             )
             if factors:
-                existing_f = {f.load_case_id: f for f in ms.factors}
+                existing_f = {f.pattern_id: f for f in ms.factors}
                 for lc_id, f_val in factors.items():
-                    existing_f[lc_id] = MassSourceFactor(load_case_id=lc_id, factor=float(f_val))
+                    existing_f[lc_id] = MassSourceFactor(pattern_id=lc_id, factor=float(f_val))
                 ms.factors = list(existing_f.values())
                 messages.append(
                     f"The given factors {factors} replace the automatic §12.7.2 factors of those load patterns, "
@@ -1347,7 +1346,7 @@ def define_mass_source(
             factor_objs = []
             if factors:
                 for lc_id, f in factors.items():
-                    factor_objs.append(MassSourceFactor(load_case_id=lc_id, factor=float(f)))
+                    factor_objs.append(MassSourceFactor(pattern_id=lc_id, factor=float(f)))
 
             ms = MassSource(
                 id=name,
@@ -1389,7 +1388,7 @@ def define_mass_source(
             "total_mass": dict(eval_res.total_mass),
             "center_of_mass": eval_res.center_of_mass,
             "story_masses": {d: dict(sm) for d, sm in eval_res.story_masses.items()},
-            "factors": {f.load_case_id: f.factor for f in ms.factors},
+            "factors": {f.pattern_id: f.factor for f in ms.factors},
             "generated": ms.generated_by is not None,
             **({"messages": messages} if messages else {}),
         },

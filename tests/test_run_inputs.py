@@ -39,7 +39,7 @@ def test_curve_repeat_and_replacement():
     assert first.case_fingerprint == spectrum(p, USER_SPECTRUM).case_fingerprint
 
 
-@pytest.mark.parametrize("option", [{"spectrum_scale": 1.1}, {"damping_ratio": 0.03}, {"combination": "SRSS"}])
+@pytest.mark.parametrize("option", [{"spectrum_scale": 1.1}, {"damping_ratio": 0.03}, {"modal_combination": "SRSS"}])
 def test_every_rsa_output(option):
     p = frame()
     old = spectrum(p, USER_SPECTRUM)
@@ -235,7 +235,7 @@ def test_modal_modes_independent_of_rsa():
 def test_static_weight_and_pattern():
     p = frame()
     def run(pattern, weight):
-        assert run_analysis(p, load_case_id=pattern, include_self_weight=weight).ok
+        assert run_analysis(p, pattern_id=pattern, include_self_weight=weight).ok
         return p.analysis_results[pattern].case_fingerprint
     assert len({run("Dead", True), run("Dead", False), run("Live", True)}) == 3
 

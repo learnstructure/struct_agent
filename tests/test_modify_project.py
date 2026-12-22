@@ -247,11 +247,11 @@ def test_resizing_updates_stored_self_weight_at_the_next_analysis():
     col_id = next(s.id for s in project.model.sections if s.id.startswith("COL"))
     res = modify_project(project, sections=[{"id": col_id, "b": 0.6, "h": 0.6}])
     assert res.ok and "self_weight_updated_cases" not in res.data
-    dead = next(lc for lc in project.model.load_cases if lc.id == loads["dead_case_id"])
+    dead = next(lc for lc in project.model.load_patterns if lc.id == loads["dead_case_id"])
     from struct_agent.tools.analysis import run_analysis
     from struct_agent.tools.loads import _case_total
     assert _case_total(project, dead.id) == pytest.approx(sw_total, rel=1e-4)
-    run = run_analysis(project, load_case_id=dead.id)
+    run = run_analysis(project, pattern_id=dead.id)
     assert run.ok, run.error
     assert run.data["generated_loads"]["self_weight"] == {"case_ids": [dead.id], "changed": [dead.id]}
     sw = [dl for dl in dead.element_loads if dl.is_self_weight]

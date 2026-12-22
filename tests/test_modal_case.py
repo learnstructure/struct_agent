@@ -13,7 +13,7 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     ElasticMaterial,
-    LoadCase,
+    LoadPattern,
     MassSource,
     NodalMass,
     Node,
@@ -106,7 +106,7 @@ def _build_2d_frame_project(*, stories: int = 2) -> Project:
             RectangularSection(id="BEAM", material_id="C28", b=0.3, h=0.5),
         ],
         elements=elements,
-        load_cases=[LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)],
+        load_patterns=[LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0)],
     )
     project = Project(model=model, units="kN, m")
     # A hand-made model has no mass source (D17): the modeler defines the ASCE 7-22 §12.7.2 source. DEAD holds the
@@ -189,7 +189,7 @@ def _cantilever_project(
         materials=[ElasticMaterial(id="MAT", E=E, nu=0.2, rho=rho)],
         sections=[RectangularSection(id="COL", material_id="MAT", b=b, h=h)],
         elements=elements,
-        load_cases=[LoadCase(id="DEAD", load_type="dead")],
+        load_patterns=[LoadPattern(id="DEAD", load_type="dead")],
 
         mass_sources=[MassSource(id="MS1", include_element_mass=(mass_mode == "rho"), include_added_mass=True)],
     )
@@ -267,7 +267,7 @@ def test_define_and_delete_modal_analysis_case():
     assert res_elf.ok, res_elf.error
     proj.model.analysis_cases.append(
         ResponseSpectrumAnalysis(design_level=True,
-            id="RSA_X", direction="X", combination="CQC", damping_ratio=0.05,
+            id="RSA_X", direction="x", modal_combination="CQC", damping_ratio=0.05,
             modal_case_id="MODAL", spectrum="design", spectrum_scale=1.0,
         )
     )
@@ -277,7 +277,7 @@ def test_define_and_delete_modal_analysis_case():
     assert "EQ_X" in res_del_ref.error.message
 
     # Remove references, then delete succeeds
-    proj.model.load_cases = [lc for lc in proj.model.load_cases if lc.id != "EQ_X"]
+    proj.model.load_patterns = [lc for lc in proj.model.load_patterns if lc.id != "EQ_X"]
     proj.model.analysis_cases = [ac for ac in proj.model.analysis_cases if ac.id != "RSA_X"]
     res_del_ok = delete_analysis_case(proj, "MODAL")
     assert res_del_ok.ok, res_del_ok.error

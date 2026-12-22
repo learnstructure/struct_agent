@@ -153,7 +153,7 @@ def query_load_patterns(project: Project, read_report: ModelReadReport) -> Dict[
     v_axis = resolve_vertical_axis(model, is_3d=not is_2d)
     resolver = _StoryResolver.from_model(model, read_report)
 
-    lc_by_upper = {str(lc.id).upper(): lc for lc in model.load_cases}
+    lc_by_upper = {str(lc.id).upper(): lc for lc in model.load_patterns}
     elements_map = {str(el.id): el for el in model.elements}
     shells_map = {str(sh.id): sh for sh in model.shell_elements}
     shell_area_map, shell_axes_map = _shell_geometry_maps(model)
@@ -184,7 +184,7 @@ def query_load_patterns(project: Project, read_report: ModelReadReport) -> Dict[
             continue
         entries.append(_evaluate_imported_pattern(lp.name, lp.program_type, float(lp.self_weight_multiplier), lp.auto_load, lc, **ctx))
 
-    for lc in model.load_cases:
+    for lc in model.load_patterns:
         if str(lc.id).upper() not in seen_upper:
             entries.append(
                 _evaluate_imported_pattern(
@@ -234,7 +234,7 @@ def query_cases(project: Project, read_report: ModelReadReport) -> Dict[str, Any
                 ("combination", str),
                 ("damping_ratio", float),
                 ("scale_factor", float),
-                ("load_case_id", str),
+                ("pattern_id", str),
                 ("load_combination_id", str),
             ):
                 val = getattr(ac, attr, None)
@@ -289,7 +289,7 @@ def query_combinations(project: Project, read_report: ModelReadReport) -> Dict[s
 
     for c in model.load_combinations:
         if str(c.id).upper() not in seen_upper:
-            terms = [{"case_name": str(f.load_case_id), "scale_factor": float(f.factor)} for f in c.factors]
+            terms = [{"case_name": str(f.case_id), "scale_factor": float(f.factor)} for f in c.factors]
             entries.append(
                 {
                     "name": str(c.id),
@@ -326,7 +326,7 @@ def _serialize_core_mass_source(ms: Optional[Any]) -> Optional[Dict[str, Any]]:
         "include_element_mass": bool(ms.include_element_mass),
         "include_added_mass": bool(ms.include_added_mass),
         "lateral_only": bool(ms.lateral_only),
-        "factors": [{"load_case_id": str(f.load_case_id), "factor": float(f.factor)} for f in ms.factors],
+        "factors": [{"pattern_id": str(f.pattern_id), "factor": float(f.factor)} for f in ms.factors],
     }
 
 

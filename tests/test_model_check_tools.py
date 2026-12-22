@@ -11,7 +11,7 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     DroppedItem,
-    LoadCase,
+    LoadPattern,
     Metadata,
     ModelReadReport,
     Node,
@@ -46,7 +46,7 @@ def _sample_project(title: str = "open_demo") -> Project:
         materials=[mat],
         sections=[sec],
         supports=[Support(node_id=1, ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],
-        load_cases=[LoadCase(id="DEAD", name="DEAD", load_type="dead", self_weight_multiplier=1.0)],
+        load_patterns=[LoadPattern(id="DEAD", name="DEAD", load_type="dead", self_weight_multiplier=1.0)],
     )
     return Project(units=parse_units("kip, ft"),
         metadata=Metadata(title=title, ),

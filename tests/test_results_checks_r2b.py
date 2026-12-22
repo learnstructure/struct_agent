@@ -27,7 +27,7 @@ from struct_core import (
     AreaLoad,
     BeamElement,
     DroppedItem,
-    LoadCase,
+    LoadPattern,
     Node,
     NodeDisplacement,
     NodeResult,
@@ -72,7 +72,7 @@ def _ratio(name: str, story: str, ratio: Optional[float], step: Optional[float] 
                               source="program", step_type="Step By Step" if step else None, step_num=step)
 
 
-def _stability_project(*, pattern: Optional[ProgramLoadPattern] = None, live: Optional[LoadCase] = None,
+def _stability_project(*, pattern: Optional[ProgramLoadPattern] = None, live: Optional[LoadPattern] = None,
                        eqx_case_p_delta: Optional[bool] = False, tir: float = 1.1) -> Project:
     project = _project(patterns=[pattern or _pattern(cd=3.0)], status=list(_STATUS),
                        drifts=[_drift("EQX", "Story1", 0.01), _drift("EQX", "Story2", 0.0072)],
@@ -83,10 +83,10 @@ def _stability_project(*, pattern: Optional[ProgramLoadPattern] = None, live: Op
                           ProgramLoadPattern(name="LIVE", program_type="Live", self_weight_multiplier=0.0),
                           ProgramLoadPattern(name="ROOF", program_type="Roof Live", self_weight_multiplier=0.0)]
     inv.diaphragms = [ProgramDiaphragm(name="D1", rigidity="rigid", assigned_to="joints", assignment_count=2)]
-    project.model.load_cases = [
-        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
-        live or LoadCase(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=-2.4, load_type="live")]),
-        LoadCase(id="ROOF", load_type="roof_live", area_loads=[AreaLoad(pressure=-1.0, load_type="roof_live")])]
+    project.model.load_patterns = [
+        LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
+        live or LoadPattern(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=-2.4, load_type="live")]),
+        LoadPattern(id="ROOF", load_type="roof_live", area_loads=[AreaLoad(pressure=-1.0, load_type="roof_live")])]
     rr = project.results_read_report
     rr.story_forces = [_force("DEAD", "Story1", 2000.0), _force("DEAD", "Story2", 1000.0),
                        _force("LIVE", "Story1", 400.0), _force("LIVE", "Story2", 200.0),
@@ -362,26 +362,26 @@ def test_rc05_beta_given_and_checked_against_omega_0():
     (-4.79, (2000 + 0.2 * 400) * 0.01 / 100),   # 4.79 kN/m2 (100.04 psf) is the limit as stated in SI: 0.4 L_0
 ])
 def test_rc05_live_load_intensity(pressure: float, theta_1: float):
-    live = LoadCase(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=pressure, load_type="live")])
+    live = LoadPattern(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=pressure, load_type="live")])
     error = run_results_checks(_stability_project(live=live), ["RC05"]).findings[0]
     assert f"Story1 ({theta_1:.4g})" in error.message
 
 
 @pytest.mark.parametrize("live, text", [
-    (LoadCase(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=-2.4, load_type="live"),
+    (LoadPattern(id="LIVE", load_type="live", area_loads=[AreaLoad(pressure=-2.4, load_type="live"),
                                                          AreaLoad(pressure=-6.0, load_type="live")]),
      "both above and not above 100 psf"),
-    (LoadCase(id="LIVE", load_type="live", point_loads=[PointLoad(node_id="01", fz=-10.0)]),
+    (LoadPattern(id="LIVE", load_type="live", point_loads=[PointLoad(node_id="01", fz=-10.0)]),
      "has loads other than uniform area loads"),
 ])
-def test_rc05_live_intensity_not_stated(live: LoadCase, text: str):
+def test_rc05_live_intensity_not_stated(live: LoadPattern, text: str):
     report = run_results_checks(_stability_project(live=live), ["RC05"])
     assert report.findings == [] and text in report.not_checked[0].reason
 
 
 def test_rc05_live_pattern_without_loads_and_dropped_loads():
     # LIVE has no loads: left out (P_x Story1 = 2000, theta = 0.2)
-    report = run_results_checks(_stability_project(live=LoadCase(id="LIVE", load_type="live")), ["RC05"])
+    report = run_results_checks(_stability_project(live=LoadPattern(id="LIVE", load_type="live")), ["RC05"])
     assert "Story1 (0.2)" in report.findings[0].message and "'LIVE' (no loads)" in report.findings[0].message
     project = _stability_project()
     project.read_report.dropped_items.append(DroppedItem(kind="load", label="Area load A1 LIVE",

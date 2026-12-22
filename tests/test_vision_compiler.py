@@ -25,14 +25,14 @@ class TestVisionCompiler(unittest.TestCase):
             fc=27580.0,
             title="Office Building Frame",
             grids_x=[
-                GridLineDraft(label="1", direction="X", spacing_to_next=6.0),
-                GridLineDraft(label="2", direction="X", spacing_to_next=7.5),
-                GridLineDraft(label="3", direction="X", spacing_to_next=0.0),
+                GridLineDraft(label="1", direction="x", spacing_to_next=6.0),
+                GridLineDraft(label="2", direction="x", spacing_to_next=7.5),
+                GridLineDraft(label="3", direction="x", spacing_to_next=0.0),
             ],
             grids_y=[
-                GridLineDraft(label="A", direction="Y", spacing_to_next=5.0),
-                GridLineDraft(label="B", direction="Y", spacing_to_next=6.0),
-                GridLineDraft(label="C", direction="Y", spacing_to_next=0.0),
+                GridLineDraft(label="A", direction="y", spacing_to_next=5.0),
+                GridLineDraft(label="B", direction="y", spacing_to_next=6.0),
+                GridLineDraft(label="C", direction="y", spacing_to_next=0.0),
             ],
             stories=[
                 StoryDraft(name="Ground Floor", height=3.6),
@@ -73,7 +73,7 @@ class TestVisionCompiler(unittest.TestCase):
         )
 
         # Verify load cases
-        case_ids = [c.id for c in proj.model.load_cases]
+        case_ids = [c.id for c in proj.model.load_patterns]
         self.assertIn("DEAD", case_ids)
         self.assertIn("LIVE", case_ids)
 
@@ -88,14 +88,14 @@ class TestVisionCompiler(unittest.TestCase):
             fc=27580.0,
             title="L-Shaped Frame",
             grids_x=[
-                GridLineDraft(label="1", direction="X", spacing_to_next=6.0),
-                GridLineDraft(label="2", direction="X", spacing_to_next=6.0),
-                GridLineDraft(label="3", direction="X", spacing_to_next=0.0),
+                GridLineDraft(label="1", direction="x", spacing_to_next=6.0),
+                GridLineDraft(label="2", direction="x", spacing_to_next=6.0),
+                GridLineDraft(label="3", direction="x", spacing_to_next=0.0),
             ],
             grids_y=[
-                GridLineDraft(label="A", direction="Y", spacing_to_next=6.0),
-                GridLineDraft(label="B", direction="Y", spacing_to_next=6.0),
-                GridLineDraft(label="C", direction="Y", spacing_to_next=0.0),
+                GridLineDraft(label="A", direction="y", spacing_to_next=6.0),
+                GridLineDraft(label="B", direction="y", spacing_to_next=6.0),
+                GridLineDraft(label="C", direction="y", spacing_to_next=0.0),
             ],
             stories=[
                 StoryDraft(name="Floor 1", height=3.5),
@@ -136,12 +136,12 @@ class TestVisionCompiler(unittest.TestCase):
             fc=27580.0,
             title="FEA Verified Model",
             grids_x=[
-                GridLineDraft(label="1", direction="X", spacing_to_next=6.0),
-                GridLineDraft(label="2", direction="X", spacing_to_next=0.0),
+                GridLineDraft(label="1", direction="x", spacing_to_next=6.0),
+                GridLineDraft(label="2", direction="x", spacing_to_next=0.0),
             ],
             grids_y=[
-                GridLineDraft(label="A", direction="Y", spacing_to_next=6.0),
-                GridLineDraft(label="B", direction="Y", spacing_to_next=0.0),
+                GridLineDraft(label="A", direction="y", spacing_to_next=6.0),
+                GridLineDraft(label="B", direction="y", spacing_to_next=0.0),
             ],
             stories=[
                 StoryDraft(name="Story 1", height=3.5),

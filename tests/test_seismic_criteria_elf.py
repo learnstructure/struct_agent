@@ -1,6 +1,6 @@
 """
 M2a tests: ``set_seismic_criteria`` and ELF reading ``Project.seismic_criteria`` per direction,
-LoadCase.elf_record and member-resize ELF regeneration.
+LoadPattern.elf_record and member-resize ELF regeneration.
 
 Hand calculations (ASCE 7-22):
 A 3D frame (kip, ft) with W = 1000 kip in each direction, S_DS = 1.0, S_D1 = 0.6, S_1 = 0.5,
@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from struct_core import (
     BeamElement,
     ElasticMaterial,
-    LoadCase,
+    LoadPattern,
     NodalMass,
     Node,
     Project,
@@ -98,11 +98,11 @@ def test_3d_smf_x_imf_y_hand_calc_and_non_refusal_limitation():
 
     elf_res = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert elf_res.ok, elf_res.error
-    assert elf_res.data["seismic_base_shear"]["X"] == pytest.approx(125.0, rel=1e-4)
-    assert elf_res.data["seismic_base_shear"]["Y"] == pytest.approx(200.0, rel=1e-4)
+    assert elf_res.data["seismic_base_shear"]["x"] == pytest.approx(125.0, rel=1e-4)
+    assert elf_res.data["seismic_base_shear"]["y"] == pytest.approx(200.0, rel=1e-4)
     assert any("rc_imf" in m and "NOT PERMITTED" in m for m in elf_res.data["messages"])
 
-    cases = {lc.id: lc for lc in proj.model.load_cases}
+    cases = {lc.id: lc for lc in proj.model.load_patterns}
     rx, ry = cases["EQ_X"].elf_record, cases["EQ_Y"].elf_record
     assert (rx.direction, rx.r_factor, rx.cd, rx.omega_0) == ("x", 8.0, 5.5, 3.0)
     assert (ry.direction, ry.r_factor, ry.cd, ry.omega_0) == ("y", 5.0, 4.5, 3.0)
@@ -170,13 +170,13 @@ def test_resize_and_criteria_change_recompute_elf_at_the_next_analysis():
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0).ok
     assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
 
-    v_before = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record.base_shear
+    v_before = next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").elf_record.base_shear
     assert set_seismic_criteria(proj, system_type="rc_imf").ok
     resized = modify_project(proj, sections=[{"id": "COL", "b": 0.60, "h": 0.60}])
     assert resized.ok
-    assert next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record.base_shear == v_before
+    assert next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").elf_record.base_shear == v_before
     assert run_analysis(proj).ok
-    eq_after = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X").elf_record
+    eq_after = next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X").elf_record
     assert eq_after.r_factor == 5.0
     assert eq_after.base_shear > v_before
 

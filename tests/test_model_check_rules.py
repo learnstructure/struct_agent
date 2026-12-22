@@ -14,8 +14,8 @@ from struct_core import (
     DistributedLoad,
     DroppedItem,
     ElasticMaterial,
-    LoadCase,
-    LoadCaseFactor,
+    LoadPattern,
+    CombinationFactor,
     LoadCombination,
     MassSource,
     MassSourceFactor,
@@ -96,14 +96,14 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
         Support.pinned_3d("3"),
         Support.pinned_3d("4"),
     ]
-    load_cases = [
-        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
-        LoadCase(
+    load_patterns = [
+        LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
+        LoadPattern(
             id="SDL",
             load_type="super_dead",
             shell_loads=[ShellLoad(element_ids=["S1"], pressure=-2.0, direction="z")],
         ),
-        LoadCase(
+        LoadPattern(
             id="LIVE",
             load_type="live",
             shell_loads=[ShellLoad(element_ids=["S1"], pressure=-3.0, direction="z")],
@@ -114,17 +114,17 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
             id="C_1.4D",
             name="1.4D",
             factors=[
-                LoadCaseFactor(load_case_id="DEAD", factor=1.4),
-                LoadCaseFactor(load_case_id="SDL", factor=1.4),
+                CombinationFactor(case_id="DEAD", factor=1.4),
+                CombinationFactor(case_id="SDL", factor=1.4),
             ],
         ),
         LoadCombination(
             id="C_1.2D_1.6L",
             name="1.2D+1.6L",
             factors=[
-                LoadCaseFactor(load_case_id="DEAD", factor=1.2),
-                LoadCaseFactor(load_case_id="SDL", factor=1.2),
-                LoadCaseFactor(load_case_id="LIVE", factor=1.6),
+                CombinationFactor(case_id="DEAD", factor=1.2),
+                CombinationFactor(case_id="SDL", factor=1.2),
+                CombinationFactor(case_id="LIVE", factor=1.6),
             ],
         ),
     ]
@@ -139,13 +139,13 @@ def _clean_3d_project(*, units: str = "kN, m") -> tuple[Project, ModelReadReport
         shell_elements=shells,
         shell_sections=[sh_sec],
         supports=supports,
-        load_cases=load_cases,
+        load_patterns=load_patterns,
         load_combinations=combos,
         mass_sources=[MassSource(
             id="MS1",
             include_element_mass=True,
             include_added_mass=True,
-            factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)],
+            factors=[MassSourceFactor(pattern_id="SDL", factor=1.0)],
         )],
     )
     project = Project(units=units, model=model)
@@ -242,13 +242,13 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     proj, rr = _clean_3d_project()
     proj.model.analysis_cases.append(
         ResponseSpectrumAnalysis(
-            id="RSx", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
+            id="RSx", direction="x", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
         )
     )
     proj.model.load_combinations.append(
         LoadCombination(
             id="C_RSA",
-            factors=[LoadCaseFactor(load_case_id="DEAD", factor=1.2), LoadCaseFactor(load_case_id="RSx", factor=1.0)],
+            factors=[CombinationFactor(case_id="DEAD", factor=1.2), CombinationFactor(case_id="RSx", factor=1.0)],
         )
     )
     # Combination referencing a dropped RSA case that still exists in inventory
@@ -259,7 +259,7 @@ def test_mc01_handles_rsa_in_combinations_and_dropped_items():
     proj.model.load_combinations.append(
         LoadCombination(
             id="C_DROPPED",
-            factors=[LoadCaseFactor(load_case_id="DEAD", factor=1.2), LoadCaseFactor(load_case_id="RSy", factor=1.0)],
+            factors=[CombinationFactor(case_id="DEAD", factor=1.2), CombinationFactor(case_id="RSy", factor=1.0)],
         )
     )
     findings, not_checked = check_mc01(proj, rr)
@@ -538,8 +538,8 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
     # 5. Storage Live load carrying loads: omitted -> warning; included at 0.25 -> clean;
     #    and ordinary floor Live in the same mass source alongside storage_live -> warning
     st_proj, st_rr = _clean_3d_project()
-    st_proj.model.load_cases.append(
-        LoadCase(
+    st_proj.model.load_patterns.append(
+        LoadPattern(
             id="STORAGE",
             load_type="storage_live",
             shell_loads=[ShellLoad(element_ids=["S1"], pressure=-6.0, direction="z")],
@@ -586,7 +586,7 @@ def test_mc06_mass_source_inventory_and_asce_7_22_rules():
 
     # Empty dead pattern when area loads were dropped -> NotChecked for that pattern, not a finding
     drop_ld_proj, drop_ld_rr = _clean_3d_project()
-    drop_ld_proj.model.load_cases[1].shell_loads = []
+    drop_ld_proj.model.load_patterns[1].shell_loads = []
     drop_ld_rr.inventory.mass_sources[0].loads = []
     drop_ld_rr.dropped_items.append(
         DroppedItem(kind="load", label="1 area load(s) on unimported areas", object_ids=[], reason="Area loads dropped")

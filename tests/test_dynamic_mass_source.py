@@ -58,13 +58,13 @@ def _project_with_ms2_modal_case(*, with_ms1: bool):
         assert define_mass_source(proj, name="MS1", asce7_auto=True).ok
         assert "MS1" in {ms.id for ms in proj.model.mass_sources}
     assert define_modal_analysis(proj, "MODAL", mass_source_id="MS2").ok
-    return proj, ms2.data["seismic_weight"]["X"]
+    return proj, ms2.data["seismic_weight"]["x"]
 
 
 def test_rsa_with_modal_case_uses_the_mass_source_of_that_case():
     """CSI Analysis Reference Manual §17.21.3: a response spectrum case uses the mass source of its modal case."""
     proj, w_ms2 = _project_with_ms2_modal_case(with_ms1=True)
-    assert calculate_mass_source(proj, mass_source="MS1").total_seismic_weight["X"] > w_ms2 * 1.01
+    assert calculate_mass_source(proj, mass_source="MS1").total_seismic_weight["x"] > w_ms2 * 1.01
     res = run_response_spectrum(proj, analysis_case_id="RSA", spectrum="design", modal_case_id="MODAL",
                                 direction="x")
     assert res.ok, res.error
@@ -78,7 +78,7 @@ def test_rsa_with_modal_case_uses_the_mass_source_of_that_case():
     assert res.data["combined_base_shear"] == pytest.approx(ref.data["combined_base_shear"], rel=1e-9)
     # W of the §12.9.1.4.1 scaling comes from the same source as the modal mass, through the ELF code, which
     # rounds each of the two story weights to 0.01
-    assert abs(res.data["elf_scaling"]["seismic_weight"]["X"] - w_ms2) <= 0.01 + 1e-9
+    assert abs(res.data["elf_scaling"]["seismic_weight"]["x"] - w_ms2) <= 0.01 + 1e-9
     assert res.data["mass_source"] == "MS2"
     assert any("modal case MODAL" in m and "§17.21.3" in m for m in res.data["messages"])
 

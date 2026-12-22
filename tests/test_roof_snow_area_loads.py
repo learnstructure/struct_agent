@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 
 import pytest
-from struct_core import AreaLoad, DistributedLoad, LoadCase, SnowRecord
+from struct_core import AreaLoad, DistributedLoad, LoadPattern, SnowRecord
 
 from struct_agent import defaults
 from struct_agent.llm.schemas import get_tool_schemas
@@ -153,7 +153,7 @@ def test_apply_roof_loads_computes_ct_from_tables_supports_override_and_refuses_
     assert override.data["snow"]["thermal_condition"] is None
     assert override.data["defaults_applied"] == [defaults.RISK_CATEGORY.record().model_dump()]
     assert not ({"exposure_factor_ce", "thermal_factor_ct"} & {d.name for d in si.defaults_applied})
-    snow_lc = next(lc for lc in si.model.load_cases if lc.id == "Snow")
+    snow_lc = next(lc for lc in si.model.load_patterns if lc.id == "Snow")
     assert snow_lc.snow_record is not None
     assert snow_lc.snow_record.flat_roof_snow_load == pytest.approx(2.772)
     assert snow_lc.snow_record.ground_snow_load == 3.0
@@ -189,14 +189,14 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     res_hi = apply_seismic_loads(heavy, mass_source_id="MS_ASCE7", direction="x")
     assert res_hi.ok, res_hi.error
     assert res_hi.data["mass_source"] == "MS_ASCE7"
-    assert res_hi.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * (2.8 * 5.0 * 6.0), abs=0.02)
-    eq_rec = next(lc for lc in heavy.model.load_cases if lc.id == "EQ_X").elf_record
+    assert res_hi.data["seismic_weight"]["x"] == pytest.approx(w_sw + 0.15 * (2.8 * 5.0 * 6.0), abs=0.02)
+    eq_rec = next(lc for lc in heavy.model.load_patterns if lc.id == "EQ_X").elf_record
     assert eq_rec.inputs.flat_roof_snow_pressure is None
 
     # Resize columns to 0.6 x 0.6: new half-columns 2*(0.6*0.6*1.75*24) = 30.24 kN; W still includes 12.6 kN snow
     col_sec_id = next(s.id for s in heavy.model.sections if s.b == 0.4 and s.h == 0.4)
     assert modify_project(heavy, sections=[{"id": col_sec_id, "b": 0.6, "h": 0.6}]).ok
-    run = run_analysis(heavy, load_case_id="EQ_X")
+    run = run_analysis(heavy, pattern_id="EQ_X")
     assert run.ok, run.error
     assert run.data["generated_loads"]["elf"]["EQ_X"]["seismic_weight"] == pytest.approx(
         21.6 + 30.24 + 12.6, abs=0.02
@@ -211,7 +211,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     assert any("['Snow']" in m and "does not exceed 45 psf" in m for m in roof_lo.data["messages"])
     res_lo = apply_seismic_loads(light, mass_source_id="MS_ASCE7", direction="x")
     assert res_lo.ok, res_lo.error
-    assert res_lo.data["seismic_weight"]["X"] == pytest.approx(w_sw, abs=0.02)
+    assert res_lo.data["seismic_weight"]["x"] == pytest.approx(w_sw, abs=0.02)
 
     # Case 2b: Multiple snow patterns (pf 1.75 kPa and 2.8 kPa): largest governs and both enter W at 15%
     multi = _portal()
@@ -226,15 +226,15 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     res_multi = apply_seismic_loads(multi, mass_source_id="MS_ASCE7", direction="x")
     assert res_multi.ok, res_multi.error
     # Total snow = (1.75 + 2.8) * 5.0 * 6.0 = 136.5 kN -> 15% = 20.475 kN
-    assert res_multi.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * (1.75 + 2.8) * 5.0 * 6.0, abs=0.02)
+    assert res_multi.data["seismic_weight"]["x"] == pytest.approx(w_sw + 0.15 * (1.75 + 2.8) * 5.0 * 6.0, abs=0.02)
 
     # Case 3: Manual snow pattern without snow_record and without stated flat_roof_snow_pressure -> refused
     manual = _portal()
     assert set_seismic_criteria(manual, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
     beam_id = next(e.id for e in manual.model.elements if manual.model.nodes[e.start_node - 1].y > 0
                    and manual.model.nodes[e.end_node - 1].y > 0)
-    manual.model.load_cases.append(
-        LoadCase(id="ManualSnow", load_type="snow", element_loads=[DistributedLoad(element_id=beam_id, wy=-14.0)])
+    manual.model.load_patterns.append(
+        LoadPattern(id="ManualSnow", load_type="snow", element_loads=[DistributedLoad(element_id=beam_id, wy=-14.0)])
     )
     # Added by hand, without a rebuild: the generated MS_ASCE7 no longer matches the patterns, and it cannot be
     # rebuilt without p_f, so the ELF is refused with the reason (D17: a stale generated source is never used)
@@ -243,7 +243,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     assert "generated mass source MS_ASCE7 cannot be rebuilt" in refused.error.message
     stated = apply_seismic_loads(manual, direction="x", flat_roof_snow_pressure=2.8)
     assert stated.ok, stated.error
-    assert stated.data["seismic_weight"]["X"] == pytest.approx(w_sw + 0.15 * 84.0, abs=0.02)
+    assert stated.data["seismic_weight"]["x"] == pytest.approx(w_sw + 0.15 * 84.0, abs=0.02)
     assert any("(stated) exceeds 45 psf" in m for m in stated.data["messages"])
 
 
@@ -264,7 +264,7 @@ def test_distribute_area_loads_tool_returns_pattern_ids_replaces_on_rerun_and_re
         one_way=True,
         span_direction_axis="x",
     )
-    proj.model.load_cases = [LoadCase(id="Live", area_loads=[al])]
+    proj.model.load_patterns = [LoadPattern(id="Live", load_type="live", area_loads=[al])]
 
     r1 = distribute_area_loads(proj, target_case_id="Live")
     assert r1.ok, r1.error
@@ -272,7 +272,7 @@ def test_distribute_area_loads_tool_returns_pattern_ids_replaces_on_rerun_and_re
     assert r1.data["created_pattern_ids"] == ["Live"]
     assert r1.data["replaced_pattern_ids"] == []
     assert r1.data["pattern_ids"] == ["Live"]
-    first_loads = [dl.model_copy(deep=True) for dl in proj.model.load_cases[0].element_loads]
+    first_loads = [dl.model_copy(deep=True) for dl in proj.model.load_patterns[0].element_loads]
     assert all(dl.generated_by == "area" for dl in first_loads)
 
     r2 = distribute_area_loads(proj, target_case_id="Live")
@@ -280,10 +280,10 @@ def test_distribute_area_loads_tool_returns_pattern_ids_replaces_on_rerun_and_re
     assert r2.data["created_pattern_ids"] == []
     assert r2.data["replaced_pattern_ids"] == ["Live"]
     assert r2.data["pattern_ids"] == ["Live"]
-    assert proj.model.load_cases[0].element_loads == first_loads
+    assert proj.model.load_patterns[0].element_loads == first_loads
 
     loaded_eid = first_loads[0].element_id
-    proj.model.load_cases[0].element_loads.append(DistributedLoad(element_id=loaded_eid, wz=-2.0))
+    proj.model.load_patterns[0].element_loads.append(DistributedLoad(element_id=loaded_eid, wz=-2.0))
     before = proj.model.model_copy(deep=True)
     refused = distribute_area_loads(proj, target_case_id="Live")
     assert not refused.ok and "area generator did not create" in refused.error.message

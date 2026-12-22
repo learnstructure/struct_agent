@@ -229,8 +229,8 @@ def test_mc08_and_rc03_ignore_program_criteria_and_use_user_criteria():
         },
     )
 
-    proj_none = Project(read_report=rr_read, results_read_report=rr_res, seismic_criteria=None)
-    proj_prog = Project(read_report=rr_read, results_read_report=rr_res, seismic_criteria=prog_crit)
+    proj_none = Project(units="kN, m", read_report=rr_read, results_read_report=rr_res, seismic_criteria=None)
+    proj_prog = Project(units="kN, m", read_report=rr_read, results_read_report=rr_res, seismic_criteria=prog_crit)
 
     # MC08: program criteria does NOT substitute for unstated pattern S_DS / rho -> identical to None
     f_mc_none, nc_mc_none = check_mc08(proj_none, rr_read)
@@ -245,7 +245,7 @@ def test_mc08_and_rc03_ignore_program_criteria_and_use_user_criteria():
     assert [n.reason for n in nc_rc_none] == [n.reason for n in nc_rc_prog]
 
     # Contrast: user criteria IS used by both MC08 and RC03
-    proj_user = Project(read_report=rr_read, results_read_report=rr_res)
+    proj_user = Project(units="kN, m", read_report=rr_read, results_read_report=rr_res)
     assert set_seismic_criteria(proj_user, sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.3).ok
     f_mc_user, nc_mc_user = check_mc08(proj_user, rr_read)
     assert f_mc_user == [] and nc_mc_user == []

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import pytest
 
-from struct_core import LoadCaseFactor, LoadCombination
+from struct_core import CombinationFactor, LoadCombination
 from struct_agent import (
     apply_aci_stiffness_modifiers,
     evaluate_combination,
@@ -100,12 +100,12 @@ def test_b5_two_stored_combinations_with_torsion_check_footings_and_concurrent_p
 def test_b5_branch_id_collision_with_existing_model_combination_is_avoided():
     proj = fixture._build_3d_rsa_project(with_diaphragm=True)
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
+    dead_id = next(lc.id for lc in proj.model.load_patterns if lc.load_type == "dead")
     collider_id = f"{XY}__t0"
     proj.model.load_combinations.append(
         LoadCombination(
             id=collider_id,
-            factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.35)],
+            factors=[CombinationFactor(case_id=dead_id, factor=1.35)],
             kind="strength",
             method="LRFD",
         )
@@ -224,7 +224,7 @@ def test_single_direction_reconstruction_uses_paired_sway_basis(single):
     proj = _project(diaphragm=True, second_order=True)
     governing = next(c for c in proj.model.load_combinations if c.id == XY)
     for f in governing.factors:
-        if f.load_case_id in ("Dead", "Superimposed Dead"):
+        if f.case_id in ("Dead", "Superimposed Dead"):
             f.factor = 1.6
     result, ids, _, _, error = resolve_selected_combinations(proj, [single])
     assert error is None and ids == [single]
@@ -241,9 +241,9 @@ def test_b8_reconstructed_second_order_checks_match_hand_calc_and_fresh_run():
     proj = _project(diaphragm=False, second_order=True)
     comb = next(c for c in proj.model.load_combinations if c.id == XY)
     for f in comb.factors:
-        if f.load_case_id in ("Dead", "Superimposed Dead"):
+        if f.case_id in ("Dead", "Superimposed Dead"):
             f.factor = 1.6
-        elif f.load_case_id == "RSX":
+        elif f.case_id == "RSX":
             f.factor = 2.0
 
     recon = _design(proj, "D_RECON", [XY])
@@ -286,7 +286,7 @@ def test_b8_reconstructed_second_order_checks_match_hand_calc_and_fresh_run():
 def test_b9_reconstructed_design_and_detailing_stale_on_order_stiffness_or_removed_env(second_order):
     proj = _project(diaphragm=False, second_order=second_order)
     comb = next(c for c in proj.model.load_combinations if c.id == XY)
-    next(f for f in comb.factors if f.load_case_id == "RSX").factor = 2.0
+    next(f for f in comb.factors if f.case_id == "RSX").factor = 2.0
 
     # Raw case results stay current after factor edit
     assert is_current(proj, proj.analysis_results["RSX"])

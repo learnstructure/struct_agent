@@ -65,7 +65,7 @@ def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, p
 
     elf = apply_seismic_loads(proj, direction="x", mass_source_id="MS1", custom_period=info["modal_period"])
     assert elf.ok, elf.error
-    record = next(lc.elf_record for lc in proj.model.load_cases if lc.elf_record is not None)
+    record = next(lc.elf_record for lc in proj.model.load_patterns if lc.elf_record is not None)
     assert info["seismic_weight"] == record.seismic_weight
     assert info["period_used"] == pytest.approx(record.period_used, rel=1e-12)
     assert info["elf_base_shear"] == record.base_shear
@@ -84,7 +84,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
     proj = _frame_3d(num_stories=2)
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
-    dead = [lc.id for lc in proj.model.load_cases if lc.load_type in ("dead", "super_dead")]
+    dead = [lc.id for lc in proj.model.load_patterns if lc.load_type in ("dead", "super_dead")]
     assert define_mass_source(proj, name="MS_DEAD", factors={cid: 1.0 for cid in dead}).ok
     assert define_mass_source(proj, name="MS_HEAVY", factors={cid: 1.2 for cid in dead}).ok
     assert apply_seismic_loads(proj, direction="x", mass_source_id="MS_HEAVY").ok
@@ -93,7 +93,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
                                 mass_source="MS_DEAD")
     assert res.ok, res.error
     scaling = res.data["elf_scaling"]
-    w_rsa = scaling["seismic_weight"]["X"]
+    w_rsa = scaling["seismic_weight"]["x"]
     (pattern,) = scaling["elf_patterns"]
     assert pattern["mass_source"] == "MS_HEAVY" and pattern["same_seismic_weight"] is False
     assert pattern["seismic_weight"] > w_rsa

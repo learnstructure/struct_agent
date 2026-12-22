@@ -131,7 +131,7 @@ def run_analysis(
     analysis_case_id: Optional[str] = None,
     analysis_type: str = "static",
     solver: str = "auto",
-    load_case_id: Optional[str] = None,
+    pattern_id: Optional[str] = None,
     num_modes: Optional[int] = None,
     include_self_weight: bool = True,
     include_shear_deformation: Optional[bool] = None,
@@ -154,7 +154,7 @@ def run_analysis(
         ``"static"`` (linear static) or ``"modal"`` (eigenvalue modal analysis).
     solver
         ``"auto"`` (detect based on geometry & analysis type), ``"fem2d"``, or ``"fem3d"``.
-    load_case_id
+    pattern_id
         Which load pattern from the model to solve; ``None`` (or ``"ALL"``) solves
         all load patterns. Combinations are refused (use ``evaluate_combination``).
     num_modes
@@ -163,7 +163,7 @@ def run_analysis(
         Omit when running a stored ``ModalAnalysis`` case to use its stored count.
     include_self_weight
         Whether to automatically compute and include element self-weight for any
-        load case where ``self_weight_multiplier > 0`` (default: True).
+        load pattern where ``self_weight_multiplier > 0`` (default: True).
     include_shear_deformation
         Whether to consider Timoshenko shear deformation in frame/beam elements.
     mass_source
@@ -209,7 +209,7 @@ def run_analysis(
         )
     if analysis_type == "static" and analysis_case_id is not None:
         return ToolResult.failure("run_analysis", AgentError(
-            error_type="invalid_input", message="Omit analysis_case_id for static analysis. Use load_case_id to select a pattern."
+            error_type="invalid_input", message="Omit analysis_case_id for static analysis. Use pattern_id to select a pattern."
         ))
     if analysis_type == "modal" and not (analysis_case_id and analysis_case_id.strip()):
         return ToolResult.failure("run_analysis", AgentError(
@@ -223,7 +223,7 @@ def run_analysis(
 
         try:
             generated = recompute_generated_loads(
-                project, solved_case_ids=solved_patterns(project.model, load_case_id))
+                project, solved_case_ids=solved_patterns(project.model, pattern_id))
         except GeneratedLoadsRefused as exc:
             return refused_result("run_analysis", exc)
     # P11 (MCP_PLAN.md §3.3): validate_model's issues in what this analysis reads refuse it; the others are warnings
@@ -236,13 +236,13 @@ def run_analysis(
     before = dict(project.analysis_results)
     result = analyse_validated_model(
         project, analysis_case_id=analysis_case_id, analysis_type=analysis_type, solver=resolved_solver,
-        load_case_id=load_case_id, num_modes=num_modes, include_self_weight=include_self_weight,
+        pattern_id=pattern_id, num_modes=num_modes, include_self_weight=include_self_weight,
         include_shear_deformation=include_shear_deformation, mass_source=mass_source,
         warnings=check,
     )
     if result.ok and analysis_type == "static":
         stamp_results(project, new_results(project, before), STATIC, criteria_read=None, solver=resolved_solver,
-                      load_case_id=load_case_id, include_self_weight=include_self_weight)
+                      pattern_id=pattern_id, include_self_weight=include_self_weight)
     if generated is not None:
         result.data["generated_loads"] = generated
     return result
@@ -255,7 +255,7 @@ def analyse_validated_model(
     analysis_type: str,
     solver: str,
     warnings: List[str],
-    load_case_id: Optional[str],
+    pattern_id: Optional[str],
     num_modes: Optional[int],
     include_self_weight: bool,
     include_shear_deformation: Optional[bool],
@@ -292,7 +292,7 @@ def analyse_validated_model(
                 from fem2d.adapters import model_from_core, result_to_core
                 struct = model_from_core(
                     proj,
-                    load_case_id=target_lc_id,
+                    pattern_id=target_lc_id,
                     validate=False,  # validated above (P11): issues this analysis does not read are warnings
                     include_self_weight=include_self_weight,
                     include_shear_deformation=include_shear_deformation,
@@ -304,7 +304,7 @@ def analyse_validated_model(
                 from fem3d.adapters import result_to_core as fem3d_result_to_core
                 struct = fem3d_model_from_core(
                     proj,
-                    load_case_id=target_lc_id,
+                    pattern_id=target_lc_id,
                     include_self_weight=include_self_weight,
                     include_shear_deformation=include_shear_deformation,
                 )
@@ -316,49 +316,49 @@ def analyse_validated_model(
             res.carries_factored_actions = False
             return res
 
-        load_cases = list(getattr(project.model, "load_cases", []))
+        load_patterns = list(getattr(project.model, "load_patterns", []))
         load_combinations = list(getattr(project.model, "load_combinations", []))
         comb_map = {str(c.id): c for c in load_combinations}
-        lc_by_str = {str(lc.id): lc for lc in load_cases}
-        if not load_cases:
+        lc_by_str = {str(lc.id): lc for lc in load_patterns}
+        if not load_patterns:
             return ToolResult.failure(
                 "run_analysis",
                 AgentError(
                     error_type="missing_input",
-                    message="The model has no load cases, so a static analysis has nothing to solve. Apply loads "
+                    message="The model has no load patterns, so a static analysis has nothing to solve. Apply loads "
                             "(apply_gravity_loads, apply_seismic_loads) and generate load combinations first; "
                             "creating a model again starts it without loads.",
                 ),
             )
-        if load_case_id is not None and str(load_case_id) in comb_map:
+        if pattern_id is not None and str(pattern_id) in comb_map:
             return ToolResult.failure(
                 "run_analysis",
                 AgentError(
                     error_type="invalid_input",
                     message=(
-                        f"run_analysis solves load patterns only; {load_case_id!r} is a load combination. "
-                        "Run run_analysis(load_case_id=None) for all patterns and evaluate combinations "
+                        f"run_analysis solves load patterns only; {pattern_id!r} is a load combination. "
+                        "Run run_analysis(pattern_id=None) for all patterns and evaluate combinations "
                         "with evaluate_combination or inspect_analysis_results."
                     ),
                 ),
             )
 
-        if load_case_id is not None and str(load_case_id).upper() != "ALL":
-            req_key = str(load_case_id)
+        if pattern_id is not None and str(pattern_id).upper() != "ALL":
+            req_key = str(pattern_id)
             if req_key not in lc_by_str:
                 return ToolResult.failure(
                     "run_analysis",
                     AgentError(
                         error_type="invalid_input",
                         message=(
-                            f"Load pattern {load_case_id!r} not found (available: {sorted(lc_by_str)}). "
-                            "Use load_case_id=None to solve all load patterns."
+                            f"Load pattern {pattern_id!r} not found (available: {sorted(lc_by_str)}). "
+                            "Use pattern_id=None to solve all load patterns."
                         ),
                     ),
                 )
             targets = [lc_by_str[req_key]]
         else:
-            targets = load_cases
+            targets = load_patterns
 
         case_results = {}
         for lc in targets:
@@ -375,7 +375,7 @@ def analyse_validated_model(
                     ),
                 )
 
-        if load_case_id is None or str(load_case_id).upper() == "ALL":
+        if pattern_id is None or str(pattern_id).upper() == "ALL":
             # Attach ASCE 7-22 §§12.8.6, 12.8.7, 12.12.1 drift & stability checks directly to ELF pattern results
             try:
                 _attach_elf_drift_checks(project, case_results, drift_defaults, status)
@@ -730,7 +730,7 @@ def modal_participation(project: Any, modes: list) -> dict[str, Any]:
         ratios = [float(getattr(m, f"mass_participation_{axis}")) for m in modes]
         out[f"mass_participation_{axis}"] = [round(r, 4) for r in ratios]
         out[f"cumulative_mass_participation_{axis}"] = [round(math.fsum(ratios[: i + 1]), 4) for i in range(len(ratios))]
-        directions[axis.upper()] = _asce7_12_9_1_1_direction(modes, ratios)
+        directions[axis] = _asce7_12_9_1_1_direction(modes, ratios)
     out["asce7_12_9_1_1"] = {
         "clause": "ASCE 7-22 §12.9.1.1",
         "threshold": ASCE7_12_9_1_1_EXCEPTION_RATIO,
@@ -770,7 +770,7 @@ def shear_deformation_use(model: Any, include_shear_deformation: Optional[bool])
 
 def _fluid_ids(model: Any) -> list:
     from struct_load import combination_term
-    return [lc.id for lc in model.load_cases if combination_term(lc) == "F"]
+    return [lc.id for lc in model.load_patterns if combination_term(lc) == "F"]
 
 
 def _dead_and_live_ids(model: Any) -> tuple:
@@ -780,7 +780,7 @@ def _dead_and_live_ids(model: Any) -> tuple:
     check_combination_patterns(model, need_directions=False)
     dead = []
     live = []
-    for lc in model.load_cases:
+    for lc in model.load_patterns:
         term = combination_term(lc)
         if term == "D":
             dead.append(lc.id)
@@ -820,7 +820,7 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
         return
     dead_ids, live_ids = _dead_and_live_ids(model)
     px = gravity_story_load(project, case_results, dead_ids, live_ids)
-    cases = {lc.id: lc for lc in model.load_cases}
+    cases = {lc.id: lc for lc in model.load_patterns}
     seen_defaults = {(d.name, d.applies_to) for d in defaults_applied}
     for cid, direction in elf_pairs:
         drifts, shears = {}, {}
@@ -843,7 +843,7 @@ def _attach_elf_drift_checks(project: Any, case_results: dict, defaults_applied:
 
 
 def _reaction_summary(project: Any, result: Any, details: bool) -> dict:
-    """Support reactions of a result in the model force unit: equilibrium totals of a load case or combination,
+    """Support reactions of a result in the model force unit: equilibrium totals of a load pattern or combination,
     and (``details``) the largest vertical reaction at a single support.
 
     An envelope keeps each support's reaction from its governing combination, so the sum over the supports is no
@@ -859,7 +859,7 @@ def _reaction_summary(project: Any, result: Any, details: bool) -> dict:
     if n_combos > 1:
         out["note"] = (f"Envelope of {n_combos} load combinations: each support's reaction comes from its governing "
                        "combination, so sums over the supports are not totals. For total reactions and base shear, "
-                       "inspect a load case or combination by its id.")
+                       "inspect a load pattern or combination by its id.")
     else:
         out["total_vertical_reaction"] = round(abs(sum(getattr(r, vertical) for r in reacs)), 3)
         out["base_shear_x"] = round(abs(sum(r.fx for r in reacs)), 3)

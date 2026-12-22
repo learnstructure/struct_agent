@@ -57,7 +57,7 @@ def _rsa_3d_project(*, with_diaphragm: bool = True, cracked: bool = True):
 
 def test_stored_keys_are_case_ids_only_across_all_analyses():
     proj = _rsa_3d_project(with_diaphragm=True, cracked=True)
-    expected_static = {lc.id for lc in proj.model.load_cases}
+    expected_static = {lc.id for lc in proj.model.load_patterns}
 
     ra = run_analysis(proj)
     assert ra.ok, ra.error
@@ -193,7 +193,7 @@ def test_b1_fresh_project_rsa_runs_static_first_and_computes_full_px():
     rs_fresh = run_response_spectrum(fresh, analysis_case_id="RSX", paired_case_id="RSY")
     assert rs_fresh.ok, rs_fresh.error
 
-    all_pattern_ids = [str(lc.id) for lc in fresh.model.load_cases]
+    all_pattern_ids = [str(lc.id) for lc in fresh.model.load_patterns]
     assert set(all_pattern_ids).issubset(fresh.analysis_results)
     assert all(is_current(fresh, fresh.analysis_results[pid]) for pid in all_pattern_ids)
     assert rs_fresh.data["static_analysis_run_first"] == all_pattern_ids
@@ -217,15 +217,15 @@ def test_b1_fresh_project_rsa_runs_static_first_and_computes_full_px():
 
 def test_b1_partial_dead_only_triggers_full_static_rerun_including_live():
     proj = _b1_reviewer_probe_frame()
-    assert run_analysis(proj, load_case_id="Dead").ok
-    assert run_analysis(proj, load_case_id="Superimposed Dead").ok
+    assert run_analysis(proj, pattern_id="Dead").ok
+    assert run_analysis(proj, pattern_id="Superimposed Dead").ok
     assert "Live" not in proj.analysis_results
 
     rs = run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY")
     assert rs.ok, rs.error
     assert "Live" in proj.analysis_results
     assert is_current(proj, proj.analysis_results["Live"])
-    assert rs.data["static_analysis_run_first"] == [str(lc.id) for lc in proj.model.load_cases]
+    assert rs.data["static_analysis_run_first"] == [str(lc.id) for lc in proj.model.load_patterns]
 
     rep = proj.analysis_results["RSX"].drift_stability
     assert rep.status == "checked"
@@ -268,7 +268,7 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
 
     # (i) No dead pattern: RSA keeps HEAD's missing_input refusal
     no_dead = _b1_reviewer_probe_frame()
-    no_dead.model.load_cases = [lc for lc in no_dead.model.load_cases if lc.load_type not in ("dead", "super_dead")]
+    no_dead.model.load_patterns = [lc for lc in no_dead.model.load_patterns if lc.load_type not in ("dead", "super_dead")]
     no_dead.model.load_combinations = []
     no_dead.model.mass_sources = []
     no_dead.model.mass_sources = []
@@ -283,12 +283,12 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
     ref = run_response_spectrum(no_dead, analysis_case_id="RSX", paired_case_id="RSY")
     assert not ref.ok
     assert ref.error.error_type == "missing_input"
-    assert "Story drift / stability checks need the dead (and live) load cases for Px" in ref.error.message
+    assert "Story drift / stability checks need the dead (and live) load patterns for Px" in ref.error.message
 
     # (ii) Missing Live result raises ValueError in gravity_story_load, _rsa_drift_checks, and _attach_elf_drift_checks
     proj = _b1_reviewer_probe_frame()
-    assert run_analysis(proj, load_case_id="Dead").ok
-    assert run_analysis(proj, load_case_id="Superimposed Dead").ok
+    assert run_analysis(proj, pattern_id="Dead").ok
+    assert run_analysis(proj, pattern_id="Superimposed Dead").ok
     partial = {k: v for k, v in proj.analysis_results.items() if k != "Live"}
     with pytest.raises(ValueError, match="Live"):
         gravity_story_load(proj, partial, ["Dead", "Superimposed Dead"], ["Live"])
@@ -305,8 +305,8 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
         elf_proj, sds=0.8, sd1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
     ).ok
     assert apply_seismic_loads(elf_proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
-    assert run_analysis(elf_proj, load_case_id="Dead").ok
-    assert run_analysis(elf_proj, load_case_id="EQ_X").ok
+    assert run_analysis(elf_proj, pattern_id="Dead").ok
+    assert run_analysis(elf_proj, pattern_id="EQ_X").ok
     elf_partial = {k: v for k, v in elf_proj.analysis_results.items() if k != "Live"}
     with pytest.raises(ValueError, match="Live"):
         _attach_elf_drift_checks(elf_proj, elf_partial, [], cracked_flexural_status(elf_proj.model))

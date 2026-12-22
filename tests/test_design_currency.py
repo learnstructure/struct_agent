@@ -59,9 +59,9 @@ def _edited_pair():
     p = _frame_3d()
     assert define_modal_analysis(p, "MOD", mass_source_id="MS_ASCE7", num_modes=6).ok
     for edited in (False, True):
-        for direction in "XY":
-            assert define_response_spectrum_analysis(p, "RS" + direction, direction, "design",
-                                                     modal_case_id="MOD", paired_case_id="RSX" if direction == "Y" else None,
+        for direction in "xy":
+            assert define_response_spectrum_analysis(p, "RS" + direction.upper(), direction, "design",
+                                                     modal_case_id="MOD", paired_case_id="RSX" if direction == "y" else None,
                                                      damping_ratio=0.04 if edited else 0.05).ok
         if not edited:
             from struct_agent import generate_load_combinations

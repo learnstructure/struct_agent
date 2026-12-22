@@ -170,8 +170,8 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
     assert dx["cs"] == pytest.approx(cs_x, rel=1e-12)
     assert dy["cs"] == pytest.approx(cs_y, rel=1e-12)
     # V of the ELF code: four story weights rounded to 0.01 and V to 0.001 (struct_load.calculate_seismic_elf)
-    assert dx["elf_base_shear"] == pytest.approx(cs_x * ms.total_seismic_weight["X"], abs=cs_x * 4 * 0.005 + 5e-4)
-    assert dy["elf_base_shear"] == pytest.approx(cs_y * ms.total_seismic_weight["Y"], abs=cs_y * 4 * 0.005 + 5e-4)
+    assert dx["elf_base_shear"] == pytest.approx(cs_x * ms.total_seismic_weight["x"], abs=cs_x * 4 * 0.005 + 5e-4)
+    assert dy["elf_base_shear"] == pytest.approx(cs_y * ms.total_seismic_weight["y"], abs=cs_y * 4 * 0.005 + 5e-4)
     assert dx["elf_base_shear"] == pytest.approx(cs_x * dx["seismic_weight"], abs=5e-4)
     assert dy["elf_base_shear"] == pytest.approx(cs_y * dy["seismic_weight"], abs=5e-4)
     assert dy["cs"] > dx["cs"]
@@ -205,7 +205,7 @@ def test_elastic_ground_motion_without_criteria_and_validate_model_design_case()
     # validate_model fails on a Project with a 'design' RSA case and no seismic_criteria
     proj.model.analysis_cases = [
         ModalAnalysis(mass_source_id="MS1", id="MODAL", num_modes=3),
-        ResponseSpectrumAnalysis(design_level=True, id="RSX", direction="X", spectrum="design", modal_case_id="MODAL", spectrum_scale=1.0),
+        ResponseSpectrumAnalysis(design_level=True, id="RSX", direction="x", spectrum="design", modal_case_id="MODAL", spectrum_scale=1.0),
     ]
     v_res = validate_model(proj)
     assert not v_res.ok and "set_seismic_criteria" in " ".join(v_res.data.get("errors", []))

@@ -45,7 +45,7 @@ def service_result_keys(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) 
     only. When ``referenced_rsa_ids`` is non-empty, static ELF seismic patterns are excluded and the named
     stored ``ResponseSpectrumAnalysis`` cases supply the spectral directions.
     """
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
     from struct_load import pattern_carries_loads
 
     rsa_ids = tuple(dict.fromkeys(str(cid) for cid in referenced_rsa_ids))
@@ -53,10 +53,10 @@ def service_result_keys(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) 
     model = project.model.model_copy(deep=True)
     model.load_combinations = []
     model.analysis_cases = []
-    model.load_cases = [lc for lc in model.load_cases if pattern_carries_loads(lc)
+    model.load_patterns = [lc for lc in model.load_patterns if pattern_carries_loads(lc)
                         and lc.load_type != "partition" and not (rsa and lc.load_type == "seismic")]
     keys = _ServiceKeys(model, rsa_ids)
-    for lc in model.load_cases:
+    for lc in model.load_patterns:
         keys[lc.id] = lc.id
     if rsa:
         ac_by_id = {
@@ -78,14 +78,14 @@ def service_result_keys(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) 
             ac = ac_by_id.get(cid)
             if ac is None:
                 raise ValueError(f"Referenced response spectrum case {cid!r} is not defined in model.analysis_cases.")
-            direction = str(ac.direction).strip().upper()
+            direction = ac.direction
             if direction in seen_dirs:
                 continue
             seen_dirs.add(direction)
-            placeholder = f"EQ_{direction}_RSA"
+            placeholder = f"EQ_{direction.upper()}_RSA"
             if placeholder in keys:
                 raise ValueError(f"RSA direction {direction} conflicts with pattern {placeholder}.")
-            model.load_cases.append(LoadCase(id=placeholder, load_type="seismic", direction=direction))
+            model.load_patterns.append(LoadPattern(id=placeholder, load_type="seismic", direction=direction))
             keys[placeholder] = cid
             keys.spectral.add(placeholder)
             keys.dynamic.add(cid)
@@ -107,7 +107,7 @@ def _missing_sources(project: Any, keys: _ServiceKeys) -> list[str]:
 
 def _service_results(project: Any, keys: _ServiceKeys) -> tuple[list, set[str]]:
     """Service-level results for the footing bearing check (ACI 318-25 R13.2.6.1): the ASCE 7-22 §2.4 (ASD)
-    combinations superposed from the stored load-case results under ``keys`` (``service_result_keys``). A
+    combinations superposed from the stored load-pattern results under ``keys`` (``service_result_keys``). A
     response-spectrum direction (sign-less, with its support reactions) enters as +-0.7|E| on each reaction component
     independently: one result adds it to every component, a second subtracts it from the vertical reaction (the least
     axial load with the largest moment). Return the results and the keys actually superposed
@@ -140,7 +140,7 @@ def _service_results(project: Any, keys: _ServiceKeys) -> tuple[list, set[str]]:
     results = []
     used = set()
     for combination in combinations:
-        factors = {f.load_case_id: f.factor for f in combination.factors}
+        factors = {f.case_id: f.factor for f in combination.factors}
         spectral_ids = [c for c in factors if c in keys.spectral]
         if any(factors[c] < 0 for c in spectral_ids):
             continue
@@ -186,7 +186,7 @@ def _repeat_spectrum(model: Any, rsa_ids: tuple[str, ...]) -> str:
             calls.append(f"run_response_spectrum(analysis_case_id={cid!r})")
             continue
         pair = str(case.paired_case_id)
-        x, y = (cid, pair) if case.direction.lower() == "x" else (pair, cid)
+        x, y = (cid, pair) if case.direction == "x" else (pair, cid)
         calls.append(f"run_response_spectrum(analysis_case_id={x!r}, paired_case_id={y!r})")
         covered.update((x, y))
     return " and ".join(calls)
@@ -413,14 +413,13 @@ def _footing_service(project: Any, referenced_rsa_ids: tuple[str, ...] = ()) -> 
 
 
 def _footings_not_checked(model: Any) -> Optional[str]:
-    from struct_load import check_generated_combination_types, undirected_lateral_patterns, untyped_patterns
+    from struct_load import check_generated_combination_types, undirected_lateral_patterns
 
     try:
         check_generated_combination_types(model)
     except ValueError as exc:
         return f"Footings not checked: {exc}"
-    causes = ([f"untyped pattern {cid}" for cid in untyped_patterns(model)]
-              + [f"pattern {cid} has no direction" for cid in undirected_lateral_patterns(model)])
+    causes = [f"pattern {cid} has no direction" for cid in undirected_lateral_patterns(model)]
     if not causes:
         return None
     return (f"Footings not checked: {'; '.join(causes)}. The ASCE 7-22 §2.4 service combinations of the footing "

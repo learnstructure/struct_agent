@@ -201,9 +201,9 @@ def test_mocked_autonomous_agent_pipeline(fixtures_dir, tmp_path):
     assert len(runner.project.model.nodes) == 4
     assert len(state_updates) > 0
     # The engineer's imported DEAD loads are kept beside the generated SDL and LL patterns
-    dead = next(lc for lc in runner.project.model.load_cases if lc.id == "DEAD")
+    dead = next(lc for lc in runner.project.model.load_patterns if lc.id == "DEAD")
     assert (len(dead.point_loads), len(dead.element_loads)) == (2, 1)
-    assert {"SDL", "LL"} <= {lc.id for lc in runner.project.model.load_cases}
+    assert {"SDL", "LL"} <= {lc.id for lc in runner.project.model.load_patterns}
 
     # Check final completion
     assert len(complete_events) == 1
@@ -351,7 +351,7 @@ def test_unknown_argument_name_is_refused_with_the_valid_names():
     assert not res.ok and res.error.error_type == "invalid_arguments"
     assert "'supimposed_dead' (did you mean 'superimposed_dead'?)" in res.error.message
     assert "custom_live_load" in res.error.message and "project" not in res.error.message
-    assert not runner.project.model.load_cases  # nothing was applied
+    assert not runner.project.model.load_patterns  # nothing was applied
     res = runner._execute_tool("apply_gravity_loads", {"occupancy": "office", "Superimposed_dead": 5.1})
     assert "did you mean 'superimposed_dead'" in res.error.message
     assert runner._execute_tool("apply_gravity_loads",

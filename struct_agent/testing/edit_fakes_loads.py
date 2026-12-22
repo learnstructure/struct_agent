@@ -163,7 +163,7 @@ class _LoadApi:
     def _delete_pattern(self, name: str) -> int:
         self.changes.append(("LoadPatterns.Delete", name))
         if any(n == name for loads in self.static.values() for _, n, _ in loads) or len(self.patterns) == 1:
-            return 1  # Delete_{Load_Pattern}.htm: refused while a load case names it
+            return 1  # Delete_{Load_Pattern}.htm: refused while an analysis case names it
         del self.patterns[name]
         self.dist = [x for x in self.dist if x["pattern"] != name]
         for store in ("point_loads", "frame_gravity", "joint_loads", "joint_displ", "area_loads", "area_to_frame"):

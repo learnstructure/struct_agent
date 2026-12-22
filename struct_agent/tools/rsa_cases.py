@@ -111,20 +111,20 @@ def validate_diaphragm_ax_input(
 def _resolve_rsa_combo_and_damping(
     cid: str,
     *,
-    combination: Optional[str],
+    modal_combination: Optional[str],
     damping_ratio: Optional[float],
     applied_defaults: List[Any],
     overridden: set,
 ) -> Tuple[str, float]:
     from structdyn.mdf.analytical_methods.response_spectrum_analysis import validate_modal_damping
 
-    if combination is None:
+    if modal_combination is None:
         eff_combo = str(defaults.MODAL_COMBINATION.value)
         applied_defaults.append(defaults.MODAL_COMBINATION.record(cid))
     else:
-        if not isinstance(combination, str) or combination.strip().upper() not in ("CQC", "SRSS", "ABS"):
-            raise ValueError(f"combination must be 'CQC', 'SRSS', or 'ABS', got {combination!r}.")
-        eff_combo = combination.strip().upper()
+        if modal_combination not in ("CQC", "SRSS", "ABS"):
+            raise ValueError(f"modal_combination must be 'CQC', 'SRSS', or 'ABS', got {modal_combination!r}.")
+        eff_combo = modal_combination
         overridden.add((defaults.MODAL_COMBINATION.name, cid))
 
     if damping_ratio is None:
@@ -163,7 +163,7 @@ def _resolve_rsa_torsion_def(
 
     z_diaphs = rigid_z_diaphragms(model)
     if eccentricity_ratio is None:
-        if not is_2d and dir_norm in ("X", "Y") and z_diaphs:
+        if not is_2d and dir_norm in ("x", "y") and z_diaphs:
             eff_ecc = float(defaults.ECCENTRICITY_RATIO.value)
             applied_defaults.append(defaults.ECCENTRICITY_RATIO.record(cid))
         else:
@@ -185,7 +185,7 @@ def _resolve_rsa_torsion_def(
             raise ValueError(
                 f"eccentricity_ratio must be finite and in [0.0, 0.15] (ASCE 7-22 §12.8.4.2 / §12.8.4.3), got {eccentricity_ratio!r}."
             )
-        if eff_ecc > 0.0 and (is_2d or dir_norm == "Z" or not z_diaphs):
+        if eff_ecc > 0.0 and (is_2d or dir_norm == "z" or not z_diaphs):
             raise ValueError(
                 f"eccentricity_ratio={eff_ecc:g} cannot be applied (ASCE 7-22 §12.8.4.2 / §12.9.1.5 require horizontal "
                 "excitation on a 3D model with rigid axis='Z' diaphragms)."
@@ -205,28 +205,28 @@ def _resolve_rsa_definition_options(
     direction: str,
     spectrum: str,
     modal_case_id: Optional[str],
-    combination: Optional[str],
+    modal_combination: Optional[str],
     damping_ratio: Optional[float],
     eccentricity_ratio: Optional[float],
     diaphragm_ax: Optional[Dict[str, float]],
 ) -> Dict[str, Any]:
-    """Validate and resolve direction, spectrum, modal case, combination, damping, and torsion for RSA definition."""
+    """Validate and resolve direction, spectrum, modal case, modal combination, damping, and torsion for RSA
+    definition."""
     from struct_core import ModalAnalysis
     from struct_load import detect_model_dimensionality
 
-    if not isinstance(direction, str) or not direction.strip():
-        raise ValueError(f"direction must be 'X', 'Y', or 'Z', got {direction!r}.")
-    dir_norm = direction.strip().upper()
-    if dir_norm in ("BOTH", "XY", "BIDIRECTIONAL"):
+    if direction == "both":
         raise ValueError(
-            "A stored ResponseSpectrumAnalysis case holds a single direction ('X', 'Y', or 'Z'). Define one 'X' case "
-            "and one 'Y' case, then run them together with run_response_spectrum(analysis_case_id=<X>, paired_case_id=<Y>)."
+            "A stored ResponseSpectrumAnalysis case holds a single direction ('x', 'y', or 'z'). Define one 'x' case "
+            "and one 'y' case, then run them together with run_response_spectrum(analysis_case_id=<x case>, "
+            "paired_case_id=<y case>)."
         )
-    if dir_norm not in ("X", "Y", "Z"):
-        raise ValueError(f"direction must be 'X', 'Y', or 'Z', got {direction!r}.")
+    if direction not in ("x", "y", "z"):
+        raise ValueError(f"direction must be 'x', 'y', or 'z' (lower case), got {direction!r}.")
+    dir_norm = direction
     is_2d = detect_model_dimensionality(model) == "2d"
-    if is_2d and dir_norm == "Z":
-        raise ValueError("direction='Z' is out of plane for a 2D model (2D models lie in the X-Y plane).")
+    if is_2d and dir_norm == "z":
+        raise ValueError("direction='z' is out of plane for a 2D model (2D models lie in the X-Y plane).")
     if not isinstance(spectrum, str) or spectrum.strip().lower() not in ("design", "user"):
         raise ValueError(f"spectrum must be 'design' or 'user', got {spectrum!r}.")
     spec_norm = spectrum.strip().lower()
@@ -250,7 +250,7 @@ def _resolve_rsa_definition_options(
     overridden: set = set()
     messages: List[str] = []
     eff_combo, eff_damp = _resolve_rsa_combo_and_damping(
-        cid, combination=combination, damping_ratio=damping_ratio,
+        cid, modal_combination=modal_combination, damping_ratio=damping_ratio,
         applied_defaults=applied_defaults, overridden=overridden,
     )
     eff_ecc, eff_ax = _resolve_rsa_torsion_def(
@@ -261,7 +261,7 @@ def _resolve_rsa_definition_options(
         "direction": dir_norm,
         "spectrum": spec_norm,
         "modal_case_id": eff_modal_id,
-        "combination": eff_combo,
+        "modal_combination": eff_combo,
         "damping_ratio": eff_damp,
         "eccentricity_ratio": eff_ecc,
         "diaphragm_ax": eff_ax,
@@ -321,10 +321,10 @@ def _resolve_rsa_definition_spectrum(
                 "An ASCE 7 design spectrum requires site accelerations sds and sd1 (ASCE 7-22 §11.4.4); "
                 "Project.seismic_criteria has no site values, so call set_seismic_criteria with sds and sd1."
             )
-        dir_low = dir_norm.lower()
+        dir_low = dir_norm
         if dir_low not in ("x", "y"):
             raise ValueError(
-                f"Design-level RSA requires a horizontal direction ('X' or 'Y'), got {dir_norm!r} "
+                f"Design-level RSA requires a horizontal direction ('x' or 'y'), got {dir_norm!r} "
                 "(ASCE 7-22 §12.2.2, §12.9.1.2)."
             )
         sys_d = criteria_system(criteria, dir_low)
@@ -343,7 +343,7 @@ def _build_validated_rsa_case(
     direction: str,
     spectrum: str,
     modal_case_id: Optional[str],
-    combination: Optional[str],
+    modal_combination: Optional[str],
     damping_ratio: Optional[float],
     eccentricity_ratio: Optional[float],
     diaphragm_ax: Optional[Dict[str, float]],
@@ -364,7 +364,7 @@ def _build_validated_rsa_case(
     model = project.model
     opts = _resolve_rsa_definition_options(
         model, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
-        combination=combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
+        modal_combination=modal_combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
         diaphragm_ax=diaphragm_ax,
     )
     eff_dl, eff_pts, eff_scale = _resolve_rsa_definition_spectrum(
@@ -374,7 +374,7 @@ def _build_validated_rsa_case(
     fn_clean = function_name.strip() if isinstance(function_name, str) and function_name.strip() else None
     name_clean = name.strip() if isinstance(name, str) and name.strip() else None
     rsa_case = ResponseSpectrumAnalysis(
-        id=cid, name=name_clean, direction=opts["direction"], combination=opts["combination"],
+        id=cid, name=name_clean, direction=opts["direction"], modal_combination=opts["modal_combination"],
         damping_ratio=opts["damping_ratio"], modal_case_id=opts["modal_case_id"],
         spectrum=opts["spectrum"], design_level=eff_dl,
         spectrum_scale=eff_scale, function_name=fn_clean, spectrum_points=eff_pts,
@@ -400,7 +400,7 @@ def define_response_spectrum_analysis(
     spectrum: str,
     *,
     modal_case_id: Optional[str] = None,
-    combination: Optional[str] = None,
+    modal_combination: Optional[str] = None,
     damping_ratio: Optional[float] = None,
     eccentricity_ratio: Optional[float] = None,
     diaphragm_ax: Optional[Dict[str, float]] = None,
@@ -413,7 +413,7 @@ def define_response_spectrum_analysis(
 ) -> ToolResult:
     """Create or replace a single-direction ``ResponseSpectrumAnalysis`` case on ``project.model.analysis_cases``.
 
-    Applies documented conventional defaults from ``defaults.py`` for omitted ``combination`` (``'CQC'``),
+    Applies documented conventional defaults from ``defaults.py`` for omitted ``modal_combination`` (``'CQC'``),
     ``damping_ratio`` (``0.05``), and ``eccentricity_ratio`` (``0.05`` on 3D horizontal rigid-diaphragm models),
     reporting them in ``defaults_applied``.
 
@@ -443,7 +443,7 @@ def define_response_spectrum_analysis(
                                         paired_case_id)
         rsa_case, opts = _build_validated_rsa_case(
             project, cid, direction=direction, spectrum=spectrum, modal_case_id=modal_case_id,
-            combination=combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
+            modal_combination=modal_combination, damping_ratio=damping_ratio, eccentricity_ratio=eccentricity_ratio,
             diaphragm_ax=diaphragm_ax, spectrum_points=spectrum_points, design_level=design_level,
             spectrum_scale=spectrum_scale, function_name=function_name, name=name,
             paired_case_id=eff_pair,
@@ -467,7 +467,7 @@ def define_response_spectrum_analysis(
     data: Dict[str, Any] = {
         "case_id": cid, "action": action, "direction": rsa_case.direction, "spectrum": rsa_case.spectrum,
         "design_level": rsa_case.design_level, "modal_case_id": rsa_case.modal_case_id,
-        "combination": rsa_case.combination, "damping_ratio": rsa_case.damping_ratio,
+        "modal_combination": rsa_case.modal_combination, "damping_ratio": rsa_case.damping_ratio,
         "eccentricity_ratio": rsa_case.eccentricity_ratio, "diaphragm_ax": dict(rsa_case.diaphragm_ax),
         "spectrum_scale": rsa_case.spectrum_scale,
         "function_name": rsa_case.function_name, "name": rsa_case.name, "paired_case_id": rsa_case.paired_case_id,
@@ -559,15 +559,15 @@ def check_stored_rsa_conflicts(
                 "use a new analysis_case_id for ad hoc runs."
             )
     if explicit.get("direction") is not None:
-        raw_dir = str(explicit["direction"]).strip()
+        raw_dir = explicit["direction"]
         if paired is not None:
-            if raw_dir.lower() not in ("both", "xy", "bidirectional"):
+            if raw_dir != "both":
                 raise ValueError(
                     f"Conflicting direction for paired RSA cases {primary.id!r} + {paired.id!r}: "
                     f"paired runs use 'both', got direction={explicit['direction']!r}."
                 )
-        elif raw_dir.upper() != primary.direction:
-            hint = " Pass paired_case_id to run an X+Y pair." if raw_dir.lower() in ("both", "xy", "bidirectional") else ""
+        elif raw_dir != primary.direction:
+            hint = " Pass paired_case_id to run an x+y pair." if raw_dir == "both" else ""
             raise ValueError(
                 f"Conflicting direction: stored case {primary.id!r} has direction={primary.direction!r}, "
                 f"vs direction={explicit['direction']!r}.{hint}"
@@ -592,10 +592,10 @@ def check_stored_rsa_conflicts(
                 f"Conflicting mode counts: modal_case_id={modal_case.id!r} has num_modes={modal_case.num_modes} "
                 f"vs n_modes={n_m}."
             )
-    if explicit.get("combination") is not None and str(explicit["combination"]).strip().upper() != primary.combination.strip().upper():
+    if explicit.get("modal_combination") is not None and explicit["modal_combination"] != primary.modal_combination:
         raise ValueError(
-            f"Conflicting combination: stored case {primary.id!r} has combination={primary.combination!r}, "
-            f"vs combination={explicit['combination']!r}."
+            f"Conflicting modal_combination: stored case {primary.id!r} has modal_combination="
+            f"{primary.modal_combination!r}, vs modal_combination={explicit['modal_combination']!r}."
         )
     if explicit.get("damping_ratio") is not None:
         try:
@@ -717,8 +717,8 @@ def resolve_stored_rsa_run(
         eff_direction = "both"
         selected_cases = [case_x, case_y]
     else:
-        dirs_to_run = [primary.direction.lower()]
-        eff_direction = primary.direction.lower()
+        dirs_to_run = [primary.direction]
+        eff_direction = primary.direction
         selected_cases = [primary]
 
     check_stored_rsa_conflicts(
@@ -728,7 +728,7 @@ def resolve_stored_rsa_run(
     r_by_dir: Dict[str, float] = {}
     importance_factor: Optional[float] = None
     for c in selected_cases:
-        d_key = c.direction.lower()
+        d_key = c.direction
         sf_d, r_d, ie_d = rsa_acceleration_scale_factor(c, units, criteria=criteria)
         sf_by_dir[d_key] = float(sf_d)
         if r_d is not None:
@@ -749,7 +749,7 @@ def resolve_stored_rsa_run(
         "eff_n_modes": int(modal_case.num_modes) if modal_case is not None else None,
         "dirs_to_run": dirs_to_run,
         "eff_direction": eff_direction,
-        "eff_combination": primary.combination.strip().upper(),
+        "eff_combination": primary.modal_combination,
         "eff_damping": float(primary.damping_ratio),
         "eff_ecc": float(primary.eccentricity_ratio),
         "eff_diaph_ax": dict(primary.diaphragm_ax),

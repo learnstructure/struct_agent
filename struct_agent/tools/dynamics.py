@@ -254,7 +254,7 @@ def expand_explicit_rsa_torsion_branches(
     summing X and Y static torsion simultaneously). Internal branch IDs avoid collisions with
     ``reserved_ids`` and all IDs in ``combos``.
     """
-    from struct_core import LoadCaseFactor, LoadCombination
+    from struct_core import CombinationFactor, LoadCombination
 
     dir_of_rsa_id = {
         str(cid): d for d, cid in rsa_case_id_by_dir.items()
@@ -267,7 +267,7 @@ def expand_explicit_rsa_torsion_branches(
     for comb in combos:
         cid = str(comb.id)
         orig_factors = {
-            str(f.load_case_id): float(f.factor)
+            str(f.case_id): float(f.factor)
             for f in getattr(comb, "factors", [])
             if abs(float(f.factor)) > 1e-12
         }
@@ -278,8 +278,8 @@ def expand_explicit_rsa_torsion_branches(
             branch_ids_by_orig[cid] = [cid]
             continue
         base_factors = [
-            LoadCaseFactor(
-                load_case_id=(
+            CombinationFactor(
+                case_id=(
                     centered_by_dir[dir_of_rsa_id[fid]].analysis_case_id if fid in dir_of_rsa_id else fid
                 ),
                 factor=fac,
@@ -290,8 +290,8 @@ def expand_explicit_rsa_torsion_branches(
         b_idx = 0
         for _fid, fac, d in ecc_terms:
             for sgn in (1.0, -1.0):
-                tors_factor = LoadCaseFactor(
-                    load_case_id=static_torsion_by_dir[d].analysis_case_id,
+                tors_factor = CombinationFactor(
+                    case_id=static_torsion_by_dir[d].analysis_case_id,
                     factor=sgn * abs(fac),
                 )
                 bid = f"{cid}__t{b_idx}"
@@ -315,13 +315,13 @@ def expand_explicit_rsa_torsion_branches(
 
 
 def _solve_static_case(
-    project: Any, load_case: Any, solver: str,
+    project: Any, load_pattern: Any, solver: str,
     include_shear_deformation: Optional[bool],
 ) -> AnalysisResult:
-    """Linear static analysis of an auxiliary load case on a copy of the project model."""
+    """Linear static analysis of an auxiliary load pattern on a copy of the project model."""
     trial = project.model_copy(deep=False)
     trial.model = project.model.model_copy(update={
-        "load_cases": [load_case],
+        "load_patterns": [load_pattern],
         "load_combinations": [],
         "mass_source": None,
         "mass_sources": [],
@@ -330,20 +330,20 @@ def _solve_static_case(
         from fem2d.adapters import model_from_core, result_to_core
 
         struct = model_from_core(
-            trial, load_case_id=load_case.id, include_self_weight=False, validate=False,  # checked by the tool (P11)
+            trial, pattern_id=load_pattern.id, include_self_weight=False, validate=False,  # checked by the tool (P11)
             include_shear_deformation=include_shear_deformation,
         )
         struct.solve()
-        return result_to_core(struct, analysis_case_id=load_case.id)
+        return result_to_core(struct, analysis_case_id=load_pattern.id)
     from fem3d.adapters import model_from_core, result_to_core
 
     struct = model_from_core(
-        trial, load_case_id=load_case.id, include_self_weight=False,
+        trial, pattern_id=load_pattern.id, include_self_weight=False,
         include_shear_deformation=include_shear_deformation,
     )
     struct.solve()
     res = result_to_core(struct)
-    res.analysis_case_id = load_case.id
+    res.analysis_case_id = load_pattern.id
     return res
 
 
@@ -396,7 +396,7 @@ def _elf_base_shear_scaling(
     messages: List[str] = []
     geometry: Dict[str, float] = {}
     for d_dir, res in rsa_by_direction.items():
-        dir_key = d_dir.upper()
+        dir_key = d_dir
         sys_d = criteria_system(criteria, d_dir)
         if sys_d.system_type is None:
             raise ValueError(
@@ -478,7 +478,7 @@ def _elf_pattern_weights(
     force = get_unit_labels(units).force
     criteria = project.seismic_criteria
     out: List[Dict[str, Any]] = []
-    for lc in project.model.load_cases:
+    for lc in project.model.load_patterns:
         rec = lc.elf_record
         if rec is None or rec.base_case_id is not None or rec.direction not in per_direction:
             continue
@@ -496,7 +496,7 @@ def _elf_pattern_weights(
                 continue
             try:
                 elf = calculate_elf_story_forces(
-                    project.model, {rec.direction.upper(): seismic_parameters(criteria, rec.direction)},
+                    project.model, {rec.direction: seismic_parameters(criteria, rec.direction)},
                     units=units, mass_source=elf_source, storage_live_cases=inputs.storage_live_cases,
                     partition_cases=inputs.partition_cases, snow_cases=inputs.snow_cases,
                     flat_roof_snow_pressure=inputs.flat_roof_snow_pressure,
@@ -509,7 +509,7 @@ def _elf_pattern_weights(
                 )
                 out.append(entry)
                 continue
-            entry["seismic_weight"] = float(elf.by_direction[rec.direction.upper()].total_weight)
+            entry["seismic_weight"] = float(elf.by_direction[rec.direction].total_weight)
         else:
             entry["mass_source"] = f"stated by {rec.source}"
             entry["seismic_weight"] = None if rec.seismic_weight is None else float(rec.seismic_weight)
@@ -1120,7 +1120,7 @@ def _build_3d_spectrum_points(
 
         probe = fem3d_model_from_core(
             project,
-            load_case_id=None,
+            pattern_id=None,
             mass_source=mass_source,
             include_self_weight=False,
             include_shear_deformation=include_shear_deformation,
@@ -1357,7 +1357,7 @@ def run_response_spectrum(
     Sa: Optional[Union[List[float], np.ndarray]] = None,
     Sd: Optional[Union[List[float], np.ndarray]] = None,
     direction: Optional[str] = None,
-    combination: Optional[str] = None,
+    modal_combination: Optional[str] = None,
     n_modes: Optional[int] = None,
     damping_ratio: Optional[float] = None,
     eccentricity_ratio: Optional[float] = None,
@@ -1446,7 +1446,7 @@ def run_response_spectrum(
             paired_case_id=paired_case_id,
             explicit={
                 "direction": direction, "spectrum": spectrum, "design_level": design_level,
-                "modal_case_id": modal_case_id, "n_modes": n_modes, "combination": combination,
+                "modal_case_id": modal_case_id, "n_modes": n_modes, "modal_combination": modal_combination,
                 "damping_ratio": damping_ratio, "eccentricity_ratio": eccentricity_ratio,
                 "diaphragm_ax": diaphragm_ax,
                 "spectrum_scale": spectrum_scale, "spectrum_curve": spectrum_curve,
@@ -1475,16 +1475,17 @@ def run_response_spectrum(
             eff_spectrum_curve = stored_run["spectrum_points"]
             eff_function_name = stored_run["function_name"]
         else:
-            eff_direction = "x" if direction is None else str(direction)
-            dir_clean = eff_direction.lower().strip()
-            dirs_to_run = ["x", "y"] if dir_clean in ("both", "xy", "bidirectional") else [dir_clean]
-            if combination is None:
+            eff_direction = "x" if direction is None else direction
+            if eff_direction not in ("x", "y", "z", "both"):
+                raise ValueError(f"direction must be 'x', 'y', 'z', or 'both' (lower case), got {direction!r}.")
+            dirs_to_run = ["x", "y"] if eff_direction == "both" else [eff_direction]
+            if modal_combination is None:
                 eff_combination = str(defaults.MODAL_COMBINATION.value)
                 applied_defaults.append(defaults.MODAL_COMBINATION.record())
             else:
-                eff_combination = str(combination).strip().upper()
+                eff_combination = modal_combination
                 if eff_combination not in ("CQC", "SRSS", "ABS"):
-                    raise ValueError(f"combination must be 'CQC', 'SRSS', or 'ABS', got {combination!r}.")
+                    raise ValueError(f"modal_combination must be 'CQC', 'SRSS', or 'ABS', got {modal_combination!r}.")
             eff_design_level = False if design_level is None else bool(design_level)
             eff_spectrum_scale = 1.0 if spectrum_scale is None else float(spectrum_scale)
             if isinstance(spectrum_curve, (list, dict)) and not callable(spectrum_curve):
@@ -1769,9 +1770,9 @@ def run_response_spectrum(
 
             case_id_for_dir: Dict[str, str] = {}
             if stored_run is not None:
-                case_id_for_dir[str(stored_run["primary"].direction).lower()] = str(stored_run["primary"].id)
+                case_id_for_dir[stored_run["primary"].direction] = str(stored_run["primary"].id)
                 if stored_run["paired"] is not None:
-                    case_id_for_dir[str(stored_run["paired"].direction).lower()] = str(stored_run["paired"].id)
+                    case_id_for_dir[stored_run["paired"].direction] = str(stored_run["paired"].id)
             elif len(dirs_to_run) == 1:
                 case_id_for_dir[dirs_to_run[0]] = analysis_case_id
 
@@ -1781,7 +1782,7 @@ def run_response_spectrum(
                     if structure is None:
                         structure = fem3d_model_from_core(
                             project,
-                            load_case_id=None,
+                            pattern_id=None,
                             mass_source=resolved_ms,
                             include_self_weight=False,
                             include_shear_deformation=include_shear_deformation,
@@ -1826,8 +1827,8 @@ def run_response_spectrum(
                         dir_spectrum_points = None
                     rsa_case = ScResponseSpectrumAnalysis(
                         id=dir_case_id,
-                        direction=d_dir.upper(),
-                        combination=eff_combination,
+                        direction=d_dir,
+                        modal_combination=eff_combination,
                         damping_ratio=effective_damping,
                         modal_case_id=eff_modal_id,
 
@@ -2107,7 +2108,7 @@ def run_response_spectrum(
                 "run_response_spectrum",
                 AgentError(
                     error_type="missing_input",
-                    message="Story drift / stability checks need the dead (and live) load cases for Px (ASCE 7-22 §12.8.7).",
+                    message="Story drift / stability checks need the dead (and live) load patterns for Px (ASCE 7-22 §12.8.7).",
                 ),
             )
         fps = _model_fps(project)
@@ -2118,7 +2119,7 @@ def run_response_spectrum(
                 project,
                 analysis_type="static",
                 solver=resolved_solver,
-                load_case_id=None,
+                pattern_id=None,
                 include_self_weight=True,
                 include_shear_deformation=include_shear_deformation,
             )
@@ -2126,7 +2127,7 @@ def run_response_spectrum(
                 return static_res
             warnings.extend(static_res.data.get("warnings", []))
             static_defaults = static_res.data.get("defaults_applied", [])
-            static_analysis_run_first = [str(lc.id) for lc in project.model.load_cases]
+            static_analysis_run_first = [str(lc.id) for lc in project.model.load_patterns]
             rsa_messages.append(
                 "Static analysis ran first for all load patterns "
                 f"({', '.join(static_analysis_run_first)}) to supply current gravity results for Px "
@@ -2233,7 +2234,7 @@ def run_response_spectrum(
             dir_res.rsa_summary = build_rsa_run_summary(
                 project,
                 spectrum=spec_mode, design_level=is_design_level, spectrum_scale=eff_spectrum_scale,
-                importance_factor=importance_factor if is_design_level else None, combination=eff_combination,
+                importance_factor=importance_factor if is_design_level else None, modal_combination=eff_combination,
                 mass_source_desc=mass_source_desc, elf_scaling=elf_scaling,
                 story_results={d_dir: story_results[d_dir]} if d_dir in story_results else {},
                 base_shear_by_direction={d_dir: base_shear_by_direction[d_dir]},
@@ -2245,7 +2246,7 @@ def run_response_spectrum(
         _store_rsa_summary(
             project, analysis_case_id, None,
             spectrum=spec_mode, design_level=is_design_level, spectrum_scale=eff_spectrum_scale,
-            importance_factor=importance_factor if is_design_level else None, combination=eff_combination,
+            importance_factor=importance_factor if is_design_level else None, modal_combination=eff_combination,
             mass_source_desc=mass_source_desc, elf_scaling=elf_scaling, story_results=story_results,
             base_shear_by_direction=base_shear_by_direction,
             acceleration_factors={d: float(sf_by_dir[d]) for d in dirs_to_run},
@@ -2519,7 +2520,7 @@ def _rsa_story_results(
             entry["modal_participation"] = {
                 "mass_participation": participation[key],
                 "cumulative_mass_participation": participation[f"cumulative_{key}"],
-                "asce7_12_9_1_1": participation["asce7_12_9_1_1"]["directions"].get(direction.upper()),
+                "asce7_12_9_1_1": participation["asce7_12_9_1_1"]["directions"].get(direction),
             }
         out[direction] = entry
     return out

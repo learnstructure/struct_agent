@@ -212,7 +212,7 @@ def test_plan_draft_uses_requested_default_sections_and_no_implicit_loads():
     col_dims = sorted({(round(s.b, 4), round(s.h, 4)) for s in project.model.sections if "col" in str(s.id).lower()})
     assert beam_dims == [(0.3, 0.6)]
     assert col_dims == [(0.4, 0.4)]
-    assert all(len(lc.element_loads) == 0 and len(lc.point_loads) == 0 for lc in project.model.load_cases)
+    assert all(len(lc.element_loads) == 0 and len(lc.point_loads) == 0 for lc in project.model.load_patterns)
     ref_mat, _ = concrete_material("ref", fc=27600.0, units="kN, m")
     mat = project.model.materials[0]
     assert mat.E == pytest.approx(ref_mat.E)

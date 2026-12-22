@@ -14,7 +14,7 @@ def _frame(diaphragm, second, visible):
     assert frame.generate_load_combinations(p, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     if not visible:
         p.model.load_combinations = [c for c in p.model.load_combinations
-                                     if all(f.load_case_id not in {"RSX", "RSY"} for f in c.factors)
+                                     if all(f.case_id not in {"RSX", "RSY"} for f in c.factors)
                                      and c.combination_type == "linear_add"]
     assert frame.run_analysis(p).ok
     if second:

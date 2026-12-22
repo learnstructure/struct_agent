@@ -24,7 +24,7 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     DistributedLoad,
-    LoadCase,
+    LoadPattern,
     Node,
     Project,
     RebarMaterial,
@@ -205,7 +205,7 @@ class StructAgent:
         ]
 
         supports = [Support.fixed(node_id=1), Support.fixed(node_id=4)]
-        loads = LoadCase(
+        loads = LoadPattern(
             id="Gravity",
             load_type="dead",
             element_loads=[DistributedLoad(element_id=2, wy=-25.0)],
@@ -217,7 +217,7 @@ class StructAgent:
             sections=[sec_beam, sec_col],
             elements=elements,
             supports=supports,
-            load_cases=[loads],
+            load_patterns=[loads],
         )
 
     # ------------------------------------------------------------------ #

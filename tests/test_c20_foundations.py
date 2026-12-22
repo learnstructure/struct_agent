@@ -61,7 +61,7 @@ def test_incomplete_set(both, tmp_path, stale, directions, key, tool):
         # Missing/stale Live blocks evaluation of combos containing Live; check a gravity-without-Live combo
         sel = [c.id for c in p.model.load_combinations
                if c.combination_type == "linear_add" and c.kind == "strength" and c.method == "LRFD"
-               and all(f.load_case_id in ("Dead", "Superimposed Dead") for f in c.factors)]
+               and all(f.case_id in ("Dead", "Superimposed Dead") for f in c.factors)]
     else:
         sel = _ids(p, directions)
     s = _check(p, sel, tmp_path)
@@ -87,19 +87,19 @@ def test_pair_after_static_rerun(tmp_path):
 
 def test_independent_pairs(tmp_path):
     from struct_agent import define_response_spectrum_analysis
-    from struct_core import LoadCombination, LoadCaseFactor
+    from struct_core import LoadCombination, CombinationFactor
     from test_rsa_summary_m3 import _frame_3d
 
     p = _frame_3d()
     for x, y, scale in [("RS1", "RS2", 1.), ("RS3", "RS4", 2.)]:
-        for cid, direction, partner in [(x, "X", None), (y, "Y", x)]:
+        for cid, direction, partner in [(x, "x", None), (y, "y", x)]:
             res = define_response_spectrum_analysis(
                 p, cid, direction, "user", modal_case_id="MODAL", paired_case_id=partner,
                 spectrum_points=[[0., .4], [1., .4], [4., .1]], spectrum_scale=scale)
             assert res.ok, res.error
         p.model.load_combinations.append(LoadCombination(
             id=x + "_strength", kind="strength", method="LRFD",
-            factors=[LoadCaseFactor(load_case_id=cid, factor=factor)
+            factors=[CombinationFactor(case_id=cid, factor=factor)
                      for cid, factor in [("Dead", 1.2), ("Superimposed Dead", 1.2), (x, 1.), (y, .3)]]))
     assert run_analysis(p).ok
     for x, y in [("RS1", "RS2"), ("RS3", "RS4")]:
@@ -122,10 +122,10 @@ def test_rsa_requires_static_weather_and_roof_patterns():
     from struct_agent.tools.loads import define_mass_source
 
     p = frame()
-    live = next(c for c in p.model.load_cases if c.load_type == "live")
+    live = next(c for c in p.model.load_patterns if c.load_type == "live")
     for cid, kind in [("Wind", "wind"), ("Snow", "snow"), ("Roof", "roof_live")]:
-        p.model.load_cases.append(live.model_copy(deep=True, update={
-            "id": cid, "load_type": kind, "direction": "X" if kind == "wind" else None}))
+        p.model.load_patterns.append(live.model_copy(deep=True, update={
+            "id": cid, "load_type": kind, "direction": "x" if kind == "wind" else None}))
     assert define_mass_source(p, factors={"Dead": 1.0}).ok
     from struct_agent import generate_load_combinations
     assert generate_load_combinations(p).ok

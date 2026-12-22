@@ -97,7 +97,7 @@ def _classify_combination_option(
         reason = f"Envelope combinations are not designed directly (combination_type={comb.combination_type!r})."
     else:
         reason = f"Not eligible for ACI 318 strength design (kind={kind!r}, method={method!r}; ACI 318-25 §5.3)."
-    factors = tuple((str(f.load_case_id), float(f.factor)) for f in comb.factors)
+    factors = tuple((str(f.case_id), float(f.factor)) for f in comb.factors)
     static_ids = tuple(fid for fid, val in factors if abs(val) > 1e-12 and fid in pattern_ids)
     comb_rsa_ids = tuple(fid for fid, val in factors if abs(val) > 1e-12 and fid in rsa_ids)
     if static_ids and comb_rsa_ids:
@@ -127,7 +127,7 @@ def describe_design_combinations(project: Any) -> DesignCombinationCatalog:
     if project is None or project.model is None:
         raise ValueError("No Project with a structural model supplied to describe_design_combinations.")
     model = project.model
-    pattern_ids = {str(lc.id) for lc in model.load_cases}
+    pattern_ids = {str(lc.id) for lc in model.load_patterns}
     rsa_ids = {str(ac.id) for ac in model.analysis_cases if ac.type == "response_spectrum"}
     options = tuple(_classify_combination_option(c, pattern_ids, rsa_ids) for c in model.load_combinations)
     by_id = {opt.combination_id: opt for opt in options}
@@ -251,7 +251,7 @@ def resolve_selected_combinations(
     selected_ids: List[str],
 ) -> Tuple[Any, List[str], Set[str], Tuple[RequiredAnalysis, ...], Optional[AgentError]]:
     """Evaluate ``selected_ids`` from stored case results using ``evaluate_combination_with_sources``."""
-    from struct_core import LoadCaseFactor, LoadCombination
+    from struct_core import CombinationFactor, LoadCombination
     from .combination_evaluation import evaluate_combination_with_sources, nonzero_factors
     from .loads import validate_selected_combinations
 
@@ -278,7 +278,7 @@ def resolve_selected_combinations(
     transient_env = LoadCombination(
         id="selected_combinations",
         combination_type="envelope",
-        factors=[LoadCaseFactor(load_case_id=str(c.id), factor=1.0) for c in selected_combos],
+        factors=[CombinationFactor(case_id=str(c.id), factor=1.0) for c in selected_combos],
         kind="strength",
         method="LRFD",
     )

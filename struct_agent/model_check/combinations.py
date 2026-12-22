@@ -512,7 +512,7 @@ def _build_mc08_expected_combinations(
         )
         rsa_id_subset = set(extra_rsa_ids)
         for rc in rsa_expected:
-            if any(str(f.load_case_id) in rsa_id_subset for f in rc.factors):
+            if any(str(f.case_id) in rsa_id_subset for f in rc.factors):
                 expected_combos.append(rc)
     return expected_combos
 
@@ -661,7 +661,7 @@ def _compare_mc08_combinations(
     findings: List[ModelCheckFinding] = []
     seen_rsa_norm: Set[Tuple[Tuple[str, float], ...]] = set()
     for exp in expected_combos:
-        exp_vec = {str(f.load_case_id): float(f.factor) for f in exp.factors if abs(float(f.factor)) > _ZERO_TOL}
+        exp_vec = {str(f.case_id): float(f.factor) for f in exp.factors if abs(float(f.factor)) > _ZERO_TOL}
         if not exp_vec:
             continue
         if any(cid in rsa_set for cid in exp_vec):

@@ -99,7 +99,7 @@ def import_from_sap2000(
             "project": project,
             "n_nodes": len(model.nodes),
             "n_elements": len(model.elements),
-            "n_load_cases": len(getattr(model, "load_cases", [])),
+            "n_load_patterns": len(getattr(model, "load_patterns", [])),
             **_import_report(reader, model),
             **({"defaults_applied": [d.model_dump() for d in applied]} if applied else {}),
         },
@@ -257,7 +257,7 @@ def import_from_etabs(
             "project": project,
             "n_nodes": len(model.nodes),
             "n_elements": len(model.elements),
-            "n_load_cases": len(getattr(model, "load_cases", [])),
+            "n_load_patterns": len(getattr(model, "load_patterns", [])),
             **_import_report(reader, model),
             **({"defaults_applied": [d.model_dump() for d in applied]} if applied else {}),
         },
@@ -394,7 +394,7 @@ def _select_verification_inputs(
 
     model = project.model
     results = getattr(project, "analysis_results", None) or {}
-    lc_ids = {str(lc.id) for lc in getattr(model, "load_cases", None) or []}
+    lc_ids = {str(lc.id) for lc in getattr(model, "load_patterns", None) or []}
     rsa_ids = {
         str(ac.id)
         for ac in (getattr(model, "analysis_cases", None) or [])
@@ -639,7 +639,7 @@ def verify_with_csi(
     or the model changed after the analysis. The stiffness basis (gross or cracked, and any run-level shear
     override) is taken from the analysis the agent ran, and modal cases are set to a tight eigensolver
     convergence tolerance (1e-11). Second-order magnified combinations are listed as not compared rather
-    than reported as differences, while primary load cases and first-order combinations are compared.
+    than reported as differences, while primary load patterns and first-order combinations are compared.
     Shell models are refused until the agent's analysis tools support shells.
 
     Parameters
@@ -747,7 +747,7 @@ def verify_with_csi(
             return check
         check_warnings = check
 
-    has_static = bool(getattr(model, "load_cases", None) or getattr(model, "load_combinations", None))
+    has_static = bool(getattr(model, "load_patterns", None) or getattr(model, "load_combinations", None))
     has_model_modal = include_modal and any(
         getattr(ac, "type", "") == "modal" for ac in (getattr(model, "analysis_cases", None) or [])
     )
@@ -759,7 +759,7 @@ def verify_with_csi(
             "verify_with_csi",
             AgentError(
                 error_type="missing_input",
-                message="The model has no load cases, load combinations, or modal analysis cases to verify.",
+                message="The model has no load patterns, load combinations, or modal analysis cases to verify.",
                 possible_causes=["Apply loads or define a modal analysis case before calling verify_with_csi"],
             ),
         )

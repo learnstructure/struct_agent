@@ -19,8 +19,8 @@ from struct_core import (
     DistributedLoad,
     DroppedItem,
     ElementPointLoad,
-    LoadCase,
-    LoadCaseFactor,
+    LoadPattern,
+    CombinationFactor,
     LoadCombination,
     MassSource,
     MassSourceFactor,
@@ -145,14 +145,14 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
     #        + shell uniform load -2.5 kN/m2 on slab 301 (24 m2 -> -60.0 kN at Story1)
     #        + frame point load Fz=-12.0 kN on beam 206 at Story2
     # - WINDX: joint loads Fx=+15.0 kN at node 5 (Story1) and Fx=+30.0 kN at node 9 (Story2)
-    load_cases = [
-        LoadCase(
+    load_patterns = [
+        LoadPattern(
             id="DEAD",
             load_type="dead",
             self_weight_multiplier=1.0,
             point_loads=[PointLoad(node_id="5", fz=-10.0)],
         ),
-        LoadCase(
+        LoadPattern(
             id="SDL",
             load_type="super_dead",
             element_loads=[
@@ -162,7 +162,7 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
             element_point_loads=[ElementPointLoad(element_id="206", position=0.5, fz=-12.0)],
             shell_loads=[ShellLoad(element_ids=["301"], pressure=-2.5, direction="z")],
         ),
-        LoadCase(
+        LoadPattern(
             id="WINDX",
             load_type="wind",
             point_loads=[PointLoad(node_id="5", fx=15.0), PointLoad(node_id="9", fx=30.0)],
@@ -172,11 +172,11 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         LoadCombination(
             id="COMB1",
             name="COMB1",
-            factors=[LoadCaseFactor(load_case_id="DEAD", factor=1.4), LoadCaseFactor(load_case_id="SDL", factor=1.4)],
+            factors=[CombinationFactor(case_id="DEAD", factor=1.4), CombinationFactor(case_id="SDL", factor=1.4)],
         )
     ]
     ac = ResponseSpectrumAnalysis(
-        id="RSX", direction="X", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
+        id="RSX", direction="x", spectrum="user", spectrum_points=[(0.0, 0.8), (2.0, 0.2)], spectrum_scale=1.0
     )
 
     model = StructuralModel(
@@ -193,14 +193,14 @@ def _known_two_story_project() -> tuple[Project, ModelReadReport]:
         shell_sections=[sec_slab],
         supports=supports,
         diaphragms=diaphragms,
-        load_cases=load_cases,
+        load_patterns=load_patterns,
         load_combinations=combos,
         analysis_cases=[ac],
         mass_sources=[MassSource(
             id="MS1",
             include_element_mass=True,
             include_added_mass=True,
-            factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)],
+            factors=[MassSourceFactor(pattern_id="SDL", factor=1.0)],
         )],
     )
     project = Project(units="kN, m", model=model)
@@ -486,7 +486,7 @@ def _flagged_frames_project() -> tuple[Project, ModelReadReport]:
         materials=[mat],
         sections=[sec],
         supports=[Support.fixed(str(i)) for i in range(_N_FLAGGED + 1)],
-        load_cases=[LoadCase(id="WX", load_type="wind", point_loads=[PointLoad(node_id="0", fx=1.0)])],
+        load_patterns=[LoadPattern(id="WX", load_type="wind", point_loads=[PointLoad(node_id="0", fx=1.0)])],
     )
     labels = {
         "joint": {

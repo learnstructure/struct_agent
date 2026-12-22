@@ -9,7 +9,7 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     DistributedLoad,
-    LoadCase,
+    LoadPattern,
     Metadata,
     Node,
     PointLoad,
@@ -44,16 +44,16 @@ def _project() -> Project:
         materials=[ConcreteMaterial(id="CONC", fc=27580.0, E=2.5e7, nu=0.2, unit_weight=23.56)],
         sections=[RectangularSection(id="S", b=0.3, h=0.3, **rc)],
         supports=[Support.fixed(node_id=1), Support.fixed(node_id=4)],
-        load_cases=[
-            LoadCase(id="DL", load_type="dead", element_loads=[DistributedLoad(element_id=2, wy=-20.0)],
+        load_patterns=[
+            LoadPattern(id="DL", load_type="dead", element_loads=[DistributedLoad(element_id=2, wy=-20.0)],
                      point_loads=[PointLoad(node_id=2, fy=-10.0)]),
-            LoadCase(id="WALL", load_type="dead", point_loads=[PointLoad(node_id=3, fy=-15.0)]),
-            LoadCase(id="Dead", load_type="dead"),
-            LoadCase(id="SDL_X", load_type="super_dead"),
-            LoadCase(id="Apartment", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-10.0)]),
-            LoadCase(id="STOR", load_type="storage_live"),
-            LoadCase(id="P", load_type="partition"),
-            LoadCase(id="TANK", load_type="fluid"),
+            LoadPattern(id="WALL", load_type="dead", point_loads=[PointLoad(node_id=3, fy=-15.0)]),
+            LoadPattern(id="Dead", load_type="dead"),
+            LoadPattern(id="SDL_X", load_type="super_dead"),
+            LoadPattern(id="Apartment", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-10.0)]),
+            LoadPattern(id="STOR", load_type="storage_live"),
+            LoadPattern(id="P", load_type="partition"),
+            LoadPattern(id="TANK", load_type="fluid"),
         ],
     )
     return Project(units=parse_units("kN, m"), model=model, metadata=Metadata(title="C6", ))
@@ -82,7 +82,7 @@ def test_define_mass_source_asce7_auto_selects_by_load_type_and_reports_the_live
     res = define_mass_source(project, asce7_auto=True)
     assert res.ok, res.error
     assert res.data["factors"] == EXPECTED
-    assert res.data["seismic_weight"]["X"] == pytest.approx(W_HAND, rel=1e-9)
+    assert res.data["seismic_weight"]["x"] == pytest.approx(W_HAND, rel=1e-9)
     assert any("['Apartment'] (general floor live load" in m for m in res.data["messages"])
 
 
@@ -109,12 +109,10 @@ def test_modal_on_the_generated_source_selects_by_load_type():
     assert res.data["fundamental_period"] == pytest.approx(ref_res.data["fundamental_period"], rel=1e-9)
 
 
-def test_the_generated_source_refuses_an_untyped_pattern():
+def test_the_generated_source_leaves_out_an_other_pattern():
+    """D27 S2: every pattern has a load type; an 'other' pattern is not part of the §12.7.2 W unless named."""
     project = _project()
-    project.model.load_cases.append(LoadCase(id="EXTRA"))
+    project.model.load_patterns.append(LoadPattern(load_type="other", id="EXTRA"))
     res = define_mass_source(project, asce7_auto=True)
-    assert not res.ok
-    assert "without a load_type: ['EXTRA']" in res.error.message
-    assert not project.model.mass_sources
-    refused = run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal", num_modes=2)
-    assert not refused.ok and "MS_ASCE7" in refused.error.message
+    assert res.ok, res.error
+    assert "EXTRA" not in res.data["factors"]

@@ -26,9 +26,9 @@ COMBO_TYPE_NAMES = [COMBO_TYPES[code] for code in sorted(COMBO_TYPES)]
 _SEISMIC_WEIGHT_DESC = (
     "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
     "computed from the mass source of the analysis (that of `modal_case_id`, else a named mass source; a model "
-    "without one is refused) above the base: the dead load plus only the load cases the "
+    "without one is refused) above the base: the dead load plus only the load patterns the "
     "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
-    "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
+    "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load pattern in the mass source is not "
     "included. It is not total_dead_load."
 )
 # ELF seismic weight selection
@@ -365,7 +365,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_project",
-            "description": "Inspect the active Project: title, author, and units; the counts of nodes, elements, materials, sections, supports, load cases, load combinations, analysis cases, and stored analysis, design, and detailing results; the sections (id, type, material, dimensions in the model length unit), the materials (id, type, E, f'c or fy and fu, unit weight; model units), the load cases (id, load type, number of loads, self_weight_multiplier where 0 = none, 1 = full self-weight), the load combination IDs, the analysis case IDs, and the diaphragms. Element connectivity is not listed.",
+            "description": "Inspect the active Project: title, author, and units; the counts of nodes, elements, materials, sections, supports, load patterns, load combinations, analysis cases, and stored analysis, design, and detailing results; the sections (id, type, material, dimensions in the model length unit), the materials (id, type, E, f'c or fy and fu, unit weight; model units), the load patterns (id, load type, number of loads, self_weight_multiplier where 0 = none, 1 = full self-weight), the load combination IDs, the analysis case IDs, and the diaphragms. Element connectivity is not listed.",
             "parameters": {
                 "type": "object",
                 "properties": {},
@@ -554,13 +554,13 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "apply_self_weight",
-            "description": "Materialize element self-weight distributed gravity loads for any load case where self_weight_multiplier > 0 (0 = none, 1 = full self-weight).",
+            "description": "Materialize element self-weight distributed gravity loads for any load pattern where self_weight_multiplier > 0 (0 = none, 1 = full self-weight).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "self_weight_multiplier": {"type": "number", "minimum": 0,
                         "description": "Set the named dead pattern (requires target_case_id). 0 = none, 1 = full self-weight. Omit to use the existing pattern scale."},
-                    "target_case_id": {"type": "string", "description": "Optional specific load case ID to receive self-weight if no case currently has self_weight_multiplier > 0 (default: 'DEAD')"},
+                    "target_case_id": {"type": "string", "description": "Optional specific load pattern ID to receive self-weight if no case currently has self_weight_multiplier > 0 (default: 'DEAD')"},
                     "direction": {"type": "string", "enum": ["-z", "-y"], "description": "Optional gravity direction ('-z' for 3D frames, '-y' for 2D plane frames)"},
                 },
             },
@@ -622,7 +622,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "patterns: every later analysis (run_analysis, run_response_spectrum) recomputes the story forces from "
                 "the current model and criteria and reports W, V, Cs, and T, so resizing members or changing the "
                 "criteria needs no new call. Returns seismic_base_shear, seismic_weight, and seismic_story_forces as "
-                "directional dicts ({'X': ...} in 2D or single-direction, {'X': ..., 'Y': ...} in 3D), and the period "
+                "directional dicts ({'x': ...} in 2D or single-direction, {'x': ..., 'y': ...} in 3D), and the period "
                 "used per direction."
             ),
             "parameters": {
@@ -656,8 +656,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "building_width on planar models; building_width is refused on 3D plans with extent in both directions). "
                 "K_d = 0.85 (Table 26.6-1) and G = 0.85 (rigid building, §26.11.4, not checked) are code values; the "
                 "exposure, K_zt, and K_e take reported conventional values when omitted. Seismic patterns are not "
-                "touched. Returns wind_base_shear and wind_story_forces as directional dicts ({'X': ...} or {'X': ..., "
-                "'Y': ...}), the V used with its unit, the factors with their sources, and L, B, L/B, and the leeward "
+                "touched. Returns wind_base_shear and wind_story_forces as directional dicts ({'x': ...} or {'x': ..., "
+                "'y': ...}), the V used with its unit, the factors with their sources, and L, B, L/B, and the leeward "
                 "C_p per direction."
             ),
             "parameters": {
@@ -734,21 +734,22 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "function": {
             "name": "define_response_spectrum_analysis",
             "description": (
-                "Define or replace a single-direction ResponseSpectrumAnalysis case ('X', 'Y', or 'Z') on "
+                "Define or replace a single-direction ResponseSpectrumAnalysis case ('x', 'y', or 'z') on "
                 "model.analysis_cases. Use spectrum='design' for the ASCE 7-22 §11.4.5.2 two-period design spectrum "
                 "(requires Project.seismic_criteria.site and directional R) or spectrum='user' with tabulated "
-                "spectrum_points ([period_s, Sa_g]). For 100%-30% bidirectional combinations, define one 'X' case and "
-                "one 'Y' case and run them together with run_response_spectrum(analysis_case_id=<X>, paired_case_id=<Y>). "
-                "Omitted combination, damping_ratio, and eccentricity_ratio take reported defaults from defaults.py."
+                "spectrum_points ([period_s, Sa_g]). For 100%-30% bidirectional combinations, define one 'x' case and "
+                "one 'y' case and run them together with run_response_spectrum(analysis_case_id=<x case>, "
+                "paired_case_id=<y case>). Omitted modal_combination, damping_ratio, and eccentricity_ratio take "
+                "reported defaults from defaults.py."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string", "description": "Unique identifier for the response spectrum case (e.g. 'RSA_X'). Replaces an existing RSA case with the same ID."},
-                    "direction": {"type": "string", "enum": ["X", "Y", "Z"], "description": "Single excitation direction ('X', 'Y', or 'Z'; required, no default)"},
+                    "direction": {"type": "string", "enum": ["x", "y", "z"], "description": "Single global excitation direction ('x', 'y', or 'z', lower case; required, no default)"},
                     "spectrum": {"type": "string", "enum": ["design", "user"], "description": "Spectrum source: 'design' (ASCE 7-22 §11.4.5 Exception 2 from Project.seismic_criteria.site, always design-level) or 'user' (tabulated spectrum_points). Required."},
                     "modal_case_id": {"type": "string", "description": "Optional ID of an existing ModalAnalysis case in the model whose num_modes and mass source this RSA case uses"},
-                    "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (default {value_text(D.MODAL_COMBINATION)}; {D.MODAL_COMBINATION.source})", "default": D.MODAL_COMBINATION.value},
+                    "modal_combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (default {value_text(D.MODAL_COMBINATION)}; {D.MODAL_COMBINATION.source})", "default": D.MODAL_COMBINATION.value},
                     "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (default {value_text(D.MODAL_DAMPING_RATIO)}; ASCE 7-22 §12.9.1.3). Does not scale a 5%-damped design spectrum.", "default": D.MODAL_DAMPING_RATIO.value},
                     "eccentricity_ratio": {"type": "number", "description": f"Accidental eccentricity ratio as a fraction of the perpendicular plan dimension (default {value_text(D.ECCENTRICITY_RATIO)} on 3D models with rigid axis='Z' diaphragms, else 0; ASCE 7-22 §12.8.4.2).", "default": D.ECCENTRICITY_RATIO.value},
                     "diaphragm_ax": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Optional per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by rigid Z diaphragm ID. When omitted with eccentricity_ratio > 0, sets Ax = 1.0 (unamplified) and reports it."},
@@ -757,7 +758,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "spectrum_scale": {"type": "number", "description": "Dimensionless amplitude multiplier stored on the case (default: 1.0; multiplied at run time by g for elastic cases or g*Ie/R from current Project.seismic_criteria for design-level cases)", "default": 1.0},
                     "function_name": {"type": "string", "description": "Optional response spectrum function name for CSI exchange"},
                     "name": {"type": "string", "description": "Optional human-readable analysis case name"},
-                    "paired_case_id": {"type": "string", "description": "Optional ID of the stored orthogonal ResponseSpectrumAnalysis case (a 'Y' case for an 'X' case, or the reverse; 3D models) that runs with this one for the 100%-30% combination (ASCE 7-22 §12.5.1.2(a)). Both cases then name each other, and run_response_spectrum runs them together with paired_case_id. Omitted: a new case is unpaired, a redefined case keeps its pair."},
+                    "paired_case_id": {"type": "string", "description": "Optional ID of the stored orthogonal ResponseSpectrumAnalysis case (a 'y' case for an 'x' case, or the reverse; 3D models) that runs with this one for the 100%-30% combination (ASCE 7-22 §12.5.1.2(a)). Both cases then name each other, and run_response_spectrum runs them together with paired_case_id. Omitted: a new case is unpaired, a redefined case keeps its pair."},
                 },
                 "required": ["case_id", "direction", "spectrum"],
             },
@@ -849,7 +850,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_load_combinations",
-            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load cases exist). Reads each load pattern's type and the direction of each wind or seismic pattern, never guessed from the ID; an untyped pattern or a lateral pattern without a direction is refused. A rerun replaces only the combinations this tool created and keeps the others (defined by the engineer or imported); a new combination ID equal to a kept one is refused and nothing changes. Returns the IDs created, replaced, and kept.",
+            "description": "Generate standard factored load combinations per ACI 318 / ASCE 7 (e.g. 1.4D, 1.2D+1.6L, 1.4D+rho*EQ+L). Seismic combinations read S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect from Project.seismic_criteria (call set_seismic_criteria first when seismic load patterns exist). Reads each load pattern's type and the direction of each wind or seismic pattern, never guessed from the ID; an untyped pattern or a lateral pattern without a direction is refused. A rerun replaces only the combinations this tool created and keeps the others (defined by the engineer or imported); a new combination ID equal to a kept one is refused and nothing changes. Returns the IDs created, replaced, and kept.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -934,7 +935,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "description": "Solver selection. 'auto' selects fem2d for planar models and fem3d for 3D/modal.",
                         "default": "auto",
                     },
-                    "load_case_id": {"type": "string", "description": "Specific load pattern ID to solve, or omit/'ALL' to solve all load patterns (combinations are evaluated on demand by evaluate_combination / inspect_analysis_results)"},
+                    "pattern_id": {"type": "string", "description": "Specific load pattern ID to solve, or omit/'ALL' to solve all load patterns (combinations are evaluated on demand by evaluate_combination / inspect_analysis_results)"},
                     "num_modes": {"type": "integer", "description": f"Number of modes for modal analysis (default {value_text(D.MODAL_NUM_MODES)}, {D.MODAL_NUM_MODES.source}; capped to dynamic DOFs; omit when running a stored ModalAnalysis case to use its stored count)"},
                     "include_self_weight": {
                         "type": "boolean",
@@ -1018,8 +1019,8 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                     "dt": {"type": "number", "exclusiveMinimum": 0, "description": "Time step in seconds, required only for ground_motion arrays. Omit for other inputs."},
                     "component": {"type": "string", "enum": ["hor1", "hor2", "up"], "description": "Component of a built-in event (auto-inferred from direction if omitted; ignored for record files; ad hoc runs only)"},
-                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses X and Y separately and stores each direction under its stored case ID (or combined under analysis_case_id for ad hoc runs); 'x', 'y', or 'z' runs one direction (ad hoc default 'x'; omit when running a stored case)"},
-                    "combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (ad hoc default {value_text(D.MODAL_COMBINATION)}; omit when running a stored case)"},
+                    "direction": {"type": "string", "enum": ["x", "y", "z", "both"], "description": "Excitation direction. 'both' analyses x and y separately and stores each direction under its stored case ID (or combined under analysis_case_id for ad hoc runs); 'x', 'y', or 'z' runs one direction (ad hoc default 'x'; omit when running a stored case)"},
+                    "modal_combination": {"type": "string", "enum": ["CQC", "SRSS", "ABS"], "description": f"Modal combination rule (ad hoc default {value_text(D.MODAL_COMBINATION)}; omit when running a stored case)"},
                     "n_modes": {"type": "integer", "description": "Number of modes to include (default: all modes). ASCE 7-22 §12.9.1.1 requires enough modes for at least 90 % of the mass in each direction of response; a smaller number is refused. Omit when running a stored case."},
                     "damping_ratio": {"type": "number", "description": f"Modal damping ratio for CQC modal combination (ASCE 7-22 §12.9.1.3; default {value_text(D.MODAL_DAMPING_RATIO)}); does not scale the ASCE 7 design spectrum, which is 5%-damped (§11.4.5). Omit when running a stored case."},
                     "eccentricity_ratio": {"type": "number", "description": "Accidental eccentricity ratio per ASCE 7-22 §12.8.4.2 as a fraction of the plan dimension perpendicular to the force (0.05 means 5%; omit when running a stored case)."},
@@ -1133,7 +1134,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_from_sap2000",
-            "description": "Import an existing CSI SAP2000 model text file (.s2k / .$2k) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load case per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
+            "description": "Import an existing CSI SAP2000 model text file (.s2k / .$2k) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load pattern per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1152,7 +1153,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_sap2000",
-            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
+            "description": "Export the current structural model to a CSI SAP2000 text file (.s2k). Load patterns are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1167,7 +1168,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "import_from_etabs",
-            "description": "Import an existing CSI ETABS model text file (.e2k / .$et) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load case per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
+            "description": "Import an existing CSI ETABS model text file (.e2k / .$et) into the Project workspace. Materials are read as the file defines them; the result lists what design still needs (before_design). Give the reinforcement the file lacks with fy (and fyt, cover). A key the file omits takes the program's own default, reported in the import notes; a missing coordinate, story height, section property, or load value, position, direction, or pattern is refused (dropped and listed with allow_partial_import). An ASCE 7-22 auto seismic pattern becomes one load pattern per direction (X, X+Ecc, X-Ecc), with loads from the program or computed by the ASCE 7-22 ELF of the ecosystem from its parameters (reported); a user response spectrum becomes spectrum_points.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1186,7 +1187,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_to_etabs",
-            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load cases are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
+            "description": "Export the current structural model to a CSI ETABS text file (.e2k). Load patterns are written as their explicit loads (an ELF case with its accidental torsion moments; auto seismic parameters are reported as not written), and every response spectrum as a user function of the case's spectrum. A design-spectrum case without sds/sd1 or directional R, or a user case without spectrum_points, is refused.",
             "parameters": {
                 "type": "object",
                 "properties": {

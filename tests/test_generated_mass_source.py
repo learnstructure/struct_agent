@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 import pytest
-from struct_core import DistributedLoad, LoadCase, PointLoad, Project
+from struct_core import DistributedLoad, LoadPattern, PointLoad, Project
 
 from struct_agent import defaults
 from struct_agent.tools.analysis import run_analysis
@@ -52,7 +52,7 @@ def refresh_generated_mass_source(project):
 
 
 def _factors(project):
-    return {f.load_case_id: f.factor for f in project.model.mass_sources[0].factors}
+    return {f.pattern_id: f.factor for f in project.model.mass_sources[0].factors}
 
 
 # ── Item 1: the superimposed dead load in its own pattern ─────────────────────────────────────────────────────────
@@ -66,7 +66,7 @@ def test_the_superimposed_dead_load_goes_into_its_own_pattern_reported_as_a_defa
         "Dead", SDL, "Dead")
     assert res.data["defaults_applied"] == [defaults.SUPER_DEAD_CASE_ID.record().model_dump()]
     assert any(d.name == "super_dead_case_id" for d in project.defaults_applied)
-    cases = {lc.id: lc for lc in project.model.load_cases}
+    cases = {lc.id: lc for lc in project.model.load_patterns}
     assert cases[SDL].load_type == "super_dead" and cases["Dead"].load_type == "dead"
     # Dead holds the member self-weight alone; every superimposed dead load is in its own pattern
     assert cases["Dead"].element_loads and all(dl.is_self_weight for dl in cases["Dead"].element_loads)
@@ -86,7 +86,7 @@ def test_another_target_for_the_superimposed_dead_load_and_the_dead_pattern_itse
     mixed = _frame().data["project"]
     res = apply_gravity_loads(mixed, occupancy="office", superimposed_dead=1.5, super_dead_case_id="dead")
     assert res.ok, res.error
-    assert res.data["super_dead_case_id"] == "Dead" and SDL not in {lc.id for lc in mixed.model.load_cases}
+    assert res.data["super_dead_case_id"] == "Dead" and SDL not in {lc.id for lc in mixed.model.load_patterns}
     assert any("with the member self-weight" in m for m in res.data["messages"])
     assert _factors(mixed) == {"Dead": 1.0, "PartitionWeight": 1.0}
     assert ("Dead carries self-weight and other loads; move the other loads to a super-dead pattern so the mass "
@@ -98,12 +98,12 @@ def test_the_combinations_factor_the_superimposed_dead_pattern_as_dead_load():
     project = _frame().data["project"]
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
     assert generate_load_combinations(project).ok
-    lrfd = [{f.load_case_id: f.factor for f in c.factors} for c in project.model.load_combinations]
+    lrfd = [{f.case_id: f.factor for f in c.factors} for c in project.model.load_combinations]
     assert {"Dead": 1.4, SDL: 1.4} in lrfd and {"Dead": 1.2, SDL: 1.2, "Live": 1.6} in lrfd
     asd = _frame().data["project"]
     assert apply_gravity_loads(asd, occupancy="office", superimposed_dead=1.5).ok
     assert generate_load_combinations(asd, standard="ASCE7_ASD").ok
-    sets = [{f.load_case_id: f.factor for f in c.factors} for c in asd.model.load_combinations]
+    sets = [{f.case_id: f.factor for f in c.factors} for c in asd.model.load_combinations]
     assert {"Dead": 1.0, SDL: 1.0} in sets and {"Dead": 1.0, SDL: 1.0, "Live": 1.0} in sets
     for factors in lrfd + sets:  # never one without the other, never at another factor
         assert ("Dead" in factors) == (SDL in factors) and factors.get("Dead") == factors.get(SDL)
@@ -126,7 +126,7 @@ def test_ms_asce7_is_the_generated_source_from_model_creation():
     assert draft.ok, draft.error
     plan = draft.data["project"]
     assert plan.model.mass_sources[0].generated_by == "asce7_mass_source"
-    assert {f.load_case_id for f in plan.model.mass_sources[0].factors} == {"DEAD"}  # a dead pattern without self-weight
+    assert {f.pattern_id for f in plan.model.mass_sources[0].factors} == {"DEAD"}  # a dead pattern without self-weight
 
 
 def test_every_pattern_change_rebuilds_ms_asce7_and_logs_it():
@@ -139,7 +139,7 @@ def test_every_pattern_change_rebuilds_ms_asce7_and_logs_it():
 
     # Retyped: a live pattern of the engineer's, typed as storage live (§12.7.2 item 1: 25%); live is not part of W
     beam = next(e for e in project.model.elements if e.section_id == "BEAM")
-    project.model.load_cases.append(LoadCase(id="Archive", load_type="live",
+    project.model.load_patterns.append(LoadPattern(id="Archive", load_type="live",
                                              element_loads=[DistributedLoad(element_id=beam.id, wz=-4.0)]))
     assert not refresh_generated_mass_source(project).changed
     retyped = set_load_pattern_types(project, [{"pattern_id": "Archive", "load_type": "storage_live"}])
@@ -148,10 +148,10 @@ def test_every_pattern_change_rebuilds_ms_asce7_and_logs_it():
     assert _factors(project) == {SDL: 1.0, "PartitionWeight": 1.0, "Archive": 0.25}
 
     # Added and removed (the studio's commands do this directly; the studio rebuilds at each committed step)
-    project.model.load_cases.append(LoadCase(id="Tank", load_type="fluid"))
+    project.model.load_patterns.append(LoadPattern(id="Tank", load_type="fluid"))
     out = refresh_generated_mass_source(project)
     assert out.changed and out.lines[0] == "Mass source MS_ASCE7 updated: Tank added ×1.0."
-    project.model.load_cases = [lc for lc in project.model.load_cases if lc.id != "Tank"]
+    project.model.load_patterns = [lc for lc in project.model.load_patterns if lc.id != "Tank"]
     out = refresh_generated_mass_source(project)
     assert out.changed and out.lines[0] == "Mass source MS_ASCE7 updated: Tank removed."
     again = refresh_generated_mass_source(project)
@@ -162,7 +162,7 @@ def test_a_dead_pattern_with_self_weight_only_is_not_listed_and_one_with_other_l
     project = _frame().data["project"]
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
     assert "Dead" not in _factors(project)
-    dead = next(lc for lc in project.model.load_cases if lc.id == "Dead")
+    dead = next(lc for lc in project.model.load_patterns if lc.id == "Dead")
     top = max(project.model.nodes, key=lambda n: n.z)
     dead.point_loads.append(PointLoad(node_id=top.id, fz=-20.0))  # a load added to Dead by hand
     out = refresh_generated_mass_source(project)
@@ -174,10 +174,10 @@ def test_a_dead_pattern_with_self_weight_only_is_not_listed_and_one_with_other_l
     # its self-weight still counts once: the mass grows by the 20 kN point load only
     from struct_load import calculate_mass_source
 
-    with_load = calculate_mass_source(project, mass_source=project.model.mass_sources[0]).total_mass["X"]
+    with_load = calculate_mass_source(project, mass_source=project.model.mass_sources[0]).total_mass["x"]
     dead.point_loads.clear()
     refresh_generated_mass_source(project)
-    without = calculate_mass_source(project, mass_source=project.model.mass_sources[0]).total_mass["X"]
+    without = calculate_mass_source(project, mass_source=project.model.mass_sources[0]).total_mass["x"]
     assert with_load - without == pytest.approx(20.0 / 9.80665, rel=1e-9)
 
 
@@ -225,7 +225,7 @@ def test_a_run_without_a_source_is_refused_and_names_the_remedy():
 def test_a_generated_source_that_no_longer_matches_the_patterns_is_refused_not_used():
     project = _frame().data["project"]
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
-    project.model.load_cases.append(LoadCase(id="Tank", load_type="fluid", element_loads=[
+    project.model.load_patterns.append(LoadPattern(id="Tank", load_type="fluid", element_loads=[
         DistributedLoad(element_id=project.model.elements[-1].id, wz=-5.0)]))  # no rebuild: a direct edit
     res = run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal")
     assert not res.ok and "does not match the load patterns" in res.error.message and "Tank added ×1.0" in (
@@ -260,8 +260,8 @@ def test_the_m6_chain_frame_gives_the_numbers_of_the_code_before_c15a():
     assert set_seismic_criteria(p, sds=1.0, sd1=0.6, s1=0.6, ss=1.5, tl=8.0, site_class="D", system_type_x="rc_smf",
                                 system_type_y="rc_smf", redundancy_factor_x=1.0, redundancy_factor_y=1.0).ok
     assert apply_seismic_loads(p, mass_source_id="MS_ASCE7", direction="both", distribution="face").ok
-    assert define_response_spectrum_analysis(p, "RSX", "X", "design", modal_case_id="MODAL").ok
-    assert define_response_spectrum_analysis(p, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
+    assert define_response_spectrum_analysis(p, "RSX", "x", "design", modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(p, "RSY", "y", "design", modal_case_id="MODAL", paired_case_id="RSX").ok
     static = run_analysis(p, solver="fem3d", analysis_type="static")
     assert static.ok, static.error
     assert run_analysis(p, mass_source="MS_ASCE7", analysis_case_id="MODAL", solver="fem3d", analysis_type="modal").ok

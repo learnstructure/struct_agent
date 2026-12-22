@@ -22,8 +22,8 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     DistributedLoad,
-    LoadCase,
-    LoadCaseFactor,
+    LoadPattern,
+    CombinationFactor,
     LoadCombination,
     Node,
     Project,
@@ -56,15 +56,15 @@ def _frame(combinations: List[LoadCombination]) -> Project:
         supports=[Support.fixed_3d(f"N0{k}") for k in range(4)],
         base_elevation=0.0,
         stories=[Story(name="Story1", elevation=3.5)],
-        load_cases=[
-            LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0,
+        load_patterns=[
+            LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0,
                      element_loads=[DistributedLoad(element_id=f"B{k}", wz=-10.0) for k in range(4)]),
-            LoadCase(id="LIVE", load_type="live",
+            LoadPattern(id="LIVE", load_type="live",
                      element_loads=[DistributedLoad(element_id=f"B{k}", wz=-5.0) for k in range(4)]),
         ],
         load_combinations=combinations,
     )
-    project = Project(model=model)
+    project = Project(units="kN, m", model=model)
     project.units = "kN, m"
     return project
 
@@ -95,8 +95,8 @@ def _read(text: str, fake: Optional[FakeModel], partial: bool = True):
 
 
 def _user_combo(factor_live: float = 1.6) -> LoadCombination:
-    return LoadCombination(id="ULT", factors=[LoadCaseFactor(load_case_id="DEAD", factor=1.2),
-                                              LoadCaseFactor(load_case_id="LIVE", factor=factor_live)])
+    return LoadCombination(id="ULT", factors=[CombinationFactor(case_id="DEAD", factor=1.2),
+                                              CombinationFactor(case_id="LIVE", factor=factor_live)])
 
 
 def _mc08_messages(project: Project, report) -> Tuple[List[str], List[str]]:
@@ -111,7 +111,7 @@ def test_generated_combinations_only_in_the_api_are_read_and_marked(tmp_path: Pa
     assert list(inv) == ["DConS1", "DConS2"]
     assert all(c.generated_by_design is True and c.combo_type == "LINEAR ADD" for c in inv.values())
     assert [(t.case_name, t.scale_factor) for t in inv["DConS2"].terms] == [("DEAD", 1.2), ("LIVE", 1.6)]
-    model_combos = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in project.model.load_combinations}
+    model_combos = {c.id: {f.case_id: f.factor for f in c.factors} for c in project.model.load_combinations}
     assert model_combos == {"DConS1": {"DEAD": 1.4}, "DConS2": {"DEAD": 1.2, "LIVE": 1.6}}
     assert not [d for d in report.dropped_items if d.kind == "combination"]
     assert any("['DConS1', 'DConS2'] are not in the text file" in m and "generated 2 of them" in m

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import pytest
 
-from struct_core import LoadCaseFactor, LoadCombination
+from struct_core import CombinationFactor, LoadCombination
 from struct_agent import (
     apply_aci_stiffness_modifiers,
     generate_load_combinations,
@@ -38,19 +38,19 @@ def test_describe_design_combinations_categories_eligibility_and_default_mode():
     proj.model.load_combinations.extend([
         LoadCombination(
             id="RSA_ONLY_X",
-            factors=[LoadCaseFactor(load_case_id="RSX", factor=1.0)],
+            factors=[CombinationFactor(case_id="RSX", factor=1.0)],
             kind="strength",
             method="LRFD",
         ),
         LoadCombination(
             id="ASD_CHECK",
-            factors=[LoadCaseFactor(load_case_id="Dead", factor=1.0)],
+            factors=[CombinationFactor(case_id="Dead", factor=1.0)],
             kind="strength",
             method="ASD",
         ),
         LoadCombination(
             id="SVC_CHECK",
-            factors=[LoadCaseFactor(load_case_id="Dead", factor=1.0)],
+            factors=[CombinationFactor(case_id="Dead", factor=1.0)],
             kind="service",
             method="LRFD",
         ),
@@ -79,7 +79,7 @@ def test_describe_design_combinations_reports_unresolved_without_mutating_projec
     proj.model.load_combinations.append(
         LoadCombination(
             id="ASD_1",
-            factors=[LoadCaseFactor(load_case_id="Dead", factor=1.0)],
+            factors=[CombinationFactor(case_id="Dead", factor=1.0)],
             kind="service",
             method="ASD",
         )

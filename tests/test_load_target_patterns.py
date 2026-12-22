@@ -8,7 +8,7 @@ Expected combinations follow ASCE 7-22 §2.3.1 (1a 1.4D, 2a 1.2D + 1.6L, 3a 1.2D
 5a 0.9D + 1.0W) and §2.3.6 (7. 0.9D - Ev + Eh, Ev = 0.2 SDS D by §12.4.2.2).
 """
 
-from struct_core import LoadCase, PointLoad
+from struct_core import LoadPattern, PointLoad
 
 from struct_agent import (
     apply_gravity_loads,
@@ -28,11 +28,11 @@ _CRITERIA = dict(sds=0.75, sd1=0.40, system_type="rc_smf", redundancy_factor=1.0
 
 
 def _factor_sets(project) -> list:
-    return [{f.load_case_id: f.factor for f in c.factors} for c in project.model.load_combinations]
+    return [{f.case_id: f.factor for f in c.factors} for c in project.model.load_combinations]
 
 
 def _types(project) -> dict:
-    return {lc.id: lc.load_type for lc in project.model.load_cases}
+    return {lc.id: lc.load_type for lc in project.model.load_patterns}
 
 
 # ── apply_gravity_loads ────────────────────────────────────────────────────────
@@ -67,7 +67,7 @@ def test_gravity_tool_default_ids_when_omitted():
 def test_gravity_tool_reports_no_partition_case_when_none_is_created():
     """Regression: the partition case was found by the fixed ID 'PartitionWeight', not from the call."""
     project = _build_bare_frame()
-    project.model.load_cases.append(LoadCase(id="PartitionWeight", load_type="partition"))
+    project.model.load_patterns.append(LoadPattern(id="PartitionWeight", load_type="partition"))
     # Live load 4.0 kPa >= 3.83 kPa: no partition provision is required (ASCE 7-22 §4.3.2 Exception)
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                               custom_live_load=4.0, partition_case_id="PW")
@@ -78,12 +78,12 @@ def test_gravity_tool_reports_no_partition_case_when_none_is_created():
 
 def test_gravity_tool_refuses_a_target_of_another_load_type():
     project = _build_bare_frame()
-    project.model.load_cases.append(LoadCase(id="EQ", load_type="seismic", point_loads=[PointLoad(node_id=2, fx=5.0)]))
+    project.model.load_patterns.append(LoadPattern(id="EQ", load_type="seismic", point_loads=[PointLoad(node_id=2, fx=5.0)]))
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                               dead_case_id="EQ")
     assert not res.ok
     assert "load type 'seismic'" in res.error.message
-    assert [lc.id for lc in project.model.load_cases] == ["EQ"]
+    assert [lc.id for lc in project.model.load_patterns] == ["EQ"]
 
 
 def test_gravity_tool_refuses_duplicate_targets():
@@ -92,7 +92,7 @@ def test_gravity_tool_refuses_duplicate_targets():
                               live_case_id="Q", partition_case_id="Q")
     assert not res.ok
     assert "name the same load pattern" in res.error.message
-    assert project.model.load_cases == []
+    assert project.model.load_patterns == []
 
 
 # ── apply_seismic_loads ────────────────────────────────────────────────────────
@@ -145,11 +145,11 @@ def test_wind_tool_refuses_the_seismic_patterns_as_its_target():
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0).ok
     assert set_seismic_criteria(project, **_CRITERIA).ok
     assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", seismic_case_id="LAT").ok
-    seismic = {lc.id: lc.model_dump() for lc in project.model.load_cases if lc.id.startswith("LAT")}
+    seismic = {lc.id: lc.model_dump() for lc in project.model.load_patterns if lc.id.startswith("LAT")}
     res = apply_wind_loads(project, wind_speed=40.0, tributary_width=5.0, wind_case_id="LAT")
     assert not res.ok
     assert "load type 'seismic'" in res.error.message
-    assert {lc.id: lc.model_dump() for lc in project.model.load_cases if lc.id.startswith("LAT")} == seismic
+    assert {lc.id: lc.model_dump() for lc in project.model.load_patterns if lc.id.startswith("LAT")} == seismic
 
 
 def test_member_resize_recomputes_elf_into_the_custom_patterns():
@@ -173,7 +173,7 @@ def test_roof_tool_loads_custom_patterns_and_combinations_use_them():
     res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y",
                            thermal_condition="unheated", snow_case_id="S1", roof_live_case_id="LR1")
     assert res.ok, res.error
-    assert res.data["load_case_ids"] == ["S1", "LR1"]
+    assert res.data["pattern_ids"] == ["S1", "LR1"]
     assert (_types(project)["S1"], _types(project)["LR1"]) == ("snow", "roof_live")
     assert generate_load_combinations(project).ok
     assert {"Dead": 1.2, "Superimposed Dead": 1.2, "LR1": 1.6, "Live": 1.0} in _factor_sets(project)
@@ -183,7 +183,7 @@ def test_roof_tool_default_ids_when_omitted():
     project = _build_3d_frame()
     res = apply_roof_loads(project, ground_snow_load=1.5, one_way_span="y", thermal_condition="unheated")
     assert res.ok, res.error
-    assert res.data["load_case_ids"] == ["Snow", "RoofLive"]
+    assert res.data["pattern_ids"] == ["Snow", "RoofLive"]
 
 
 def test_roof_tool_refuses_type_mismatch_and_duplicates():
@@ -217,7 +217,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
 
     proj = create_frame_model(fc=27580.0, num_bays=1, bay_width=5.0, num_stories=1, story_height=3.2,
                               dimension="2d").data["project"]
-    proj.model.load_cases.append(LoadCase(id="Finishes", load_type="super_dead"))
+    proj.model.load_patterns.append(LoadPattern(id="Finishes", load_type="super_dead"))
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                                super_dead_case_id="Finishes", live_case_id="Occupancy").ok
     assert set_seismic_criteria(
@@ -242,14 +242,14 @@ def test_gravity_tool_refuses_a_pattern_with_manual_loads_and_offers_existing_lo
     from struct_core import DistributedLoad
 
     project = _build_bare_frame()
-    project.model.load_cases.append(
-        LoadCase(id="Live", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-4.0)]))
+    project.model.load_patterns.append(
+        LoadPattern(id="Live", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-4.0)]))
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert not res.ok
     assert "'Live' holds 1 loads the gravity generator did not create." in (
         res.error.message)
     assert "existing_loads='add'" in res.error.message
-    assert [lc.id for lc in project.model.load_cases] == ["Live"]
+    assert [lc.id for lc in project.model.load_patterns] == ["Live"]
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                               live_case_id="Live_gravity")
     assert res.ok, res.error
@@ -269,7 +269,7 @@ def test_lateral_and_roof_tools_rerun_into_their_own_patterns():
 
 def test_gravity_tool_states_that_a_super_dead_target_keeps_its_type():
     project = _build_bare_frame()
-    project.model.load_cases.append(LoadCase(id="SDL", load_type="super_dead"))
+    project.model.load_patterns.append(LoadPattern(id="SDL", load_type="super_dead"))
     # partition_weight at the §12.7.2 item 2 minimum: no partition message, so the super_dead note is the only one
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                               dead_case_id="SDL", partition_weight=0.48, include_self_weight=False)
@@ -302,7 +302,7 @@ def test_gravity_rerun_after_a_member_resize_keeps_its_pattern():
     project = _build_bare_frame()
     assert apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert modify_project(project, sections=[{"id": "BEAM", "b": 0.3, "h": 0.5}]).ok
-    dead = next(lc for lc in project.model.load_cases if lc.id == "Dead")
+    dead = next(lc for lc in project.model.load_patterns if lc.id == "Dead")
     assert {dl.generated_by for dl in dead.element_loads if dl.is_self_weight} == {"gravity"}
     res = apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert res.ok, res.error

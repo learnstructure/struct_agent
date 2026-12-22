@@ -43,7 +43,7 @@ def _project(model: FakeModel, program: str = "SAP2000", unique: bool = True) ->
                   "frame": {"C3": ProgramObjectLabel(label="C1", story="Story2", unique_name="C3")}}
     rr = ModelReadReport(program=program, units="kN, m, C", model_file=str(model.folder / model.name),
                          object_labels=labels)
-    project = Project(model=StructuralModel())
+    project = Project(units="kN, m", model=StructuralModel())
     project.read_report = rr
     return project
 
@@ -93,7 +93,7 @@ def test_refusals_before_any_program_call(fake: FakeModel, objects: Any, message
 def test_an_etabs_object_without_unique_name_and_a_project_not_read_are_refused(fake: FakeModel) -> None:
     result = select_objects(_project(fake, "ETABS", unique=False), _objects("joint:1"))
     assert not result.ok and "no ETABS unique name for joint J1 at Story1" in result.error.message
-    unread = select_objects(Project(model=StructuralModel()), _objects("joint:1"))
+    unread = select_objects(Project(units="kN, m", model=StructuralModel()), _objects("joint:1"))
     assert not unread.ok and "needs the model read from the program first" in unread.error.message
     assert fake.api_calls == []
 

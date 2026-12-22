@@ -12,9 +12,9 @@ from struct_core import (
     RectangularSection,
     Support,
     PointLoad,
-    LoadCase,
+    LoadPattern,
     LoadCombination,
-    LoadCaseFactor,
+    CombinationFactor,
 )
 from struct_agent.tools.model import create_project
 from struct_agent.tools.analysis import run_analysis, inspect_analysis_results, _detect_solver
@@ -64,8 +64,8 @@ def _create_3d_frame():
         BeamElement(id="B4", start_node="N6", end_node="N8", section_id="BEAM"),
     ]
 
-    load_cases = [
-        LoadCase(
+    load_patterns = [
+        LoadPattern(
             id="Dead",
             load_type="dead",
             point_loads=[
@@ -75,7 +75,7 @@ def _create_3d_frame():
                 PointLoad(node_id="N8", fz=-20.0),
             ],
         ),
-        LoadCase(
+        LoadPattern(
             id="Lateral_X",
             load_type="other",
             point_loads=[
@@ -89,8 +89,8 @@ def _create_3d_frame():
         LoadCombination(
             id="1.2D+1.0EQ",
             factors=[
-                LoadCaseFactor(load_case_id="Dead", factor=1.2),
-                LoadCaseFactor(load_case_id="Lateral_X", factor=1.0),
+                CombinationFactor(case_id="Dead", factor=1.2),
+                CombinationFactor(case_id="Lateral_X", factor=1.0),
             ],
         )
     ]
@@ -101,7 +101,7 @@ def _create_3d_frame():
         materials=materials,
         sections=sections,
         supports=supports,
-        load_cases=load_cases,
+        load_patterns=load_patterns,
         load_combinations=load_combinations,
     )
     return create_project(model, title="3D Frame Test").data["project"]
@@ -122,7 +122,7 @@ def test_solver_auto_detection():
 
 def test_fem3d_static_analysis_auto():
     project = _create_3d_frame()
-    res = run_analysis(project, solver="auto", load_case_id="Dead")
+    res = run_analysis(project, solver="auto", pattern_id="Dead")
     assert res.ok, f"Analysis failed: {res.error}"
     assert res.data["solver_used"] == "fem3d"
     assert res.data["n_element_results"] == 8

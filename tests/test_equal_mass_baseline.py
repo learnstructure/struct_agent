@@ -52,7 +52,7 @@ def tool_outputs(p: Project) -> dict:
     out = {}
     q = copy.deepcopy(p)
     r = define_mass_source(q, name="MS_BASE",
-                           factors={"DEAD": 1.0} if any(lc.id == "DEAD" for lc in q.model.load_cases) else None)
+                           factors={"DEAD": 1.0} if any(lc.id == "DEAD" for lc in q.model.load_patterns) else None)
     out["define_mass_source"] = {"status": r.status, "data": r.data}
     q = copy.deepcopy(p)
     r = run_analysis(q, analysis_case_id="MODAL_BASE", analysis_type="modal", num_modes=6, mass_source="MS1")
@@ -75,7 +75,7 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     assert actual["run_analysis_modal"]["data"].pop("mass_source") == "MS1"
     # Since studio Phase 3 M2, modal_participation (and run_analysis modal data) carries asce7_12_9_1_1
     is_2d = model_dict.get("dimension") == "2D"
-    expected_dirs = ("X",) if is_2d else ("X", "Y")
+    expected_dirs = ("x",) if is_2d else ("x", "y")
     asce_check = actual["run_analysis_modal"]["data"].pop("asce7_12_9_1_1")
     assert asce_check["basic_100pct_checked"] is False
     assert tuple(asce_check["directions"].keys()) == expected_dirs
@@ -88,7 +88,7 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
     # Since C15a (D17), define_mass_source says whether the source it defined is the generated MS_ASCE7
     assert act_dm.pop("generated") is False
     assert "total_weight" not in act_dm
-    expected_mass_axes = ("X", "Y") if is_2d else ("X", "Y", "Z")
+    expected_mass_axes = ("x", "y") if is_2d else ("x", "y", "z")
     assert tuple(act_dm["seismic_weight"].keys()) == expected_dirs
     assert tuple(act_dm["total_mass"].keys()) == expected_mass_axes
     assert tuple(act_dm["story_masses"].keys()) == expected_dirs
@@ -109,7 +109,7 @@ def test_former_models_reproduce_the_m0_tool_outputs_exactly(name):
 
 def test_d6_changes_only_the_mean_total_and_the_center_of_mass_it_divides():
     """Since M5, ``define_mass_source`` always exposes ``total_mass`` across all three global axes
-    (``{"X", "Y", "Z"}`` in 3D): D6 removes CM1's 8.0 t of UZ mass, so only ``total_mass['Z']`` drops
+    (``{"X", "Y", "Z"}`` in 3D): D6 removes CM1's 8.0 t of UZ mass, so only ``total_mass['z']`` drops
     by 8.0 t while ``seismic_weight``, ``story_masses``, ``center_of_mass``, and modal periods are identical."""
     project = BASELINE["projects"]["diaphragm_3d"]
     former = tool_outputs(rebuild(project, d6=False))
@@ -117,9 +117,9 @@ def test_d6_changes_only_the_mean_total_and_the_center_of_mass_it_divides():
     # The former model's out-of-plane mass on CM1 is reported (run_analysis warnings, M2a); the new one has none
     assert len(former["run_analysis_modal"]["data"].pop("warnings")) == 1
     assert "warnings" not in new["run_analysis_modal"]["data"]
-    tz_f = former["define_mass_source"]["data"]["total_mass"]["Z"]
-    tz_n = new["define_mass_source"]["data"]["total_mass"]["Z"]
+    tz_f = former["define_mass_source"]["data"]["total_mass"]["z"]
+    tz_n = new["define_mass_source"]["data"]["total_mass"]["z"]
     n_terms = len(project["model"]["nodes"]) + len(project["model"].get("elements", []))
     assert abs((tz_f - tz_n) - 8.0) <= gamma(n_terms + 1) * (tz_f + tz_n)
-    new["define_mass_source"]["data"]["total_mass"]["Z"] = tz_f
+    new["define_mass_source"]["data"]["total_mass"]["z"] = tz_f
     assert new == former

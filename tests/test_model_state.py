@@ -36,7 +36,7 @@ def test_case_only_static_has_no_envelope_alias():
     assert modify_project(project, sections=[{"id": "COL", "b": 0.5, "h": 0.5}]).ok
     assert run_analysis(project).ok
     assert "envelope" not in project.analysis_results and "S2" not in project.analysis_results
-    assert set(project.analysis_results) == {lc.id for lc in project.model.load_cases}
+    assert set(project.analysis_results) == {lc.id for lc in project.model.load_patterns}
     assert run_design(project, design_case_id="D").ok
 
 
@@ -58,7 +58,7 @@ def test_static_analysis_of_a_model_without_loads_is_refused():
     """qwen3.5:9b re-created a C06 model (which drops its loads) and analysed it: zero reactions, reported as success."""
     project = create_frame_model(fc=27580.0, num_bays=1, num_stories=1, bay_width=6.0, story_height=3.5).data["project"]
     res = run_analysis(project)
-    assert not res.ok and "no load cases" in res.error.message
+    assert not res.ok and "no load patterns" in res.error.message
 
 
 def test_reaction_summaries_are_totals_only_for_one_combination():
@@ -111,7 +111,7 @@ def test_aci_design_uses_strength_level_combinations():
 def test_create_project_3d_horizontal_grid_has_3d_supports():
     """F4: create_project(dimension='3D') with nodes at z = 0 creates 3D supports (6-DOF) and solves."""
     from struct_agent.tools.model import create_project
-    from struct_core.structural_model import PointLoad, LoadCase
+    from struct_core.structural_model import PointLoad, LoadPattern
 
     nodes = [
         {"id": 1, "x": 0.0, "y": 0.0, "z": 0.0},
@@ -149,8 +149,8 @@ def test_create_project_3d_horizontal_grid_has_3d_supports():
         assert s.ux and s.uy and s.uz and s.rx and s.ry and s.rz
 
     # Add vertical load and solve linear 3D analysis
-    proj.model.load_cases = [
-        LoadCase(id="LIVE", point_loads=[PointLoad(node_id=2, fz=-50.0)])
+    proj.model.load_patterns = [
+        LoadPattern(id="LIVE", load_type="live", point_loads=[PointLoad(node_id=2, fz=-50.0)])
     ]
     ans = run_analysis(proj)
     assert ans.ok

@@ -26,9 +26,9 @@ __all__ = [
 
 
 def nonzero_factors(comb: Any) -> dict[str, float]:
-    """Return ``{load_case_id: factor}`` for all non-zero terms of ``comb``."""
+    """Return ``{case_id: factor}`` for all non-zero terms of ``comb``."""
     return {
-        str(f.load_case_id): float(f.factor)
+        str(f.case_id): float(f.factor)
         for f in getattr(comb, "factors", [])
         if abs(float(f.factor)) > 1e-12
     }
@@ -49,7 +49,7 @@ def _leaves(model, root):
     """Expand an envelope to independently evaluated alternatives and their outer scales."""
     definitions = {c.id: c for c in model.load_combinations}
     definitions[root.id] = root
-    patterns = {str(case.id): case.id for case in model.load_cases}
+    patterns = {str(case.id): case.id for case in model.load_patterns}
     spectra = {str(case.id) for case in model.analysis_cases if case.type == "response_spectrum"}
 
     patterns.update({key: key for key in spectra})
@@ -57,7 +57,7 @@ def _leaves(model, root):
     def visit(combo, path, scale):
         if combo.id in path:
             raise ValueError(f"Circular envelope reference at '{combo.id}' (CSI §18.11)")
-        terms = [(str(f.load_case_id), f.factor) for f in combo.factors if abs(f.factor) > 1e-12]
+        terms = [(str(f.case_id), f.factor) for f in combo.factors if abs(f.factor) > 1e-12]
         if not terms:
             raise ValueError(f"Combination '{combo.id}' has no active factors")
         for key, factor in terms:
@@ -68,7 +68,7 @@ def _leaves(model, root):
             if combo.combination_type == "envelope" and key in definitions:
                 yield from visit(definitions[key], path | {combo.id}, scale * factor)
             elif key not in patterns:
-                raise ValueError(f"Unknown load case '{key}' in '{combo.id}'")
+                raise ValueError(f"Unknown load pattern '{key}' in '{combo.id}'")
             elif combo.combination_type == "envelope":
                 yield key, None, {patterns[key]: 1.0}, scale * factor
         if combo.combination_type == "linear_add":
@@ -95,7 +95,7 @@ def _static_sources(project, needed, fps):
     cases = {}
     source_keys = set()
     required = []
-    for pattern in project.model.load_cases:
+    for pattern in project.model.load_patterns:
         key = str(pattern.id)
         if pattern.id not in needed and key not in needed:
             continue
@@ -115,7 +115,7 @@ def _static_sources(project, needed, fps):
 
 def _read_rsa_source(project, case, fps, pool, need_flex):
     """Read a stored RSA case result and its embedded torsion parts directly by case ID."""
-    cid, direction = str(case.id), case.direction.lower()
+    cid, direction = str(case.id), case.direction
     pair = case.paired_case_id
 
     def require(status):
@@ -160,19 +160,17 @@ def _read_rsa_source(project, case, fps, pool, need_flex):
 def _strength_scope(project, requested, spectra, fps):
     """Sway depends on all LRFD strength combinations loading a requested direction, regardless of selection."""
     model = project.model
-    directions = {key: c.direction.lower() for key, c in spectra.items()}
-    static = {c.id for c in model.load_cases}
+    directions = {key: c.direction for key, c in spectra.items()}
+    static = {c.id for c in model.load_patterns}
     available, _, _ = _static_sources(project, static, fps)
     directions.update(classify_lateral_cases(model, available))
-    horizontal = {"x": "x", "-x": "x", "y": "y", "-y": "y"}
-    for case in model.load_cases:
-        if case.id not in available and case.direction and case.load_type in ("wind", "seismic"):
-            if case.direction.lower() in horizontal:
-                directions[case.id] = horizontal[case.direction.lower()]
+    for case in model.load_patterns:
+        if case.id not in available and case.direction is not None and case.load_type in ("wind", "seismic"):
+            directions[case.id] = case.direction
     active = {directions[k] for k in requested if k in directions}
     return [c for c in model.load_combinations
             if c.combination_type == "linear_add" and c.kind == "strength" and c.method == "LRFD"
-            and any(directions.get(f.load_case_id) in active and abs(f.factor) > 1e-12 for f in c.factors)]
+            and any(directions.get(f.case_id) in active and abs(f.factor) > 1e-12 for f in c.factors)]
 
 
 def _sources(project, leaves, second, fingerprints=None):
@@ -181,7 +179,7 @@ def _sources(project, leaves, second, fingerprints=None):
     requested = {k for _, c, factors, _ in leaves if c is not None for k in factors}
     scope = _strength_scope(project, requested, spectra, fps) if second else []
     needed = {k for _, _, factors, _ in leaves for k in factors}
-    sway_keys = {f.load_case_id for c in scope for f in c.factors if abs(f.factor) > 1e-12}
+    sway_keys = {f.case_id for c in scope for f in c.factors if abs(f.factor) > 1e-12}
     needed.update(sway_keys)
     cases, static_keys, required = _static_sources(project, needed, fps)
     pool = _Pool(cases, source_keys=set(static_keys))
@@ -216,7 +214,7 @@ def _expand(combos, pool, reserved):
     ids = {str(k): k for k in pool.cases}
     normalized = []
     for combo in work:
-        factors = [term.model_copy(update={"load_case_id": ids[str(term.load_case_id)]})
+        factors = [term.model_copy(update={"case_id": ids[str(term.case_id)]})
                    for term in combo.factors if abs(term.factor) > 1e-12]
         normalized.append(combo.model_copy(update={"factors": factors}))
     return normalized, branch_ids_by_orig, original
@@ -224,7 +222,7 @@ def _expand(combos, pool, reserved):
 
 def _combine_work(cases, work, spectral):
     return [
-        superpose_results(cases, {f.load_case_id: f.factor for f in c.factors}, output_case_id=c.id,
+        superpose_results(cases, {f.case_id: f.factor for f in c.factors}, output_case_id=c.id,
                           spectral_case_ids=spectral)
         for c in work
     ]

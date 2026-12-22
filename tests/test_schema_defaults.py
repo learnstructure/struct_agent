@@ -172,7 +172,7 @@ def _json_default_problems() -> list:
                     ("run_response_spectrum", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("run_response_spectrum", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("define_modal_analysis", "num_modes"): D.MODAL_NUM_MODES.value,
-                    ("define_response_spectrum_analysis", "combination"): D.MODAL_COMBINATION.value,
+                    ("define_response_spectrum_analysis", "modal_combination"): D.MODAL_COMBINATION.value,
                     ("define_response_spectrum_analysis", "damping_ratio"): D.MODAL_DAMPING_RATIO.value,
                     ("define_response_spectrum_analysis", "eccentricity_ratio"): D.ECCENTRICITY_RATIO.value,
                     ("define_response_spectrum_analysis", "design_level"): False,
@@ -345,7 +345,7 @@ def test_inspect_project_returns_the_listed_fields_in_typed_units():
     assert concrete["fc"] == 576.0 and concrete["unit_weight"] == pytest.approx(0.150)  # 150 pcf in kcf
     rebar = next(m for m in data["materials"] if m["type"] == "rebar")
     assert rebar["fy"] == pytest.approx(8640.0)  # 60 ksi in ksf
-    assert data["load_cases"] == [] and data["load_combination_ids"] == [] and data["analysis_case_ids"] == []
+    assert data["load_patterns"] == [] and data["load_combination_ids"] == [] and data["analysis_case_ids"] == []
     assert data["n_elements"] == 5 and "elements" not in data  # connectivity is not listed
 
     model = {"dimension": "2D", "vertical_axis": "Y",
@@ -367,7 +367,7 @@ def test_inspect_project_counts_the_loads_of_each_case():
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5, tributary_width=6.0).ok
     assert generate_load_combinations(project).ok
     data = inspect_project(project).data
-    for row, lc in zip(data["load_cases"], project.model.load_cases):
+    for row, lc in zip(data["load_patterns"], project.model.load_patterns):
         assert row == {"id": lc.id, "load_type": lc.load_type, "self_weight_multiplier": lc.self_weight_multiplier,
                        "n_loads": len(lc.point_loads) + len(lc.element_loads) + len(lc.element_point_loads)
                        + len(lc.area_loads) + len(lc.shell_loads)}
@@ -417,11 +417,11 @@ def test_gravity_case_id_defaults_match_struct_load():
 
 
 def test_c16_pattern_report():
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
 
     project = create_frame_model(num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, fc=27580.0).data["project"]
-    project.model.load_cases = [LoadCase(id="D", load_type="dead", self_weight_multiplier=0.5)]
-    assert inspect_project(project).data["load_cases"][0]["self_weight_multiplier"] == 0.5
+    project.model.load_patterns = [LoadPattern(id="D", load_type="dead", self_weight_multiplier=0.5)]
+    assert inspect_project(project).data["load_patterns"][0]["self_weight_multiplier"] == 0.5
     from struct_agent.tools.loads import apply_self_weight
 
     field = SCHEMAS["apply_self_weight"]["parameters"]["properties"]["self_weight_multiplier"]
@@ -429,13 +429,13 @@ def test_c16_pattern_report():
     for scale in (1.2, 0.0):
         result = apply_self_weight(project, target_case_id="D", self_weight_multiplier=scale)
         assert result.ok and result.data["patterns"] == [{"id": "D", "self_weight_multiplier": scale}]
-        assert bool(project.model.load_cases[0].element_loads) == (scale > 0)
+        assert bool(project.model.load_patterns[0].element_loads) == (scale > 0)
 
 
 @pytest.mark.parametrize("form", ["object", "empty", "dictionary", "stated"])
 def test_create_project_reports_the_unit_default_once_whenever_no_units_are_stated(form: str) -> None:
     """The unit system of a project created without units is the conventional default of defaults.py, and the result
-    reports it once. Before D27 S1 review, a StructuralModel object or the empty model took the Project() default
+    reports it once. Before D27 S1 review, a StructuralModel object or the empty model took the Project(units="kN, m") default
     silently; a model dictionary already reported it."""
     from struct_core import Node, StructuralModel
 

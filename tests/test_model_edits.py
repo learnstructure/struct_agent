@@ -46,7 +46,7 @@ def _project(model: FakeModel) -> Project:
     finding = ModelCheckFinding(check_id="RC02", severity="warning",
                                 objects=[("analysis_case", "RSX"), ("analysis_case", "EQX")],
                                 message="V_t below V", fix=fix)
-    project = Project(model=StructuralModel())
+    project = Project(units="kN, m", model=StructuralModel())
     project.read_report = rr
     project.results_check_report = ModelCheckReport(read_report=rr, findings=[finding])
     return project

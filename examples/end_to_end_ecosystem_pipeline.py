@@ -19,7 +19,7 @@ from struct_core import (
     DistributedLoad,
     ConcreteMaterial,
     RebarMaterial,
-    LoadCase,
+    LoadPattern,
     Node,
     PointLoad,
     Project,
@@ -80,8 +80,8 @@ def run_pipeline():
     supports = [Support.fixed(node_id=1), Support.fixed(node_id=4)]
 
     # Loads: Gravity load on beam (wy = -25 kN/m)
-    loads = LoadCase(
-        id="Gravity",
+    loads = LoadPattern(
+        id="Gravity", load_type="dead",
         element_loads=[DistributedLoad(element_id=2, wy=-25.0)],
     )
 
@@ -92,13 +92,13 @@ def run_pipeline():
         sections=[sec_beam, sec_col],
         elements=elements,
         supports=supports,
-        load_cases=[loads],
+        load_patterns=[loads],
 
     )
 
     validate_structural_model(model)
 
-    project = Project(model=model)
+    project = Project(model=model, units="kN, m")  # stresses in kPa, lengths in m
     project.metadata.title = "RC Portal Frame Ecosystem Demonstration"
     project.metadata.author = "Structural Engineering AI Agent"
 
@@ -110,7 +110,7 @@ def run_pipeline():
     print("\n[2/5] Running Finite Element Analysis via fem2d...")
 
     # Convert struct_core model -> fem2d.Structure
-    structure = model_from_core(project, load_case_id="Gravity")
+    structure = model_from_core(project, pattern_id="Gravity")
 
     # Execute matrix analysis (mutates structure in-place; returns None)
     structure.solve()

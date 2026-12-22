@@ -3,7 +3,7 @@
 import inspect
 import pytest
 
-from struct_core import LoadCaseFactor, LoadCombination
+from struct_core import CombinationFactor, LoadCombination
 from struct_agent import (
     apply_aci_stiffness_modifiers,
     apply_gravity_loads,
@@ -55,17 +55,17 @@ def test_run_analysis_skips_rsa_combinations_cleanly():
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
     rsa_combo_ids = [
         c.id for c in proj.model.load_combinations
-        if c.combination_type == "linear_add" and any(f.load_case_id in ("RSX", "RSY") for f in c.factors)
+        if c.combination_type == "linear_add" and any(f.case_id in ("RSX", "RSY") for f in c.factors)
     ]
     assert len(rsa_combo_ids) == 24
 
     ares = run_analysis(proj)
     assert ares.ok, ares.error
-    assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_cases}
+    assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_patterns}
     assert "COMB_1.4D" not in proj.analysis_results
     assert rsa_combo_ids[0] not in proj.analysis_results
 
-    bad = run_analysis(proj, load_case_id=rsa_combo_ids[0])
+    bad = run_analysis(proj, pattern_id=rsa_combo_ids[0])
     assert not bad.ok
     assert bad.error.error_type == "invalid_input"
 
@@ -79,7 +79,7 @@ def test_run_response_spectrum_visible_combinations_only(second_order):
     if second_order:
         proj.second_order_method = "aci_moment_magnification"
     # Stored keys are case IDs only
-    assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_cases} | {"RSX", "RSY"}
+    assert set(proj.analysis_results) == {lc.id for lc in proj.model.load_patterns} | {"RSX", "RSY"}
     # Flexibility is always stored regardless of second_order_method
     assert proj.analysis_results["RSX"].rsa_pattern_flexibility
     assert proj.analysis_results["RSY"].rsa_pattern_flexibility
@@ -97,7 +97,7 @@ def test_select_design_combinations_validation_and_staleness():
 
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
-    dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
+    dead_id = next(lc.id for lc in proj.model.load_patterns if lc.load_type == "dead")
 
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
@@ -106,10 +106,10 @@ def test_select_design_combinations_validation_and_staleness():
     assert is_current(proj, proj.design_results["D1"])
 
     proj.model.load_combinations.append(
-        LoadCombination(id="ASD_TEST", factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.0)], kind="service", method="ASD")
+        LoadCombination(id="ASD_TEST", factors=[CombinationFactor(case_id=dead_id, factor=1.0)], kind="service", method="ASD")
     )
     proj.model.load_combinations.append(
-        LoadCombination(id="SVC_LRFD", factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.0)], kind="service", method="LRFD")
+        LoadCombination(id="SVC_LRFD", factors=[CombinationFactor(case_id=dead_id, factor=1.0)], kind="service", method="LRFD")
     )
 
     for bad in ([], ["COMB_1.4D", "COMB_1.4D"], ["MISSING"], ["ASD_TEST"], ["SVC_LRFD"], ["ENV_STRENGTH"]):
@@ -137,15 +137,15 @@ def test_run_design_subset_envelopes_zero_solves_and_preserves_footings_and_stam
     assert run_analysis(proj).ok
     assert run_response_spectrum(proj, analysis_case_id="RSX", paired_case_id="RSY").ok
 
-    dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
-    live_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "live")
+    dead_id = next(lc.id for lc in proj.model.load_patterns if lc.load_type == "dead")
+    live_id = next(lc.id for lc in proj.model.load_patterns if lc.load_type == "live")
     proj.model.load_combinations.append(
         LoadCombination(
             id="CUSTOM_RSA",
             factors=[
-                LoadCaseFactor(load_case_id=dead_id, factor=1.25),
-                LoadCaseFactor(load_case_id=live_id, factor=0.5),
-                LoadCaseFactor(load_case_id="RSX", factor=1.0),
+                CombinationFactor(case_id=dead_id, factor=1.25),
+                CombinationFactor(case_id=live_id, factor=0.5),
+                CombinationFactor(case_id="RSX", factor=1.0),
             ],
             kind="strength",
             method="LRFD",

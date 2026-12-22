@@ -18,7 +18,7 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-21T10:05:31.896281+00:00"
+    "created_at": "2026-12-22T00:35:59.201197+00:00"
    },
    "model": {
     "dimension": "3D",
@@ -765,7 +765,7 @@
       "name": "Fixed-3D"
      }
     ],
-    "load_cases": [
+    "load_patterns": [
      {
       "id": "DEAD",
       "name": null,
@@ -812,7 +812,7 @@
       "id": "ECC_LAT",
       "name": null,
       "load_type": "seismic",
-      "direction": "X",
+      "direction": "x",
       "eccentricity_axis": null,
       "eccentricity_sign": null,
       "eccentricity_ratio": null,
@@ -907,8 +907,8 @@
       "id": "RSX",
       "name": null,
       "type": "response_spectrum",
-      "direction": "X",
-      "combination": "CQC",
+      "direction": "x",
+      "modal_combination": "CQC",
       "damping_ratio": 0.05,
       "modal_case_id": "MODAL",
       "spectrum": "user",
@@ -1580,7 +1580,7 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-21T10:05:31.896281+00:00"
+    "created_at": "2026-12-22T00:35:59.201197+00:00"
    },
    "model": {
     "dimension": "3D",
@@ -2311,7 +2311,7 @@
       "name": "Fixed-3D"
      }
     ],
-    "load_cases": [
+    "load_patterns": [
      {
       "id": "DEAD",
       "name": null,
@@ -2534,7 +2534,7 @@
       "include_added_mass": true,
       "factors": [
        {
-        "load_case_id": "DEAD",
+        "pattern_id": "DEAD",
         "factor": 1.0
        }
       ],
@@ -2569,7 +2569,7 @@
     "project_name": null,
     "author": null,
     "description": null,
-    "created_at": "2026-12-21T10:05:31.896281+00:00"
+    "created_at": "2026-12-22T00:35:59.201197+00:00"
    },
    "model": {
     "dimension": "2D",
@@ -3074,7 +3074,7 @@
       "name": "Fixed"
      }
     ],
-    "load_cases": [
+    "load_patterns": [
      {
       "id": "DEAD",
       "name": null,
@@ -3213,7 +3213,7 @@
       "include_added_mass": true,
       "factors": [
        {
-        "load_case_id": "DEAD",
+        "pattern_id": "DEAD",
         "factor": 1.0
        }
       ],

@@ -46,7 +46,7 @@ def build_rsa_run_summary(
     design_level: bool,
     spectrum_scale: float,
     importance_factor: Optional[float],
-    combination: str,
+    modal_combination: str,
     mass_source_desc: str,
     elf_scaling: Dict[str, Any],
     story_results: Dict[str, Any],
@@ -68,7 +68,7 @@ def build_rsa_run_summary(
     checks = modal_participation(project, modes)["asce7_12_9_1_1"]["directions"] if modes else {}
     directions = []
     for d, base_shear in base_shear_by_direction.items():
-        check = checks.get(d.upper())
+        check = checks.get(d)
         entry = story_results.get(d)
         directions.append(RsaDirectionSummary(
             direction=d, base_shear=float(base_shear), acceleration_factor=float(acceleration_factors[d]),
@@ -80,7 +80,7 @@ def build_rsa_run_summary(
         ))
     return RsaRunSummary(
         spectrum=spectrum, design_level=design_level, spectrum_scale=float(spectrum_scale),
-        importance_factor=importance_factor, combination=combination,
+        importance_factor=importance_factor, modal_combination=modal_combination,
         mass_source_id=mass_source_desc,
         scaling_applied=applied, scaling_reason=elf_scaling["reason"],
         base_elevation=elf_scaling["base_elevation"] if applied else None, hn=elf_scaling["hn"] if applied else None,

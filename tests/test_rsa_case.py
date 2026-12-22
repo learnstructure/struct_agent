@@ -86,14 +86,14 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     assert define_mass_source(proj, name="MS1", factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MOD_1", num_modes=6, mass_source_id="MS1").ok
 
-    # Design spectrum: defaults for combination, damping_ratio, eccentricity_ratio reported; Ax=1.0 reported
+    # Design spectrum: defaults for modal_combination, damping_ratio, eccentricity_ratio reported; Ax=1.0 reported
     res_d = define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD_1")
     assert res_d.ok, res_d.error
     assert res_d.data["action"] == "created"
-    assert res_d.data["direction"] == "X"
+    assert res_d.data["direction"] == "x"
     assert res_d.data["spectrum"] == "design"
     assert res_d.data["design_level"] is True
-    assert res_d.data["combination"] == "CQC"
+    assert res_d.data["modal_combination"] == "CQC"
     assert res_d.data["damping_ratio"] == pytest.approx(0.05)
     assert res_d.data["eccentricity_ratio"] == pytest.approx(0.05)
     assert res_d.data["diaphragm_ax"] == {"D1": 1.0, "D2": 1.0}
@@ -114,7 +114,7 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     # User spectrum: elastic default (design_level=False) and design_level=True store spectrum_scale cleanly
     pts = [[0.0, 0.4], [0.2, 1.0], [1.0, 0.5], [4.0, 0.1]]
     res_u = define_response_spectrum_analysis(
-        proj, "RSA_U_EL", "Y", "user", spectrum_points=pts, combination="SRSS", eccentricity_ratio=0.0,
+        proj, "RSA_U_EL", "y", "user", spectrum_points=pts, modal_combination="SRSS", eccentricity_ratio=0.0,
         spectrum_scale=1.35,
     )
     assert res_u.ok, res_u.error
@@ -123,7 +123,7 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     assert res_u.data["n_spectrum_points"] == 4
 
     res_u_dl = define_response_spectrum_analysis(
-        proj, "RSA_U_DL", "Y", "user", spectrum_points=pts, design_level=True, spectrum_scale=1.25,
+        proj, "RSA_U_DL", "y", "user", spectrum_points=pts, design_level=True, spectrum_scale=1.25,
     )
     assert res_u_dl.ok, res_u_dl.error
     assert res_u_dl.data["design_level"] is True
@@ -139,20 +139,20 @@ def test_define_response_spectrum_analysis_design_user_defaults_and_refusals():
     # Refusals
     assert not define_response_spectrum_analysis(proj, "BAD_DIR", "both", "design").ok
     assert not define_response_spectrum_analysis(proj, "BAD_DIR2", "W", "design").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_MC", "X", "design", modal_case_id="MISSING").ok
+    assert not define_response_spectrum_analysis(proj, "BAD_MC", "x", "design", modal_case_id="MISSING").ok
     proj.model.analysis_cases.append(
-        ResponseSpectrumAnalysis(id="OTHER_RSA", direction="X", spectrum="user", spectrum_points=[(0.0, 0.5)], spectrum_scale=1.0)
+        ResponseSpectrumAnalysis(id="OTHER_RSA", direction="x", spectrum="user", spectrum_points=[(0.0, 0.5)], spectrum_scale=1.0)
     )
-    assert not define_response_spectrum_analysis(proj, "BAD_MC2", "X", "design", modal_case_id="OTHER_RSA").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_U_NOPTS", "X", "user").ok
-    assert not define_response_spectrum_analysis(proj, "BAD_D_PTS", "X", "design", spectrum_points=pts).ok
-    assert not define_response_spectrum_analysis(proj, "BAD_D_FALSE", "X", "design", design_level=False).ok
-    assert not define_response_spectrum_analysis(proj, "BAD_AX", "X", "design", diaphragm_ax={"D1": 4.0, "D2": 1.0}).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_MC2", "x", "design", modal_case_id="OTHER_RSA").ok
+    assert not define_response_spectrum_analysis(proj, "BAD_U_NOPTS", "x", "user").ok
+    assert not define_response_spectrum_analysis(proj, "BAD_D_PTS", "x", "design", spectrum_points=pts).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_D_FALSE", "x", "design", design_level=False).ok
+    assert not define_response_spectrum_analysis(proj, "BAD_AX", "x", "design", diaphragm_ax={"D1": 4.0, "D2": 1.0}).ok
 
     proj_no_crit = _frame_3d(set_criteria=False)
-    assert not define_response_spectrum_analysis(proj_no_crit, "NO_CRIT_D", "X", "design").ok
+    assert not define_response_spectrum_analysis(proj_no_crit, "NO_CRIT_D", "x", "design").ok
     assert not define_response_spectrum_analysis(
-        proj_no_crit, "NO_CRIT_U", "X", "user", spectrum_points=pts, design_level=True
+        proj_no_crit, "NO_CRIT_U", "x", "user", spectrum_points=pts, design_level=True
     ).ok
 
 
@@ -171,10 +171,10 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
     assert define_response_spectrum_analysis(
         proj_stored,
         "RSA_X",
-        "X",
+        "x",
         "design",
         modal_case_id="MOD_LIGHT",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.04,
         eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.25},
@@ -183,13 +183,13 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
     assert define_response_spectrum_analysis(
         proj_stored,
         "RSA_USER_Y",
-        "Y",
+        "y",
         "user",
         modal_case_id="MOD_HEAVY",
         spectrum_points=pts,
         design_level=False,
         spectrum_scale=1.1,
-        combination="SRSS",
+        modal_combination="SRSS",
         eccentricity_ratio=0.0,
     ).ok
 
@@ -206,7 +206,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         spectrum="design",
         direction="x",
         modal_case_id="MOD_LIGHT",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.04,
         eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.25},
@@ -236,7 +236,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         spectrum_scale=1.1,
         direction="y",
         modal_case_id="MOD_HEAVY",
-        combination="SRSS",
+        modal_combination="SRSS",
         eccentricity_ratio=0.0,
     )
     assert res_eu.ok, res_eu.error
@@ -248,7 +248,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
     # Conflicting explicit arguments are refused; non-conflicting explicit arguments are accepted
     conflicts = [
         {"direction": "y"},
-        {"combination": "SRSS"},
+        {"modal_combination": "SRSS"},
         {"damping_ratio": 0.05},
         {"eccentricity_ratio": 0.0},
         {"diaphragm_ax": {"D1": 1.0, "D2": 1.0}},
@@ -264,7 +264,7 @@ def test_stored_rsa_case_run_equals_explicit_conflicts_refused_and_uses_modal_ma
         fail = run_response_spectrum(proj_stored, analysis_case_id="RSA_X", **bad)
         assert not fail.ok, f"Expected conflict refusal for {bad}"
 
-    ok_match = run_response_spectrum(proj_stored, analysis_case_id="RSA_X", direction="x", combination="CQC", damping_ratio=0.04)
+    ok_match = run_response_spectrum(proj_stored, analysis_case_id="RSA_X", direction="x", modal_combination="CQC", damping_ratio=0.04)
     assert ok_match.ok, ok_match.error
 
 
@@ -272,14 +272,14 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
     proj_pair = _frame_3d()
     assert define_mass_source(proj_pair, name="MS1", factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj_pair, "MOD1", num_modes=6, mass_source_id="MS1").ok
-    for cid, dir_ch in (("RSA_X", "X"), ("RSA_Y", "Y")):
+    for cid, dir_ch in (("RSA_X", "x"), ("RSA_Y", "y")):
         assert define_response_spectrum_analysis(
             proj_pair,
             cid,
             dir_ch,
             "design",
             modal_case_id="MOD1",
-            combination="CQC",
+            modal_combination="CQC",
             damping_ratio=0.05,
             eccentricity_ratio=0.05,
             diaphragm_ax={"D1": 1.0, "D2": 1.3},
@@ -299,7 +299,7 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
         spectrum="design",
         direction="both",
         modal_case_id="MOD1",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.05,
         eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.3},
@@ -327,40 +327,40 @@ def test_paired_rsa_xy_run_equals_direction_both_and_refuses_mismatch():
 
     # Pairs differing in any field are refused naming the differing field
     assert define_response_spectrum_analysis(
-        proj_pair, "RSA_X2", "X", "design", modal_case_id="MOD1", diaphragm_ax={"D1": 1.0, "D2": 1.3}
+        proj_pair, "RSA_X2", "x", "design", modal_case_id="MOD1", diaphragm_ax={"D1": 1.0, "D2": 1.3}
     ).ok
     same_dir = run_response_spectrum(proj_pair, analysis_case_id="RSA_X", paired_case_id="RSA_X2")
     assert not same_dir.ok
 
     mismatches = [
-        ("combination", {"combination": "SRSS"}),
+        ("modal_combination", {"modal_combination": "SRSS"}),
         ("damping_ratio", {"damping_ratio": 0.03}),
         ("diaphragm_ax", {"diaphragm_ax": {"D1": 1.0, "D2": 1.0}}),
         ("eccentricity_ratio", {"eccentricity_ratio": 0.0, "diaphragm_ax": None}),
     ]
     for expected_field, kwargs in mismatches:
         p = copy.deepcopy(proj_ref)
-        base_kw = dict(modal_case_id="MOD1", combination="CQC", damping_ratio=0.05, eccentricity_ratio=0.05,
+        base_kw = dict(modal_case_id="MOD1", modal_combination="CQC", damping_ratio=0.05, eccentricity_ratio=0.05,
                        diaphragm_ax={"D1": 1.0, "D2": 1.3})
-        assert define_response_spectrum_analysis(p, "RSA_X", "X", "design", **base_kw).ok
+        assert define_response_spectrum_analysis(p, "RSA_X", "x", "design", **base_kw).ok
         base_kw.update(kwargs)
-        assert define_response_spectrum_analysis(p, "RSA_Y_DIFF", "Y", "design", **base_kw).ok
+        assert define_response_spectrum_analysis(p, "RSA_Y_DIFF", "y", "design", **base_kw).ok
         fail = run_response_spectrum(p, analysis_case_id="RSA_X", paired_case_id="RSA_Y_DIFF")
         assert not fail.ok
         assert expected_field in fail.error.message
 
     # spectrum_scale mismatch on both design and user pairs
     p_dl_sf = copy.deepcopy(proj_ref)
-    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DX", "X", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
-    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DY", "Y", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.2).ok
+    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DX", "x", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(p_dl_sf, "RSA_DY", "y", "design", modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.2).ok
     fail_dl_sf = run_response_spectrum(p_dl_sf, analysis_case_id="RSA_DX", paired_case_id="RSA_DY")
     assert not fail_dl_sf.ok
     assert "spectrum_scale" in fail_dl_sf.error.message
 
     pts = [[0.0, 0.4], [1.0, 0.5]]
     p_sf = copy.deepcopy(proj_ref)
-    assert define_response_spectrum_analysis(p_sf, "RSA_UX", "X", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
-    assert define_response_spectrum_analysis(p_sf, "RSA_UY", "Y", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.5).ok
+    assert define_response_spectrum_analysis(p_sf, "RSA_UX", "x", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.0).ok
+    assert define_response_spectrum_analysis(p_sf, "RSA_UY", "y", "user", spectrum_points=pts, modal_case_id="MOD1", eccentricity_ratio=0.0, spectrum_scale=1.5).ok
     fail_sf = run_response_spectrum(p_sf, analysis_case_id="RSA_UX", paired_case_id="RSA_UY")
     assert not fail_sf.ok
     assert "spectrum_scale" in fail_sf.error.message
@@ -413,8 +413,8 @@ def test_rsa_analysis_case_statuses_lifecycle():
     proj = _frame_3d()
     assert define_mass_source(proj, name="MS1", factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MOD1", num_modes=6, mass_source_id="MS1").ok
-    assert define_response_spectrum_analysis(proj, "RSA_X", "X", "design", modal_case_id="MOD1").ok
-    assert define_response_spectrum_analysis(proj, "RSA_Y", "Y", "design", modal_case_id="MOD1").ok
+    assert define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD1").ok
+    assert define_response_spectrum_analysis(proj, "RSA_Y", "y", "design", modal_case_id="MOD1").ok
 
     # not_run before running
     st0 = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
@@ -428,7 +428,7 @@ def test_rsa_analysis_case_statuses_lifecycle():
     assert st1["RSA_Y"]["status"] == "current"
 
     # Editing RSA_X case definition stales RSA_X (case_definition_changed)
-    assert define_response_spectrum_analysis(proj, "RSA_X", "X", "design", modal_case_id="MOD1", damping_ratio=0.03).ok
+    assert define_response_spectrum_analysis(proj, "RSA_X", "x", "design", modal_case_id="MOD1", damping_ratio=0.03).ok
     st2 = {r["case_id"]: r for r in analysis_case_statuses(proj).data["rows"]}
     assert st2["RSA_X"]["status"] == "stale"
     assert "case_definition_changed" in st2["RSA_X"]["reason_codes"]

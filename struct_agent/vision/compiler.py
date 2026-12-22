@@ -12,8 +12,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from struct_core import (
     BeamElement,
     DistributedLoad,
-    LoadCase,
-    LoadCaseFactor,
+    LoadPattern,
+    CombinationFactor,
     LoadCombination,
     Metadata,
     Node,
@@ -335,16 +335,16 @@ def build_project_from_draft(
                         beam_elements.append(beam)
                         elem_counter += 1
 
-    # 8. Load Cases & Distributed Floor Loading on Beams
+    # 8. Load Patterns & Distributed Floor Loading on Beams
     dead_case_id = draft.dead_case or "DEAD"
     live_case_id = draft.live_case or "LIVE"
 
     dl_mag = float(draft.dead_load or 0.0)
     ll_mag = float(draft.live_load or 0.0)
 
-    created_cases: List[LoadCase] = []
+    created_cases: List[LoadPattern] = []
     if dl_mag > 0:
-        lc_dead = LoadCase(id=dead_case_id, name="Dead Load", load_type="dead")
+        lc_dead = LoadPattern(id=dead_case_id, name="Dead Load", load_type="dead")
         for b in beam_elements:
             lc_dead.element_loads.append(
                 DistributedLoad(element_id=b.id, wz=-dl_mag)
@@ -352,14 +352,14 @@ def build_project_from_draft(
         created_cases.append(lc_dead)
 
     if ll_mag > 0:
-        lc_live = LoadCase(id=live_case_id, name="Live Load", load_type="live")
+        lc_live = LoadPattern(id=live_case_id, name="Live Load", load_type="live")
         for b in beam_elements:
             lc_live.element_loads.append(
                 DistributedLoad(element_id=b.id, wz=-ll_mag)
             )
         created_cases.append(lc_live)
 
-    proj.model.load_cases.extend(created_cases)
+    proj.model.load_patterns.extend(created_cases)
 
     # 9. Standard ASCE 7 Factored Load Combinations
     if created_cases:

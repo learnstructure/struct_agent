@@ -371,7 +371,7 @@ def check_mc06(
         )
 
     inv_patterns = read_report.inventory.load_patterns
-    lc_by_upper = {str(lc.id).upper(): lc for lc in project.model.load_cases}
+    lc_by_upper = {str(lc.id).upper(): lc for lc in project.model.load_patterns}
     sw_upper = {lp.name.upper() for lp in inv_patterns if abs(float(lp.self_weight_multiplier)) > _ZERO_TOL}
 
     active_load_mult: Dict[str, float] = {}

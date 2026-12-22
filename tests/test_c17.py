@@ -1,7 +1,7 @@
 import pytest
 from struct_agent.llm.schemas import get_tool_schemas
 from struct_agent.tools import loads
-from struct_core import DistributedLoad, LoadCase
+from struct_core import DistributedLoad, LoadPattern
 from test_loads_integration import _build_bare_frame
 
 
@@ -18,11 +18,11 @@ def test_schema(name):
 def test_tool(choice):
     project = _build_bare_frame()
     manual = DistributedLoad(element_id=2, wy=-4.)
-    project.model.load_cases.append(LoadCase(id="Live", load_type="live", element_loads=[manual]))
+    project.model.load_patterns.append(LoadPattern(id="Live", load_type="live", element_loads=[manual]))
     result = loads.apply_gravity_loads(project, occupancy="office", tributary_width=5., superimposed_dead=1.5,
                                        existing_loads=choice)
     assert result.ok, result.error
-    assert (manual in next(c for c in project.model.load_cases if c.id == "Live").element_loads) == (choice == "add")
+    assert (manual in next(c for c in project.model.load_patterns if c.id == "Live").element_loads) == (choice == "add")
     if choice == "replace":
         assert result.data["deleted_loads"] == {"Live": {"distributed loads": 1}}
 

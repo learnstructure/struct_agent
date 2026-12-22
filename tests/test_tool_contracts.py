@@ -212,10 +212,10 @@ def test_canonical_weight_names_disambiguated_in_schemas_and_prompt():
     expected_sw = (
         "seismic_weight: the effective seismic weight W of ASCE 7-22 §12.7.2 per horizontal direction, "
         "computed from the mass source of the analysis (that of `modal_case_id`, else a named mass source; a model "
-        "without one is refused) above the base: the dead load plus only the load cases "
+        "without one is refused) above the base: the dead load plus only the load patterns "
         "the "
         "mass source includes (storage live at 25%, partitions, permanent equipment, snow at 15% where "
-        "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load case in the mass source is not "
+        "p_f > 45 psf, roof-garden loads). A §12.7.2 item without a load pattern in the mass source is not "
         "included. It is not total_dead_load."
     )
     assert _SEISMIC_WEIGHT_DESC == expected_sw

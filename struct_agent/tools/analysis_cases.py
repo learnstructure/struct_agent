@@ -144,15 +144,15 @@ def _analysis_case_references(model: Any, cid: str) -> List[Dict[str, str]]:
     for ac in getattr(model, "analysis_cases", None) or []:
         if isinstance(ac, ResponseSpectrumAnalysis) and ac.modal_case_id is not None and str(ac.modal_case_id) == cid:
             refs.append({"kind": "response_spectrum", "id": str(ac.id), "field": "modal_case_id"})
-    for lc in getattr(model, "load_cases", None) or []:
+    for lc in getattr(model, "load_patterns", None) or []:
         rec = getattr(lc, "elf_record", None)
         inputs = getattr(rec, "inputs", None) if rec is not None else None
         if inputs is not None and inputs.period_modal_case_id is not None and str(inputs.period_modal_case_id) == cid:
             refs.append({"kind": "load_pattern", "id": str(lc.id), "field": "elf_record.inputs.period_modal_case_id"})
-    pattern_ids = {str(lc.id) for lc in (getattr(model, "load_cases", None) or [])}
+    pattern_ids = {str(lc.id) for lc in (getattr(model, "load_patterns", None) or [])}
     if cid not in pattern_ids:
         for comb in getattr(model, "load_combinations", None) or []:
-            if any(str(f.load_case_id) == cid for f in (getattr(comb, "factors", None) or [])):
+            if any(str(f.case_id) == cid for f in (getattr(comb, "factors", None) or [])):
                 refs.append({"kind": "load_combination", "id": str(comb.id), "field": "factors"})
     return refs
 
@@ -400,7 +400,7 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
             status = _status_of(project, result, fingerprints)
         rows.append({"case_id": case_id, "type": row_type, "source": source, **status, "result_keys": keys})
 
-    for lc in getattr(model, "load_cases", None) or []:
+    for lc in getattr(model, "load_patterns", None) or []:
         row(str(lc.id), "static", "load_pattern", results.get(str(lc.id)))
     combination_ids = {str(c.id) for c in getattr(model, "load_combinations", None) or []}
     for ac in getattr(model, "analysis_cases", None) or []:
@@ -443,7 +443,7 @@ def analysis_case_statuses(project: Any, fingerprints: Optional[Any] = None) -> 
         for f in getattr(comb, "factors", []) or []:
             if abs(float(f.factor)) <= 1e-12:
                 continue
-            fk = str(f.load_case_id)
+            fk = str(f.case_id)
             if fk in combo_by_id and comb.combination_type == "envelope":
                 deps.update(_leaf_deps(fk, visited))
             else:

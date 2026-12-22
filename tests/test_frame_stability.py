@@ -55,7 +55,7 @@ def test_c22_free_pattern_ids():
 
 @pytest.mark.parametrize("procedure", ["elf", "rsa"])
 def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
-    from struct_core import AnalysisResult, BeamSectionForce, ElementResult, LoadCase
+    from struct_core import AnalysisResult, BeamSectionForce, ElementResult, LoadPattern
     from struct_agent.tools import frame_stability
     from struct_agent.tools.analysis import _attach_elf_drift_checks
     from struct_agent.tools.dynamics import _rsa_drift_checks
@@ -65,8 +65,8 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
     eid = story.column_ids[0]
     loads = [("D1", "dead", 100), ("G2", "super_dead", 20), ("LL", "live", 30),
              ("Q", "storage_live", 10), ("live", "partition", 15), ("dead", "roof_live", 40)]
-    lateral = [lc for lc in project.model.load_cases if lc.load_type == "seismic"]
-    project.model.load_cases = lateral + [LoadCase(id=cid, load_type=kind) for cid, kind, _ in loads]
+    lateral = [lc for lc in project.model.load_patterns if lc.load_type == "seismic"]
+    project.model.load_patterns = lateral + [LoadPattern(id=cid, load_type=kind) for cid, kind, _ in loads]
     results = {
         cid: AnalysisResult(analysis_case_id=cid, element_results={
             eid: ElementResult(element_id=eid, forces=[BeamSectionForce(station=.5, P=-p)])})
@@ -94,7 +94,7 @@ def test_c22_story_gravity_and_untyped_refusal(monkeypatch, procedure):
 
     px = story_loads()
     assert px[story.index] == pytest.approx(100 + 20 + .4 * (30 + 10))
-    project.model.load_cases.append(LoadCase(id="DeadGuess"))
+    project.model.load_patterns.append(LoadPattern(load_type="dead", id="DeadGuess"))
     with pytest.raises(ValueError, match="DeadGuess"):
         story_loads()
 
@@ -195,7 +195,7 @@ def test_second_order_magnifies_lateral_combinations():
     assert not needs
     story = frame_stories(proj.model)[0]
     # Q = sum(Pu) delta_o / (Vus lc) with delta_o / Vus from the ELF case
-    eq_case = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X")
+    eq_case = next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X")
     drifts = story_drifts(proj.model, proj.analysis_results["EQ_X"], story, "x")
     flexibility = abs(sum(drifts) / len(drifts)) / story_shear(proj.model, eq_case, story, "x")
     s1_check = next(c for c in env.code_checks if c.clause == "ACI 318-25 §6.6.4.6.2" and c.description.startswith("Story 1 "))
@@ -272,13 +272,13 @@ def test_resizing_changes_elf_story_forces_at_the_next_analysis():
     """ELF forces follow the seismic weight: a member resize leaves the stored forces as they are, and the next
     analysis recomputes them (D9), with the same values as a model built with the new sections from the start."""
     proj = _elf_frame()
-    v_before = sum(abs(pl.fx) for lc in proj.model.load_cases if lc.id == "EQ_X" for pl in lc.point_loads)
+    v_before = sum(abs(pl.fx) for lc in proj.model.load_patterns if lc.id == "EQ_X" for pl in lc.point_loads)
     col_id = next(s.id for s in proj.model.sections if s.id.startswith("COL"))
     res = modify_project(proj, sections=[{"id": col_id, "b": 0.60, "h": 0.60}])
     assert res.ok and "seismic_loads" not in res.data and "next analysis" in res.data["generated_loads"]
-    eq_x = next(lc for lc in proj.model.load_cases if lc.id == "EQ_X")
+    eq_x = next(lc for lc in proj.model.load_patterns if lc.id == "EQ_X")
     assert sum(abs(pl.fx) for pl in eq_x.point_loads) == pytest.approx(v_before)
-    run = run_analysis(proj, load_case_id="EQ_X")
+    run = run_analysis(proj, pattern_id="EQ_X")
     assert run.ok, run.error
     v_after = sum(abs(pl.fx) for pl in eq_x.point_loads)
     assert v_after > v_before
@@ -290,8 +290,8 @@ def test_resizing_changes_elf_story_forces_at_the_next_analysis():
     assert set_seismic_criteria(fresh, sds=1.0, sd1=0.6, s1=0.5, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
     ref = apply_seismic_loads(fresh, mass_source_id="MS_ASCE7", direction="x", distribution="uniform")
-    assert ref.data["seismic_base_shear"] == {"X": pytest.approx(v_after, abs=1e-3)}
-    assert [lc.id for lc in proj.model.load_cases].count("EQ_X") == 1
+    assert ref.data["seismic_base_shear"] == {"x": pytest.approx(v_after, abs=1e-3)}
+    assert [lc.id for lc in proj.model.load_patterns].count("EQ_X") == 1
 
 
 def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
@@ -317,9 +317,9 @@ def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
 
         ref = frame(0.60)
         assert set_seismic_criteria(ref, **crit).ok
-        v_x = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").data["seismic_base_shear"]["X"]
-        v_y = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="y", distribution=dist_y).data["seismic_base_shear"]["Y"]
-        cases = {lc.id: lc for lc in proj.model.load_cases}
+        v_x = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").data["seismic_base_shear"]["x"]
+        v_y = apply_seismic_loads(ref, mass_source_id="MS_ASCE7", direction="y", distribution=dist_y).data["seismic_base_shear"]["y"]
+        cases = {lc.id: lc for lc in proj.model.load_patterns}
         assert sum(abs(pl.fx) for pl in cases["EQ_X"].point_loads) == pytest.approx(v_x, rel=1e-4)
         assert sum(abs(pl.fy) for pl in cases["EQ_Y"].point_loads) == pytest.approx(v_y, rel=1e-4)
         assert cases["EQ_Y"].elf_record.inputs.distribution == dist_y
@@ -374,9 +374,9 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
 
     # Confirm EQ_X and EQ_Y have very different seismic weights and base shears (W_X != W_Y)
     ms_asym = calculate_mass_source(asym_proj, units="kN, m", mass_source=MassSource(include_element_mass=True, include_added_mass=True))
-    assert ms_asym.total_seismic_weight["X"] > 1.5 * ms_asym.total_seismic_weight["Y"]
-    vx_asym = sum(pl.fx for lc in asym_proj.model.load_cases if lc.id == "EQ_X" for pl in lc.point_loads)
-    vy_asym = sum(pl.fy for lc in asym_proj.model.load_cases if lc.id == "EQ_Y" for pl in lc.point_loads)
+    assert ms_asym.total_seismic_weight["x"] > 1.5 * ms_asym.total_seismic_weight["y"]
+    vx_asym = sum(pl.fx for lc in asym_proj.model.load_patterns if lc.id == "EQ_X" for pl in lc.point_loads)
+    vy_asym = sum(pl.fy for lc in asym_proj.model.load_patterns if lc.id == "EQ_Y" for pl in lc.point_loads)
     assert vx_asym > 1.5 * vy_asym
 
     # Gravity story loads Px come solely from 1.0D + 0.4L and match the zero-added-mass model identically
@@ -391,7 +391,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
     stories = frame_stories(asym_proj.model)
     for story in stories:
         for axis_dir, eq_id in (("x", "EQ_X"), ("y", "EQ_Y")):
-            eq_case = next(lc for lc in asym_proj.model.load_cases if lc.id == eq_id)
+            eq_case = next(lc for lc in asym_proj.model.load_patterns if lc.id == eq_id)
             drifts = story_drifts(asym_proj.model, asym_proj.analysis_results[eq_id], story, axis_dir)
             delta_mean = abs(sum(drifts) / len(drifts))
             vx = story_shear(asym_proj.model, eq_case, story, axis_dir)

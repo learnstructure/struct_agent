@@ -62,7 +62,7 @@ def test_drawing_generation_requires_design():
     from struct_core import Project, StructuralModel
     from struct_agent import generate_drawings
 
-    project = Project(model=StructuralModel())
+    project = Project(units="kN, m", model=StructuralModel())
     result = generate_drawings(
         project,
         design_case_id="anything",

@@ -35,8 +35,8 @@ def _frame_3d():
 
 def _pair(proj, cracked: bool):
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked" if cracked else "gross").ok
-    assert define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL").ok
-    res = define_response_spectrum_analysis(proj, "RSY", "Y", "design", modal_case_id="MODAL", paired_case_id="RSX")
+    assert define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL").ok
+    res = define_response_spectrum_analysis(proj, "RSY", "y", "design", modal_case_id="MODAL", paired_case_id="RSX")
     assert res.ok, res.error
     assert res.data["paired_case_id"] == "RSX"
     cases = {str(c.id): c for c in proj.model.analysis_cases}
@@ -60,7 +60,7 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
     assert [d.direction for d in summary_x.directions] == ["x"]
     assert [d.direction for d in summary_y.directions] == ["y"]
     summary = summary_x
-    assert (summary.spectrum, summary.design_level, summary.combination) == ("design", True, "CQC")
+    assert (summary.spectrum, summary.design_level, summary.modal_combination) == ("design", True, "CQC")
     assert summary.importance_factor == data["importance_factor"] and summary.mass_source_id == "MS_ASCE7"  # D17
     assert summary.scaling_applied and summary.scaling_reason == data["elf_scaling"]["reason"]
     assert summary.hn == pytest.approx(7.0) and summary.notes == data["elf_scaling"]["messages"]
@@ -95,7 +95,7 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
 
 def test_the_summary_survives_a_save_and_a_load(tmp_path):
     proj = _frame_3d()
-    assert define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL").ok
     assert run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX").ok
     path = tmp_path / "rsa.json"
     proj.save_json(str(path))
@@ -106,7 +106,7 @@ def test_the_summary_survives_a_save_and_a_load(tmp_path):
 
 def test_an_elastic_user_spectrum_records_no_scaling():
     proj = _frame_3d()
-    assert define_response_spectrum_analysis(proj, "RSU", "X", "user", modal_case_id="MODAL",
+    assert define_response_spectrum_analysis(proj, "RSU", "x", "user", modal_case_id="MODAL",
                                              spectrum_points=[[0.0, 0.4], [1.0, 0.4], [4.0, 0.1]]).ok
     res = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSU")
     assert res.ok, res.error
@@ -123,21 +123,21 @@ def test_a_stored_pair_runs_only_together_and_is_unpaired_by_a_delete():
     _pair(proj, False)
     alone = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX")
     assert not alone.ok and "paired_case_id='RSY'" in alone.error.message
-    assert define_response_spectrum_analysis(proj, "RSY2", "Y", "design", modal_case_id="MODAL").ok
+    assert define_response_spectrum_analysis(proj, "RSY2", "y", "design", modal_case_id="MODAL").ok
     other = run_response_spectrum(proj, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY2")
     assert not other.ok and "is paired with 'RSY'" in other.error.message
     # Redefining a paired case without paired_case_id keeps its pair; pairing it with another case is refused
-    again = define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL", damping_ratio=0.04)
+    again = define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL", damping_ratio=0.04)
     assert again.ok and again.data["paired_case_id"] == "RSY"
     assert any("differ in damping_ratio" in m for m in again.data["messages"])  # the run refuses until they match
-    refused = define_response_spectrum_analysis(proj, "RSX", "X", "design", modal_case_id="MODAL",
+    refused = define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL",
                                                 paired_case_id="RSY2")
     assert not refused.ok and "delete 'RSY' to unpair it" in refused.error.message
-    same_dir = define_response_spectrum_analysis(proj, "RSX2", "X", "design", modal_case_id="MODAL")
+    same_dir = define_response_spectrum_analysis(proj, "RSX2", "x", "design", modal_case_id="MODAL")
     assert same_dir.ok
-    refused = define_response_spectrum_analysis(proj, "RSX3", "X", "design", modal_case_id="MODAL",
+    refused = define_response_spectrum_analysis(proj, "RSX3", "x", "design", modal_case_id="MODAL",
                                                 paired_case_id="RSX2")
-    assert not refused.ok and "one 'X' and one 'Y'" in refused.error.message
+    assert not refused.ok and "one 'x' and one 'y'" in refused.error.message
     assert "RSX3" not in {str(c.id) for c in proj.model.analysis_cases}  # nothing applied
     deleted = delete_analysis_case(proj, "RSY")
     assert deleted.ok and deleted.data["unpaired_case_id"] == "RSX"
@@ -149,8 +149,8 @@ def test_a_pair_needs_a_3d_model():
     proj = create_frame_model(fc=27580.0, num_bays=1, bay_width=5.0, num_stories=1, story_height=3.0,
                               dimension="2d").data["project"]
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
-    assert define_response_spectrum_analysis(proj, "R1", "X", "user", spectrum_points=[[0.0, 0.3]]).ok
-    refused = define_response_spectrum_analysis(proj, "R2", "Y", "user", spectrum_points=[[0.0, 0.3]],
+    assert define_response_spectrum_analysis(proj, "R1", "x", "user", spectrum_points=[[0.0, 0.3]]).ok
+    refused = define_response_spectrum_analysis(proj, "R2", "y", "user", spectrum_points=[[0.0, 0.3]],
                                                 paired_case_id="R1")
     assert not refused.ok and "3D model" in refused.error.message
 
@@ -258,10 +258,10 @@ def test_c19_persisted_checks(procedure, cracked, tmp_path):
 
 def test_c19_elastic_pair(tmp_path):
     project = _frame_3d()
-    for axis, pair in (("X", None), ("Y", "RSX")):
+    for axis, pair in (("x", None), ("y", "RSX")):
         assert apply_aci_stiffness_modifiers(project, mode="aci_cracked").ok
         assert define_response_spectrum_analysis(
-            project, "RS" + axis, axis, "user", modal_case_id="MODAL", paired_case_id=pair,
+            project, "RS" + axis.upper(), axis, "user", modal_case_id="MODAL", paired_case_id=pair,
             spectrum_points=[[0., .4], [1., .4], [4., .1]]).ok
     assert generate_load_combinations(project, orthogonal_seismic=True).ok
     result = run_response_spectrum(project, mass_source="MS_ASCE7", analysis_case_id="RSX", paired_case_id="RSY")

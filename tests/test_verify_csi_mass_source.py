@@ -9,6 +9,7 @@ mass source, in the form whose program mass equals the ecosystem's
 SAP2000 and ETABS are replaced by a stub session: it records what is pushed, and its "program" results solve the
 pushed model with its default mass source. The program's mass of the pushed form is computed independently here
 from the rules of the CSI Analysis Reference Manual §17.21: element self-mass, added (joint) mass per degree of
+from struct_core import parse_units
 freedom, and the gravity loads of each named pattern, including its self-weight multiplier, divided by g
 (§17.21.1); SAP2000 couples the added-mass flag to the element flag (checked live, 14 December 2026).
 """
@@ -134,7 +135,7 @@ def _assert_pushed_asce7(pushed_model: Any) -> None:
     assert [x.id for x in pushed_model.mass_sources] == ["MS_ASCE7"]
     assert (ms.include_element_mass, ms.include_added_mass, ms.lateral_only) == (True, True, False)
     # D17: Dead holds the self-weight alone (its mass is the element mass) and is not listed
-    assert sorted((f.load_case_id, f.factor) for f in ms.factors) == [("PartitionWeight", 1.0),
+    assert sorted((f.pattern_id, f.factor) for f in ms.factors) == [("PartitionWeight", 1.0),
                                                                       ("Superimposed Dead", 1.0)]
 
 
@@ -293,7 +294,7 @@ def _program_mass_totals(model: Any, units: str, program: str) -> Tuple[float, f
             am = n.added_mass
             for k, comp in enumerate((am.ux, am.uy, am.uz)):
                 mass[nid][k] += float(comp) * u.consistent_mass_factor
-    patterns = {str(lc.id): lc for lc in [*model.load_cases, *mass_only]}
+    patterns = {str(lc.id): lc for lc in [*model.load_patterns, *mass_only]}
     elements = {str(e.id): e for e in model.elements}
     for pid, sf in form.load_factors:
         lc = patterns[pid]

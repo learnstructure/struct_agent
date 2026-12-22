@@ -54,10 +54,10 @@ def _count_validations(monkeypatch) -> list:
 # ---------------------------------------------------------------------------------------------------------------- P11
 def test_an_error_in_what_the_analysis_reads_refuses_it_with_the_validation_messages():
     project = _frame()
-    project.model.load_cases[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
+    project.model.load_patterns[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
     result = run_analysis(project)
     assert not result.ok and result.error.error_type == "invalid_model"
-    expected = f"Distributed load in Load Case '{project.model.load_cases[0].id}' references missing element_id 'NOPE'"
+    expected = f"Distributed load in Load Pattern '{project.model.load_patterns[0].id}' references missing element_id 'NOPE'"
     assert expected in result.error.possible_causes
     assert [(i["kind"], i["objects"][0][0]) for i in result.data["validation_errors"]] == [
         ("missing_reference", "load_pattern")]
@@ -115,10 +115,10 @@ def test_mass_on_a_dof_without_stiffness_warns_also_in_a_modal_analysis():
 def test_an_invalid_3d_model_is_refused_by_the_dynamic_tools(tool):
     """fem3d does not validate: before, both tools analysed a load on a missing frame without a word."""
     project = _frame()
-    project.model.load_cases[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
+    project.model.load_patterns[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
     result = _dynamic(tool, project)
     assert not result.ok and result.error.error_type == "invalid_model" and result.tool == tool
-    expected = f"Distributed load in Load Case '{project.model.load_cases[0].id}' references missing element_id 'NOPE'"
+    expected = f"Distributed load in Load Pattern '{project.model.load_patterns[0].id}' references missing element_id 'NOPE'"
     assert expected in result.error.possible_causes and "DYN" not in project.analysis_results
 
 
@@ -184,11 +184,11 @@ def test_verify_with_csi_checks_the_model_before_it_reruns_the_analysis(monkeypa
     for name in ("start", "attach", "_helper"):
         monkeypatch.setattr(live_session.CsiLiveSession, name, no_program)
     project = _frame()
-    project.model.load_cases[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
+    project.model.load_patterns[0].element_loads.append(DistributedLoad(element_id="NOPE", wz=-1.0))
     assert not project.analysis_results
     result = verify_with_csi(project, program="sap2000")
     assert not result.ok and result.error.error_type == "invalid_model" and result.tool == "verify_with_csi"
-    expected = f"Distributed load in Load Case '{project.model.load_cases[0].id}' references missing element_id 'NOPE'"
+    expected = f"Distributed load in Load Pattern '{project.model.load_patterns[0].id}' references missing element_id 'NOPE'"
     assert expected in result.error.possible_causes and started == []
 
 

@@ -42,9 +42,9 @@ def resolve_pair_request(model: Any, cid: str, existing: Optional[Any], paired_c
 
 
 def check_pair_directions(case: Any, partner: Any) -> None:
-    if {case.direction, partner.direction} != {"X", "Y"}:
+    if {case.direction, partner.direction} != {"x", "y"}:
         raise ValueError(
-            f"Paired RSA cases must be one 'X' and one 'Y' case (ASCE 7-22 §12.5.1.2(a)); {case.id!r} has direction "
+            f"Paired RSA cases must be one 'x' and one 'y' case (ASCE 7-22 §12.5.1.2(a)); {case.id!r} has direction "
             f"{case.direction!r} and {partner.id!r} has direction {partner.direction!r}."
         )
 
@@ -85,22 +85,22 @@ def _diaphragm_ax_equal(ax_a: Dict[str, float], ax_b: Dict[str, float]) -> bool:
 def validate_rsa_pair(case_a: Any, case_b: Any, *, criteria: Any, units: Any) -> Tuple[Any, Any]:
     """Verify two stored ``ResponseSpectrumAnalysis`` cases form a valid orthogonal X+Y pair; return ``(case_x, case_y)``."""
     dirs = {case_a.direction, case_b.direction}
-    if dirs != {"X", "Y"}:
+    if dirs != {"x", "y"}:
         raise ValueError(
-            f"paired_case_id requires one 'X' and one 'Y' ResponseSpectrumAnalysis case; got "
+            f"paired_case_id requires one 'x' and one 'y' ResponseSpectrumAnalysis case; got "
             f"{case_a.id!r} (direction={case_a.direction!r}) and {case_b.id!r} (direction={case_b.direction!r})."
         )
-    case_x, case_y = (case_a, case_b) if case_a.direction == "X" else (case_b, case_a)
+    case_x, case_y = (case_a, case_b) if case_a.direction == "x" else (case_b, case_a)
     for field in ("spectrum", "design_level", "modal_case_id"):
         if getattr(case_x, field) != getattr(case_y, field):
             raise ValueError(
                 f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in {field}: "
                 f"{getattr(case_x, field)!r} vs {getattr(case_y, field)!r}."
             )
-    if case_x.combination.strip().upper() != case_y.combination.strip().upper():
+    if case_x.modal_combination != case_y.modal_combination:
         raise ValueError(
-            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in combination: "
-            f"{case_x.combination!r} vs {case_y.combination!r}."
+            f"Paired RSA cases {case_x.id!r} and {case_y.id!r} differ in modal_combination: "
+            f"{case_x.modal_combination!r} vs {case_y.modal_combination!r}."
         )
     if not math.isclose(float(case_x.damping_ratio), float(case_y.damping_ratio), rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError(

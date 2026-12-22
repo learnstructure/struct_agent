@@ -13,8 +13,8 @@ from struct_core import (
     BeamElement,
     ConcreteMaterial,
     DistributedLoad,
-    LoadCase,
-    LoadCaseFactor,
+    LoadPattern,
+    CombinationFactor,
     LoadCombination,
     Node,
     PointLoad,
@@ -58,23 +58,23 @@ def _portal_project(col_roll: float) -> Project:
             BeamElement(id="C2", start_node="4", end_node="3", section_id="COL", roll_angle=col_roll),
         ],
         supports=[Support.fixed("1"), Support.fixed("4")],
-        load_cases=[
-            LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0,
+        load_patterns=[
+            LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0,
                      element_loads=[DistributedLoad(element_id="B1", wy=-18.0)]),
-            LoadCase(id="LIVE", load_type="live",
+            LoadPattern(id="LIVE", load_type="live",
                      element_loads=[DistributedLoad(element_id="B1", wy=-10.0)]),
-            LoadCase(id="WIND", load_type="wind", direction="x",
+            LoadPattern(id="WIND", load_type="wind", direction="x",
                      point_loads=[PointLoad(node_id="2", fx=25.0)]),
         ],
         load_combinations=[
             LoadCombination(id="1.2D+1.6L", factors=[
-                LoadCaseFactor(load_case_id="DEAD", factor=1.2),
-                LoadCaseFactor(load_case_id="LIVE", factor=1.6),
+                CombinationFactor(case_id="DEAD", factor=1.2),
+                CombinationFactor(case_id="LIVE", factor=1.6),
             ]),
             LoadCombination(id="1.2D+1.0W+0.5L", factors=[
-                LoadCaseFactor(load_case_id="DEAD", factor=1.2),
-                LoadCaseFactor(load_case_id="WIND", factor=1.0),
-                LoadCaseFactor(load_case_id="LIVE", factor=0.5),
+                CombinationFactor(case_id="DEAD", factor=1.2),
+                CombinationFactor(case_id="WIND", factor=1.0),
+                CombinationFactor(case_id="LIVE", factor=0.5),
             ]),
         ],
     )

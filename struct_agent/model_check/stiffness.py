@@ -28,7 +28,7 @@ def _model_has_lateral_loads(model: Any, inv: Any) -> bool:
     for ac in inv.analysis_cases:
         if _is_lateral_analysis_case(ac):
             return True
-    for lc in getattr(model, "load_cases", []) or []:
+    for lc in getattr(model, "load_patterns", []) or []:
         if getattr(lc, "load_type", None) in ("seismic", "wind"):
             return True
     for ac in getattr(model, "analysis_cases", []) or []:

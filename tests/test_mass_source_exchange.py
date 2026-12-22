@@ -52,7 +52,7 @@ def _studio(dimension: str) -> Any:
     assert define_modal_analysis(project, mass_source_id="MS_ASCE7", case_id="MODAL", num_modes=6).ok
     ms = project.model.mass_sources[0]
     assert (ms.id, ms.generated_by) == ("MS_ASCE7", "asce7_mass_source")
-    assert {f.load_case_id: f.factor for f in ms.factors} == {SDL: 1.0, "PartitionWeight": 1.0}
+    assert {f.pattern_id: f.factor for f in ms.factors} == {SDL: 1.0, "PartitionWeight": 1.0}
     return project
 
 
@@ -94,12 +94,12 @@ def test_a_d17_model_round_trips_1_to_1(fmt: str, dimension: str, tmp_path: Path
         "patterns": [[SDL, 1.0], ["PartitionWeight", 1.0]], "lateral_only": False}]
     assert "mass_only_patterns" not in report and "_MASS" not in text
     # Read back: the same patterns (the name with a space intact), the same source, the engineer's (not generated)
-    assert [lc.id for lc in back.model.load_cases] == [lc.id for lc in project.model.load_cases]
-    assert SDL in [lc.id for lc in back.model.load_cases]
+    assert [lc.id for lc in back.model.load_patterns] == [lc.id for lc in project.model.load_patterns]
+    assert SDL in [lc.id for lc in back.model.load_patterns]
     ms0, ms1 = project.model.mass_sources[0], back.model.mass_sources[0]
     assert (ms1.id, ms1.include_element_mass, ms1.include_added_mass, ms1.lateral_only) == (
         ms0.id, ms0.include_element_mass, ms0.include_added_mass, ms0.lateral_only)
-    assert [(f.load_case_id, f.factor) for f in ms1.factors] == [(f.load_case_id, f.factor) for f in ms0.factors]
+    assert [(f.pattern_id, f.factor) for f in ms1.factors] == [(f.pattern_id, f.factor) for f in ms0.factors]
     assert ms1.generated_by is None
     assert [ms.id for ms in back.model.mass_sources] == ["MS_ASCE7"]
     _assert_same_mass_and_periods(project, back)
@@ -137,10 +137,10 @@ def test_dead_with_an_extra_load_gets_a_reported_mass_only_pattern(fmt: str, tmp
         update={"release_j": [False, False, False, False, True, True]})
     n = next(i for i, nd in enumerate(model.nodes) if nd.id == beam.end_node)
     model.nodes[n] = model.nodes[n].model_copy(update={"added_mass": NodalMass(ux=1.5, uy=1.5, uz=0.5)})
-    dead = next(lc for lc in model.load_cases if lc.id == "Dead")
+    dead = next(lc for lc in model.load_patterns if lc.id == "Dead")
     dead.element_loads.append(DistributedLoad(element_id=beam.id, wz=-4.0))  # an extra line load in Dead
     refresh_generated_mass_source(project)
-    assert {f.load_case_id: f.factor for f in project.model.mass_sources[0].factors} == {
+    assert {f.pattern_id: f.factor for f in project.model.mass_sources[0].factors} == {
         "Dead": 1.0, SDL: 1.0, "PartitionWeight": 1.0}
     back, report, text = _round_trip(project, fmt, tmp_path)
     (entry,) = report["mass_only_patterns"]
@@ -154,7 +154,7 @@ def test_dead_with_an_extra_load_gets_a_reported_mass_only_pattern(fmt: str, tmp
         assert "Case=Dead_MASS" not in text and "LoadPat=Dead_MASS   DesignType=Dead   SelfWtMult=0" in text
     else:
         assert 'LOADCASE "Dead_MASS"' not in text and 'LOADPATTERN "Dead_MASS"  TYPE  "Dead"  SELFWEIGHT  0' in text
-    copy = next(lc for lc in back.model.load_cases if lc.id == "Dead_MASS")
+    copy = next(lc for lc in back.model.load_patterns if lc.id == "Dead_MASS")
     assert [(dl.element_id, dl.wz) for dl in copy.element_loads] == [(beam.id, -4.0)]
     # Read back, the total mass per direction and the periods equal the original's
     _assert_same_mass_and_periods(project, back)
@@ -166,12 +166,12 @@ def _assert_source_as_written(project: Any) -> None:
     """The mass source the program's modal case uses, read back, is MS_ASCE7 as written, and the pattern names are
     intact. The source is selected by the case's ``mass_source_id``, not by list position: ETABS keeps its template
     ``MsSrc1`` (not the default) when it opens an .e2k and lists it first."""
-    assert SDL in [lc.id for lc in project.model.load_cases]
+    assert SDL in [lc.id for lc in project.model.load_patterns]
     modal = next(c for c in project.model.analysis_cases if c.id == "MODAL")
     ms = next(s for s in project.model.mass_sources if s.id == modal.mass_source_id)
     assert (ms.id, ms.include_element_mass, ms.include_added_mass, ms.lateral_only, ms.generated_by) == (
         "MS_ASCE7", True, True, False, None)
-    assert [(f.load_case_id, f.factor) for f in ms.factors] == [(SDL, 1.0), ("PartitionWeight", 1.0)]
+    assert [(f.pattern_id, f.factor) for f in ms.factors] == [(SDL, 1.0), ("PartitionWeight", 1.0)]
 
 
 def _program_periods(session: Any) -> List[float]:

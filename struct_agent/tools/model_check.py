@@ -159,7 +159,7 @@ def import_open_model(
             "saved_state": read_report.saved_state_note() if read_report is not None else None,
             "n_nodes": len(model.nodes),
             "n_elements": len(model.elements),
-            "n_load_cases": len(getattr(model, "load_cases", [])),
+            "n_load_patterns": len(getattr(model, "load_patterns", [])),
             "n_dropped_items": n_dropped,
             **_import_report(session, model),
         },

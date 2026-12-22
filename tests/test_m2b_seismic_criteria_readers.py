@@ -48,7 +48,7 @@ def _build_m2a_3d_frame(*, story_height: float = 3.5):
 
 
 def _combo_factor_sets(proj):
-    return [{f.load_case_id: f.factor for f in c.factors} for c in proj.model.load_combinations]
+    return [{f.case_id: f.factor for f in c.factors} for c in proj.model.load_combinations]
 
 
 def test_m2a_3d_frame_combinations_drift_and_design_checks():
@@ -135,15 +135,15 @@ def test_sdc_b_omits_ev_and_reports_exception_2a():
 
 
 def test_site_less_and_system_less_criteria_q1_q2():
-    from struct_core import LoadCase, PointLoad
+    from struct_core import LoadPattern, PointLoad
 
     proj = create_frame_model(
         fc=34_470.0, fy=413_700.0, num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, dimension="2d",
         col_b=0.45, col_h=0.45, beam_b=0.35, beam_h=0.55,
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=2.0).ok
-    proj.model.load_cases.append(
-        LoadCase(id="EQx", load_type="seismic", direction="X", point_loads=[PointLoad(node_id=2, fx=50.0)])
+    proj.model.load_patterns.append(
+        LoadPattern(id="EQx", load_type="seismic", direction="x", point_loads=[PointLoad(node_id=2, fx=50.0)])
     )
 
     # 1. Site-less without vertical_seismic_effect='omit': combinations & design refuse naming S_DS
@@ -261,6 +261,7 @@ def test_results_drift_check_uses_criteria_without_overriding_program_values():
         ],
     )
     proj = Project(
+        units="kN, m",
         read_report=ModelReadReport(program="ETABS", units="kN, m", read_time="2026-12-05T00:00:00+00:00", inventory=inv),
         results_read_report=rr,
         seismic_criteria=crit,

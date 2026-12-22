@@ -96,7 +96,7 @@ def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]
     key = str(modal_case_id)
     res = analyse_validated_model(
         work, analysis_case_id=key, analysis_type="modal", solver=_detect_solver(work, "modal"), warnings=[],
-        load_case_id=None, num_modes=None, include_self_weight=True, include_shear_deformation=None,
+        pattern_id=None, num_modes=None, include_self_weight=True, include_shear_deformation=None,
         mass_source=None,
     )
     if not res.ok:
@@ -154,7 +154,7 @@ def generate_elf_direction(
     generator = LoadGenerator(units=units)
     mass_source, _ = elf_mass_source(work, inputs)
     kwargs: Dict[str, Any] = dict(
-        direction=direction.upper(),
+        direction=direction,
         seismic_case_id=target_id,
         mass_source=mass_source,
         custom_period=period_input,
@@ -171,7 +171,7 @@ def generate_elf_direction(
         _, elf_res = generator.apply_lateral_seismic(work, existing_loads=existing_loads, **kwargs)
     finally:
         messages.extend(m for m in generator.messages if m not in messages)
-    centered = next(lc for lc in work.model.load_cases if str(lc.id) == str(target_id))
+    centered = next(lc for lc in work.model.load_patterns if str(lc.id) == str(target_id))
     centered.elf_record = centered.elf_record.model_copy(update={"inputs": inputs})
     cu_ta = float(elf_res.cu) * float(elf_res.ta)
     period.update({
@@ -193,15 +193,15 @@ def period_message(case_id: str, period: Dict[str, Any]) -> Optional[str]:
 # ---------------------------------------------------------------------------------------------------------------------
 # Recomputation at analysis time
 # ---------------------------------------------------------------------------------------------------------------------
-def solved_patterns(model: Any, load_case_id: Optional[str]) -> Optional[Set[str]]:
-    """The load patterns a static ``run_analysis`` with ``load_case_id`` solves: the factors of a combination, the
+def solved_patterns(model: Any, pattern_id: Optional[str]) -> Optional[Set[str]]:
+    """The load patterns a static ``run_analysis`` with ``pattern_id`` solves: the factors of a combination, the
     pattern itself, or None (every pattern: the envelope)."""
-    if load_case_id is None or str(load_case_id).upper() in ("ALL", "TOTAL", "ENVELOPE"):
+    if pattern_id is None or str(pattern_id).upper() in ("ALL", "TOTAL", "ENVELOPE"):
         return None
-    comb = next((c for c in model.load_combinations if str(c.id) == str(load_case_id)), None)
+    comb = next((c for c in model.load_combinations if str(c.id) == str(pattern_id)), None)
     if comb is not None:
-        return {str(f.load_case_id) for f in comb.factors}
-    return {str(load_case_id)}
+        return {str(f.case_id) for f in comb.factors}
+    return {str(pattern_id)}
 
 
 def _renewable_weight(lc: Any, load: Any) -> bool:
@@ -209,7 +209,7 @@ def _renewable_weight(lc: Any, load: Any) -> bool:
 
 
 def _self_weight_patterns(model: Any) -> List[Any]:
-    return [lc for lc in model.load_cases
+    return [lc for lc in model.load_patterns
             if any(_renewable_weight(lc, load) for load in (*lc.element_loads, *lc.shell_loads))]
 
 
@@ -249,7 +249,7 @@ def _elf_groups(model: Any) -> Tuple[List[Any], Dict[str, List[Any]], List[Any],
     roots: List[Any] = []
     eccentric: Dict[str, List[Any]] = {}
     imported: List[Any] = []
-    for lc in model.load_cases:
+    for lc in model.load_patterns:
         rec = lc.elf_record
         if rec is None:
             continue
@@ -322,7 +322,7 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
         raise
     except ValueError as exc:
         raise GeneratedLoadsRefused(f"ELF pattern {str(root.id)!r}: {exc}") from None
-    centered = next(lc for lc in work.model.load_cases if str(lc.id) == str(root.id))
+    centered = next(lc for lc in work.model.load_patterns if str(lc.id) == str(root.id))
     from struct_load.engine.target_patterns import TargetPlan
 
     # Build eccentric forces only from the centered generator output.
@@ -339,7 +339,7 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
         plan = TargetPlan("add")
         plan.check(ecc, "seismic", str(ecc.id))
         rebuilt = plan.merge(mark_generated(rebuilt, "seismic"))
-        work.model.load_cases = [rebuilt if str(lc.id) == str(ecc.id) else lc for lc in work.model.load_cases]
+        work.model.load_patterns = [rebuilt if str(lc.id) == str(ecc.id) else lc for lc in work.model.load_patterns]
     note = period_message(str(root.id), period)
     if note:
         messages.append(note)
@@ -422,8 +422,8 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
 
     # Write: the self-weight loads of every pattern, the loads and records of the recomputed ELF patterns. The
     # pattern objects of ``project`` are kept (their names, order, and other fields), only their loads change.
-    by_id = {str(lc.id): lc for lc in model.load_cases}
-    work_by_id = {str(lc.id): lc for lc in work.model.load_cases}
+    by_id = {str(lc.id): lc for lc in model.load_patterns}
+    work_by_id = {str(lc.id): lc for lc in work.model.load_patterns}
     for cid, (element_loads, shell_loads) in self_weight.items():
         lc = by_id[cid]
         before = _loads_of(lc)

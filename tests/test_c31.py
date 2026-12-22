@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from struct_core import LoadCaseFactor, LoadCombination
+from struct_core import CombinationFactor, LoadCombination
 from struct_agent import (
     apply_aci_stiffness_modifiers, apply_gravity_loads, create_frame_model,
     evaluate_combination, generate_load_combinations, run_analysis,
@@ -48,7 +48,7 @@ def _compare(actual, expected):
 
 def _envelope(*keys):
     return LoadCombination(id="E", combination_type="envelope",
-                           factors=[LoadCaseFactor(load_case_id=k) for k in keys])
+                           factors=[CombinationFactor(case_id=k) for k in keys])
 
 
 @pytest.mark.parametrize("dimension", [2, 3])
@@ -101,7 +101,7 @@ def test_scaled_single_case_and_nested_envelope():
     inner = _envelope("Live")
     inner.factors[0].factor = -2
     p.model.load_combinations.append(inner)
-    assert run_analysis(p, load_case_id="Live").ok
+    assert run_analysis(p, pattern_id="Live").ok
     outer = _envelope("E")
     outer.id = "Outer"
     result, needs = evaluate_combination(p, outer)
@@ -147,7 +147,7 @@ def test_spectrum_pair(rigid, second):
     from test_c29_b5_b9 import _project
 
     p = _project(diaphragm=rigid, second_order=second)
-    case_ids = {c.id for c in p.model.load_cases} | {"RSX", "RSY"}
+    case_ids = {c.id for c in p.model.load_patterns} | {"RSX", "RSY"}
     assert set(p.analysis_results) == case_ids
     linear_combos = [c for c in p.model.load_combinations if c.combination_type == "linear_add"]
     assert len(linear_combos) == 26
@@ -156,7 +156,7 @@ def test_spectrum_pair(rigid, second):
         for c in linear_combos:
             result, needs = evaluate_combination(p, c)
             assert not needs
-            assert result.moment_magnified == (second and any(f.load_case_id in ("RSX", "RSY") for f in c.factors))
+            assert result.moment_magnified == (second and any(f.case_id in ("RSX", "RSY") for f in c.factors))
         env, needs = evaluate_combination(p, env_combo)
         assert not needs
         explicit_env, needs2 = evaluate_combination(p, _envelope(*(c.id for c in linear_combos)))

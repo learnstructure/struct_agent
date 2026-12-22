@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 from struct_core import (
-    DistributedLoad, ElfRecord, LoadCase, LoadCaseFactor, LoadCombination, MassSource, MassSourceFactor,
+    DistributedLoad, ElfRecord, LoadPattern, CombinationFactor, LoadCombination, MassSource, MassSourceFactor,
     PATTERN_DIRECTIONS, PointLoad, VALID_LOAD_TYPES,
 )
 
@@ -30,17 +30,17 @@ class _NoModel(BaseLLMProvider):
 
 
 def _imported_style_project():
-    """3D frame with an untyped dead pattern (self-weight) and an undirected seismic pattern (manual nodal load), and,
-    as an imported model, no mass source (D17)."""
+    """3D frame with a dead pattern imported as 'other' (self-weight) and an undirected seismic pattern (manual nodal
+    load), and, as an imported model, no mass source (D17)."""
     proj = create_frame_model(
         num_bays=1, bay_width=6.0, num_stories=1, story_height=3.5, dimension="3d", fc=30000.0,
         slab_type="concrete_slab",
     ).data["project"]
     assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
-    proj.model.load_cases = [
-        LoadCase(id="DEAD_IMP", name="Dead Import", load_type=None,
+    proj.model.load_patterns = [
+        LoadPattern(id="DEAD_IMP", name="Dead Import", load_type="other",
                  element_loads=[DistributedLoad(element_id=proj.model.elements[0].id, wz=-1.0, is_self_weight=True)]),
-        LoadCase(
+        LoadPattern(
             id="EQ_IMP",
             name="Seismic Import",
             load_type="seismic",
@@ -53,20 +53,14 @@ def _imported_style_project():
 
 
 def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
-    """An untyped pattern and an undirected seismic pattern block combinations and the ASCE 7-22 §12.7.2 mass source
-    (without which ELF and modal are refused, D17); set_load_pattern_types fixes both so all of them succeed."""
+    """An undirected seismic pattern blocks the combinations, and a dead pattern imported as 'other' gives no
+    ASCE 7-22 §12.7.2 mass; set_load_pattern_types fixes both so the combinations, the mass source, ELF, and modal
+    analysis succeed."""
     proj = _imported_style_project()
 
     comb_before = generate_load_combinations(proj)
     assert not comb_before.ok
-    assert "set_load_pattern_types" in comb_before.error.message
-    assert "Loads → Load Patterns…" in comb_before.error.message
-    assert "Model > Load Patterns" not in comb_before.error.message
-
-    source_before = define_mass_source(proj, asce7_auto=True)
-    assert not source_before.ok
-    assert "set_load_pattern_types" in source_before.error.message
-    assert "Model > Load Patterns" not in source_before.error.message
+    assert "DEAD_IMP" in comb_before.error.message  # an 'other' pattern with loads has no automatic factor
 
     elf_before = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", seismic_case_id="EQ_ELF_X")
     assert not elf_before.ok and "MS_ASCE7" in elf_before.error.message
@@ -82,7 +76,7 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
     assert res.data["changed"] == [
         {
             "pattern_id": "DEAD_IMP",
-            "old_load_type": None,
+            "old_load_type": "other",
             "new_load_type": "dead",
             "old_direction": None,
             "new_direction": None,
@@ -95,7 +89,7 @@ def test_imported_model_workflow_unblocked_by_set_load_pattern_types() -> None:
             "new_direction": "x",
         },
     ]
-    assert res.data["untyped_patterns"] == []
+    assert "untyped_patterns" not in res.data  # D27 S2: no pattern is untyped
     assert res.data["undirected_lateral_patterns"] == []
 
     comb_after = generate_load_combinations(proj)
@@ -113,22 +107,22 @@ def test_refusals_and_atomicity() -> None:
     """Refuse unknown IDs, case-only clashes, generated patterns, and invalid type/direction/self-weight;
     an invalid entry leaves every pattern unchanged."""
     proj = _imported_style_project()
-    proj.model.load_cases.extend([
-        LoadCase(id="Dead", load_type="dead"),
-        LoadCase(id="DEAD", load_type="dead"),
-        LoadCase(
+    proj.model.load_patterns.extend([
+        LoadPattern(id="Dead", load_type="dead"),
+        LoadPattern(id="DEAD", load_type="dead"),
+        LoadPattern(
             id="EQ_GEN",
             load_type="seismic",
             direction="x",
             point_loads=[PointLoad(node_id=proj.model.nodes[-1].id, fx=10.0, generated_by="seismic")],
         ),
-        LoadCase(
+        LoadPattern(
             id="EQ_ELF_REC",
             load_type="seismic",
             direction="y",
             elf_record=ElfRecord(direction="y", source="struct_load"),
         ),
-        LoadCase(
+        LoadPattern(
             id="SW_MAT",
             load_type="dead",
             element_loads=[DistributedLoad(element_id=proj.model.elements[0].id, wz=-1.0, is_self_weight=True)],
@@ -175,29 +169,29 @@ def test_refusals_and_atomicity() -> None:
 
 
 def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources() -> None:
-    """Changing a manual pattern lists remaining untyped/undirected patterns and generated combinations and mass
-    sources that reference a changed pattern without regenerating them."""
+    """Changing a manual pattern lists remaining undirected patterns and generated combinations and mass sources that
+    reference a changed pattern without regenerating them."""
     proj = _imported_style_project()
-    proj.model.load_cases.extend([
-        LoadCase(id="EXTRA_UNTYPED", load_type=None),
-        LoadCase(id="WIND_UNDIR", load_type="wind", direction=None),
-        LoadCase(id="SDL", load_type="super_dead"),
+    proj.model.load_patterns.extend([
+        LoadPattern(id="EXTRA_OTHER", load_type="other"),
+        LoadPattern(id="WIND_UNDIR", load_type="wind", direction=None),
+        LoadPattern(id="SDL", load_type="super_dead"),
     ])
     proj.model.load_combinations = [
         LoadCombination(
             id="COMB_GEN",
             generated_by="combinations",
-            factors=[LoadCaseFactor(load_case_id="SDL", factor=1.2)],
+            factors=[CombinationFactor(case_id="SDL", factor=1.2)],
         ),
         LoadCombination(
             id="COMB_MAN",
             generated_by=None,
-            factors=[LoadCaseFactor(load_case_id="SDL", factor=1.0)],
+            factors=[CombinationFactor(case_id="SDL", factor=1.0)],
         ),
     ]
     proj.model.mass_sources.append(MassSource(
         id="MS_CUSTOM",
-        factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)],
+        factors=[MassSourceFactor(pattern_id="SDL", factor=1.0)],
     ))
 
     res = set_load_pattern_types(proj, [
@@ -205,7 +199,6 @@ def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources
         {"pattern_id": "SDL", "load_type": "live"},  # typed manual pattern change allowed
     ])
     assert res.ok, res.error
-    assert res.data["untyped_patterns"] == ["EXTRA_UNTYPED"]
     assert res.data["undirected_lateral_patterns"] == ["EQ_IMP", "WIND_UNDIR"]
     assert res.data["affected_generated_combinations"] == ["COMB_GEN"]
     assert res.data["affected_mass_sources"] == ["MS_CUSTOM"]
@@ -214,7 +207,7 @@ def test_remaining_patterns_and_affected_generated_combinations_and_mass_sources
     # Did not regenerate combinations or mass source
     assert [c.id for c in proj.model.load_combinations] == ["COMB_GEN", "COMB_MAN"]
     assert proj.model.load_combinations[0].factors[0].factor == 1.2
-    assert proj.model.mass_sources[0].factors[0].load_case_id == "SDL"
+    assert proj.model.mass_sources[0].factors[0].pattern_id == "SDL"
 
 
 def test_runner_and_schema_expose_set_load_pattern_types() -> None:
@@ -235,5 +228,5 @@ def test_runner_and_schema_expose_set_load_pattern_types() -> None:
     })
     assert res.ok, res.error
     assert runner.project is held
-    assert next(lc for lc in runner.project.model.load_cases if lc.id == "DEAD_IMP").load_type == "dead"
-    assert next(lc for lc in runner.project.model.load_cases if lc.id == "EQ_IMP").direction == "x"
+    assert next(lc for lc in runner.project.model.load_patterns if lc.id == "DEAD_IMP").load_type == "dead"
+    assert next(lc for lc in runner.project.model.load_patterns if lc.id == "EQ_IMP").direction == "x"

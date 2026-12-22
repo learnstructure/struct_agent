@@ -18,7 +18,7 @@ The seismic mass source is defined while modeling and is visible; nothing is bui
 
 Runs must identify the source explicitly.
 A run that reads a generated source checks that it still matches the load patterns (``generated_source_problem``):
-patterns changed without a rebuild (a direct edit of ``model.load_cases`` in Python), or a rebuild the builder
+patterns changed without a rebuild (a direct edit of ``model.load_patterns`` in Python), or a rebuild the builder
 refused, refuse the run with the reason. The check builds a source only to compare it; the run never uses it.
 """
 
@@ -74,7 +74,7 @@ def _factor_text(factor: float) -> str:
 
 
 def _factors_text(ms: Any) -> str:
-    return ", ".join(f"{f.load_case_id} ×{_factor_text(f.factor)}" for f in ms.factors) or "no load pattern yet"
+    return ", ".join(f"{f.pattern_id} ×{_factor_text(f.factor)}" for f in ms.factors) or "no load pattern yet"
 
 
 def create_generated_mass_source(project: Any) -> List[str]:
@@ -100,8 +100,8 @@ def mixed_pattern_lines(model: Any) -> List[str]:
 
 def _changes(old: Any, new: Any) -> List[str]:
     """The factor changes from ``old`` to ``new``: 'P added ×f', 'P removed', 'P ×a → ×b'."""
-    before = {str(f.load_case_id): float(f.factor) for f in old.factors}
-    after = {str(f.load_case_id): float(f.factor) for f in new.factors}
+    before = {str(f.pattern_id): float(f.factor) for f in old.factors}
+    after = {str(f.pattern_id): float(f.factor) for f in new.factors}
     out = [f"{cid} added ×{_factor_text(f)}" for cid, f in after.items() if cid not in before]
     out += [f"{cid} removed" for cid in before if cid not in after]
     out += [f"{cid} ×{_factor_text(before[cid])} → ×{_factor_text(f)}" for cid, f in after.items()

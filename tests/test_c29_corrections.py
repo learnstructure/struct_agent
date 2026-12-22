@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import pytest
 
-from struct_core import LoadCaseFactor, LoadCombination, Project
+from struct_core import CombinationFactor, LoadCombination, Project
 from struct_agent import (
     apply_aci_stiffness_modifiers,
     apply_gravity_loads,
@@ -136,7 +136,7 @@ def test_b1_factor_edit_stales_combo_and_rsa_envelope_keeps_raw_rsa_current(
     # Edit RSX factor from 1.0 to 2.0 in place without changing the combination ID
     comb = next(c for c in proj.model.load_combinations if c.id == target_id)
     for f in comb.factors:
-        if f.load_case_id == "RSX":
+        if f.case_id == "RSX":
             f.factor = 2.0
 
     # Raw case results stay current; design becomes stale; evaluated target updates with zero solves
@@ -163,11 +163,11 @@ def test_b1_add_remove_replace_and_eligibility_change_stale_rsa_envelope():
 
     # 1. Add a new eligible RSA combination -> design stale, raw cases current
     p_add = copy.deepcopy(proj)
-    dead_id = next(lc.id for lc in p_add.model.load_cases if lc.load_type == "dead")
+    dead_id = next(lc.id for lc in p_add.model.load_patterns if lc.load_type == "dead")
     p_add.model.load_combinations.append(
         LoadCombination(
             id="EXTRA_RSA",
-            factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.2), LoadCaseFactor(load_case_id="RSX", factor=0.8)],
+            factors=[CombinationFactor(case_id=dead_id, factor=1.2), CombinationFactor(case_id="RSX", factor=0.8)],
             kind="strength",
             method="LRFD",
         )
@@ -186,7 +186,7 @@ def test_b1_add_remove_replace_and_eligibility_change_stale_rsa_envelope():
     idx = next(i for i, c in enumerate(p_rep.model.load_combinations) if c.id == target_id)
     p_rep.model.load_combinations[idx] = LoadCombination(
         id=target_id,
-        factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.5), LoadCaseFactor(load_case_id="RSX", factor=1.0)],
+        factors=[CombinationFactor(case_id=dead_id, factor=1.5), CombinationFactor(case_id="RSX", factor=1.0)],
         kind="strength",
         method="LRFD",
     )
@@ -291,14 +291,14 @@ def test_b2_unsolved_static_combo_preserves_second_order_zero_solves(monkeypatch
     proj.second_order_method = "aci_moment_magnification"
 
     static_seis_ids = {
-        str(lc.id) for lc in proj.model.load_cases
+        str(lc.id) for lc in proj.model.load_patterns
         if lc.load_type == "seismic" and str(lc.direction or "").upper() == "X"
     }
     orig_id = next(
         c.id for c in proj.model.load_combinations
         if c.combination_type == "linear_add" and c.kind == "strength" and c.method == "LRFD"
-        and any(str(f.load_case_id) in static_seis_ids for f in c.factors)
-        and not any(str(f.load_case_id) in ("RSX", "RSY") for f in c.factors)
+        and any(str(f.case_id) in static_seis_ids for f in c.factors)
+        and not any(str(f.case_id) in ("RSX", "RSY") for f in c.factors)
     )
     orig_comb = next(c for c in proj.model.load_combinations if c.id == orig_id)
     assert _eval(proj, orig_id).moment_magnified is True
@@ -407,11 +407,11 @@ def test_b3_mixed_static_rsa_and_error_guards():
     # Missing directional case result refused
     p_stale = copy.deepcopy(proj)
     del p_stale.analysis_results["RSY"]
-    dead_id = next(lc.id for lc in p_stale.model.load_cases if lc.load_type == "dead")
+    dead_id = next(lc.id for lc in p_stale.model.load_patterns if lc.load_type == "dead")
     p_stale.model.load_combinations.append(
         LoadCombination(
             id="NEED_RSY",
-            factors=[LoadCaseFactor(load_case_id=dead_id, factor=1.2), LoadCaseFactor(load_case_id="RSY", factor=1.0)],
+            factors=[CombinationFactor(case_id=dead_id, factor=1.2), CombinationFactor(case_id="RSY", factor=1.0)],
             kind="strength",
             method="LRFD",
         )
@@ -461,14 +461,14 @@ def test_b3_unavailable_direction_refused_never_falls_back_to_internal():
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
     assert define_response_spectrum_analysis(proj, "RSX", "x", "design", modal_case_id="MODAL", spectrum_scale=1.0).ok
     assert define_response_spectrum_analysis(proj, "RSY", "y", "design", modal_case_id="MODAL", spectrum_scale=1.0).ok
-    dead_id = next(lc.id for lc in proj.model.load_cases if lc.load_type == "dead")
+    dead_id = next(lc.id for lc in proj.model.load_patterns if lc.load_type == "dead")
     proj.model.load_combinations = [
         LoadCombination(
             id="ORTH_ONLY",
             factors=[
-                LoadCaseFactor(load_case_id=dead_id, factor=1.32),
-                LoadCaseFactor(load_case_id="RSX", factor=1.0),
-                LoadCaseFactor(load_case_id="RSY", factor=0.3),
+                CombinationFactor(case_id=dead_id, factor=1.32),
+                CombinationFactor(case_id="RSX", factor=1.0),
+                CombinationFactor(case_id="RSY", factor=0.3),
             ],
             kind="strength",
             method="LRFD",

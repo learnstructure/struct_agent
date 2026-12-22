@@ -53,7 +53,7 @@ def _model(stories: bool) -> StructuralModel:
 def _project(model: FakeModel, program: str = "SAP2000", stories: bool = True) -> Project:
     rr = ModelReadReport(program=program, units="kN, m, C", model_file=str(model.folder / model.name),
                          object_labels={"frame": {n: ProgramObjectLabel(label=n) for n in FRAMES}})
-    project = Project(model=_model(stories))
+    project = Project(units="kN, m", model=_model(stories))
     project.read_report = rr
     return project
 

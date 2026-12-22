@@ -69,9 +69,9 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     applied_names = {d["name"] for d in res_def.data["defaults_applied"]}
     assert defaults.ECCENTRICITY_RATIO.name in applied_names
 
-    fx = float(res_def.data["seismic_story_forces"]["X"][1])
-    fy = float(res_def.data["seismic_story_forces"]["Y"][1])
-    cases = {lc.id: lc for lc in proj.model.load_cases}
+    fx = float(res_def.data["seismic_story_forces"]["x"][1])
+    fy = float(res_def.data["seismic_story_forces"]["y"][1])
+    cases = {lc.id: lc for lc in proj.model.load_patterns}
     for cid, expected_mta in (
         ("EQ_X_ECC_POSY", 1.0 * 0.05 * 4.0 * fx),
         ("EQ_X_ECC_NEGY", 1.0 * 0.05 * 4.0 * fx),
@@ -88,8 +88,8 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     applied_user = {d["name"] for d in res_user.data.get("defaults_applied", [])}
     assert defaults.ECCENTRICITY_RATIO.name not in applied_user
 
-    fx2 = float(res_user.data["seismic_story_forces"]["X"][1])
-    cases2 = {lc.id: lc for lc in proj.model.load_cases}
+    fx2 = float(res_user.data["seismic_story_forces"]["x"][1])
+    cases2 = {lc.id: lc for lc in proj.model.load_patterns}
     m_pos_y = abs(sum(float(pl.mz) for pl in cases2["EQ_X_ECC_POSY"].point_loads))
     assert m_pos_y == pytest.approx(1.0 * 0.07 * 4.0 * fx2, rel=1e-9)
 
@@ -107,10 +107,10 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     ).ok
 
     res_def_x = run_response_spectrum(
-        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DEF_X", spectrum="design", direction="x", combination="CQC",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DEF_X", spectrum="design", direction="x", modal_combination="CQC",
     )
     res_def_y = run_response_spectrum(
-        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DEF_Y", spectrum="design", direction="y", combination="CQC",
+        proj, mass_source="MS_ASCE7", analysis_case_id="RSA_DEF_Y", spectrum="design", direction="y", modal_combination="CQC",
     )
     assert res_def_x.ok, res_def_x.error
     assert res_def_y.ok, res_def_y.error
@@ -131,7 +131,7 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
         analysis_case_id="RSA_USER",
         spectrum="design",
         direction="x",
-        combination="CQC",
+        modal_combination="CQC",
         eccentricity_ratio=0.07,
     )
     assert res_user.ok, res_user.error
@@ -151,7 +151,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
         analysis_case_id="RSA_2PCT",
         spectrum="design",
         direction="x",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.02,
         eccentricity_ratio=0.0,
     )
@@ -163,7 +163,7 @@ def test_rsa_damping_parameter_reaches_cqc_and_reported():
         analysis_case_id="RSA_10PCT",
         spectrum="design",
         direction="x",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.10,
         eccentricity_ratio=0.0,
     )
@@ -202,7 +202,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         spectrum_curve=pts,
         design_level=False,
         direction="x",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.05,
         eccentricity_ratio=0.05,
     )
@@ -212,8 +212,8 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
     diaph_ax = {d.id: 1.0 for d in proj.model.diaphragms}
     rsa_case = ScResponseSpectrumAnalysis(
         id="RSA_CORE",
-        direction="X",
-        combination="CQC",
+        direction="x",
+        modal_combination="CQC",
         damping_ratio=0.05,
         spectrum="user",
         spectrum_points=pts,
@@ -261,7 +261,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         spectrum_curve=pts,
         design_level=False,
         direction="x",
-        combination="CQC",
+        modal_combination="CQC",
         damping_ratio=0.05,
         eccentricity_ratio=0.05,
     )
@@ -270,8 +270,8 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
         proj,
         ScResponseSpectrumAnalysis(
             id="RSA_CRACKED_CORE",
-            direction="X",
-            combination="CQC",
+            direction="x",
+            modal_combination="CQC",
             damping_ratio=0.05,
             spectrum="user",
             spectrum_points=pts,
@@ -449,11 +449,11 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
         assert any("Accidental torsion (ASCE 7-22 §12.8.4.2)" in m and "no horizontal rigid diaphragm" in m for m in msgs_rsa)
 
         # Explicit eccentricity_ratio > 0 fails naming input and clause without adding cases
-        cases_before = [lc.id for lc in proj.model.load_cases]
+        cases_before = [lc.id for lc in proj.model.load_patterns]
         elf_bad = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction=direc, eccentricity_ratio=0.05)
         assert not elf_bad.ok
         assert "eccentricity_ratio" in elf_bad.error.message and "12.8.4.2" in elf_bad.error.message
-        assert [lc.id for lc in proj.model.load_cases] == cases_before
+        assert [lc.id for lc in proj.model.load_patterns] == cases_before
 
         rsa_bad = run_response_spectrum(
             proj, mass_source="MS_ASCE7",

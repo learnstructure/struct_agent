@@ -45,7 +45,7 @@ def _dropped_loads_of(project: Project, pattern: str) -> bool:
 
 def _live_factor(project: Project, name: str) -> Tuple[Optional[float], str, Optional[str]]:
     """(factor on the pattern's P, text, None) or (None, '', reason); factor None with no reason: no loads."""
-    lc = next((c for c in project.model.load_cases if str(c.id) == name), None)
+    lc = next((c for c in project.model.load_patterns if str(c.id) == name), None)
     if lc is None:
         return None, "", f"live load pattern '{name}' is not in the read model, so its intensity (§12.8.6.1) is not known"
     if _dropped_loads_of(project, name):

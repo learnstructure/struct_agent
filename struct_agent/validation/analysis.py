@@ -31,7 +31,7 @@ def validate_analysis(analysis_result: Any) -> ToolResult:
                 message="AnalysisResult contains neither element results nor modal results.",
                 possible_causes=[
                     "Solver did not run any element or modal solves",
-                    "Load case had no applied loads",
+                    "Load pattern had no applied loads",
                     "Element schema mismatch between solver and struct_core",
                 ],
             ),

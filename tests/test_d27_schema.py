@@ -69,7 +69,7 @@ def test_version(tmp_path):
 
 def test_forwarding_removed():
     with pytest.raises(AttributeError):
-        Project().nodes
+        Project(units="kN, m").nodes
 
 
 def test_result_selection():
@@ -83,3 +83,48 @@ def test_full_round_trip(tmp_path):
     restored = Project.load_json(path)
     assert restored.metadata.schema_version == "3.0.0"
     assert restored.model_dump() == p.model_dump()
+
+
+# ── D27 S2: SAP2000/ETABS names, closed sets, and required units ─────────────────────────────────────────────────
+
+def test_create_project_reports_the_unit_default_and_struct_core_supplies_none():
+    """Project.units is required (owner, 21 December 2026); the agent fills defaults.UNITS and reports it."""
+    from struct_agent import create_project, defaults
+    from struct_core import parse_units
+
+    with pytest.raises(ValueError, match="units"):
+        Project()
+    res = create_project()
+    assert res.ok, res.error
+    project = res.data["project"]
+    assert project.units == parse_units(defaults.UNITS.value)
+    assert [d.name for d in project.defaults_applied].count(defaults.UNITS.name) == 1
+    stated = create_project(units="kip, in").data["project"]
+    assert stated.units.force == "kip" and defaults.UNITS.name not in [d.name for d in stated.defaults_applied]
+
+
+@pytest.mark.parametrize("elf", [False, True])
+def test_full_round_trip_keeps_the_s2_names(tmp_path, elf):
+    """A saved and reloaded project with analysis, design, and detailing results is unchanged and carries the S2
+    names: load_patterns, case_id, pattern_id, modal_combination, and lower-case directions."""
+    import json
+
+    p = reviewer_frame(elf=elf)
+    path = tmp_path / "reviewer.json"
+    p.save_json(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    model = data["model"]
+    former = "load_" + "case"  # the removed names (spelled in parts for the removed-name search)
+    assert former + "s" not in model and model["load_patterns"]
+    assert all("case_id" in f and former + "_id" not in f for c in model["load_combinations"] for f in c["factors"])
+    assert all("pattern_id" in f for ms in model["mass_sources"] for f in ms["factors"])
+    lateral = [lp for lp in model["load_patterns"] if lp["load_type"] in ("wind", "seismic")]
+    assert lateral if elf else not lateral
+    assert all(lp["direction"] in ("x", "y") for lp in lateral)
+    rsa = [c for c in model["analysis_cases"] if c["type"] == "response_spectrum"]
+    assert all(c["direction"] in ("x", "y") and c["modal_combination"] == "CQC" and "combination" not in c
+               for c in rsa)
+    assert len(rsa) == (0 if elf else 2)
+    restored = Project.load_json(path)
+    assert restored.model_dump() == p.model_dump()
+    assert restored.design_results and restored.analysis_results
