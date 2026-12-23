@@ -33,7 +33,7 @@ from struct_core import (
 from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
 from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
-from .base import AgentError, ToolResult
+from .base import AgentError, ToolResult, rounded_copy
 from .model_state import DYNAMIC, new_results, stamp_results
 from .rsa_results import build_rsa_run_summary, rsa_drift_check_status
 
@@ -2219,7 +2219,7 @@ def run_response_spectrum(
         "diaphragm_ax": eff_diaph_ax,
         "combined_base_shear": combined_base_shear,
         "base_shear_by_direction": base_shear_by_direction,
-        "elf_scaling": elf_scaling,
+        "elf_scaling": rounded_copy(elf_scaling),
         "rsa_cases": {str(case.id): case.direction for case in project.model.analysis_cases
                       if case.type == "response_spectrum"},
         "rsa_summary": spectrum_summary,
@@ -2237,7 +2237,7 @@ def run_response_spectrum(
         "flexibility_solves": flexibility_solves,
         "static_analysis_run_first": static_analysis_run_first,
         "defaults_applied": static_defaults + [d.model_dump() for d in applied_defaults],
-        "generated_loads": generated,
+        "generated_loads": rounded_copy(generated),
     }
     if is_design_level:
         if r_by_dir:

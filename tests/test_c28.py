@@ -59,7 +59,9 @@ def test_shared_section_and_reset():
 
 
 def test_explicit_elf_matches_archived_analysis_and_design():
-    """Static second-order baseline from struct_agent c567cdd evaluated via second_order_method."""
+    """Static second-order baseline from struct_agent c567cdd evaluated via second_order_method. C36b recomputed it with
+    that solver for the unrounded story forces V w_i h_i / sum(w h), V = 0.125 W: 17.4718003, 34.9436007, 46.0170706 kN
+    (they were 17.47, 34.94, 46.02 kN with weights to 0.01 kN, and forces to 0.0001 kN)."""
     from struct_agent import apply_aci_stiffness_modifiers, evaluate_combination, run_analysis, run_design
 
     project = _elf_frame()
@@ -71,14 +73,14 @@ def test_explicit_elf_matches_archived_analysis_and_design():
     assert not needs
     beam = env.element_results["B_1_1"]
     assert (beam.max_moment, beam.max_shear, beam.max_axial) == pytest.approx(
-        (-113.76707325282256, 101.01875782592458, 8.232176344897196), rel=1e-9)
+        (-113.76679858234061, 101.01875782592458, 8.23216586831404), rel=1e-9)
     roof = project.analysis_results["EQ_X"].node_results[16].displacement
-    assert roof.ux == pytest.approx(.010187257472860336, rel=1e-9)
+    assert roof.ux == pytest.approx(.010187196649269299, rel=1e-9)
     rows = project.analysis_results["EQ_X"].drift_stability.rows
     assert [row.design_drift for row in rows] == pytest.approx(
-        [.017128392469679808, .02337063730432025, .015577054193180232], rel=1e-9)
+        [.01712827143424486, .02337049136176229, .015576986425616982], rel=1e-9)
     assert [row.stability_coefficient for row in rows] == pytest.approx(
-        [.008676120012203307, .00942491647162918, .0052318168982890025], rel=1e-9)
+        [.008676122897920685, .009424919181497085, .005231808831919941], rel=1e-9)
     assert run_design(project, design_case_id="d").ok
     # Beam B_2_3, 5 #4 top bars at its start for 1012.4 kip-in. Until C36 its strength left out the bottom bars, which
     # lie in the compression zone (1014.2 kip-in, DCR 0.9982); with them it is 1017.4 kip-in.

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
-from .base import AgentError, ToolResult
+from .base import AgentError, ToolResult, rounded_copy
 
 _TOOL = "fill_seismic_definition_from_criteria"
 
@@ -62,7 +62,7 @@ def _fill_elf_pattern(project: Any, pattern_id: str) -> Tuple[Dict[str, Any], Di
     if not changed:
         return changed, {}, []
     entry, messages = redefine_elf_parameters(project, pattern_id, SeismicDesignParameters(**values))
-    return changed, {"elf_summary": elf_run_summary(pattern_id, entry).model_dump(),
+    return changed, {"elf_summary": rounded_copy(elf_run_summary(pattern_id, entry).model_dump()),
                      "eccentric_patterns": entry["eccentric_patterns"]}, messages
 
 

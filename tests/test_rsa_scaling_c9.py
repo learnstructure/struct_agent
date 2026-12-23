@@ -71,12 +71,13 @@ def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, p
     assert info["period_used"] == pytest.approx(record["period_used"], rel=1e-12)
     assert info["elf_base_shear"] == record["base_shear"]
 
-    vt, v = info["modal_base_shear"], info["elf_base_shear"]
-    assert info["scale_factor"] == pytest.approx(max(1.0, v / vt), rel=1e-12)
-    assert info["scale_factor"] >= 1.0
+    stored = proj.analysis_results["RSA"].rsa_summary.direction("x").scaling  # full precision
+    vt, v = stored.modal_base_shear, stored.elf_base_shear
+    assert stored.force_scale_factor == pytest.approx(max(1.0, v / vt), rel=1e-12)
+    assert info["scale_factor"] == pytest.approx(stored.force_scale_factor, rel=5e-6)  # the tool data shows six digits
     assert res.data["base_shear_by_direction"]["x"] == pytest.approx(max(vt, v), rel=1e-12)
     if not period_limited:
-        assert vt < v and info["scale_factor"] > 1.0
+        assert vt < v and stored.force_scale_factor > 1.0
 
 
 def test_rsa_notes_an_elf_pattern_with_another_mass_source():
@@ -146,17 +147,17 @@ def test_rsa_scales_every_displacement_where_eq_12_8_7_applies(monkeypatch):
     scaled, proj_s, cap_s = _drift_run(0.6, monkeypatch)
     plain, proj_p, cap_p = _drift_run(0.59, monkeypatch)
 
-    info = scaled.data["elf_scaling"]["directions"]["x"]
-    assert info["cs_eq_12_8_7"] == pytest.approx(0.5 * 0.6 / 8.0)
-    assert info["modal_base_shear"] < info["cs_w_eq_12_8_7"]
-    factor = info["cs_w_eq_12_8_7"] / info["modal_base_shear"]
+    info = proj_s.analysis_results["RSA"].rsa_summary.direction("x").scaling
+    assert info.cs_eq_12_8_7 == pytest.approx(0.5 * 0.6 / 8.0)
+    assert info.modal_base_shear < info.cs_w_eq_12_8_7
+    factor = info.cs_w_eq_12_8_7 / info.modal_base_shear
     assert factor > 1.0
-    assert info["drift_scale_factor"] == pytest.approx(factor, rel=1e-12)
-    assert scaled.data["elf_scaling"]["drift_factors"]["x"] == pytest.approx(factor, rel=1e-12)
-    p_info = plain.data["elf_scaling"]["directions"]["x"]
-    assert p_info["cs_eq_12_8_7"] is None and p_info["drift_scale_factor"] == 1.0
+    assert info.drift_scale_factor == pytest.approx(factor, rel=1e-12)
+    assert scaled.data["elf_scaling"]["drift_factors"]["x"] == pytest.approx(factor, rel=5e-6)  # shown to six digits
+    p_info = proj_p.analysis_results["RSA"].rsa_summary.direction("x").scaling
+    assert p_info.cs_eq_12_8_7 is None and p_info.drift_scale_factor == 1.0
     # The spectrum does not depend on S1: the unscaled responses are equal
-    assert info["modal_base_shear"] == pytest.approx(p_info["modal_base_shear"], rel=1e-9)
+    assert info.modal_base_shear == pytest.approx(p_info.modal_base_shear, rel=1e-9)
     assert any("§12.9.1.4.2" in m for m in scaled.data["messages"])
 
     for key in cap_s["drifts"]:
@@ -265,7 +266,7 @@ def test_rsa_story_results_table():
         rows = table["stories"]
         assert [r["story"] for r in rows] == [1, 2, 3]
         assert [r["elevation"] for r in rows] == pytest.approx([3.5, 7.0, 10.5])
-        assert table["force_scale_factor"] == res.data["elf_scaling"]["factors"][d]
+        assert table["force_scale_factor"] == pytest.approx(res.data["elf_scaling"]["factors"][d], rel=5e-6)
         assert sum(r["story_force"] for r in rows) == pytest.approx(res.data["base_shear_by_direction"][d], rel=1e-6)
         shears = [r["story_shear"] for r in rows]
         assert shears == pytest.approx([sum(r["story_force"] for r in rows[i:]) for i in range(len(rows))], rel=1e-9)

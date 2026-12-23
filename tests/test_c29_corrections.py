@@ -1,4 +1,8 @@
-"""Regression tests for C29 corrections (B1–B4, updated for C32 case-only storage)."""
+"""Regression tests for C29 corrections (B1–B4, updated for C32 case-only storage).
+
+The moments with response spectrum terms were recomputed in C36b with the solver of before it, for the unrounded base
+shear that scales the spectrum: V = C_s W = 0.075 x 118.2279525 = 8.8670964 kN (it was 8.867 kN).
+"""
 
 from __future__ import annotations
 
@@ -115,8 +119,8 @@ def _assert_same_reactions(a, b, tol=1e-9):
 @pytest.mark.parametrize(
     "second_order, expected_before, expected_after",
     [
-        (False, 48.03333887998047, 50.41888064608717),
-        (True, 48.043079225045545, 50.4383613362164),
+        (False, 48.03336482467646, 50.41893253547914),
+        (True, 48.04310527567567, 50.43841343747663),
     ],
 )
 def test_b1_factor_edit_stales_combo_and_rsa_envelope_keeps_raw_rsa_current(
@@ -233,7 +237,7 @@ def test_b1_stored_result_identity_and_provenance_validated():
 def test_b2_unsolved_duplicate_rsa_combo_preserves_second_order_zero_solves(monkeypatch):
     orig_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     dup_id = "DUP_RSA_SECOND_ORDER"
-    expected_mz = 48.043079225045545
+    expected_mz = 48.04310527567567
 
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok
@@ -350,7 +354,7 @@ def test_b2_refuses_incompatible_second_order_or_missing_flexibility():
 def test_b3_selected_rsa_combo_independent_of_active_case_and_preserves_footings():
     orig_id = "COMB_1.32D+1.0L+1.0RSX+0.3RSY"
     dup_id = "DUP_RSA_ACTIVE_INDEP"
-    expected_my_col = -27.96854097713214
+    expected_my_col = -27.96859941375772
 
     proj = _build_3d_rsa_project()
     assert generate_load_combinations(proj, standard="ACI318_LRFD", orthogonal_seismic=True).ok

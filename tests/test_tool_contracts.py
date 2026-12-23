@@ -37,12 +37,20 @@ def test_agent_error_to_dict():
         error_type="analysis_failure",
         message="matrix singular",
         possible_causes=["Insufficient boundary conditions"],
+        suggested_tool="modify_project",
     )
     assert err.to_dict() == {
         "error_type": "analysis_failure",
         "message": "matrix singular",
         "possible_causes": ["Insufficient boundary conditions"],
+        "suggested_tool": "modify_project",
     }
+
+
+def test_every_public_name_of_the_package_exists():
+    import struct_agent
+
+    assert [name for name in struct_agent.__all__ if not hasattr(struct_agent, name)] == []
 
 # -----------------------------------------------------------------------------
 # LLM schema <-> tool implementation contract

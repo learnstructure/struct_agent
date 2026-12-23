@@ -6,6 +6,29 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed — C36b, 22 December 2026 (A_x, T_L, refusal texts)
+
+- `recompute_generated_loads` rebuilds an eccentric ELF pattern with its stored `ax_by_diaphragm` (ASCE 7-22 §12.8.4.3),
+  not with A_x = 1.0. A run writes loads only, never the definition of a pattern. A stored map that does not fit the
+  rigid diaphragms of the model is refused, with the pattern and the diaphragms named.
+- `define_response_spectrum_function` can define a function without T_L when the criteria hold one:
+  `parameters={"tl": None}` states no T_L, and an omitted `tl` is filled from the criteria.
+- Refusal texts for the engineer, without class names, field paths or tool names: a modal case without a mass source,
+  `apply_seismic_loads` without a mass source, and `seismic_definition_differs`. The last one writes "C_d = 4.5
+  (criteria 5.5)".
+- `struct_agent/__init__.py` imports `recompute_generated_loads`, which `__all__` lists.
+
+### Changed — C36b, 22 December 2026
+
+- `define_response_spectrum_function(..., parameters=None, points=None, damping_ratio=None)`: `parameters` (`sds`, `sd1`,
+  `tl`) replaces the arguments `sds`, `sd1` and `tl`, as in `apply_seismic_loads`. The LLM and MCP schemas follow.
+- `AgentError.suggested_tool`: the tool that removes the cause of a refusal, for the agent.
+- ELF and wind numbers in tool data have six significant digits (`tools/base.py` `rounded_copy`), because `struct_load`
+  no longer rounds them. The project and its results keep full precision.
+- Tests: `tests/test_c36b.py`; A_x > 1 and changed diaphragms in `tests/test_generated_loads.py`; every name of `__all__`
+  in `tests/test_tool_contracts.py`. Expected ELF values are worked again without rounding, by hand or with the archived
+  solver.
+
 ### Changed — C36, 22 December 2026 (beam top and bottom reinforcement)
 
 - `run_design` returns `not_checked`: the provisions the design does not cover (development, anchorage and splices of

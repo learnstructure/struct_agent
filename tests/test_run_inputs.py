@@ -227,7 +227,7 @@ def test_c25_design_level_user_function_is_reduced_by_r_over_i_e():
     out = run_response_spectrum(p, mass_source="MS_ASCE7", analysis_case_id="RD")
     assert out.ok, out.error
     assert out.data["acceleration_scale_factor"] == {"x": pytest.approx(9.80665 / 8)}
-    vt = out.data["elf_scaling"]["directions"]["x"]["modal_base_shear"]
+    vt = p.analysis_results["RD"].rsa_summary.direction("x").scaling.modal_base_shear
     assert vt == pytest.approx(elastic_v.rsa_summary.direction("x").base_shear / 8, rel=1e-9)
     assert elastic is not None
 

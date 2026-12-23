@@ -242,7 +242,11 @@ M6_PERIODS = [0.3365297778632268, 0.3365297778631359, 0.29984559144681516, 0.104
               0.09461130655741162, 0.060429747140362006, 0.0604297471403618, 0.05535532162832026, 0.03924750915421491,
               0.03207966713982418, 0.03207966713982414]
 M6_RSA_VT = {"x": 257.7282174734158, "y": 257.728217473417}
-M6_ELF = {"EQ_X": (298.509, 2388.07), "EQ_Y": (298.509, 2388.07)}  # (V, W), kN
+# W by hand (kN): 65.0475 m3 of concrete above the base (three floors of 12 beams 0.35 x 0.6 x 6 m; nine columns
+# 0.5 x 0.5 m over 8.75 m, the base keeping the lowest 1.75 m) at 150 pcf, and 1.5 + 0.48 kPa of superimposed dead and
+# partition load on three floors of 144 m2. V = S_DS / (R / I_e) W = W / 8. C36b: the ELF rounds neither
+M6_W = 65.0475 * 23.563119576936923 + (1.5 + 0.48) * 3 * 144.0
+M6_ELF = {"EQ_X": (M6_W / 8.0, M6_W), "EQ_Y": (M6_W / 8.0, M6_W)}  # (V, W), kN
 
 
 def test_the_m6_chain_frame_gives_the_numbers_of_the_code_before_c15a():
@@ -272,9 +276,11 @@ def test_the_m6_chain_frame_gives_the_numbers_of_the_code_before_c15a():
     periods = [m.period for m in p.analysis_results["MODAL"].modal_result.modes]
     assert periods == pytest.approx(M6_PERIODS, rel=1e-9)
     for d, vt in M6_RSA_VT.items():
-        assert rsa.data["elf_scaling"]["directions"][d]["modal_base_shear"] == pytest.approx(vt, rel=1e-9)
+        scaling = p.analysis_results[f"RS{d.upper()}"].rsa_summary.direction(d).scaling
+        assert scaling.modal_base_shear == pytest.approx(vt, rel=1e-9)
     for cid, (v, w) in M6_ELF.items():
-        entry = static.data["generated_loads"]["elf"][cid]
-        assert (entry["base_shear"], entry["seismic_weight"]) == pytest.approx((v, w), rel=1e-9)
+        entry, stored = static.data["generated_loads"]["elf"][cid], p.analysis_results[cid].elf_summary
+        assert (stored.base_shear, stored.seismic_weight) == pytest.approx((v, w), rel=1e-9)
+        assert (entry["base_shear"], entry["seismic_weight"]) == pytest.approx((v, w), rel=5e-6)  # shown to six digits
         assert entry["mass_source"] == "MS_ASCE7"
     assert rsa.data["mass_source"] == "MS_ASCE7"

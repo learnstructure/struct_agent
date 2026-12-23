@@ -61,18 +61,17 @@ def define_response_spectrum_function(
     function_id: str,
     kind: str,
     *,
-    sds: Optional[float] = None,
-    sd1: Optional[float] = None,
-    tl: Optional[float] = None,
+    parameters: Optional[Dict[str, Any]] = None,
     points: Optional[Any] = None,
     damping_ratio: Optional[float] = None,
 ) -> ToolResult:
     """Create or replace a response spectrum function on ``project.model.response_spectrum_functions``.
 
     - ``kind='asce7_22_two_period'``: the ASCE 7-22 two-period design spectrum (§11.4.5 Exception 2, §11.4.5.2),
-      5%-damped, from S_DS, S_D1, and T_L (g, s). The values not given are filled from
-      ``Project.seismic_criteria.site`` and reported; T_L not given in the criteria stays None (periods above 4 s,
-      the smallest mapped T_L, are then refused). A case that names it needs a design block.
+      5%-damped, from S_DS, S_D1, and T_L (g, s). ``parameters`` gives any of ``sds``, ``sd1`` and ``tl``, as in
+      ``apply_seismic_loads``; a name left out is filled from ``Project.seismic_criteria.site`` and reported.
+      ``{"tl": None}`` states that the function has no T_L, whatever the criteria hold: periods above 4 s, the
+      smallest mapped T_L, are then refused. A case that names the function needs a design block.
     - ``kind='user'``: ``points`` [(period [s], S_a/g), ...] strictly increasing in period, and ``damping_ratio``
       (the damping the curve was generated for; required, no default). The curve is used as given.
 
@@ -96,16 +95,15 @@ def define_response_spectrum_function(
         if kind == "asce7_22_two_period":
             if points is not None or damping_ratio is not None:
                 raise ValueError("points and damping_ratio belong to a 'user' function; the ASCE 7-22 two-period "
-                                 "design spectrum is defined by sds, sd1, and tl (5%-damped).")
-            explicit = {k: v for k, v in (("sds", sds), ("sd1", sd1), ("tl", tl)) if v is not None}
-            values, report = resolve_seismic_parameters(project, None, explicit, names=TWO_PERIOD_SPECTRUM_PARAMETERS)
+                                 "design spectrum is defined by parameters (sds, sd1, tl; 5%-damped).")
+            values, report = resolve_seismic_parameters(project, None, parameters, names=TWO_PERIOD_SPECTRUM_PARAMETERS)
             function = Asce7TwoPeriodSpectrumFunction(id=fid, **values)
             data.update(values)
             data["parameters"] = report
             messages.append(parameters_message(f"Response spectrum function {fid!r}", report))
         elif kind == "user":
-            if any(v is not None for v in (sds, sd1, tl)):
-                raise ValueError("sds, sd1, and tl belong to an 'asce7_22_two_period' function; a 'user' function is "
+            if parameters is not None:
+                raise ValueError("parameters belong to an 'asce7_22_two_period' function; a 'user' function is "
                                  "defined by points and damping_ratio.")
             if points is None or damping_ratio is None:
                 raise ValueError("A 'user' function needs points [[period, Sa/g], ...] and damping_ratio (the damping "

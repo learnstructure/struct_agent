@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from .base import AgentError, ToolResult
+from .base import AgentError, ToolResult, rounded_copy
 
 
 def import_from_sap2000(
@@ -175,7 +175,7 @@ def export_to_sap2000(
         "export_to_sap2000",
         data={
             "output_path": str(saved_path),
-            "generated_loads": generated,
+            "generated_loads": rounded_copy(generated),
             "n_nodes": len(project.model.nodes),
             "n_elements": len(project.model.elements),
             **({"dropped_items": writer.dropped_items} if getattr(writer, "dropped_items", None) else {}),
@@ -345,7 +345,7 @@ def export_to_etabs(
         "export_to_etabs",
         data={
             "output_path": str(saved_path),
-            "generated_loads": generated,
+            "generated_loads": rounded_copy(generated),
             "n_nodes": len(project.model.nodes),
             "n_elements": len(project.model.elements),
             **({"dropped_items": writer.dropped_items} if getattr(writer, "dropped_items", None) else {}),
@@ -960,7 +960,7 @@ def verify_with_csi(
     if check_warnings:
         data["warnings"] = check_warnings
 
-    data["generated_loads"] = generated
+    data["generated_loads"] = rounded_copy(generated)
     return ToolResult.success("verify_with_csi", data=data)
 
 

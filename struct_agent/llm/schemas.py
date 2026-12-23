@@ -102,6 +102,12 @@ _SEISMIC_PARAMETERS_SCHEMA = {
     "additionalProperties": False,
 }
 
+# S_DS, S_D1 and T_L of an ASCE 7-22 two-period spectrum function: the same parameters, the same null
+_TWO_PERIOD_PARAMETERS_SCHEMA = {
+    **_SEISMIC_PARAMETERS_SCHEMA,
+    "properties": {name: _SEISMIC_PARAMETERS_SCHEMA["properties"][name] for name in ("sds", "sd1", "tl")},
+}
+
 ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
@@ -761,7 +767,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "description": (
                 "Define or replace a response spectrum function on model.response_spectrum_functions (named by "
                 "response spectrum cases through function_id). kind='asce7_22_two_period': the ASCE 7-22 two-period "
-                "design spectrum (§11.4.5 Exception 2, §11.4.5.2), 5%-damped, from sds, sd1, and tl; the values not "
+                "design spectrum (§11.4.5 Exception 2, §11.4.5.2), 5%-damped, from parameters; the values not "
                 "given are filled from Project.seismic_criteria.site and reported ('filled from "
                 "Project.seismic_criteria'). kind='user': points as strictly increasing [period_s, Sa_g] pairs and "
                 "the damping_ratio the curve was generated for (both required; the curve is used as given)."
@@ -771,9 +777,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "properties": {
                     "function_id": {"type": "string", "description": "Function ID (the SAP2000/ETABS function name), e.g. 'ASCE7'. Replaces a function with the same ID."},
                     "kind": {"type": "string", "enum": ["asce7_22_two_period", "user"], "description": "Function kind"},
-                    "sds": {"type": "number", "description": "S_DS (g), asce7_22_two_period only; omitted: from Project.seismic_criteria"},
-                    "sd1": {"type": "number", "description": "S_D1 (g), asce7_22_two_period only; omitted: from Project.seismic_criteria"},
-                    "tl": {"type": "number", "description": "T_L (s), asce7_22_two_period only; omitted: from Project.seismic_criteria (None there: periods above 4 s are refused)"},
+                    "parameters": {**_TWO_PERIOD_PARAMETERS_SCHEMA, "description": "asce7_22_two_period only: the values that differ from Project.seismic_criteria; a value left out is filled from the criteria, and tl null states that the function has no T_L"},
                     "points": {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "user only: strictly increasing [period [s], Sa [g]] pairs"},
                     "damping_ratio": {"type": "number", "description": "user only: the damping ratio the curve was generated for (required for a user function)"},
                 },

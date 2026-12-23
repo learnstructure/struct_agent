@@ -70,9 +70,10 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     applied_names = {d["name"] for d in res_def.data["defaults_applied"]}
     assert defaults.ECCENTRICITY_RATIO.name in applied_names
 
-    fx = float(res_def.data["seismic_story_forces"]["x"][1])
-    fy = float(res_def.data["seismic_story_forces"]["y"][1])
     cases = {lc.id: lc for lc in proj.model.load_patterns}
+    fx = sum(pl.fx for pl in cases["EQ_X"].point_loads)  # one story
+    fy = sum(pl.fy for pl in cases["EQ_Y"].point_loads)
+    assert res_def.data["seismic_story_forces"]["x"][1] == pytest.approx(fx, rel=5e-6)  # the tool data shows six digits
     for cid, expected_mta in (
         ("EQ_X_ECC_POSY", 1.0 * 0.05 * 4.0 * fx),
         ("EQ_X_ECC_NEGY", 1.0 * 0.05 * 4.0 * fx),
@@ -89,8 +90,8 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     applied_user = {d["name"] for d in res_user.data.get("defaults_applied", [])}
     assert defaults.ECCENTRICITY_RATIO.name not in applied_user
 
-    fx2 = float(res_user.data["seismic_story_forces"]["x"][1])
     cases2 = {lc.id: lc for lc in proj.model.load_patterns}
+    fx2 = sum(pl.fx for pl in cases2["EQ_X"].point_loads)
     m_pos_y = abs(sum(float(pl.mz) for pl in cases2["EQ_X_ECC_POSY"].point_loads))
     assert m_pos_y == pytest.approx(1.0 * 0.07 * 4.0 * fx2, rel=1e-9)
 

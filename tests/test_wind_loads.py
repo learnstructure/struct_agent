@@ -73,7 +73,7 @@ def test_the_same_v_in_m_s_with_wind_speed_unit_gives_the_same_forces_within_the
     assert any("converted to 115 mph" in m and "Eq. 26.10-1 " in m for m in ms.data["messages"])
     ratio = (v_used / 115.0) ** 2
     for d in ("x", "y"):
-        assert ms.data["wind_base_shear"][d] == pytest.approx(ratio * mph.data["wind_base_shear"][d], rel=1e-9)
+        assert ms.data["wind_base_shear"][d] == pytest.approx(ratio * mph.data["wind_base_shear"][d], rel=1e-5)  # six digits
         assert ms.data["wind_base_shear"][d] == pytest.approx(mph.data["wind_base_shear"][d], rel=5e-4)
 
 
@@ -156,7 +156,7 @@ def test_the_result_reports_kd_g_kzt_ke_with_their_sources_and_the_rigid_assumpt
                               ground_elevation_factor_ke=0.96)
     assert stated.ok, stated.error
     assert stated.data["wind_factors"]["K_zt"] == {"value": 1.2, "source": "given"}
-    assert stated.data["wind_base_shear"]["x"] == pytest.approx(1.2 * 0.96 * res.data["wind_base_shear"]["x"])
+    assert stated.data["wind_base_shear"]["x"] == pytest.approx(1.2 * 0.96 * res.data["wind_base_shear"]["x"], rel=1e-5)
     assert {d.name for d in project.defaults_applied} >= {"exposure_category"}
     assert not {d.name for d in project.defaults_applied} & {"topographic_factor_kzt", "ground_elevation_factor_ke"}
     refused = apply_wind_loads(project, wind_speed=115.0, tributary_width=30.0, topographic_factor_kzt=0.8)

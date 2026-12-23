@@ -74,14 +74,15 @@ def test_the_stored_summary_equals_the_tool_data(cracked):
         assert entry.base_shear == data["base_shear_by_direction"][d]
         assert entry.acceleration_factor == data["acceleration_scale_factor"][d]
         assert entry.r_factor == data["r_factor_by_direction"][d] == 8.0
-        assert (sc.modal_base_shear, sc.elf_base_shear, sc.force_scale_factor, sc.drift_scale_factor) == (
-            info["modal_base_shear"], info["elf_base_shear"], info["scale_factor"], info["drift_scale_factor"])
-        assert (sc.seismic_weight, sc.period_used, sc.ta, sc.cu, sc.cs) == (
-            info["seismic_weight"], info["period_used"], info["ta"], info["cu"], info["cs"])
+        # The summary holds full precision; the tool data shows six digits
+        assert (sc.modal_base_shear, sc.elf_base_shear, sc.force_scale_factor, sc.drift_scale_factor) == pytest.approx((
+            info["modal_base_shear"], info["elf_base_shear"], info["scale_factor"], info["drift_scale_factor"]), rel=5e-6)
+        assert (sc.seismic_weight, sc.period_used, sc.ta, sc.cu, sc.cs) == pytest.approx((
+            info["seismic_weight"], info["period_used"], info["ta"], info["cu"], info["cs"]), rel=5e-6)
         # Independent checks: §12.9.1.4.1 factor V/V_t where V_t < V; §12.8.2 T limited to C_u T_a; S_1 not
         # given, so Eq. 12.8-7 is not evaluated and §12.9.1.4.2 does not apply
         assert sc.force_scale_factor == pytest.approx(max(1.0, sc.elf_base_shear / sc.modal_base_shear), rel=1e-12)
-        assert sc.period_used == pytest.approx(min(sc.modal_period, sc.cu * sc.ta), abs=5e-5)
+        assert sc.period_used == pytest.approx(min(sc.modal_period, sc.cu * sc.ta), rel=1e-12)
         assert sc.period_basis == ("cu_ta" if sc.modal_period > sc.cu * sc.ta else "modal")
         assert sc.cs_eq_12_8_7 is None and not sc.drift_scaling_applied
         rows = data["story_results"][d]

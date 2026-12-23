@@ -297,12 +297,18 @@ def resolve_selected_combinations(
     return env, clean_ids, set(source_keys), (), None
 
 
+# The seismic parameters as an engineer writes them, for the refusal text
+_PARAMETER_SYMBOLS = {
+    "sds": "S_DS", "sd1": "S_D1", "s1": "S_1", "tl": "T_L", "importance_factor": "I_e",
+    "system_type": "seismic force-resisting system", "r_factor": "R", "cd": "C_d",
+}
+
+
 def differing_seismic_cases(project: Any, combination_ids: Any) -> Dict[str, List[str]]:
     """The seismic cases of the combinations ``combination_ids`` (followed through nested combinations) whose
     definition differs from ``Project.seismic_criteria`` (``struct_core.seismic_definition_differences``), with
-    each differing field with the definition's value and the criteria value ("cd = 4.5, criteria systems.x.cd =
-    5.5"): an ELF pattern (an eccentric pattern by its centered pattern's definition), or a response spectrum case's
-    design block or spectrum function."""
+    a text of each differing parameter for the engineer ("C_d = 4.5 (criteria 5.5)"): of an ELF pattern (an eccentric
+    pattern by its centered pattern's definition), or of a response spectrum case or its spectrum function."""
     from struct_core import ResponseSpectrumAnalysis, seismic_definition_differences
 
     model = project.model
@@ -313,12 +319,12 @@ def differing_seismic_cases(project: Any, combination_ids: Any) -> Dict[str, Lis
     def text(value: Any) -> str:
         if value is None:
             return "not set"
-        return f"{value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else repr(value)
+        return f"{value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
 
     by_def: Dict[str, List[str]] = {}
     for r in rows:
         by_def.setdefault(r.definition_id, []).append(
-            f"{r.field} = {text(r.definition_value)}, criteria {r.criteria_field} = {text(r.criteria_value)}")
+            f"{_PARAMETER_SYMBOLS[r.field]} = {text(r.definition_value)} (criteria {text(r.criteria_value)})")
     combos = {str(c.id): c for c in model.load_combinations}
     patterns = {str(lp.id): lp for lp in model.load_patterns}
     rsa = {str(ac.id): ac for ac in model.analysis_cases if isinstance(ac, ResponseSpectrumAnalysis)}
@@ -346,8 +352,8 @@ def differing_seismic_cases(project: Any, combination_ids: Any) -> Dict[str, Lis
             fields = list(by_def.get(str(root), []))
         elif cid in rsa:
             case = rsa[cid]
-            fields = [f"design.{f}" for f in by_def.get(cid, [])]
-            fields += [f"function {case.function_id}.{f}" for f in by_def.get(case.function_id, [])]
+            fields = list(by_def.get(cid, []))
+            fields += [f"{f} of spectrum function {case.function_id}" for f in by_def.get(case.function_id, [])]
         if fields:
             out[cid] = fields
     return out
@@ -376,10 +382,10 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
         detail = "; ".join(f"{cid}: " + " and ".join(fields) for cid, fields in differing.items())
         error = AgentError(
             "seismic_definition_differs",
-            f"The design combinations include seismic cases whose parameters differ from Project.seismic_criteria "
-            f"({detail}). The project criteria govern the design (system limits, Chapter 18 frame type, rho, E_v, "
-            "allowable drift), so the cases must agree with them: fill them from the criteria "
-            "(fill_seismic_definition_from_criteria), or change the criteria (D27 decision 2).",
+            "The design combinations include seismic cases whose parameters differ from the project seismic criteria: "
+            f"{detail}. The criteria govern the design (system limits, ACI 318 Chapter 18 frame type, ρ, E_v, allowable "
+            "drift), so the cases must agree with them. Update these cases from the criteria, or change the criteria.",
+            suggested_tool="fill_seismic_definition_from_criteria",
         )
         return SelectedDesignCheck(mode, ids, None, (), error)
     env, clean, keys, required, error = resolve_selected_combinations(project, list(ids))

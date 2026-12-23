@@ -52,6 +52,7 @@ from .tools.design import (
     inspect_design_results,
     inspect_detailing_results,
 )
+from .tools.generated_loads import recompute_generated_loads
 from .tools.load_patterns import set_load_pattern_types
 from .tools.design_selection import check_selected_design, describe_design_combinations
 from .tools.combination_evaluation import evaluate_combination

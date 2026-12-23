@@ -11,12 +11,12 @@ Hand values (ASCE 7-22; concrete 150 pcf = 23.5631 kN/m³, the default of ``crea
   patterns. The automatic §12.7.2 source holds the element mass only; the base keeps the lower column halves, so
   W = γ (A_beam L + 2 A_col h/2) = 23.5631 × (0.15 × 5.0 + 0.16 × 3.5) = 23.5631 × 1.31 = 30.868 kN.
   Columns 0.60 × 0.60 m: W = 23.5631 × (0.75 + 0.36 × 3.5) = 23.5631 × 2.01 = 47.362 kN.
-  S_DS = 1.0, S_D1 = 0.6, R = 8, I_e = 1.0: T_a = 0.0466 × 3.5^0.9 = 0.144 s (Eq. 12.8-8, Table 12.8-2, concrete
-  moment frame), C_s = S_DS / (R / I_e) = 0.125 (Eq. 12.8-2), not above S_D1 / (T R / I_e) = 0.52 (Eq. 12.8-3) and not
+  S_DS = 1.0, S_D1 = 0.6, R = 8, I_e = 1.0: T_a = 0.016 × (3.5/0.3048)^0.9 = 0.144 s (Eq. 12.8-8, Table 12.8-2,
+  concrete moment frame, h_n in ft), C_s = S_DS / (R / I_e) = 0.125 (Eq. 12.8-2), not above S_D1 / (T R / I_e) = 0.52 (Eq. 12.8-3) and not
   below 0.044 S_DS I_e = 0.044 (Eq. 12.8-5). V = C_s W = 3.8585 kN, then 5.9202 kN; with one story, F_1 = V.
-- Four stories of 3.5 m (h_n = 14 m): T_a = 0.0466 × 14^0.9 = 0.501 s (struct_load rounds T_a to 0.001 s); C_u = 1.4
-  (Table 12.8-1, S_D1 = 0.6 ≥ 0.4); C_u T_a = 0.7014 s (§12.8.2). A stated T = 1.0 s gives T = 0.7014 s and
-  C_s = 0.6 / (0.7014 × 8) = 0.1069; a stated T = 0.65 s is used as given, C_s = 0.6 / (0.65 × 8) = 0.1154; T_a gives
+- Four stories of 3.5 m (h_n = 14 m): T_a = 0.016 × (14/0.3048)^0.9 = 0.501212 s; C_u = 1.4 (Table 12.8-1,
+  S_D1 = 0.6 ≥ 0.4); C_u T_a = 0.701697 s (§12.8.2). A stated T = 1.0 s gives T = 0.701697 s and
+  C_s = 0.6 / (0.701697 × 8) = 0.106884; a stated T = 0.65 s is used as given, C_s = 0.6 / (0.65 × 8) = 0.1154; T_a gives
   C_s = 0.125 (T < T_s = S_D1 / S_DS = 0.6 s).
 """
 
@@ -269,20 +269,22 @@ def test_stated_period_is_limited_to_cu_ta_by_hand_and_the_modal_period_follows_
     assert set_seismic_criteria(proj, **CRITERIA).ok
 
     ta = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x")
-    assert ta.data["period"]["x"]["period_used"] == pytest.approx(0.501)  # T_a = 0.0466 x 14^0.9
+    t_a = 0.016 * (14.0 / 0.3048) ** 0.9  # 0.501212 s; the tool data shows six digits
+    assert ta.data["period"]["x"]["period_used"] == pytest.approx(t_a, rel=5e-6)
     assert ta.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.125)
 
     capped = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=1.0)
     period = capped.data["period"]["x"]
-    assert (period["cu"], period["cu_ta"], period["period_used"]) == (1.4, pytest.approx(0.7014), pytest.approx(0.7014))
+    assert (period["cu"], period["cu_ta"], period["period_used"]) == (
+        1.4, pytest.approx(1.4 * t_a, rel=5e-6), pytest.approx(1.4 * t_a, rel=5e-6))
     assert period["limited_to_cu_ta"] is True
-    assert capped.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.6 / (0.7014 * 8), abs=1e-4)  # 0.1069
-    assert any("exceeds C_u T_a = 1.4 × 0.501 = 0.7014 s" in m for m in capped.data["messages"])
+    assert capped.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.6 / (1.4 * t_a * 8), rel=5e-6)  # 0.106884
+    assert any("exceeds C_u T_a = 1.4 × 0.501212 = 0.701697 s" in m for m in capped.data["messages"])
 
     below = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=0.65)
     assert below.data["period"]["x"]["period_used"] == pytest.approx(0.65)
     assert below.data["period"]["x"]["limited_to_cu_ta"] is False
-    assert below.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.6 / (0.65 * 8), abs=1e-4)  # 0.1154
+    assert below.data["elf_summaries"]["EQ_X"]["cs"] == pytest.approx(0.6 / (0.65 * 8), rel=5e-6)  # 0.115385
 
     both = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", custom_period=0.65, period_modal_case_id="MODAL")
     assert not both.ok and "not both" in both.error.message
@@ -299,19 +301,19 @@ def test_stated_period_is_limited_to_cu_ta_by_hand_and_the_modal_period_follows_
     modal = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", period_modal_case_id="MODAL")
     assert modal.ok, modal.error
     assert modal.data["period"]["x"]["source"] == "modal"
-    assert modal.data["period"]["x"]["period_input"] == pytest.approx(t_ref, rel=1e-6)
-    assert modal.data["period"]["x"]["period_used"] == pytest.approx(min(t_ref, 0.7014), abs=1e-4)
+    assert modal.data["period"]["x"]["period_input"] == pytest.approx(t_ref, rel=5e-6)
+    assert modal.data["period"]["x"]["period_used"] == pytest.approx(min(t_ref, 1.4 * t_a), rel=5e-6)
 
     assert modify_project(proj, sections=[{"id": "COL", "b": 0.70, "h": 0.70}]).ok
     run = run_analysis(proj, pattern_id="EQ_X")
     assert run.ok, run.error
     t_new = modal_reference(proj)
     assert t_new < t_ref  # stiffer columns
-    assert run.data["generated_loads"]["elf"]["EQ_X"]["period"]["period_input"] == pytest.approx(t_new, rel=1e-6)
+    assert run.data["generated_loads"]["elf"]["EQ_X"]["period"]["period_input"] == pytest.approx(t_new, rel=5e-6)
 
 
 # 8 -------------------------------------------------------------------------------------------------------------------
-def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused():
+def test_diaphragm_changes_that_the_eccentric_patterns_do_not_fit_are_refused():
     proj = _3d_frame(slab=True)
     assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok
     eccentric = [lc.id for lc in proj.model.load_patterns if lc.elf_record and lc.elf_record.base_case_id]
@@ -322,13 +324,14 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
 
     removed = all_ids[-1]
     proj.model.diaphragms = [d for d in proj.model.diaphragms if d.id != removed]
-    run = run_analysis(proj)
-    assert run.ok, run.error
-    assert sorted(run.data["generated_loads"]["elf"]["EQ_X"]["eccentric_patterns"]) == ["EQ_X_ECC_NEGY",
-                                                                                       "EQ_X_ECC_POSY"]
-    for cid in eccentric:
-        assert set(_case(proj, cid).ax_by_diaphragm) == set(all_ids[:-1])
-    assert sorted(lc.id for lc in proj.model.load_patterns if lc.elf_record) == sorted(["EQ_X", "EQ_Y", *eccentric])
+    before = [lc.model_dump() for lc in proj.model.load_patterns]
+    refused = run_analysis(proj)  # A_x of each diaphragm is part of the definition of an eccentric pattern (§12.8.4.3)
+    assert not refused.ok and refused.error.error_type == "generated_loads_refused"
+    assert "'EQ_X_ECC_POSY'" in refused.error.message and f"diaphragm(s) {removed}," in refused.error.message
+    assert [lc.model_dump() for lc in proj.model.load_patterns] == before
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok  # generated again: they fit
+    assert run_analysis(proj).ok
+    assert all(set(_case(proj, cid).ax_by_diaphragm) == set(all_ids[:-1]) for cid in eccentric)
 
     proj.model.diaphragms = []
     refused = run_analysis(proj)
@@ -344,6 +347,37 @@ def test_eccentric_patterns_follow_their_base_and_diaphragm_changes_are_refused(
     declined = _3d_frame(slab=True)
     assert apply_seismic_loads(declined, mass_source_id="MS_ASCE7", direction="both", eccentricity_ratio=0.0).ok  # the engineer's 0.0
     assert run_analysis(declined).ok
+
+
+def test_a_run_keeps_a_x_above_1_and_rewrites_no_definition():
+    """§12.8.4.3: M_ta at a level is A_x times F_x (0.05 B). A_x = 1.6 at D1 and 2.25 at D2, stated on the pattern: the
+    torsional moments of a run are F_x (0.05 x 4 m) A_x, also after a resize, and the definition stays as stated."""
+    proj = _3d_frame(slab=True)
+    assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
+    ax = {"D1": 1.6, "D2": 2.25}
+    ecc = _case(proj, "EQ_X_ECC_POSY")
+    assert ecc.ax_by_diaphragm == {"D1": 1.0, "D2": 1.0}
+    ecc.ax_by_diaphragm = dict(ax)
+    definition = {"element_loads", "point_loads"}
+    stated = {lc.id: lc.model_dump(exclude=definition) for lc in proj.model.load_patterns}
+    level = {n.id: round(n.z / 3.5) for n in proj.model.nodes}
+
+    def by_level(pattern_id, component):
+        out = {1: 0.0, 2: 0.0}
+        for pl in _case(proj, pattern_id).point_loads:
+            out[level[pl.node_id]] += getattr(pl, component)
+        return out
+
+    for column in (None, 0.60):
+        if column is not None:
+            assert modify_project(proj, sections=[{"id": "COL", "b": column, "h": column}]).ok
+        assert run_analysis(proj).ok
+        force, torsion = by_level("EQ_X", "fx"), by_level("EQ_X_ECC_POSY", "mz")
+        for i, a_x in ((1, 1.6), (2, 2.25)):
+            assert abs(torsion[i]) == pytest.approx(force[i] * 0.05 * 4.0 * a_x, rel=1e-12)
+        assert by_level("EQ_X_ECC_POSY", "fx") == pytest.approx(force, rel=1e-12)
+        assert abs(by_level("EQ_X_ECC_NEGY", "mz")[2]) == pytest.approx(force[2] * 0.05 * 4.0, rel=1e-12)
+        assert {lc.id: lc.model_dump(exclude=definition) for lc in proj.model.load_patterns} == stated
 
 
 # 9 -------------------------------------------------------------------------------------------------------------------

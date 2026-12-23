@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Literal, Optional, Union
 from .. import defaults
-from .base import AgentError, ToolResult
+from .base import AgentError, ToolResult, rounded_copy
 from .mass_sources import keeps_generated_mass_source
 
 
@@ -337,8 +337,9 @@ def apply_seismic_loads(
         work_copy,
     )
 
-    def refuse(message: str, error_type: str = "invalid_input") -> ToolResult:
-        return ToolResult.failure("apply_seismic_loads", AgentError(error_type=error_type, message=message))
+    def refuse(message: str, error_type: str = "invalid_input", suggested_tool: Optional[str] = None) -> ToolResult:
+        return ToolResult.failure("apply_seismic_loads", AgentError(error_type=error_type, message=message,
+                                                                    suggested_tool=suggested_tool))
 
     if project is None or getattr(project, "model", None) is None:
         return refuse("No valid Project provided to apply_seismic_loads.", "missing_input")
@@ -389,6 +390,10 @@ def apply_seismic_loads(
     except ValueError as exc:
         return refuse(str(exc), "missing_input" if "is not set" in str(exc) else "invalid_input")
 
+    if mass_source_id is None and flat_roof_snow_pressure is None \
+            and storage_live_cases is None and partition_cases is None and snow_cases is None:
+        return refuse("The seismic weight W is not defined. Choose a mass source, or state which storage live, partition "
+                      "and snow loads count in W (ASCE 7-22 §12.7.2).", suggested_tool="define_mass_source")
     try:
         common = dict(
             distribution=str(distribution or "").lower().strip(),
@@ -404,6 +409,8 @@ def apply_seismic_loads(
         inputs_by_dir = {d: ElfInputs(parameters=params_by_dir[d], **common) for d in active_dirs}
         inputs = inputs_by_dir[active_dirs[0]]
         check_mass_source_id(project.model, mass_source_id)
+    except ValidationError as exc:
+        return refuse("; ".join(str(e["msg"]) for e in exc.errors()))
     except ValueError as exc:
         return refuse(str(exc))
 
@@ -448,10 +455,10 @@ def apply_seismic_loads(
         results_data["seismic_case_ids"] = created
     else:
         results_data["seismic_case_id"] = created[0]
-    results_data["seismic_base_shear"] = {d: r.base_shear for d, r in elf_by_dir.items()}
-    results_data["seismic_story_forces"] = {d: dict(r.story_forces) for d, r in elf_by_dir.items()}
-    results_data["seismic_weight"] = {d: r.total_weight for d, r in elf_by_dir.items()}
-    results_data["period"] = periods
+    results_data["seismic_base_shear"] = rounded_copy({d: r.base_shear for d, r in elf_by_dir.items()})
+    results_data["seismic_story_forces"] = rounded_copy({d: r.story_forces for d, r in elf_by_dir.items()})
+    results_data["seismic_weight"] = rounded_copy({d: r.total_weight for d, r in elf_by_dir.items()})
+    results_data["period"] = rounded_copy(periods)
     results_data["mass_source"] = elf_mass_source(project, inputs)[1]
     results_data["eccentricity_ratio"] = eff_ecc
     if not all(r.s1_bound_evaluated for r in elf_by_dir.values()):
@@ -476,14 +483,14 @@ def apply_seismic_loads(
     # the pattern's result (AnalysisResult.elf_summary), not on the pattern (D27 decision 10)
     from .generated_loads import elf_run_summary
 
-    results_data["elf_summaries"] = {
+    results_data["elf_summaries"] = rounded_copy({
         cid: elf_run_summary(cid, {
             "direction": d, "method": int(elf_by_dir[d].method_used), "cs": float(elf_by_dir[d].cs),
             "seismic_weight": float(elf_by_dir[d].total_weight), "base_shear": float(elf_by_dir[d].base_shear),
             "period": periods[d], "mass_source": results_data["mass_source"],
         }).model_dump()
         for d, cid in zip(active_dirs, centered_ids)
-    }
+    })
     crit_summary = format_criteria_summary(project, directions=active_dirs)
     tool_messages.extend(crit_summary.pop("warnings", []))
     results_data["seismic_criteria_used"] = crit_summary
@@ -631,8 +638,8 @@ def apply_wind_loads(
         results_data["wind_case_ids"] = [c.id for c in cases]
     else:
         results_data["wind_case_id"] = cases[0].id
-    results_data["wind_base_shear"] = {d: r.total_base_shear for d, r in by_dir.items()}
-    results_data["wind_story_forces"] = {d: dict(r.story_forces) for d, r in by_dir.items()}
+    results_data["wind_base_shear"] = rounded_copy({d: r.total_base_shear for d, r in by_dir.items()})
+    results_data["wind_story_forces"] = rounded_copy({d: r.story_forces for d, r in by_dir.items()})
     results_data["wind_speed_used"] = {"value": round(speed_used, 6), "unit": read_unit}
     if given_unit != read_unit:
         results_data["wind_speed_given"] = {"value": speed, "unit": given_unit}

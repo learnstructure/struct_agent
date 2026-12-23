@@ -181,7 +181,7 @@ def generate_elf_direction(
     centered.elf_record = centered.elf_record.model_copy(update={"inputs": inputs})
     cu_ta = float(elf_res.cu) * float(elf_res.ta)
     period.update({
-        "ta": float(elf_res.ta), "cu": float(elf_res.cu), "cu_ta": round(cu_ta, 4), "period_used": float(elf_res.t_used),
+        "ta": float(elf_res.ta), "cu": float(elf_res.cu), "cu_ta": cu_ta, "period_used": float(elf_res.t_used),
         "limited_to_cu_ta": period_input is not None and period_input > cu_ta * (1.0 + 1e-9),
     })
     return elf_res, period
@@ -293,9 +293,28 @@ def _check_torsion_state(root: Any, eccentric: List[Any], model: Any) -> None:
         )
 
 
+def _check_ax_fits(ecc: Any, diaphragms: List[Any]) -> None:
+    """Refuse an eccentric pattern whose stored A_x (one factor per rigid diaphragm, ASCE 7-22 §12.8.4.3) does not name
+    exactly the rigid ``diaphragms`` of the model now: A_x is part of its definition, so no value is assumed."""
+    stored, present = set(ecc.ax_by_diaphragm or {}), {str(d.id) for d in diaphragms}
+    if stored == present:
+        return
+    parts = []
+    if present - stored:
+        parts.append(f"no A_x is stored for diaphragm(s) {', '.join(sorted(present - stored))}")
+    if stored - present:
+        parts.append(f"A_x is stored for diaphragm(s) {', '.join(sorted(stored - present))}, which the model no longer "
+                     "has as rigid horizontal diaphragms")
+    raise GeneratedLoadsRefused(
+        f"Eccentric ELF pattern {str(ecc.id)!r}: its torsional amplification factors A_x (ASCE 7-22 §12.8.4.3) do not "
+        f"fit the present diaphragms: {'; '.join(parts)}. Restore the diaphragms, or generate the ELF loads again."
+    )
+
+
 def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Dict[str, Any],
                      messages: List[str], previous_v: Optional[float]) -> Dict[str, Any]:
-    """Recompute one centered pattern and its eccentric patterns on ``work``; return its report entry."""
+    """Recompute one centered pattern and its eccentric patterns on ``work``; return its report entry. An eccentric
+    pattern keeps its eccentricity ratio and its A_x of each diaphragm."""
     from struct_load import build_eccentric_seismic_case
     from struct_load.engine.target_patterns import mark_generated
 
@@ -303,6 +322,8 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
     if inputs is None:
         raise GeneratedLoadsRefused(_no_inputs_message(str(root.id)))
     _check_torsion_state(root, eccentric, work.model)
+    for ecc in eccentric:
+        _check_ax_fits(ecc, rigid_z_diaphragms(work.model))
     if inputs.mass_source_id is not None:
         try:
             check_mass_source_id(work.model, inputs.mass_source_id)
@@ -337,7 +358,7 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
         try:
             rebuilt = build_eccentric_seismic_case(
                 work, generated, ecc.eccentricity_sign, eccentricity_ratio=float(ecc.eccentricity_ratio),
-                case_id=str(ecc.id), name=ecc.name,
+                ax_by_diaphragm=ecc.ax_by_diaphragm, case_id=str(ecc.id), name=ecc.name,
             )
         except ValueError as exc:
             raise GeneratedLoadsRefused(f"Eccentric ELF pattern {str(ecc.id)!r}: {exc}") from None
@@ -362,19 +383,15 @@ def _recompute_group(work: Any, root: Any, eccentric: List[Any], modal_cache: Di
 
 
 def _loads_of(lc: Any) -> Any:
-    return (lc.model_dump(include={"point_loads", "element_loads", "element_point_loads", "shell_loads",
-                                   "ax_by_diaphragm"}),
-            None if lc.elf_record is None else lc.elf_record.model_dump())
+    return lc.model_dump(include={"point_loads", "element_loads", "element_point_loads", "shell_loads"})
 
 
 def _write_elf_loads(lc: Any, new: Any) -> None:
-    """Write the recomputed loads and record of an ELF pattern to the project's pattern object ``lc``, which keeps
-    its name, its order, and its other fields."""
+    """Write the recomputed loads of an ELF pattern to the project's pattern object ``lc``, which keeps its name, its
+    order, and its definition (the ELF record, the eccentricity, A_x)."""
     lc.point_loads = new.point_loads
     lc.element_loads = new.element_loads
     lc.element_point_loads = new.element_point_loads
-    lc.elf_record = new.elf_record
-    lc.ax_by_diaphragm = new.ax_by_diaphragm
 
 
 def redefine_elf_parameters(project: Any, pattern_id: str, parameters: Any) -> Tuple[Dict[str, Any], List[str]]:
@@ -396,6 +413,8 @@ def redefine_elf_parameters(project: Any, pattern_id: str, parameters: Any) -> T
     for lc in project.model.load_patterns:
         if str(lc.id) in rewritten:
             _write_elf_loads(lc, work_by_id[str(lc.id)])
+        if str(lc.id) == pattern_id:
+            lc.elf_record = root.elf_record
     return entry, messages
 
 
@@ -409,7 +428,8 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
 
     ``solved_case_ids``: the patterns the run solves; None means every pattern. The previous V of a pattern is the V
     of its stored result (``AnalysisResult.elf_summary``), None when it has none. A generated ELF pattern that cannot
-    be recomputed (no stored inputs, a mass source or modal case no longer defined, the rigid diaphragms changed,
+    be recomputed (no stored inputs, a mass source or modal case no longer defined, the rigid diaphragms changed or no
+    longer those of the stored A_x,
     a refusal of the generator) refuses the run with ``GeneratedLoadsRefused`` when the run solves it; otherwise it
     is listed under ``not_recomputed`` and keeps its loads. Nothing is written to ``project`` unless the
     recomputation succeeds, and a recomputation with an unchanged model writes identical loads (stored results stay
@@ -463,8 +483,8 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
             f"Imported from {lc.elf_record.source}: its loads stay as imported and do not follow model changes."
         )
 
-    # Write: the self-weight loads of every pattern, the loads and records of the recomputed ELF patterns. The
-    # pattern objects of ``project`` are kept (their names, order, and other fields), only their loads change.
+    # Write: the self-weight loads of every pattern and the loads of the recomputed ELF patterns. The pattern objects
+    # of ``project`` and their definitions are kept, only their loads change.
     by_id = {str(lc.id): lc for lc in model.load_patterns}
     work_by_id = {str(lc.id): lc for lc in work.model.load_patterns}
     for cid, (element_loads, shell_loads) in self_weight.items():

@@ -169,24 +169,24 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
     cs_y = calculate_seismic_response_coefficient(seismic_parameters(designs["y"]), dy["period_used"])
     assert dx["cs"] == pytest.approx(cs_x, rel=1e-12)
     assert dy["cs"] == pytest.approx(cs_y, rel=1e-12)
-    # V of the ELF code: four story weights rounded to 0.01 and V to 0.001 (struct_load.calculate_seismic_elf)
-    assert dx["elf_base_shear"] == pytest.approx(cs_x * ms.total_seismic_weight["x"], abs=cs_x * 4 * 0.005 + 5e-4)
-    assert dy["elf_base_shear"] == pytest.approx(cs_y * ms.total_seismic_weight["y"], abs=cs_y * 4 * 0.005 + 5e-4)
-    assert dx["elf_base_shear"] == pytest.approx(cs_x * dx["seismic_weight"], abs=5e-4)
-    assert dy["elf_base_shear"] == pytest.approx(cs_y * dy["seismic_weight"], abs=5e-4)
+    # The stored summaries hold V in full precision, and the tool data shows six digits
+    for d, cs, shown in (("x", cs_x, dx), ("y", cs_y, dy)):
+        stored = next(r.rsa_summary for k, r in proj.analysis_results.items() if k.upper() == f"RSA_XY_{d.upper()}")
+        assert stored.direction(d).scaling.elf_base_shear == pytest.approx(cs * ms.total_seismic_weight[d], rel=1e-12)
+        assert shown["elf_base_shear"] == pytest.approx(cs * ms.total_seismic_weight[d], rel=5e-6)
     assert dy["cs"] > dx["cs"]
 
-    # 2. Different T_a per direction: rc_smf (Ct=0.0466, x=0.9) in X vs steel_smf (Ct=0.0724, x=0.8) in Y
+    # 2. Different T_a per direction: rc_smf (Ct=0.016, x=0.9) in X vs steel_smf (Ct=0.028, x=0.8) in Y
     assert set_seismic_criteria(
         proj, system_type_x="rc_smf", system_type_y="steel_smf", redundancy_factor=1.0,
     ).ok
     res2 = run_design_rsa(proj, mass_source="MS_ASCE7", analysis_case_id="RSA_TA", direction="both")
     assert res2.ok, res2.error
-    hn = 14.0
+    hn = 14.0 / 0.3048  # ft
     dx2 = res2.data["elf_scaling"]["directions"]["x"]
     dy2 = res2.data["elf_scaling"]["directions"]["y"]
-    assert dx2["ta"] == pytest.approx(round(0.0466 * hn ** 0.9, 3), rel=1e-9)
-    assert dy2["ta"] == pytest.approx(round(0.0724 * hn ** 0.8, 3), rel=1e-9)
+    assert dx2["ta"] == pytest.approx(0.016 * hn ** 0.9, rel=5e-6)
+    assert dy2["ta"] == pytest.approx(0.028 * hn ** 0.8, rel=5e-6)
     assert dx2["ta"] != pytest.approx(dy2["ta"], rel=1e-3)
 
 

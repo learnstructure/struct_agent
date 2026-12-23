@@ -19,7 +19,7 @@ def test_the_elf_run_numbers_are_on_the_results_and_not_on_the_patterns():
     for root, eccentric in centered.items():
         summary = p.analysis_results[root].elf_summary
         assert (summary.elf_pattern_id, summary.direction, summary.period_source) == (root, root[-1].lower(), "approximate")
-        assert summary.base_shear == pytest.approx(summary.cs * summary.seismic_weight, abs=5e-4)
+        assert summary.base_shear == pytest.approx(summary.cs * summary.seismic_weight, rel=1e-12)
         assert summary.period_used <= summary.cu_ta + 1e-12 and summary.mass_source == "MS1"
         for cid in eccentric:  # the eccentric patterns carry the numbers of their centered pattern
             assert p.analysis_results[cid].elf_summary == summary
@@ -27,9 +27,10 @@ def test_the_elf_run_numbers_are_on_the_results_and_not_on_the_patterns():
     for lp in p.model.load_patterns:
         if lp.elf_record is not None:
             assert set(lp.elf_record.model_dump()) == {"direction", "source", "base_case_id", "inputs", "program_values"}
-    # The next run reports the stored V as the previous V
+    # The next run reports the stored V, to six digits, as the previous V
     again = _ok(run_analysis(p)).data["generated_loads"]["elf"]["EQ_X"]
-    assert again["previous_base_shear"] == p.analysis_results["EQ_X"].elf_summary.base_shear == again["base_shear"]
+    stored = p.analysis_results["EQ_X"].elf_summary.base_shear
+    assert again["previous_base_shear"] == again["base_shear"] == float(f"{stored:.6g}")
 
 
 def test_apply_seismic_loads_reports_the_numbers_and_stores_none_on_the_pattern():
@@ -74,7 +75,7 @@ def test_design_preferences_hold_the_selection_and_the_second_order_method():
     assert p.design_preferences.combination_ids is None
 
 
-def test_run_design_refusal_names_each_case_field_and_both_values():
+def test_run_design_refusal_names_each_case_parameter_and_both_values():
     from struct_agent import run_design
 
     p = _frame(elf=True)
@@ -84,7 +85,8 @@ def test_run_design_refusal_names_each_case_field_and_both_values():
         update={"parameters": inputs.parameters.model_copy(update={"cd": 4.5})})})
     refused = run_design(p, design_case_id="D")
     assert not refused.ok and refused.error.error_type == "seismic_definition_differs"
-    assert "EQ_X: cd = 4.5, criteria systems.x.cd = 5.5" in refused.error.message
+    assert "EQ_X: C_d = 4.5 (criteria 5.5)" in refused.error.message
+    assert refused.error.suggested_tool == "fill_seismic_definition_from_criteria"
 
 
 def test_the_response_spectrum_stamp_ignores_the_order_of_diaphragm_ax():

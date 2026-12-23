@@ -18,11 +18,28 @@ class AgentError:
     """Machine-readable engineering error returned by a tool."""
 
     error_type: str
-    message: str
+    message: str  # read by the engineer (the studio shows it) and by the agent
     possible_causes: list[str] = field(default_factory=list)
+    suggested_tool: Optional[str] = None  # the tool that removes the cause, for the agent; never named in ``message``
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+# Significant digits of the numbers a tool result reports from the ELF and wind load generation
+REPORTED_DIGITS = 6
+
+
+def rounded_copy(value: Any) -> Any:
+    """A copy of ``value`` (nested dictionaries and lists) with every float at :data:`REPORTED_DIGITS` significant
+    digits, for the data of a tool result. What is stored on the project keeps full precision."""
+    if isinstance(value, float):
+        return float(f"{value:.{REPORTED_DIGITS}g}")
+    if isinstance(value, dict):
+        return {key: rounded_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [rounded_copy(item) for item in value]
+    return value
 
 
 @dataclass

@@ -33,6 +33,10 @@ def _require_project_and_case_id(tool_name: str, project: Any, case_id: Any) -> 
     return case_id.strip(), None
 
 
+class _NoMassSource(ValueError):
+    """A modal case without a mass source."""
+
+
 def _resolve_modal_case_inputs(
     model: Any,
     cid: str,
@@ -55,7 +59,10 @@ def _resolve_modal_case_inputs(
 
     defined_ids = [str(ms.id) for ms in (getattr(model, "mass_sources", None) or [])]
     if not isinstance(mass_source_id, str) or not mass_source_id.strip():
-        raise ValueError("mass_source_id must be a non-empty string.")
+        raise _NoMassSource(
+            f"Modal case {cid!r} has no mass source, so its vibrating mass is not defined. Define a mass source of the "
+            "model and choose it for the case."
+        )
     eff_ms_id = mass_source_id.strip()
     if eff_ms_id not in defined_ids:
         raise ValueError(f"Mass source {eff_ms_id!r} is not defined in model.mass_sources (defined: {defined_ids}).")
@@ -107,6 +114,11 @@ def define_modal_analysis(
             name=name.strip() if isinstance(name, str) and name.strip() else None,
             num_modes=eff_modes,
             mass_source_id=eff_ms_id,
+        )
+    except _NoMassSource as exc:
+        return ToolResult.failure(
+            "define_modal_analysis",
+            AgentError(error_type="invalid_input", message=str(exc), suggested_tool="define_mass_source"),
         )
     except ValueError as exc:
         return ToolResult.failure(

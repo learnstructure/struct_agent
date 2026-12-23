@@ -97,7 +97,7 @@ def test_run_design_refuses_a_combination_with_a_differing_case_and_passes_when_
     _ok(define_response_spectrum_analysis(p, "RSY", "y", "ASCE7", modal_case_id="MODAL", design={"cd": 6.0}))
     refused = run_design(p, design_case_id="D")
     assert not refused.ok and refused.error.error_type == "seismic_definition_differs"
-    assert "RSY: design.cd" in refused.error.message and "RSX" not in refused.error.message.split("(")[1]
+    assert "RSY: C_d = 6 (criteria 5.5)" in refused.error.message and "RSX" not in refused.error.message
     _ok(define_response_spectrum_analysis(p, "RSY", "y", "ASCE7", modal_case_id="MODAL"))
     _ok(run_response_spectrum(p, analysis_case_id="RSX", paired_case_id="RSY"))
     _ok(run_design(p, design_case_id="D"))

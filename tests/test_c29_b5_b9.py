@@ -123,7 +123,7 @@ def test_b5_branch_id_collision_with_existing_model_combination_is_avoided():
 # B6: Second-order evaluation with accidental torsion (zero FEM solves)
 # ---------------------------------------------------------------------------
 def test_b6_duplicate_and_mixed_torsion_second_order_reconstruction_zero_solves(monkeypatch):
-    expected_mz = 48.1852595958777
+    expected_mz = 48.185286608133225  # recomputed as in test_c29_corrections
     proj = _project(diaphragm=True, second_order=True)
     assert _max_abs_mz(_eval(proj, XY)) == pytest.approx(expected_mz, rel=1e-9)
 
@@ -236,7 +236,7 @@ def test_b8_reconstructed_second_order_checks_match_hand_calc_and_fresh_run():
     expected_pu = 4.0 * (1.6 * (29.556988119320252 + 36.0) + 28.08)
     expected_q = expected_pu * 3.104441038492617e-5 / 3.5
     expected_delta_s = 1.0 / (1.0 - expected_q)
-    expected_mz = 57.499716431227725
+    expected_mz = 57.4997685665801  # recomputed as in test_c29_corrections
 
     proj = _project(diaphragm=False, second_order=True)
     comb = next(c for c in proj.model.load_combinations if c.id == XY)

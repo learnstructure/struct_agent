@@ -81,7 +81,7 @@ def test_a_changed_r_leaves_every_analysis_result_current_and_stales_the_design(
     assert stale_reasons(project, project.design_results["D"]) == ["model_changed"]
     refused = run_design(project, design_case_id="D2")
     assert not refused.ok and refused.error.error_type == "seismic_definition_differs"
-    assert "r_factor" in refused.error.message
+    assert "R = 8 (criteria 7)" in refused.error.message
 
     # R back to 8: the definitions agree again and the design is current
     assert set_seismic_criteria(project, r_factor_x=8.0).ok

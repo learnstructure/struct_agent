@@ -14,7 +14,7 @@ from typing import Any, List, Optional
 from .. import defaults
 from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
-from .base import AgentError, ToolResult
+from .base import AgentError, ToolResult, rounded_copy
 from .model_state import DYNAMIC, STATIC, new_results, stamp_results
 
 
@@ -250,7 +250,7 @@ def run_analysis(
         stamp_results(project, fresh, STATIC, solver=resolved_solver,
                       pattern_id=pattern_id, include_self_weight=include_self_weight)
     if generated is not None:
-        result.data["generated_loads"] = generated
+        result.data["generated_loads"] = rounded_copy(generated)
     return result
 
 
