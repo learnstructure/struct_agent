@@ -585,9 +585,8 @@ def set_seismic_criteria(
         ids = sorted({row["definition_id"] for row in differences})
         warnings.append(
             f"Seismic definitions {ids} hold parameters that differ from these criteria (data['differences']); "
-            "the analysis results stay current, and run_design refuses a combination with such a case. Define them "
-            "again (apply_seismic_loads, define_response_spectrum_function, define_response_spectrum_analysis) to "
-            "fill them from the criteria."
+            "the analysis results stay current, and run_design refuses a combination with such a case. Fill "
+            "each from the criteria with fill_seismic_definition_from_criteria (its other settings are kept)."
         )
     summary = format_criteria_summary(project)
     warnings.extend(summary.pop("warnings", []))

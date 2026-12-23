@@ -136,3 +136,36 @@ def define_response_spectrum_function(
     if messages:
         data["messages"] = messages
     return ToolResult.success("define_response_spectrum_function", data=data)
+
+
+def delete_response_spectrum_function(project: Any, function_id: str) -> ToolResult:
+    """Remove a response spectrum function from ``project.model.response_spectrum_functions``.
+
+    Refused while a response spectrum case names it (``ResponseSpectrumAnalysis.function_id``); the refusal names
+    every case, also in ``data["references"]`` (kind, id, field), as ``delete_analysis_case`` does.
+    """
+    from struct_core import ResponseSpectrumAnalysis
+
+    def refuse(error_type: str, message: str, data: Optional[Dict[str, Any]] = None) -> ToolResult:
+        return ToolResult.failure("delete_response_spectrum_function",
+                                  AgentError(error_type=error_type, message=message), data=data)
+
+    if project is None or getattr(project, "model", None) is None:
+        return refuse("missing_input", "No valid Project provided to delete_response_spectrum_function.")
+    model = project.model
+    defined = [f.id for f in model.response_spectrum_functions]
+    fid = function_id.strip() if isinstance(function_id, str) else function_id
+    if fid not in defined:
+        return refuse("unknown_function",
+                      f"Response spectrum function {fid!r} does not exist (defined: {defined or 'none'}).")
+    references = [{"kind": "response_spectrum", "id": str(ac.id), "field": "function_id"}
+                  for ac in model.analysis_cases
+                  if isinstance(ac, ResponseSpectrumAnalysis) and ac.function_id == fid]
+    if references:
+        cases = ", ".join(repr(r["id"]) for r in references)
+        return refuse("invalid_input", f"Cannot delete response spectrum function {fid!r}: the response spectrum "
+                                       f"cases {cases} name it (function_id). Give them another function or delete "
+                                       "them first.", {"function_id": fid, "references": references})
+    model.response_spectrum_functions = [f for f in model.response_spectrum_functions if f.id != fid]
+    return ToolResult.success("delete_response_spectrum_function", data={
+        "function_id": fid, "remaining_function_ids": [f.id for f in model.response_spectrum_functions]})

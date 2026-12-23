@@ -6,6 +6,17 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added — D27 M11, 22 December 2026 (tools for the seismic definitions of the studio)
+
+- `fill_seismic_definition_from_criteria(definition_kind, definition_id)`: replaces the seismic parameters of one ELF
+  pattern, two-period spectrum function, or design-level response spectrum case with those of
+  `Project.seismic_criteria` and keeps its other settings. An ELF pattern's story forces and eccentric patterns are
+  recomputed in place (`generated_loads.redefine_elf_parameters`). The warning of `set_seismic_criteria` and the
+  refusal `seismic_definition_differs` name the tool.
+- `delete_response_spectrum_function(function_id)`: refused while a response spectrum case names the function, with
+  the cases in `data["references"]`.
+- Both are in the tool schemas, the design prompt, and the MCP `design` toolset (57 agent tools).
+
 ### Changed — D27 S3b, 22 December 2026 (generator outputs, design preferences, axis casing; schema stays 3.0.0)
 
 - ELF run values on the results (D27 decision 10): `run_analysis` stores each recomputed ELF pattern's

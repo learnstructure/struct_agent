@@ -39,7 +39,8 @@ from .loads import (
 from .analysis_cases import analysis_case_statuses, define_modal_analysis, delete_analysis_case
 from .modifiers import apply_aci_stiffness_modifiers
 from .rsa_cases import define_response_spectrum_analysis
-from .spectrum_functions import define_response_spectrum_function
+from .seismic_definitions import fill_seismic_definition_from_criteria
+from .spectrum_functions import define_response_spectrum_function, delete_response_spectrum_function
 from .generated_loads import recompute_generated_loads
 from .analysis import run_analysis, inspect_analysis_results, set_second_order_method
 from .dynamics import run_time_history, run_response_spectrum, inspect_dynamic_results
@@ -96,6 +97,8 @@ __all__ = [
     "define_modal_analysis",
     "define_response_spectrum_analysis",
     "define_response_spectrum_function",
+    "delete_response_spectrum_function",
+    "fill_seismic_definition_from_criteria",
     "delete_analysis_case",
     "set_load_pattern_types",
     "generate_load_combinations",

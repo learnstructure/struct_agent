@@ -367,6 +367,38 @@ def _loads_of(lc: Any) -> Any:
             None if lc.elf_record is None else lc.elf_record.model_dump())
 
 
+def _write_elf_loads(lc: Any, new: Any) -> None:
+    """Write the recomputed loads and record of an ELF pattern to the project's pattern object ``lc``, which keeps
+    its name, its order, and its other fields."""
+    lc.point_loads = new.point_loads
+    lc.element_loads = new.element_loads
+    lc.element_point_loads = new.element_point_loads
+    lc.elf_record = new.elf_record
+    lc.ax_by_diaphragm = new.ax_by_diaphragm
+
+
+def redefine_elf_parameters(project: Any, pattern_id: str, parameters: Any) -> Tuple[Dict[str, Any], List[str]]:
+    """Give the centered struct_load ELF pattern ``pattern_id`` the seismic ``parameters``
+    (``struct_core.SeismicDesignParameters``), keep the rest of its definition (``ElfInputs``: distribution, W,
+    eccentricity, period), and recompute its story forces and its eccentric patterns in place, as an analysis run
+    does. Returns the report entry of :func:`recompute_generated_loads` and the messages. ``project`` is unchanged
+    when the generation refuses (``GeneratedLoadsRefused``)."""
+    work = work_copy(project)
+    roots, eccentric_by_base, _, _ = _elf_groups(work.model)
+    root = next(lc for lc in roots if str(lc.id) == pattern_id)
+    root.elf_record = root.elf_record.model_copy(update={
+        "inputs": root.elf_record.inputs.model_copy(update={"parameters": parameters})})
+    eccentric = eccentric_by_base.get(pattern_id, [])
+    messages: List[str] = []
+    entry = _recompute_group(work, root, eccentric, {}, messages, None)
+    work_by_id = {str(lc.id): lc for lc in work.model.load_patterns}
+    rewritten = {pattern_id, *entry["eccentric_patterns"]}
+    for lc in project.model.load_patterns:
+        if str(lc.id) in rewritten:
+            _write_elf_loads(lc, work_by_id[str(lc.id)])
+    return entry, messages
+
+
 def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     """Recompute the generated loads of ``project`` from its current model before an analysis (decision D9).
 
@@ -445,11 +477,7 @@ def recompute_generated_loads(project: Any, *, solved_case_ids: Optional[Iterabl
     for cid in renewed_elf:
         lc, new = by_id[cid], work_by_id[cid]
         before = _loads_of(lc)
-        lc.point_loads = new.point_loads
-        lc.element_loads = new.element_loads
-        lc.element_point_loads = new.element_point_loads
-        lc.elf_record = new.elf_record
-        lc.ax_by_diaphragm = new.ax_by_diaphragm
+        _write_elf_loads(lc, new)
         if cid in report["elf"]:
             report["elf"][cid]["changed"] = _loads_of(lc) != before
     report["messages"] = messages

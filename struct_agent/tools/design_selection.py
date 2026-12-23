@@ -378,8 +378,8 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
             "seismic_definition_differs",
             f"The design combinations include seismic cases whose parameters differ from Project.seismic_criteria "
             f"({detail}). The project criteria govern the design (system limits, Chapter 18 frame type, rho, E_v, "
-            "allowable drift), so the cases must agree with them: redefine the cases from the criteria, or change "
-            "the criteria (D27 decision 2).",
+            "allowable drift), so the cases must agree with them: fill them from the criteria "
+            "(fill_seismic_definition_from_criteria), or change the criteria (D27 decision 2).",
         )
         return SelectedDesignCheck(mode, ids, None, (), error)
     env, clean, keys, required, error = resolve_selected_combinations(project, list(ids))

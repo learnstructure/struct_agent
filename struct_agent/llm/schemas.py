@@ -784,6 +784,49 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "delete_response_spectrum_function",
+            "description": (
+                "Remove a response spectrum function from model.response_spectrum_functions. Refused while a "
+                "response spectrum case names it (function_id), naming every such case."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "function_id": {"type": "string", "description": "ID of the response spectrum function to delete"},
+                },
+                "required": ["function_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fill_seismic_definition_from_criteria",
+            "description": (
+                "Replace the seismic parameters of one stored definition with those of Project.seismic_criteria and "
+                "keep all its other settings. Use it for a definition that set_seismic_criteria lists in "
+                "data['differences'] or that a run_design refusal seismic_definition_differs names, when the user "
+                "wants the criteria values. An ELF pattern's story forces and eccentric patterns are recomputed. "
+                "Imported ELF patterns and user spectrum functions hold no parameters and are refused. Run the "
+                "changed cases again before design."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "definition_kind": {
+                        "type": "string",
+                        "enum": ["elf_pattern", "spectrum_function", "response_spectrum_case"],
+                        "description": "Kind of the definition, as in data['differences']",
+                    },
+                    "definition_id": {"type": "string", "description": "ID of the centered ELF load pattern, the asce7_22_two_period function, or the response spectrum case"},
+                },
+                "required": ["definition_kind", "definition_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "define_response_spectrum_analysis",
             "description": (
                 "Define or replace a single-direction ResponseSpectrumAnalysis case ('x', 'y', or 'z') on "
