@@ -56,9 +56,9 @@ def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_t
 def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
     placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
     assert sorted(n for n in REGISTRY + SERVER_TOOLS if placed[n] != 1) == []
-    assert len(REGISTRY) == 58 and sum(placed.values()) == 58 + len(SERVER_TOOLS)  # C37: set_deflection_preferences
+    assert len(REGISTRY) == 59 and sum(placed.values()) == 59 + len(SERVER_TOOLS)  # C37b: set_beam_support_moment
     for name in ("apply_roof_loads", "distribute_area_loads", "apply_aci_stiffness_modifiers", "select_design_combinations", "set_second_order_method",
-                 "set_deflection_preferences"):
+                 "set_deflection_preferences", "set_beam_support_moment"):
         assert name in TOOLSETS["design"] and TOOL_CLASSES[name] == CHANGES_PROJECT
     assert {"define_mass_source", "define_modal_analysis", "define_response_spectrum_analysis", "delete_analysis_case", "set_load_pattern_types"} <= set(TOOLSETS["design"])
     for name in ("define_mass_source", "define_modal_analysis", "define_response_spectrum_analysis", "delete_analysis_case", "set_load_pattern_types"):

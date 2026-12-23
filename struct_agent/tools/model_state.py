@@ -105,14 +105,15 @@ def _fingerprint(project: Any, exclude: set, *, with_criteria: bool, with_design
         criteria = getattr(project, "seismic_criteria", None)
         texts.append("" if criteria is None else criteria.model_dump_json())
     # The design preferences (D27 decision 11): the second-order method, an explicit combination selection (the model
-    # already captures all eligible combinations, so None adds nothing) and the stated inputs of the deflection check
+    # already captures all eligible combinations, so None adds nothing), the stated section of the beam support
+    # moments, and the stated inputs of the deflection check
     if with_design_preferences:
         prefs = project.design_preferences
         if prefs.second_order_method is not None:
             texts.append("second_order_method=" + prefs.second_order_method)
         if prefs.combination_ids is not None:
             texts.append("combination_ids=" + json.dumps(sorted(prefs.combination_ids)))
-        for name in ("deflection_category", "sustained_live_fraction", "attachment_months"):
+        for name in ("beam_support_moment", "deflection_category", "sustained_live_fraction", "attachment_months"):
             value = getattr(prefs, name)
             if value is not None:
                 texts.append(f"{name}={value}")

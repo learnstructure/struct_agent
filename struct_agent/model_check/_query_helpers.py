@@ -10,8 +10,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from struct_core import DroppedItemKind, ModelReadReport, node_elevation
 from struct_core.geometry import model_shell_axes, model_shell_coordinates, shell_areas
 from struct_core.structural_model.elements import BeamElement
+from struct_load import member_local_axes
 from struct_load.engine.geometry import detect_stories, get_beam_length, resolve_base_elevation, resolve_vertical_axis
-from struct_load.engine.mass_source import _member_local_axes
 from struct_load.engine.self_weight import element_weight_per_length, shell_weight_per_area
 
 from .common import _ZERO_TOL, _dropped_by_kinds
@@ -195,7 +195,7 @@ def _local_to_global_force(
     is_2d: bool,
     roll_angle_deg: float,
 ) -> Tuple[float, float, float]:
-    _L, e1, e2, e3 = _member_local_axes(ni, nj, is_2d=is_2d, roll_angle_deg=roll_angle_deg)
+    _L, e1, e2, e3 = member_local_axes(ni, nj, is_2d=is_2d, roll_angle_deg=roll_angle_deg)
     f1, f2, f3 = vec
     return (
         f1 * e1[0] + f2 * e2[0] + f3 * e3[0],

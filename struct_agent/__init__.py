@@ -54,6 +54,7 @@ from .tools.design import (
 )
 from .tools.generated_loads import recompute_generated_loads
 from .tools.load_patterns import set_load_pattern_types
+from .tools.design_beams import set_beam_support_moment
 from .tools.design_deflection import set_deflection_preferences
 from .tools.design_selection import check_selected_design, describe_design_combinations
 from .tools.combination_evaluation import evaluate_combination
@@ -177,6 +178,7 @@ __all__ = [
     "evaluate_combination",
     "validate_model",
     "run_analysis",
+    "set_beam_support_moment",
     "set_deflection_preferences",
     "set_second_order_method",
     "inspect_analysis_results",

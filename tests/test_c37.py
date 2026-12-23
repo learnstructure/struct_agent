@@ -304,14 +304,15 @@ def test_a_setting_outside_the_tables_is_refused(category, fraction, months):
 
 @pytest.mark.parametrize("stale", [True, False])
 def test_a_missing_or_stale_service_case_is_refused_by_name(stale):
-    project = _simple({"dead": 20.0, "live": 15.0, "partition": 3.0})
+    project = _simple({"dead": 20.0, "live": 15.0, "snow": 3.0})
     _design(project)
     if stale:
-        project.analysis_results["PARTITION"].model_fingerprint = "outdated"
+        project.analysis_results["SNOW"].model_fingerprint = "outdated"
     else:
-        del project.analysis_results["PARTITION"]
-    result = run_design(project, design_case_id="D2")
-    assert not result.ok and "'PARTITION'" in result.error.message and ("stale" if stale else "missing") in result.error.message
+        del project.analysis_results["SNOW"]
+    dead_only = next(c.id for c in project.model.load_combinations if {f.case_id for f in c.factors} == {"DEAD"})
+    result = run_design(project, design_case_id="D2", combination_ids=[dead_only])
+    assert not result.ok and "'SNOW'" in result.error.message and ("stale" if stale else "missing") in result.error.message
     assert "D2" not in project.design_results
 
 

@@ -6,6 +6,26 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed — C37b Part 0 (D26), 23 December 2026 (partitions in the deflection check)
+
+- `run_design` no longer needs a result of a partition pattern for the beam deflections, and the pattern is no longer a
+  load of the check: it is seismic mass only (ASCE 7-22 §12.7.2). Deflections of models with a partition pattern
+  become smaller. The texts of `sustained_live_fraction` say that the share includes the permanent partitions in the
+  live load.
+
+### Added — C37b (D26), 23 December 2026 (beam moments at the supports)
+
+- `set_beam_support_moment(project, beam_support_moment)` (`tools/design_beams.py`): the beam moments at the joint centers
+  or at the faces of the supports (ACI 318-25 §9.4.2.1). It is in the LLM schemas and in the MCP toolset `design`. A
+  change makes designs stale, never analysis results.
+- `defaults.BEAM_SUPPORT_MOMENT` (`"joint_center"`): `run_design` reports it when no option is stated and does not store it
+  in the preferences.
+- `run_design` returns `data["beam_support_moment"]`. `inspect_design_results` returns the option and the column
+  `joint_distance` of the flexure rows.
+- Shear, torsion, joint shear, columns and the service moments of the deflections do not depend on the option.
+- Clear spans of beams change for some columns (changelog of `aci318`).
+- Tests: `tests/test_c37b.py`.
+
 ### Added — C37 (D26 stage 3), 22 December 2026 (beam deflections in the design)
 
 - `run_design` checks the deflection of every beam span (ACI 318-25 §24.2) with the current first-order results of the

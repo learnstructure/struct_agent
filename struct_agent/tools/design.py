@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
+from .design_beams import beam_support_moment_setting
 from .design_deflection import (
     DEFLECTION_COLUMNS,
     DEFLECTION_LEVEL_COLUMNS,
@@ -225,7 +226,8 @@ def run_design(
 
     Beam deflections are checked with the first-order results of the gravity load patterns (ACI 318-25 §24.2) and the
     settings of ``Project.design_preferences`` (``set_deflection_preferences``); a setting that is not stated takes its
-    reported default.
+    reported default. The beam moments at the supports are those at the joint centers or at the faces of the supports
+    (ACI 318-25 §9.4.2.1), as ``set_beam_support_moment`` states, with a reported default.
 
     The result is stored on the project under ``design_case_id`` and
     :func:`validate_design` is run immediately so the agent never sees
@@ -291,6 +293,7 @@ def run_design(
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
     service, used, missing, reason = _footing_service(project, check.referenced_rsa_case_ids)
     deflection, deflection_defaults = deflection_settings(project)
+    support_moment, support_moment_defaults = beam_support_moment_setting(project)
 
     try:
         design_res, detail_res = design_from_core(
@@ -303,6 +306,7 @@ def run_design(
             soil_depth=soil_depth if service else None,
             soil_unit_weight=soil_unit_weight if service else None,
             deflection_inputs=BeamDeflectionInputs(case_results=check.service_cases, **deflection),
+            beam_support_moment=support_moment,
         )
     except Exception as exc:
         return ToolResult.failure(
@@ -337,7 +341,7 @@ def run_design(
         foundation_defaults = applied if service else []
         seen_defaults = set()
         merged_defaults = []
-        for d in model_defaults + foundation_defaults + deflection_defaults:
+        for d in model_defaults + foundation_defaults + support_moment_defaults + deflection_defaults:
             key = (d.name, d.applies_to)
             if key not in seen_defaults:
                 seen_defaults.add(key)
@@ -390,6 +394,8 @@ def run_design(
             "n_element_results": len(design_res.element_results),
             "n_detailing_results": len(detail_res.element_results),
             "foundations": foundations,
+            "beam_support_moment": {"option": support_moment,
+                                    "defaults_applied": [d.model_dump() for d in support_moment_defaults]},
             "deflection": deflection_summary(design_res, deflection, deflection_defaults),
             "analysis_basis": analysis_basis,
             **({"warnings": basis_warnings} if basis_warnings else {}),
@@ -590,15 +596,17 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
 
 
 # One row per location and face, so that 50 beams stay within the size limit of a tool result
-FLEXURE_COLUMNS = ("location", "face", "required_steel_area", "provided_steel_area", "mu", "phi_mn", "dcr", "passed")
+FLEXURE_COLUMNS = ("location", "face", "joint_distance", "required_steel_area", "provided_steel_area", "mu", "phi_mn", "dcr",
+                   "passed")
 
 
 def _beam_flexure_rows(entries: Any) -> list[list[Any]]:
     """Top and bottom steel of a beam at its start, in its span and at its end (``FLEXURE_COLUMNS``), in the units of
     the design result."""
     return [
-        [e.location, e.face, round(e.required_steel_area, 3), round(e.provided_steel_area, 3), round(e.mu, 1),
-         round(e.phi_mn, 1), round(e.dcr, 3), e.passed]
+        [e.location, e.face, None if e.joint_distance is None else round(e.joint_distance, 2),
+         round(e.required_steel_area, 3), round(e.provided_steel_area, 3), round(e.mu, 1), round(e.phi_mn, 1),
+         round(e.dcr, 3), e.passed]
         for e in entries
     ]
 
@@ -625,7 +633,8 @@ def inspect_design_results(
     most ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``), largest governing DCR first, selected by
     ``element_ids``, ``stories``, and ``member_types`` (``result_filters``). The ``filter`` record counts the members
     left out, and the failing ones among them. A beam also has its ``flexure`` rows, top and bottom steel at its start,
-    in its span and at its end, and the ``deflection`` of its span."""
+    in its span and at its end, and the ``deflection`` of its span. ``beam_support_moment`` is the option the design used
+    for the moments of the beams at their supports."""
     if project is None or not getattr(project, "design_results", None):
         return ToolResult.failure(
             "inspect_design_results",
@@ -687,6 +696,7 @@ def inspect_design_results(
         data={
             "design_case_id": design_case_id,
             "design_code": getattr(design_res, "design_code", None),
+            "beam_support_moment": None if design_res.inputs is None else design_res.inputs.beam_support_moment,
             **governing_frame_summary(design_res),
             "flexure_columns": list(FLEXURE_COLUMNS),
             "deflection_columns": {"limits": list(DEFLECTION_COLUMNS), "levels": list(DEFLECTION_LEVEL_COLUMNS)},

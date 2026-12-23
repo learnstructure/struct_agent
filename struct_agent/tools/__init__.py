@@ -44,6 +44,7 @@ from .spectrum_functions import define_response_spectrum_function, delete_respon
 from .generated_loads import recompute_generated_loads
 from .analysis import run_analysis, inspect_analysis_results, set_second_order_method
 from .dynamics import run_time_history, run_response_spectrum, inspect_dynamic_results
+from .design_beams import set_beam_support_moment
 from .design_deflection import set_deflection_preferences
 from .design import run_design, inspect_design_results, inspect_detailing_results
 from .drawing import generate_drawings, generate_framing_drawings
@@ -105,6 +106,7 @@ __all__ = [
     "generate_load_combinations",
     "select_design_combinations",
     "run_analysis",
+    "set_beam_support_moment",
     "set_deflection_preferences",
     "set_second_order_method",
     "inspect_analysis_results",

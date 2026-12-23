@@ -138,6 +138,7 @@ def run_pipeline():
         allowable_bearing_pressure=150.0,      # kPa
         footing_cover=0.075,                   # m (3 in, cast against earth)
         service_analysis_results=[analysis_result],
+        beam_support_moment="joint_center",
     )
 
     project.design_results["ACI318_19"] = design_res

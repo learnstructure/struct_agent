@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from struct_core import DEFLECTION_CATEGORY_LABELS, PATTERN_DIRECTIONS, VALID_LOAD_TYPES
+from struct_core import BEAM_SUPPORT_MOMENT_LABELS, DEFLECTION_CATEGORY_LABELS, PATTERN_DIRECTIONS, VALID_LOAD_TYPES
 from struct_link.backends.csi.edits import NEW_LOAD_DIRECTIONS, PATTERN_TYPE_LABELS
 from struct_link.backends.csi.results_read import COMBO_TYPES
 from struct_load import OCCUPANCY_LIVE_LOADS
@@ -988,6 +988,24 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "set_beam_support_moment",
+            "description": "Set where the flexural design of run_design takes the moments of the beams at their supports, for the whole project: at the joint center, or at the face of the support, which ACI 318-25 §9.4.2.1 permits for beams built integrally with their supports. Shear, torsion, joint shear, columns and the service moments of the deflections do not depend on it. Invalidates designs only; analysis results remain current.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "beam_support_moment": {
+                        "type": ["string", "null"],
+                        "enum": [*BEAM_SUPPORT_MOMENT_LABELS, None],
+                        "description": "; ".join(f"'{key}': {label}" for key, label in BEAM_SUPPORT_MOMENT_LABELS.items()) + f". At a joint without a supporting column the moment stays at the joint center. null: not stated, run_design uses {D.BEAM_SUPPORT_MOMENT.value!r} and reports it as a default.",
+                    },
+                },
+                "required": ["beam_support_moment"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "set_deflection_preferences",
             "description": "Set the inputs of the beam deflection check of run_design (ACI 318-25 §9.3.2, §24.2) for the whole project. State all three; null means not stated: run_design then uses its default category and sustained live load share, reports them, and deducts nothing for the time before attachment. Invalidates designs only; analysis results remain current.",
             "parameters": {
@@ -1000,7 +1018,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     },
                     "sustained_live_fraction": {
                         "type": ["number", "null"], "minimum": 0, "maximum": 1,
-                        "description": f"Share of the live and storage live load that acts permanently, 0 to 1, for the time-dependent deflection. null: {D.SUSTAINED_LIVE_FRACTION.value:g}, reported as a default.",
+                        "description": f"Share of the live and storage live load that acts permanently, 0 to 1, for the time-dependent deflection. It includes the permanent partitions in the live load (allowance of ASCE 7-22 §4.3.2): a partition load pattern is seismic mass only and is not a load of the check. null: {D.SUSTAINED_LIVE_FRACTION.value:g}, reported as a default.",
                     },
                     "attachment_months": {
                         "type": ["integer", "null"],
@@ -1175,7 +1193,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_design",
-            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Uses all eligible LRFD strength combinations by default. Refuses missing or stale sources and lists analyses to run. Beams get top steel at each end for the negative moments and bottom steel for the largest positive moment of the combinations, with bars that run through the joints and the strength ratios of special and intermediate frames; additional top bars are cut from the moment envelope (ACI 318-25 §9.7.3). Development, anchorage and splices of the beam bars are not designed and are listed in not_checked: report them as not checked. Column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, continuity and strength ratios of the beam bars, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_seismic_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), beam deflections under service loads (immediate and time-dependent, ACI 318-25 §24.2, with the settings of set_deflection_preferences or their reported defaults; summary in deflection), and detailing reinforcement schedules. Reports the stable governing_limit_state and, when failing, the deterministic governing_remedy (action, target, direction, clause) from aci318. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
+            "description": "Design the reinforcement and run reinforced concrete code checks per ACI 318-25. Uses all eligible LRFD strength combinations by default. Refuses missing or stale sources and lists analyses to run. Beams get top steel at each end for the negative moments and bottom steel for the largest positive moment of the combinations, with bars that run through the joints and the strength ratios of special and intermediate frames; additional top bars are cut from the moment envelope (ACI 318-25 §9.7.3). The moments at the supports are taken at the joint centers or at the faces of the supports, as set_beam_support_moment states, or its reported default (beam_support_moment). Development, anchorage and splices of the beam bars are not designed and are listed in not_checked: report them as not checked. Column bars are designed (1-8 % of Ag, 1-6 % for special moment frames) for axial/P-M strength and, in special moment frames, strong-column/weak-beam. Members use the materials and cover of their sections. Isolated footings are sized and designed under every supported column: stable (resultant inside the base, no net uplift) and within the net allowable_bearing_pressure under the service-level reactions (ASCE 7-22 §2.4), with the footing's own weight and the soil above it, and strong enough for the factored ones. A footing sized to pass is not part of governing_dcr, which covers the frame checks; a footing that cannot be made to pass fails the design and governs it. Checks: flexure, shear, torsion, axial/P-M interaction, beam ductility, continuity and strength ratios of the beam bars, beam-column joint shear (Chapter 15), the Chapter 18 checks of the seismic frame type recorded by apply_seismic_loads / run_response_spectrum (special: capacity-design shear, strong-column/weak-beam, confinement, joints; intermediate: capacity shear), the analysis frame checks (slenderness, story drift, stability), beam deflections under service loads (immediate and time-dependent, ACI 318-25 §24.2, with the settings of set_deflection_preferences or their reported defaults; summary in deflection), and detailing reinforcement schedules. Reports the stable governing_limit_state and, when failing, the deterministic governing_remedy (action, target, direction, clause) from aci318. The result states the analysis it designs from (analysis_basis: stiffness basis, and whether the forces include ACI 318-25 §6.6.4 moment magnification) and warns when that analysis used gross sections (ACI 318-25 §6.6.3.1.1).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1199,7 +1217,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_design_results",
-            "description": "Inspect the ACI 318 design evaluation: the governing Demand-Capacity Ratio (DCR), stable governing_limit_state, deterministic governing_remedy (when failing), and pass/fail status of the whole design, and each member's DCR, governing_limit_state, remedy (when failing), and status (largest DCR first, filtered by member, story, and type; footings with their dimensions). Each beam has flexure rows (columns named in flexure_columns) with the required and provided steel at the top and bottom of its start, span and end, and the deflection of its span: the checked limits and load levels (columns named in deflection_columns). not_checked lists the provisions the design does not cover.",
+            "description": "Inspect the ACI 318 design evaluation: the governing Demand-Capacity Ratio (DCR), stable governing_limit_state, deterministic governing_remedy (when failing), and pass/fail status of the whole design, and each member's DCR, governing_limit_state, remedy (when failing), and status (largest DCR first, filtered by member, story, and type; footings with their dimensions). beam_support_moment is the option the design used for the beam moments at the supports. Each beam has flexure rows (columns named in flexure_columns) with the required and provided steel at the top and bottom of its start, span and end, and joint_distance, the distance from the joint center to the section of the moment (0: joint center), and the deflection of its span: the checked limits and load levels (columns named in deflection_columns). not_checked lists the provisions the design does not cover.",
             "parameters": {
                 "type": "object",
                 "properties": {

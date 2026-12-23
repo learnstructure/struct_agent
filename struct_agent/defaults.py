@@ -123,6 +123,12 @@ SOIL_UNIT_WEIGHT = EngineeringDefault(
     "soil_unit_weight", 18.0, "kN/m^3", "assumed unit weight of backfill; confirm by geotechnical investigation",
     "weight_density", "kN, m")
 
+# Moments of beams at their supports (run_design; owner decision, 22 December 2026). Project.design_preferences overrides it
+BEAM_SUPPORT_MOMENT = EngineeringDefault(
+    "beam_support_moment", "joint_center", None,
+    "the moment at the joint center, the conservative option; ACI 318-25 §9.4.2.1 permits the moment at the face of the "
+    "support for beams built integrally with it")
+
 # Beam deflections (run_design; ACI 318-25 §24.2; decision D26, stage C37). Project.design_preferences overrides them
 DEFLECTION_CATEGORY = EngineeringDefault(
     "deflection_category", "attached_likely_damaged", None,
@@ -130,8 +136,8 @@ DEFLECTION_CATEGORY = EngineeringDefault(
     "large deflections (l/480), the strictest row; confirm what the beams support")
 SUSTAINED_LIVE_FRACTION = EngineeringDefault(
     "sustained_live_fraction", 1.0, None,
-    "the whole live load acts permanently, the largest time-dependent deflection (ACI 318-25 §24.2.4.1.1); ASCE 7-22 "
-    "Eq. CC.2-2 suggests 0.5")
+    "the whole live load, with the partitions in it, acts permanently: the largest time-dependent deflection (ACI 318-25 "
+    "§24.2.4.1.1); ASCE 7-22 Eq. CC.2-2 suggests 0.5")
 
 # Gravity (apply_gravity_loads, the studio's Floor Gravity dialog and frame wizards; decisions D17 and D18):
 # the dead pattern holds the member self-weight, live holds the live load, and the superimposed dead load goes into
