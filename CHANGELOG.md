@@ -6,6 +6,23 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added — C39 (D26), 23 December 2026 (development lengths, hooks and lap splices)
+
+- `set_bar_coating(project, bar_coating)` (`tools/design_bars.py`): uncoated, zinc-coated, epoxy-coated, or zinc and epoxy
+  dual-coated bars. It is in the LLM schemas and in the MCP toolset `design`. A change makes designs stale, never analysis
+  results. `defaults.BAR_COATING` (`"uncoated"`): `run_design` reports it when no coating is stated and does not store it.
+- `run_design` returns `data["bar_coating"]` and checks the limit states `development` and `lap_splice` (`aci318`).
+- `inspect_design_results` returns `bar_coating` and the `bar_lengths` of every member (columns: `bar_length_columns`).
+- `inspect_detailing_results` returns the `anchorage` of the members named in `element_ids` (columns: `anchorage_columns`).
+  Without `element_ids` it says how to list it: the entries of 50 members exceed the size limit of a tool result.
+
+### Changed — C39
+
+- Designs change: longer additional top bars, other bar sizes where a hook or a splice does not fit, thicker footings, and
+  more bar weight from hooks, laps and the column bars in footings (changelog of `aci318`).
+- `generate_drawings` shows the calculated lengths and refuses a member without them by name (`struct_draw`).
+- Tests: `tests/test_c39.py`.
+
 ### Fixed — C38 Part 0 (D26), 23 December 2026 (cantilever on a girder)
 
 - `run_design`: the deflection limits of a cantilever on a girder without a column use the clear projection from the face

@@ -372,7 +372,7 @@ def test_t6_a_result_above_the_limit_goes_to_a_new_file_and_the_reply_summarizes
     assert summary["output_too_large"] is True and summary["size"] == len(full_text) and summary["limit"] == LIMIT
     assert {key: summary[key] for key in ("status", "tool", "error", "next_suggested_stage")} == {
         key: full[key] for key in ("status", "tool", "error", "next_suggested_stage")}
-    assert sorted(summary["data"]) == ["bar_system", "design_case_id", "length_unit", "n_schedule_items",
+    assert sorted(summary["data"]) == ["anchorage", "bar_system", "design_case_id", "length_unit", "n_schedule_items",
                                        "total_weight", "units", "weight_unit"]  # the scalars
     assert all(summary["data"][key] == full["data"][key] for key in summary["data"])
     omitted = {entry["key"]: entry for entry in summary["omitted"]}

@@ -308,7 +308,8 @@ def test_b2_unsolved_static_combo_preserves_second_order_zero_solves(monkeypatch
     orig_comb = next(c for c in proj.model.load_combinations if c.id == orig_id)
     assert _eval(proj, orig_id).moment_magnified is True
 
-    assert run_design(proj, design_case_id="D_ORIG", combination_ids=[orig_id]).ok
+    r_orig = run_design(proj, design_case_id="D_ORIG", combination_ids=[orig_id])
+    assert r_orig.ok, r_orig.error
     proj.model.load_combinations.append(
         LoadCombination(id="DUP_STATIC_SECOND_ORDER", factors=list(orig_comb.factors), kind="strength", method="LRFD")
     )
@@ -327,7 +328,7 @@ def test_b2_unsolved_static_combo_preserves_second_order_zero_solves(monkeypatch
 
     assert r_rec.ok, r_rec.error
     assert r_rec.data["analysis_basis"]["moment_magnified"] is True
-    assert r_rec.data["governing_dcr"] == pytest.approx(proj.design_results["D_ORIG"].governing_dcr, rel=1e-9)
+    assert r_rec.data["governing_dcr"] == pytest.approx(r_orig.data["governing_dcr"], rel=1e-9)
     assert is_current(proj, proj.design_results["D_REC"])
 
 

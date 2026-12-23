@@ -33,7 +33,8 @@ def test_full_strength_design(diaphragm, second):
     with patch.object(fem3d.Structure, "solve", side_effect=AssertionError("extra solve")) as solve:
         result = frame.run_design(p, design_case_id="default")
         assert result.ok and result.data["selection_source"] == "all_eligible"
-        assert result.data["governing_dcr"] == pytest.approx(0.9279921944452935, rel=1e-12)
+        # C39: 8 #6 column bars. The 4 #8 of before need a lap splice of 61.7 in, more than half the clear height
+        assert result.data["governing_dcr"] == pytest.approx(0.9589252675934697, rel=1e-12)
         assert result.data["design_combination_ids"] == ids
         assert frame.run_design(p, design_case_id="explicit", combination_ids=ids).ok
         solve.assert_not_called()
@@ -73,7 +74,7 @@ def test_static_default_and_refusals():
     p = _frame(False, False, False)
     result = frame.run_design(p, design_case_id="D")
     assert result.ok and result.data["selection_source"] == "all_eligible"
-    assert result.data["governing_dcr"] == pytest.approx(0.9279921944452935)
+    assert result.data["governing_dcr"] == pytest.approx(0.9589252675934697)
     assert len(p.design_results["D"].design_combination_ids) == 2
     assert not frame.run_design(p, design_case_id="bad", combination_ids=["unknown"]).ok
     p.model.load_combinations = []

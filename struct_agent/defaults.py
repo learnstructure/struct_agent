@@ -129,6 +129,12 @@ BEAM_SUPPORT_MOMENT = EngineeringDefault(
     "the moment at the joint center, the conservative option; ACI 318-25 §9.4.2.1 permits the moment at the face of the "
     "support for beams built integrally with it")
 
+# Coating of the bars (run_design; owner decision, 23 December 2026). Project.design_preferences overrides it
+BAR_COATING = EngineeringDefault(
+    "bar_coating", "uncoated", None,
+    "uncoated bars, the usual product; ACI 318-25 Tables 25.4.2.5 and 25.4.3.2 ask for longer development and splice lengths "
+    "of epoxy-coated bars")
+
 # Beam deflections (run_design; ACI 318-25 §24.2; decision D26, stage C37). Project.design_preferences overrides them
 DEFLECTION_CATEGORY = EngineeringDefault(
     "deflection_category", "attached_likely_damaged", None,

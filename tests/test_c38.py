@@ -54,9 +54,9 @@ def test_the_clear_projection_starts_at_the_face_of_the_girder_or_of_the_column(
 
 
 def _special_frame(split, units=None):
-    """Two bays of 8 m and a cantilever of 1.5 m, as a special moment frame; the second bay in one or in two elements."""
+    """Two bays of 8 m and a cantilever of 2.5 m, as a special moment frame; the second bay in one or in two elements."""
     nodes = {1: (0.0, 0.0), 2: (8.0, 0.0), 3: (16.0, 0.0), 4: (0.0, 3.6), 5: (8.0, 3.6), 6: (12.0, 3.6), 7: (16.0, 3.6),
-             8: (17.5, 3.6)}
+             8: (18.5, 3.6)}
     members = {"A": (4, 5), "O": (7, 8), "C1": (1, 4, "COL"), "C2": (2, 5, "COL"), "C3": (3, 7, "COL")}
     if split:
         members.update(B1=(5, 6), B2=(6, 7))
@@ -87,15 +87,14 @@ def test_the_design_and_the_tools_state_the_diagram_of_every_cutoff():
     project = _special_frame(False)
     notes = " ".join(project.design_results["D"].notes)
     assert "(0.9 - 0.2 S_DS) D = 0.7 D" in notes and "partial loads are left out" in notes
-    assert "The moment envelope alone cuts the additional top bars of beam(s) O" in notes
-    assert "The probable moments set the cutoff of the additional top bars in beam(s) A (start and end), B1 (start and end)." \
-        in notes
+    assert "No moments at yield apply to the additional top bars of beam(s) O" in notes
+    assert "The probable moments set the cutoff of the additional top bars in beam(s) A (end), B1 (start and end)." in notes
+    assert "The development length sets the cutoff of the additional top bars in beam(s) O (start)" in notes
     # The bar over the joint of the cantilever: B1 runs from joint 7 to joint 5
     over = _rows(project, "O")["T3"]
-    assert (over["start_cutoff"], over["end_cutoff"]) == ("probable_moments", "moment_envelope")
+    assert (over["start_cutoff"], over["end_cutoff"]) == ("probable_moments", "development_length")
     assert -over["start"] > over["end"] > 0.0
-    first = _rows(project, "A")["T2"]
-    assert first["end_cutoff"] == "probable_moments" and "start_cutoff" not in first
+    assert _rows(project, "A")["T3"]["start_cutoff"] == "probable_moments"
 
 
 def test_the_bars_do_not_depend_on_the_units_of_the_model():

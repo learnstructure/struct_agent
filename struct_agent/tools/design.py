@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
+from .design_bars import bar_coating_setting
 from .design_beams import beam_support_moment_setting
 from .design_deflection import (
     DEFLECTION_COLUMNS,
@@ -294,6 +295,7 @@ def run_design(
     service, used, missing, reason = _footing_service(project, check.referenced_rsa_case_ids)
     deflection, deflection_defaults = deflection_settings(project)
     support_moment, support_moment_defaults = beam_support_moment_setting(project)
+    coating, coating_defaults = bar_coating_setting(project)
 
     try:
         design_res, detail_res = design_from_core(
@@ -307,6 +309,7 @@ def run_design(
             soil_unit_weight=soil_unit_weight if service else None,
             deflection_inputs=BeamDeflectionInputs(case_results=check.service_cases, **deflection),
             beam_support_moment=support_moment,
+            bar_coating=coating,
         )
     except Exception as exc:
         return ToolResult.failure(
@@ -341,7 +344,7 @@ def run_design(
         foundation_defaults = applied if service else []
         seen_defaults = set()
         merged_defaults = []
-        for d in model_defaults + foundation_defaults + support_moment_defaults + deflection_defaults:
+        for d in model_defaults + foundation_defaults + support_moment_defaults + coating_defaults + deflection_defaults:
             key = (d.name, d.applies_to)
             if key not in seen_defaults:
                 seen_defaults.add(key)
@@ -396,6 +399,7 @@ def run_design(
             "foundations": foundations,
             "beam_support_moment": {"option": support_moment,
                                     "defaults_applied": [d.model_dump() for d in support_moment_defaults]},
+            "bar_coating": {"option": coating, "defaults_applied": [d.model_dump() for d in coating_defaults]},
             "deflection": deflection_summary(design_res, deflection, deflection_defaults),
             "analysis_basis": analysis_basis,
             **({"warnings": basis_warnings} if basis_warnings else {}),
@@ -611,6 +615,30 @@ def _beam_flexure_rows(entries: Any) -> list[list[Any]]:
     ]
 
 
+# The checks of the anchorage of the bars of a member
+BAR_LENGTH_LIMIT_STATES = ("development", "lap_splice")
+BAR_LENGTH_COLUMNS = ("limit_state", "required", "available", "dcr", "passed", "failing_check")
+
+
+def _bar_length_rows(checks: Any) -> list[list[Any]]:
+    """The development and lap splice checks of a member (``BAR_LENGTH_COLUMNS``), in the units of the design result. Only
+    a check that fails has its description and clause, so that 50 members stay within the size limit of a tool result."""
+    return [[c.limit_state, round(c.demand, 2), round(c.capacity, 2), round(c.dcr, 3), c.passed,
+             None if c.passed else f"{c.description} ({c.clause})"]
+            for c in checks if c.limit_state in BAR_LENGTH_LIMIT_STATES]
+
+
+# One row per bar group and place; a hook has its tail and bend, a lap splice its class and its lower end
+ANCHORAGE_COLUMNS = ("mark", "location", "kind", "required_length", "available_length", "ratio", "clause", "factors",
+                     "tail_length", "bend_diameter", "splice_class", "splice_start")
+
+
+def _anchorage_rows(entries: Any) -> list[list[Any]]:
+    """The anchorage of the bars of a member (``ANCHORAGE_COLUMNS``), in the units of the detailing result."""
+    return [[None if value is None else round(value, 3) if isinstance(value, float) else value
+             for value in (getattr(e, name) for name in ANCHORAGE_COLUMNS)] for e in entries]
+
+
 def _beam_bar_rows(layout: Any) -> list[dict[str, Any]]:
     """Longitudinal bars of a beam with their positions from its start node, in the units of the detailing result."""
     return [
@@ -635,7 +663,8 @@ def inspect_design_results(
     ``element_ids``, ``stories``, and ``member_types`` (``result_filters``). The ``filter`` record counts the members
     left out, and the failing ones among them. A beam also has its ``flexure`` rows, top and bottom steel at its start,
     in its span and at its end, and the ``deflection`` of its span. ``beam_support_moment`` is the option the design used
-    for the moments of the beams at their supports."""
+    for the moments of the beams at their supports, and ``bar_coating`` the coating of the bars. ``bar_lengths`` are the
+    development and lap splice checks of a member, required and available length."""
     if project is None or not getattr(project, "design_results", None):
         return ToolResult.failure(
             "inspect_design_results",
@@ -675,6 +704,9 @@ def inspect_design_results(
             entry["flexure"] = _beam_flexure_rows(elem_des.beam_flexure)
         if elem_des.deflection is not None:
             entry["deflection"] = deflection_entry(elem_des.deflection)
+        bar_lengths = _bar_length_rows(elem_des.code_checks)
+        if bar_lengths:
+            entry["bar_lengths"] = bar_lengths
         # Footings are sized by run_design: their plan dimensions and thickness, model length unit
         dims = [getattr(elem_des, name, None) for name in ("_length_in", "_width_in", "_thickness_in")]
         if entry["member_type"] == "footing" and to_model is not None and all(d is not None for d in dims):
@@ -698,8 +730,10 @@ def inspect_design_results(
             "design_case_id": design_case_id,
             "design_code": getattr(design_res, "design_code", None),
             "beam_support_moment": None if design_res.inputs is None else design_res.inputs.beam_support_moment,
+            "bar_coating": None if design_res.inputs is None else design_res.inputs.bar_coating,
             **governing_frame_summary(design_res),
             "flexure_columns": list(FLEXURE_COLUMNS),
+            "bar_length_columns": list(BAR_LENGTH_COLUMNS),
             "deflection_columns": {"limits": list(DEFLECTION_COLUMNS), "levels": list(DEFLECTION_LEVEL_COLUMNS)},
             "elements": {eid: {**elements[eid], "story": index[eid][1]} for eid in kept},
             "filter": record,
@@ -720,7 +754,10 @@ def inspect_detailing_results(
     ``defaults.INSPECTOR_MAX_ITEMS``), selected by ``element_ids``, ``stories``, and ``member_types``
     (``result_filters``), largest governing DCR of the same design case first. The project schedule is the members'
     schedules put together (aci318 builds it so), so the members' lines carry all of it; the ``filter`` record counts
-    the members left out. A beam also has its ``beam_bars``: the longitudinal bars of both faces with their positions."""
+    the members left out. A beam also has its ``beam_bars``: the longitudinal bars of both faces with their positions. ``anchorage`` lists the required and
+    the available length of each bar group at each place (``ANCHORAGE_COLUMNS``) for the members named in ``element_ids``:
+    the lists of 50 members do not fit in one tool result. The bars of a column in its footing are listed with the
+    footing."""
     if project is None or not getattr(project, "detailing_results", None):
         return ToolResult.failure(
             "inspect_detailing_results",
@@ -763,6 +800,8 @@ def inspect_detailing_results(
         beam_bars = _beam_bar_rows(elem_det.bar_layout)
         if beam_bars:
             elements[str(elem_id)]["beam_bars"] = beam_bars
+        if elem_det.anchorage and element_ids is not None:
+            elements[str(elem_id)]["anchorage"] = _anchorage_rows(elem_det.anchorage)
 
     from .result_filters import filter_refusal, member_index, select_members
 
@@ -795,6 +834,8 @@ def inspect_detailing_results(
             "total_weight": total_weight,
             "n_schedule_items": len(agg_schedule.items) if agg_schedule is not None else 0,
             "weight_by_bar_size": dict(sorted(weight_by_bar_size.items())),
+            **({"anchorage_columns": list(ANCHORAGE_COLUMNS)} if element_ids is not None else
+               {"anchorage": "Name members in element_ids to list the anchorage and lap splice lengths of their bars."}),
             "elements": {eid: {**elements[eid], "story": index[eid][1]} for eid in kept},
             "filter": record,
         },
