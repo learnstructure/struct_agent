@@ -22,6 +22,7 @@ __all__ = [
     "evaluate_combination",
     "evaluate_combination_with_sources",
     "nonzero_factors",
+    "static_sources",
 ]
 
 
@@ -91,7 +92,8 @@ class _Pool:
     flexibility: dict = field(default_factory=dict)
 
 
-def _static_sources(project, needed, fps):
+def static_sources(project, needed, fps):
+    """The current first-order results of the load patterns ``needed``, their stored keys, and the missing or stale ones."""
     cases = {}
     source_keys = set()
     required = []
@@ -162,7 +164,7 @@ def _strength_scope(project, requested, spectra, fps):
     model = project.model
     directions = {key: c.direction for key, c in spectra.items()}
     static = {c.id for c in model.load_patterns}
-    available, _, _ = _static_sources(project, static, fps)
+    available, _, _ = static_sources(project, static, fps)
     directions.update(classify_lateral_cases(model, available))
     for case in model.load_patterns:
         if case.id not in available and case.direction is not None and case.load_type in ("wind", "seismic"):
@@ -181,7 +183,7 @@ def _sources(project, leaves, second, fingerprints=None):
     needed = {k for _, _, factors, _ in leaves for k in factors}
     sway_keys = {f.case_id for c in scope for f in c.factors if abs(f.factor) > 1e-12}
     needed.update(sway_keys)
-    cases, static_keys, required = _static_sources(project, needed, fps)
+    cases, static_keys, required = static_sources(project, needed, fps)
     pool = _Pool(cases, source_keys=set(static_keys))
     lateral = classify_lateral_cases(project.model, cases) if second else {}
     pool.directions.update(lateral)

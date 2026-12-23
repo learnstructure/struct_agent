@@ -6,6 +6,25 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added — C37 (D26 stage 3), 22 December 2026 (beam deflections in the design)
+
+- `run_design` checks the deflection of every beam span (ACI 318-25 §24.2) with the current first-order results of the
+  gravity load patterns, and reports it in `data["deflection"]`. `inspect_design_results` adds `deflection` to each beam,
+  with `deflection_columns`.
+- `set_deflection_preferences(project, *, deflection_category, sustained_live_fraction, attachment_months)`: the three
+  inputs of the check. It is in the LLM schemas and in the MCP toolset `design`. A change makes designs stale, never
+  analysis results.
+- `defaults.DEFLECTION_CATEGORY` (nonstructural elements likely to be damaged, ℓ/480) and
+  `defaults.SUSTAINED_LIVE_FRACTION` (1.0). `run_design` reports them in `defaults_applied` when no value is stated, and
+  does not store them in the preferences.
+
+### Changed — C37, 22 December 2026
+
+- `run_design` needs current results of all gravity load patterns, also of those outside the selected combinations. A
+  missing or stale one is refused by name with the analysis to run.
+- `static_sources` of `tools/combination_evaluation.py` is public.
+- Tests: `tests/test_c37.py`; `tests/test_c20_foundations.py` now leaves out only results that the design does not need.
+
 ### Fixed — C36b, 22 December 2026 (A_x, T_L, refusal texts)
 
 - `recompute_generated_loads` rebuilds an eccentric ELF pattern with its stored `ax_by_diaphragm` (ASCE 7-22 §12.8.4.3),

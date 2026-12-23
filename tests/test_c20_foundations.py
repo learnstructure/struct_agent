@@ -50,7 +50,7 @@ def _ids(project, rsa_ids):
 
 
 @pytest.mark.parametrize("stale", [True, False])
-@pytest.mark.parametrize("directions,key,tool", [(set(), "Live", "run_analysis"),
+@pytest.mark.parametrize("directions,key,tool", [(set(), "EQ_X", "run_analysis"),
                                                 ({"RSX"}, "RSY", "run_response_spectrum")])
 def test_incomplete_set(both, tmp_path, stale, directions, key, tool):
     p = both.model_copy(deep=True)
@@ -58,8 +58,9 @@ def test_incomplete_set(both, tmp_path, stale, directions, key, tool):
         p.analysis_results[key].model_fingerprint = "outdated"
     else:
         del p.analysis_results[key]
-    if key == "Live":
-        # Missing/stale Live blocks evaluation of combos containing Live; check a gravity-without-Live combo
+    if key == "EQ_X":
+        # A missing or stale ELF case blocks the combinations that contain it; design one of dead loads. A gravity
+        # case cannot be missing: the beam deflections of every design need it (C37)
         sel = [c.id for c in p.model.load_combinations
                if c.combination_type == "linear_add" and c.kind == "strength" and c.method == "LRFD"
                and all(f.case_id in ("Dead", "Superimposed Dead") for f in c.factors)]
@@ -131,13 +132,12 @@ def test_rsa_requires_static_weather_and_roof_patterns():
     assert generate_load_combinations(p).ok
     assert run_analysis(p).ok
     spectrum(p, USER_SPECTRUM, mass_source="Default")
-    for key in ("Roof", "Snow", "Wind"):
-        del p.analysis_results[key]
+    del p.analysis_results["Wind"]
     result = run_design(p, design_case_id="D", combination_ids=["COMB_1.4D"])
     assert result.ok, result.error
     assert not result.data["foundations"]["designed"]
     summary = p.design_results["D"].foundations
-    assert summary.missing_source_keys == ["Roof", "Snow", "Wind"]
+    assert summary.missing_source_keys == ["Wind"]
     assert "run_analysis" in summary.reason
     assert run_analysis(p).ok
     assert run_design(p, design_case_id="D", combination_ids=["COMB_1.4D"]).ok

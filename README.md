@@ -50,6 +50,19 @@ combinations regardless of design selection. Member curvature uses each combinat
 Every response spectrum run stores the auxiliary pattern flexibility needed for sway, so
 switching `project.design_preferences.second_order_method` never requires rerunning analyses.
 
+## Beam deflection settings
+
+`set_deflection_preferences(project, *, deflection_category, sustained_live_fraction, attachment_months)` sets the inputs
+of the beam deflection check of `run_design` (ACI 318-25 §24.2). All three are required and `None` means not stated.
+
+- `deflection_category`: `"not_attached"` (ℓ/180 for roof live load or snow and ℓ/360 for live load, both on every
+  beam), `"attached_likely_damaged"` (ℓ/480, the reported default) or `"attached_not_likely_damaged"` (ℓ/240).
+- `sustained_live_fraction`: the sustained part of the live and storage live load, 0 to 1 (reported default 1.0).
+- `attachment_months`: 3, 6 or 12 months from loading to the attachment of the nonstructural elements. `None` deducts
+  nothing.
+
+A change makes designs stale, never analysis results.
+
 ## Selectable design combinations and explicit RSA combinations
 
 `select_design_combinations(project, *, combination_ids)` sets `Project.design_preferences.combination_ids` to an
@@ -173,6 +186,7 @@ struct_agent/
 |   |   +-- model_state.py    # result stamps (model_fingerprint, case_fingerprint), is_current, stale_reasons
 |   |   +-- dynamics.py       # run_time_history, inspect_dynamic_results
 |   |   +-- design.py         # run_design, inspect_design_results, inspect_detailing_results
+|   |   +-- design_deflection.py # set_deflection_preferences and the deflection inputs and summary of run_design
 |   |   +-- drawing.py        # generate_drawings (unified: GA framing & RC detailing)
 |   +-- testing/              # Shipped test doubles: the fake SAP2000/ETABS program (edit_fakes, CallRecorder)
 |   +-- mcp_server/           # MCP server (MCP_PLAN.md; M0 to M5a done): toolsets.py (toolsets, safety classes),
@@ -906,7 +920,8 @@ Designs the reinforcement and runs reinforced concrete code checks per **ACI 318
   ```
 - **Materials:** every member is designed with the concrete (f'c, unit weight for λ), bars (fy, fyt) and clear cover of its section; a section without them is refused with the reason (`modify_project` sets them).
 - **Beam reinforcement (C36):** `ElementDesignResult.beam_flexure` lists the top and bottom steel at the start, in the span and at the end, and `flexure` is the governing entry. Collinear beams are designed as one line, with at least two bars through the joints in each face, the strength ratios of special and intermediate frames (ACI 318-25 §18.6.3.2, §18.4.2.2), and additional top bars cut from the moment envelope (§9.7.3.3, §9.7.3.8.4). Moments are taken at the joint centers, not at the face of the support (§9.4.2.1). The rules are in the `aci318` README.
-- **Not checked:** `data["not_checked"]` lists provisions that the design does not cover, each with `item` and `reason`: development, anchorage and splices of the beam bars, and slab bars in the effective flange. Report them as not checked, never as passed.
+- **Beam deflections (C37):** every beam span is checked against ACI 318-25 Table 24.2.2 with the first-order results of all gravity load patterns, which must be current. `data["deflection"]` gives the settings used with their defaults, the number of spans checked and failing, and the governing span: its limits, load levels (Ma, Ie, deflection), Ig, Mcr, λ_Δ, and the minimum depth of Table 9.3.1.1 (information only). The check counts in `governing_dcr` and `passed` with the limit state `deflection`. The method is in the `aci318` README, the settings under "Beam deflection settings".
+- **Not checked:** `data["not_checked"]` lists provisions that the design does not cover, each with `item` and `reason`: development, anchorage and splices of the beam bars, and slab bars in the effective flange, and beam spans whose deflection cannot be calculated. Report them as not checked, never as passed.
 - **Seismic definitions agree with the criteria (D27 decision 2).** A design whose combinations include an ELF pattern or a response spectrum case whose parameters differ from `Project.seismic_criteria`, which the Chapter 18 design reads, is refused (`error_type="seismic_definition_differs"`), naming each case, field, and both values (`struct_core.seismic_definition_differences`). Fill the case from the criteria (`fill_seismic_definition_from_criteria`) or restate the criteria.
 - **Service sources.** Static envelopes and combinations use the loaded static patterns, including ELF.
   RSA replaces ELF with its recorded directional spectra and uses its own dead, superimposed dead,
@@ -930,7 +945,7 @@ Designs the reinforcement and runs reinforced concrete code checks per **ACI 318
 #### `inspect_design_results`
 The governing summary of a design and the members' demand-capacity ratios.
 - **Signature:** `inspect_design_results(project, design_case_id, element_ids=None, stories=None, member_types=None, max_items=None) -> ToolResult`
-- **Returns (`data`):** `design_case_id`, `design_code`, the summary of `run_design` (`governing_dcr`, `passed`, the governing member and limit state, failing frame checks, notes), `elements` (per member: `member_type` (`beam`, `column`, `footing`), `governing_dcr`, `passed`, `story`, a footing's `length`, `width`, `thickness` in the model length unit, and a beam's `flexure` rows, one per location and face with the columns of `flexure_columns`: `location`, `face`, `required_steel_area`, `provided_steel_area`, `mu`, `phi_mn`, `dcr`, `passed`), `not_checked`, largest `governing_dcr` first, and `filter`, which also counts the failing members left out (`n_left_out_failing`).
+- **Returns (`data`):** `design_case_id`, `design_code`, the summary of `run_design` (`governing_dcr`, `passed`, the governing member and limit state, failing frame checks, notes), `elements` (per member: `member_type` (`beam`, `column`, `footing`), `governing_dcr`, `passed`, `story`, a footing's `length`, `width`, `thickness` in the model length unit, and a beam's `flexure` rows, one per location and face with the columns of `flexure_columns`: `location`, `face`, `required_steel_area`, `provided_steel_area`, `mu`, `phi_mn`, `dcr`, `passed`, and its `deflection`, with the columns of `deflection_columns`), `not_checked`, largest `governing_dcr` first, and `filter`, which also counts the failing members left out (`n_left_out_failing`).
 - **Filters (MCP_PLAN.md §2.6):** `element_ids` (IDs of the result), `stories` (story names: a column belongs to the story at its top, a beam to the level it frames, a footing to the base level, as `describe_model` assigns them), `member_types`, and `max_items` (default `defaults.INSPECTOR_MAX_ITEMS` = 50). The members are listed governing first. The `filter` record states the filters applied, the order, `n_members`, `n_matching`, `n_returned`, `n_left_out`, `left_out_by_member_type`, and `how_to_see_more` when members were left out. A member ID or story the result does not have, or `max_items` below 1, is refused. With the defaults, each inspector's result on the 3D 4 x 4 bay, 8-story frame of §2.6 is under 40 000 characters.
 
 #### `inspect_detailing_results`

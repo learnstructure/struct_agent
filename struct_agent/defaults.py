@@ -123,6 +123,16 @@ SOIL_UNIT_WEIGHT = EngineeringDefault(
     "soil_unit_weight", 18.0, "kN/m^3", "assumed unit weight of backfill; confirm by geotechnical investigation",
     "weight_density", "kN, m")
 
+# Beam deflections (run_design; ACI 318-25 §24.2; decision D26, stage C37). Project.design_preferences overrides them
+DEFLECTION_CATEGORY = EngineeringDefault(
+    "deflection_category", "attached_likely_damaged", None,
+    "ACI 318-25 Table 24.2.2, roof or floors supporting or attached to nonstructural elements likely to be damaged by "
+    "large deflections (l/480), the strictest row; confirm what the beams support")
+SUSTAINED_LIVE_FRACTION = EngineeringDefault(
+    "sustained_live_fraction", 1.0, None,
+    "the whole live load acts permanently, the largest time-dependent deflection (ACI 318-25 §24.2.4.1.1); ASCE 7-22 "
+    "Eq. CC.2-2 suggests 0.5")
+
 # Gravity (apply_gravity_loads, the studio's Floor Gravity dialog and frame wizards; decisions D17 and D18):
 # the dead pattern holds the member self-weight, live holds the live load, and the superimposed dead load goes into
 # its own pattern of load type super_dead, so that the seismic mass source exchanges 1:1 with SAP2000 and ETABS

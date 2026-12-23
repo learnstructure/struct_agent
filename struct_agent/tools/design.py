@@ -12,6 +12,13 @@ from typing import Any, Dict, List, Optional
 from .. import defaults
 from ..validation.design import validate_design
 from .base import AgentError, ToolResult
+from .design_deflection import (
+    DEFLECTION_COLUMNS,
+    DEFLECTION_LEVEL_COLUMNS,
+    deflection_entry,
+    deflection_settings,
+    deflection_summary,
+)
 from .model_state import is_current
 from ..unit_text import unit_label
 from .units_input import check_realistic
@@ -216,6 +223,10 @@ def run_design(
     default 18 kN/m^3) above it. The defaults used are reported and recorded on the design result. Footings count
     toward the governing demand/capacity ratio.
 
+    Beam deflections are checked with the first-order results of the gravity load patterns (ACI 318-25 §24.2) and the
+    settings of ``Project.design_preferences`` (``set_deflection_preferences``); a setting that is not stated takes its
+    reported default.
+
     The result is stored on the project under ``design_case_id`` and
     :func:`validate_design` is run immediately so the agent never sees
     an unvalidated design.
@@ -245,7 +256,7 @@ def run_design(
         )
 
     try:
-        from aci318.adapters import design_from_core  # local import
+        from aci318.adapters import BeamDeflectionInputs, design_from_core  # local import
     except Exception as exc:  # pragma: no cover - environment guard
         return ToolResult.failure(
             "run_design",
@@ -279,6 +290,7 @@ def run_design(
         soil_unit_weight = defaults.SOIL_UNIT_WEIGHT.in_units(units)
         applied.append(defaults.SOIL_UNIT_WEIGHT.record(model_units=units))
     service, used, missing, reason = _footing_service(project, check.referenced_rsa_case_ids)
+    deflection, deflection_defaults = deflection_settings(project)
 
     try:
         design_res, detail_res = design_from_core(
@@ -290,6 +302,7 @@ def run_design(
             service_analysis_results=service or None,
             soil_depth=soil_depth if service else None,
             soil_unit_weight=soil_unit_weight if service else None,
+            deflection_inputs=BeamDeflectionInputs(case_results=check.service_cases, **deflection),
         )
     except Exception as exc:
         return ToolResult.failure(
@@ -324,7 +337,7 @@ def run_design(
         foundation_defaults = applied if service else []
         seen_defaults = set()
         merged_defaults = []
-        for d in model_defaults + foundation_defaults:
+        for d in model_defaults + foundation_defaults + deflection_defaults:
             key = (d.name, d.applies_to)
             if key not in seen_defaults:
                 seen_defaults.add(key)
@@ -377,6 +390,7 @@ def run_design(
             "n_element_results": len(design_res.element_results),
             "n_detailing_results": len(detail_res.element_results),
             "foundations": foundations,
+            "deflection": deflection_summary(design_res, deflection, deflection_defaults),
             "analysis_basis": analysis_basis,
             **({"warnings": basis_warnings} if basis_warnings else {}),
         },
@@ -610,8 +624,8 @@ def inspect_design_results(
     """Return a structured summary of a design case for the agent: the governing summary of the whole design and at
     most ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``), largest governing DCR first, selected by
     ``element_ids``, ``stories``, and ``member_types`` (``result_filters``). The ``filter`` record counts the members
-    left out, and the failing ones among them. A beam also has its ``flexure`` rows: top and bottom steel at its start,
-    in its span and at its end."""
+    left out, and the failing ones among them. A beam also has its ``flexure`` rows, top and bottom steel at its start,
+    in its span and at its end, and the ``deflection`` of its span."""
     if project is None or not getattr(project, "design_results", None):
         return ToolResult.failure(
             "inspect_design_results",
@@ -649,6 +663,8 @@ def inspect_design_results(
         }
         if elem_des.beam_flexure:
             entry["flexure"] = _beam_flexure_rows(elem_des.beam_flexure)
+        if elem_des.deflection is not None:
+            entry["deflection"] = deflection_entry(elem_des.deflection)
         # Footings are sized by run_design: their plan dimensions and thickness, model length unit
         dims = [getattr(elem_des, name, None) for name in ("_length_in", "_width_in", "_thickness_in")]
         if entry["member_type"] == "footing" and to_model is not None and all(d is not None for d in dims):
@@ -673,6 +689,7 @@ def inspect_design_results(
             "design_code": getattr(design_res, "design_code", None),
             **governing_frame_summary(design_res),
             "flexure_columns": list(FLEXURE_COLUMNS),
+            "deflection_columns": {"limits": list(DEFLECTION_COLUMNS), "levels": list(DEFLECTION_LEVEL_COLUMNS)},
             "elements": {eid: {**elements[eid], "story": index[eid][1]} for eid in kept},
             "filter": record,
         },
