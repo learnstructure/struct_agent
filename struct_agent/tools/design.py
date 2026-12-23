@@ -615,7 +615,8 @@ def _beam_bar_rows(layout: Any) -> list[dict[str, Any]]:
     """Longitudinal bars of a beam with their positions from its start node, in the units of the detailing result."""
     return [
         {"mark": b.mark, "face": face, "bar_size": b.size, "quantity": b.count, "start": b.start, "end": b.end,
-         "through_start": b.through_start, "through_end": b.through_end}
+         "through_start": b.through_start, "through_end": b.through_end,
+         **{name: value for name, value in (("start_cutoff", b.start_cutoff), ("end_cutoff", b.end_cutoff)) if value}}
         for face, layers in (("top", layout.top_layers), ("bottom", layout.bottom_layers))
         for layer in layers for b in layer.bars if b.start is not None
     ]

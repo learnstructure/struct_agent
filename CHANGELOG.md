@@ -6,6 +6,19 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed — C38 Part 0 (D26), 23 December 2026 (cantilever on a girder)
+
+- `run_design`: the deflection limits of a cantilever on a girder without a column use the clear projection from the face
+  of the girder (`aci318`). Limits become smaller.
+
+### Changed — C38 (D26), 23 December 2026 (top bars of special moment frames, grade of the reinforcement)
+
+- `run_design`: additional top bars of special moment frame beams become longer, because the moments of a beam that yields at
+  both column faces also set their cutoff. The notes of the design name the governing diagram. Rules by grade treat
+  420 MPa as Grade 60 and a steel between two grades as the higher one.
+- `inspect_detailing_results`: `beam_bars` have `start_cutoff` and `end_cutoff` for these bars.
+- Tests: `tests/test_c38.py`.
+
 ### Fixed — C37b Part 0 (D26), 23 December 2026 (partitions in the deflection check)
 
 - `run_design` no longer needs a result of a partition pattern for the beam deflections, and the pattern is no longer a

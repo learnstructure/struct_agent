@@ -1232,7 +1232,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_detailing_results",
-            "description": "Inspect structural detailing results: the total reinforcement weight, the number of schedule lines, and the weight by bar size of the project, and the bar bending schedule (BBS) of the members and footings (largest design DCR first, filtered by member, story, and type). Each beam has beam_bars: its top and bottom bars with their start and end measured from its start node, and whether they run on through the joint. An additional top bar over an interior joint is one bar listed in both beams and once in the schedule.",
+            "description": "Inspect structural detailing results: the total reinforcement weight, the number of schedule lines, and the weight by bar size of the project, and the bar bending schedule (BBS) of the members and footings (largest design DCR first, filtered by member, story, and type). Each beam has beam_bars: its top and bottom bars with their start and end measured from its start node, and whether they run on through the joint. In special moment frames start_cutoff and end_cutoff name the diagram that sets where an additional top bar ends: moment_envelope or probable_moments. An additional top bar over an interior joint is one bar listed in both beams and once in the schedule.",
             "parameters": {
                 "type": "object",
                 "properties": {
