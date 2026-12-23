@@ -6,6 +6,20 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C36, 22 December 2026 (beam top and bottom reinforcement)
+
+- `run_design` returns `not_checked`: the provisions the design does not cover (development, anchorage and splices of
+  the beam bars, slab bars in the effective flange). The summary of `inspect_design_results` has it too.
+- `inspect_design_results`: each beam has `flexure` rows with the top and bottom steel at its start, in its span and
+  at its end. `flexure_columns` names the columns.
+- `inspect_detailing_results`: each beam has `beam_bars`, its bars in both faces with their start and end positions.
+- `evaluate_combination` keeps the opposite spectral branch of each combination in
+  `ElementResult.reversed_spectral_forces` (struct_core). Columns magnified per ACI 318-25 §6.6.4.5 drop it, because
+  the member magnifier is computed for one branch.
+- Tool descriptions, the design prompt and the README state the new outputs and that `not_checked` is never a pass.
+- Tests: `tests/test_c36.py`. The archived DCR of `tests/test_c28.py` changes from 0.9982 to 0.9951, because the
+  strength of a beam section now counts its compression bars.
+
 ### Added — D27 M11, 22 December 2026 (tools for the seismic definitions of the studio)
 
 - `fill_seismic_definition_from_criteria(definition_kind, definition_id)`: replaces the seismic parameters of one ELF

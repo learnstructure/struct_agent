@@ -80,7 +80,11 @@ def test_explicit_elf_matches_archived_analysis_and_design():
     assert [row.stability_coefficient for row in rows] == pytest.approx(
         [.008676120012203307, .00942491647162918, .0052318168982890025], rel=1e-9)
     assert run_design(project, design_case_id="d").ok
-    assert project.design_results["d"].governing_dcr == pytest.approx(.9982074174019667, rel=1e-9)
+    # Beam B_2_3, 5 #4 top bars at its start for 1012.4 kip-in. Until C36 its strength left out the bottom bars, which
+    # lie in the compression zone (1014.2 kip-in, DCR 0.9982); with them it is 1017.4 kip-in.
+    governing = project.design_results["d"].element_results["B_2_3"].flexure
+    assert (governing.location, governing.face, governing.mu) == ("start", "top", pytest.approx(1012.4, abs=0.1))
+    assert project.design_results["d"].governing_dcr == governing.dcr == pytest.approx(.9950872871255518, rel=1e-9)
 
 
 def test_current_model_controls_verification_and_reset():

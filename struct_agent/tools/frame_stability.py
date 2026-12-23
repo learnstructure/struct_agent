@@ -313,7 +313,8 @@ def magnify_member_curvature(
                     s_idx = story_of_column[eid]
                     if ratio > worst_ratio.get(s_idx, (0.0, None))[0]:
                         worst_ratio[s_idx] = (ratio, eid)
-            new_elements[eid] = er.model_copy(update={"forces": new_stations})
+            # The opposite spectral branch is not magnified here, and column design does not read it
+            new_elements[eid] = er.model_copy(update={"forces": new_stations, "reversed_spectral_forces": {}})
         magnified = _element_forces_differ(first.element_results, new_elements)
         out.append(comb_res.model_copy(update={"element_results": new_elements, "moment_magnified": magnified}))
 

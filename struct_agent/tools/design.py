@@ -503,6 +503,7 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         "foundation_governing_dcr": max(footings) if footings else None,
         "procedural_findings": procedural_findings,
         "failing_system_checks": failing_system_checks,
+        "not_checked": [n.model_dump(exclude_defaults=True) for n in design_res.not_checked],
         "notes": notes,
     }
     if not frame and not footings:
@@ -574,6 +575,30 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
     return summary
 
 
+# One row per location and face, so that 50 beams stay within the size limit of a tool result
+FLEXURE_COLUMNS = ("location", "face", "required_steel_area", "provided_steel_area", "mu", "phi_mn", "dcr", "passed")
+
+
+def _beam_flexure_rows(entries: Any) -> list[list[Any]]:
+    """Top and bottom steel of a beam at its start, in its span and at its end (``FLEXURE_COLUMNS``), in the units of
+    the design result."""
+    return [
+        [e.location, e.face, round(e.required_steel_area, 3), round(e.provided_steel_area, 3), round(e.mu, 1),
+         round(e.phi_mn, 1), round(e.dcr, 3), e.passed]
+        for e in entries
+    ]
+
+
+def _beam_bar_rows(layout: Any) -> list[dict[str, Any]]:
+    """Longitudinal bars of a beam with their positions from its start node, in the units of the detailing result."""
+    return [
+        {"mark": b.mark, "face": face, "bar_size": b.size, "quantity": b.count, "start": b.start, "end": b.end,
+         "through_start": b.through_start, "through_end": b.through_end}
+        for face, layers in (("top", layout.top_layers), ("bottom", layout.bottom_layers))
+        for layer in layers for b in layer.bars if b.start is not None
+    ]
+
+
 def inspect_design_results(
     project: Any,
     design_case_id: str,
@@ -585,7 +610,8 @@ def inspect_design_results(
     """Return a structured summary of a design case for the agent: the governing summary of the whole design and at
     most ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``), largest governing DCR first, selected by
     ``element_ids``, ``stories``, and ``member_types`` (``result_filters``). The ``filter`` record counts the members
-    left out, and the failing ones among them."""
+    left out, and the failing ones among them. A beam also has its ``flexure`` rows: top and bottom steel at its start,
+    in its span and at its end."""
     if project is None or not getattr(project, "design_results", None):
         return ToolResult.failure(
             "inspect_design_results",
@@ -621,6 +647,8 @@ def inspect_design_results(
             "remedy": _remedy_dict(getattr(elem_des, "remedy", None)),
             "passed": bool(getattr(elem_des, "passed", False)),
         }
+        if elem_des.beam_flexure:
+            entry["flexure"] = _beam_flexure_rows(elem_des.beam_flexure)
         # Footings are sized by run_design: their plan dimensions and thickness, model length unit
         dims = [getattr(elem_des, name, None) for name in ("_length_in", "_width_in", "_thickness_in")]
         if entry["member_type"] == "footing" and to_model is not None and all(d is not None for d in dims):
@@ -644,6 +672,7 @@ def inspect_design_results(
             "design_case_id": design_case_id,
             "design_code": getattr(design_res, "design_code", None),
             **governing_frame_summary(design_res),
+            "flexure_columns": list(FLEXURE_COLUMNS),
             "elements": {eid: {**elements[eid], "story": index[eid][1]} for eid in kept},
             "filter": record,
         },
@@ -663,7 +692,7 @@ def inspect_detailing_results(
     ``defaults.INSPECTOR_MAX_ITEMS``), selected by ``element_ids``, ``stories``, and ``member_types``
     (``result_filters``), largest governing DCR of the same design case first. The project schedule is the members'
     schedules put together (aci318 builds it so), so the members' lines carry all of it; the ``filter`` record counts
-    the members left out."""
+    the members left out. A beam also has its ``beam_bars``: the longitudinal bars of both faces with their positions."""
     if project is None or not getattr(project, "detailing_results", None):
         return ToolResult.failure(
             "inspect_detailing_results",
@@ -703,6 +732,9 @@ def inspect_detailing_results(
                        "total_length": i.total_length, "weight": i.weight, "shape_code": i.shape_code,
                        "location": i.location} for i in sched.items],
         }
+        beam_bars = _beam_bar_rows(elem_det.bar_layout)
+        if beam_bars:
+            elements[str(elem_id)]["beam_bars"] = beam_bars
 
     from .result_filters import filter_refusal, member_index, select_members
 
