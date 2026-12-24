@@ -6,6 +6,15 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C40e (D26), 24 December 2026 (unstable models, top bars of divided spans)
+
+- **Every tool that runs an analysis refuses an unstable model** with the new error type `unstable_model`. The message names the joint and the direction, and no
+  result is stored. A missing mass keeps its own error, and an unstable model no longer suggests one. The tool descriptions and the prompt name the
+  error type.
+- Designs change as listed in the changelog of `aci318`: the top bars and the check ln ≥ 4d of a span with several elements are those of the
+  undivided beam.
+- Tests: `tests/test_c40e.py`.
+
 ### Changed — C40d (D26), 23 December 2026
 
 - `run_design` gives the current first-order result of every gravity load pattern, now also of fluid patterns, to `aci318` once, for the

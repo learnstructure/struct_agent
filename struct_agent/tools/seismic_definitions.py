@@ -145,7 +145,7 @@ def fill_seismic_definition_from_criteria(project: Any, definition_kind: str, de
     except _Refused as exc:
         return refuse(exc.error_type, str(exc))
     except GeneratedLoadsRefused as exc:
-        return refuse("generated_loads_refused", str(exc))
+        return refuse(exc.error_type, str(exc))
     except ValueError as exc:
         return refuse("missing_input" if "is not set" in str(exc) else "invalid_input", str(exc))
     what = f"{definition_kind.replace('_', ' ')} {did!r}"

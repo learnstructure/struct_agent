@@ -46,7 +46,8 @@ _ELF_PATTERN_LIST_DESC = (
 _VALIDATION_DESC = (
     "It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an "
     "error the analysis does not read (e.g. a group, a story name, a design-only section input) is reported in "
-    "warnings and the analysis runs."
+    "warnings and the analysis runs. A model that can move without resistance is refused with the error type "
+    "'unstable_model', which names a joint and the direction."
 )
 
 # Defaults named in the descriptions, built from the values the tools apply (unit_text), never written by hand
@@ -1104,7 +1105,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_analysis",
-            "description": "Execute finite element analysis (static forces or eigenvalue modal analysis) via fem2d or fem3d. It runs validate_model first: an error in what the analysis reads refuses it, with the validation's messages; an error the analysis does not read (e.g. a group, a story name, a design-only section input) is reported in warnings and the analysis runs. A static analysis first recomputes the generated loads (member self-weight, ELF story forces) from the current model and reports them in generated_loads (W, V, Cs, T per ELF pattern).",
+            "description": "Execute finite element analysis (static forces or eigenvalue modal analysis) via fem2d or fem3d. " + _VALIDATION_DESC + " A static analysis first recomputes the generated loads (member self-weight, ELF story forces) from the current model and reports them in generated_loads (W, V, Cs, T per ELF pattern).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1273,7 +1274,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_detailing_results",
-            "description": "Inspect structural detailing results: the total reinforcement weight, the number of schedule lines, and the weight by bar size of the project, and the bar bending schedule (BBS) of the members and footings (largest design DCR first, filtered by member, story, and type). Each beam has beam_bars: its top and bottom bars with their start and end measured from its start node, and whether they run on through the joint. start_cutoff and end_cutoff name what sets where an additional top bar ends: moment_envelope, probable_moments (special moment frames) or development_length. For the members named in element_ids, anchorage lists the required and available length of each bar group at each place (columns named in anchorage_columns): hooks and straight bars of beams, the lap splice of a column, and the bars of a column in its footing, listed with the footing. An additional top bar over an interior joint is one bar listed in both beams and once in the schedule.",
+            "description": "Inspect structural detailing results: the total reinforcement weight, the number of schedule lines, and the weight by bar size of the project, and the bar bending schedule (BBS) of the members and footings (largest design DCR first, filtered by member, story, and type). Each beam has beam_bars: its top and bottom bars with their start and end measured from its start node, and whether they run on through the joint. start_cutoff and end_cutoff name what sets where an additional top bar ends: moment_envelope, probable_moments (special moment frames) or development_length. For the members named in element_ids, anchorage lists the required and available length of each bar group at each place (columns named in anchorage_columns): hooks and straight bars of beams, the lap splice of a column, and the bars of a column in its footing, listed with the footing. An additional top bar over a support is one bar: it is listed in every beam in which it lies, and once in the schedule.",
             "parameters": {
                 "type": "object",
                 "properties": {

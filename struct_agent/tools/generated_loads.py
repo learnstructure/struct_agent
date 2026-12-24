@@ -33,6 +33,14 @@ ELF_STATED_SELECTION = "ASCE 7-22 §12.7.2 selection stated on the pattern"
 class GeneratedLoadsRefused(ValueError):
     """A generated pattern that the run solves cannot be recomputed; the message says why and what to do."""
 
+    error_type = "generated_loads_refused"  # of the tool's failure
+
+
+class UnstableModalCase(GeneratedLoadsRefused):
+    """The modal case that gives the ELF period cannot run, because the model can move without resistance."""
+
+    error_type = "unstable_model"
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Shared pieces of the generation (apply_seismic_loads) and the recomputation
@@ -105,9 +113,10 @@ def modal_periods(work: Any, modal_case_id: str) -> Dict[str, Tuple[float, int]]
         mass_source=None,
     )
     if not res.ok:
-        raise GeneratedLoadsRefused(
+        refusal = UnstableModalCase if res.error.error_type == UnstableModalCase.error_type else GeneratedLoadsRefused
+        raise refusal(
             f"The modal case {modal_case_id!r} that gives the ELF period could not be run: "
-            f"{res.error.message if res.error else res}"
+            f"{res.error.message}"
         )
     modes = work.analysis_results[key].modal_result.modes
     out: Dict[str, Tuple[float, int]] = {}
@@ -544,8 +553,8 @@ def attach_elf_summaries(project: Any, report: Dict[str, Any], results: Iterable
                 res.elf_summary = summary.model_copy()
 
 
-def refused_result(tool_name: str, exc: Exception) -> Any:
+def refused_result(tool_name: str, exc: GeneratedLoadsRefused) -> Any:
     """The ToolResult of a run that ``recompute_generated_loads`` refused."""
     from .base import AgentError, ToolResult
 
-    return ToolResult.failure(tool_name, AgentError(error_type="generated_loads_refused", message=str(exc)))
+    return ToolResult.failure(tool_name, AgentError(error_type=exc.error_type, message=str(exc)))

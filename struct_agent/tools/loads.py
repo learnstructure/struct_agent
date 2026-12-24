@@ -328,6 +328,7 @@ def apply_seismic_loads(
 
     from .generated_loads import (
         GeneratedLoadsRefused,
+        UnstableModalCase,
         check_mass_source_id,
         elf_mass_source,
         generate_elf_direction,
@@ -431,6 +432,8 @@ def apply_seismic_loads(
                 eccentricity_ratio=eff_ecc if include_torsion else None, modal=modal, messages=gen_messages,
                 existing_loads=existing_loads,
             )
+    except UnstableModalCase as exc:
+        return refuse(str(exc), exc.error_type)
     except GeneratedLoadsRefused as exc:
         return refuse(str(exc))
     except Exception as exc:

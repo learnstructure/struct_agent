@@ -32,7 +32,8 @@ from struct_core import (
 )
 from ..validation.analysis import validate_analysis
 from ..validation.model import check_model_for_analysis
-from .analysis import _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal
+from .analysis import (
+    _detect_solver, modal_participation, shear_deformation_use, shell_model_refusal, unstable_model_failure)
 from .base import AgentError, ToolResult, rounded_copy
 from .model_state import DYNAMIC, new_results, stamp_results
 from .rsa_results import build_rsa_run_summary, rsa_drift_check_status
@@ -726,9 +727,12 @@ def run_time_history(
     structure.number_dofs()
     structure.apply_boundary_conditions()
 
-    from structdyn import MDF
+    from structdyn import MDF, UnstableModelError
     # Lumped mass, consistent with run_analysis (modal) and run_response_spectrum
-    mdf = MDF.from_fem(structure, zeta=damping_ratio, n_modes=n_modes_damping, lumped=True)
+    try:
+        mdf = MDF.from_fem(structure, zeta=damping_ratio, n_modes=n_modes_damping, lumped=True)
+    except UnstableModelError as exc:
+        return unstable_model_failure("run_time_history", exc)
 
     if np.max(np.abs(mdf.M)) < 1e-12:
         return ToolResult.failure(
@@ -1616,7 +1620,7 @@ def run_response_spectrum(
                     ),
                 )
         except Exception as exc:
-            return ToolResult.failure(
+            return unstable_model_failure("run_response_spectrum", exc) or ToolResult.failure(
                 "run_response_spectrum",
                 AgentError(
                     error_type="adapter_failure",
@@ -1821,7 +1825,7 @@ def run_response_spectrum(
         except Exception as exc:
             err_msg = str(exc)
             err_type = "zero_mass" if "zero mass" in err_msg.lower() else "rsa_execution_failed"
-            return ToolResult.failure(
+            return unstable_model_failure("run_response_spectrum", exc) or ToolResult.failure(
                 "run_response_spectrum",
                 AgentError(
                     error_type=err_type,

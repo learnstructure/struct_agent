@@ -83,7 +83,8 @@ def _rows(project, beam):
 
 def test_the_design_and_the_tools_state_the_diagram_of_every_cutoff():
     split = " ".join(_special_frame(True).design_results["D"].notes)
-    assert "All top bars run through beam(s) B1, B2" in split and "end at the longer" not in split
+    assert "The probable moments set the cutoff of the additional top bars in beam(s) A (end), B1 (start), B2 (end)." in split
+    assert "All top bars run through" not in split      # as in the undivided bay (C40e)
     project = _special_frame(False)
     notes = " ".join(project.design_results["D"].notes)
     assert "(0.9 - 0.2 S_DS) D = 0.7 D" in notes and "partial loads are left out" in notes

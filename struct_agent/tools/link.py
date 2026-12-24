@@ -663,7 +663,7 @@ def verify_with_csi(
             ),
         )
 
-    from .analysis import shell_model_refusal
+    from .analysis import shell_model_refusal, unstable_model_failure
 
     refusal = shell_model_refusal("verify_with_csi", project)
     if refusal is not None:
@@ -865,12 +865,12 @@ def verify_with_csi(
             )
             eco_res = {k: r for k, r in eco_res.items() if k not in mass_not_comparable}
         except Exception as exc:
-            return ToolResult.failure(
+            return unstable_model_failure("verify_with_csi", exc) or ToolResult.failure(
                 "verify_with_csi",
                 AgentError(
                     error_type="solver_failure",
                     message=f"Ecosystem rerun failed before {prog_label} comparison: {exc}",
-                    possible_causes=["Unstable model or invalid boundary conditions/loads"],
+                    possible_causes=["Invalid loads or analysis cases"],
                 ),
             )
 

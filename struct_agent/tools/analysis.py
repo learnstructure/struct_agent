@@ -40,6 +40,24 @@ def shell_model_refusal(tool_name: str, project: Any) -> Optional[ToolResult]:
     )
 
 
+def unstable_model_failure(tool_name: str, exc: Exception) -> Optional[ToolResult]:
+    """The failure of an analysis whose model can move without resistance (``structdyn.UnstableModelError`` of the
+    solvers, which names the joint and the direction), else None."""
+    from structdyn import UnstableModelError
+
+    if not isinstance(exc, UnstableModelError):
+        return None
+    return ToolResult.failure(tool_name, AgentError(
+        error_type="unstable_model",
+        message=str(exc),
+        possible_causes=[
+            "A support is missing or leaves a direction free (a 3D model needs supports against all six rigid movements)",
+            "End releases or hinges leave a member, a story, or a joint without resistance",
+            "A part of the model is not connected to the rest",
+        ],
+    ))
+
+
 def _detect_solver(project: Any, analysis_type: str = "static") -> str:
     """Detect whether a model requires fem2d or fem3d."""
     model = getattr(project, "model", None)
@@ -372,12 +390,11 @@ def analyse_validated_model(
                 res_lc = _solve_single_case(project, resolved_solver, lc.id)
                 case_results[lc.id] = res_lc
             except Exception as exc:
-                return ToolResult.failure(
+                return unstable_model_failure("run_analysis", exc) or ToolResult.failure(
                     "run_analysis",
                     AgentError(
                         error_type="solver_failure",
                         message=f"{resolved_solver} solver failed on case {lc.id!r}: {exc}",
-                        possible_causes=["Zero-stiffness mechanism or unstable support"],
                     ),
                 )
 
@@ -508,10 +525,7 @@ def analyse_validated_model(
                     AgentError(
                         error_type="solver_failure",
                         message=f"{resolved_solver} mass matrix is zero. Assign material density (rho) or nodal lumped mass.",
-                        possible_causes=[
-                            "Mass matrix is singular (no mass or density assigned to elements/nodes)",
-                            "Unconstrained rigid-body mechanism",
-                        ],
+                        possible_causes=["No mass or density is assigned to elements or nodes"],
                     ),
                 )
 
@@ -520,15 +534,12 @@ def analyse_validated_model(
                 analysis_notes.append(cap_note)
             omega, phi = mdf.modal.modal_analysis(n_modes=n_calc)
         except Exception as exc:
-            return ToolResult.failure(
+            return unstable_model_failure("run_analysis", exc) or ToolResult.failure(
                 "run_analysis",
                 AgentError(
                     error_type="solver_failure",
                     message=f"{resolved_solver} modal analysis failed: {exc}",
-                    possible_causes=[
-                        "Mass matrix is singular (no mass or density assigned to elements/nodes)",
-                        "Unconstrained rigid-body mechanism",
-                    ],
+                    possible_causes=["Mass matrix is singular (no mass or density assigned to elements/nodes)"],
                 ),
             )
 
