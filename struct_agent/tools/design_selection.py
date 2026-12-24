@@ -59,12 +59,14 @@ class RequiredAnalysis:
     case_id: Optional[str]
     paired_case_id: Optional[str]
     status: Literal["missing", "stale"]
+    reason: str  # why a stale result is stale; empty for a missing one
 
     def instruction(self) -> str:
+        status = f"{self.status} ({self.reason})" if self.reason else self.status
         if self.kind == "static":
-            return f"{self.status}: run_analysis"
+            return f"{status}: run_analysis"
         pair = "" if self.paired_case_id is None else f", paired_case_id={self.paired_case_id!r}"
-        return f"{self.status}: run_response_spectrum(analysis_case_id={self.case_id!r}{pair})"
+        return f"{status}: run_response_spectrum(analysis_case_id={self.case_id!r}{pair})"
 
 
 @dataclass(frozen=True)
@@ -290,7 +292,7 @@ def resolve_selected_combinations(
         return None, [], set(), (), AgentError(error_type="invalid_input", message=str(exc))
     if required:
         msg = "Cannot evaluate selected design combinations. Required analyses: " + "; ".join(
-            r.instruction() for r in required
+            dict.fromkeys(r.instruction() for r in required)
         )
         return None, [], set(), tuple(required), AgentError(error_type="invalid_input", message=msg)
 

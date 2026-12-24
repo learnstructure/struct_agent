@@ -6,6 +6,21 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C40f (D26), 24 December 2026 (stations at the member loads, footings under a response spectrum)
+
+- **Response spectrum and time history results have the stations of the static results**, with one at every member load. The tools have no new parameter.
+- **Stamps: the loads are no longer a part of what all analyses share.** The part `loads` holds the loads that a run reads, and the part `stations` the stations of the member
+  forces. A new magnitude of a load stales the results of its own pattern (`loads_changed`); before, it staled every result. A member load that is added, moved or removed
+  stales every result with member forces (`load_positions_changed`), but no modal result. The design still depends on the whole model. Results of earlier versions
+  are stale: run them again.
+- The refusal of `run_design` and `inspect_analysis_results` states why a result is stale. `RequiredAnalysis.reason` holds it.
+- **The service combinations with -E give the footings their least axial load.** The hand-made result `..._least_axial` is removed. Both have the same vertical reactions.
+- **`run_time_history` of a 3D model holds the response to the ground motion alone** (found in the review). Before, the loads of all patterns acted too, suddenly at the
+  start: a column of a test frame had 336 kN under a ground motion of 1e-9 g. 2D models were right.
+- Combinations pass the vertical axis of the model to `superpose_results`, so -E no longer reduces the horizontal reaction fy of 3D models.
+- Designs change as listed in the changelog of `aci318`.
+- Tests: `tests/test_c40f.py`.
+
 ### Changed — C40e (D26), 24 December 2026 (unstable models, top bars of divided spans)
 
 - **Every tool that runs an analysis refuses an unstable model** with the new error type `unstable_model`. The message names the joint and the direction, and no

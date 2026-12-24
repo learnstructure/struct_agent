@@ -116,11 +116,11 @@ def _missing_sources(project: Any, keys: _ServiceKeys) -> list[str]:
 
 def _service_results(project: Any, keys: _ServiceKeys) -> tuple[list, set[str]]:
     """Service-level results for the footing bearing check (ACI 318-25 R13.2.6.1): the ASCE 7-22 §2.4 (ASD)
-    combinations superposed from the stored load-pattern results under ``keys`` (``service_result_keys``). A
-    response-spectrum direction (sign-less, with its support reactions) enters as +-0.7|E| on each reaction component
-    independently: one result adds it to every component, a second subtracts it from the vertical reaction (the least
-    axial load with the largest moment). Return the results and the keys actually superposed
-    after _missing_sources has verified the full set."""
+    combinations superposed from the stored load-pattern results under ``keys`` (``service_result_keys``). A response
+    spectrum direction has no sign: the combinations with +E and those with -E give the largest and the least vertical
+    reaction (``superpose_results``). Return the results and the keys actually superposed after _missing_sources has
+    verified the full set."""
+    from struct_core import vertical_axis
     from struct_core.analysis_result.superposition import superpose_results
     from struct_load import LoadGenerator
 
@@ -151,36 +151,10 @@ def _service_results(project: Any, keys: _ServiceKeys) -> tuple[list, set[str]]:
     for combination in combinations:
         factors = {f.case_id: f.factor for f in combination.factors}
         spectral_ids = [c for c in factors if c in keys.spectral]
-        if any(factors[c] < 0 for c in spectral_ids):
-            continue
         used.update(str(keys[c]) for c in factors)
-        sup = superpose_results(case_results=sources, factors=factors, output_case_id=combination.id,
-                                spectral_case_ids=spectral_ids)
-        results.append(sup)
-        if spectral_ids:
-            vert = "fz" if getattr(getattr(project, "model", None), "dimension", "") == "3D" or any(abs(n.z) > 1e-9 for n in project.model.nodes) else "fy"
-            results.append(_least_axial(sup, sources, factors, spectral_ids, vert))
+        results.append(superpose_results(case_results=sources, factors=factors, output_case_id=combination.id,
+                                         vertical_axis=vertical_axis(model), spectral_case_ids=spectral_ids))
     return results, used
-
-
-def _least_axial(combined: Any, sources: dict, factors: dict, spectral_ids: list, vertical: str) -> Any:
-    """``combined`` (gravity +|E| on every component) with the vertical reaction G - |0.7 E| instead."""
-    out = combined.model_copy(deep=True)
-    out.analysis_case_id = f"{combined.analysis_case_id}_least_axial"
-    for nid, nr in out.node_results.items():
-        if nr.reaction is None:
-            continue
-        static = sum(f * getattr(_reaction(sources[c], nid), vertical, 0.0)
-                     for c, f in factors.items() if c not in spectral_ids and _reaction(sources[c], nid) is not None)
-        peak = sum(abs(f * getattr(_reaction(sources[c], nid), vertical, 0.0))
-                   for c, f in factors.items() if c in spectral_ids and _reaction(sources[c], nid) is not None)
-        setattr(nr.reaction, vertical, static - peak if static >= 0.0 else static + peak)
-    return out
-
-
-def _reaction(result: Any, node_id: Any) -> Any:
-    nr = result.node_results.get(node_id) or result.node_results.get(str(node_id))
-    return getattr(nr, "reaction", None)
 
 
 def _repeat_spectrum(model: Any, rsa_ids: tuple[str, ...]) -> str:

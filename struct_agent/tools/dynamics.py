@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from struct_core import (
@@ -120,8 +120,11 @@ MIN_MASS_PARTICIPATION = 0.90
 _STATION_COMPONENTS = {6: ("P", "V2", "M3"), 12: ("P", "V2", "V3", "T", "M2", "M3")}
 
 
-def _envelope_element_result(eid: Any, f_local: np.ndarray, *, signed: bool) -> ElementResult:
-    """Envelope of member internal forces at STANDARD_STATIONS from local end forces.
+def _envelope_element_result(
+    eid: Any, f_local: np.ndarray, stations: Sequence[float], *, signed: bool
+) -> ElementResult:
+    """Envelope of member internal forces at ``stations`` (``struct_core.analysis_result.member_stations``, those of
+    the static results) from local end forces.
 
     Dynamic responses carry no member loads, so internal-force diagrams are linear between the
     ends: at station s the action is (1 - s)(-f_i) + s f_j. ``f_local`` has shape (n_dofs,) or
@@ -132,32 +135,30 @@ def _envelope_element_result(eid: Any, f_local: np.ndarray, *, signed: bool) -> 
     The envelope holds magnitudes, so the sense of the axial force is unknown: ``combination_forces``
     carries the peak profile once as compression and once as tension, and design checks both.
     """
-    from struct_core.analysis_result import STANDARD_STATIONS
-
     f = np.asarray(f_local, dtype=float)
     f = f.reshape(f.shape[0], -1)
     n = f.shape[0] // 2
     names = _STATION_COMPONENTS[f.shape[0]]
-    stations = []
-    for s in STANDARD_STATIONS:
+    forces = []
+    for s in stations:
         if signed:
             values = np.max(np.abs((1.0 - s) * (-f[:n]) + s * f[n:]), axis=1)
         else:
             values = np.max((1.0 - s) * np.abs(f[:n]) + s * np.abs(f[n:]), axis=1)
-        stations.append(BeamSectionForce(station=s, **{c: float(v) for c, v in zip(names, values)}))
-    compression = [st.model_copy(update={"P": -st.P}) for st in stations]
+        forces.append(BeamSectionForce(station=s, **{c: float(v) for c, v in zip(names, values)}))
+    compression = [st.model_copy(update={"P": -st.P}) for st in forces]
     return ElementResult(
         element_id=eid,
-        forces=stations,
-        combination_forces={"peak_tension": stations, "peak_compression": compression},
-        max_axial=max(st.P for st in stations),
-        max_moment=max(max(st.M2, st.M3) for st in stations),
-        max_shear=max(max(st.V2, st.V3) for st in stations),
+        forces=forces,
+        combination_forces={"peak_tension": forces, "peak_compression": compression},
+        max_axial=max(st.P for st in forces),
+        max_moment=max(max(st.M2, st.M3) for st in forces),
+        max_shear=max(max(st.V2, st.V3) for st in forces),
     )
 
 
 def _rsa_element_results(structure: Any, forces: Dict[Any, List[float]]) -> Dict[str, ElementResult]:
-    """Convert sign-less CQC/SRSS element end forces into ElementResults at STANDARD_STATIONS."""
+    """Convert sign-less CQC/SRSS element end forces into ElementResults at the stations of the model."""
     element_results: Dict[str, ElementResult] = {}
     for eid in structure.elements:
         f_el = forces.get(eid)
@@ -165,7 +166,8 @@ def _rsa_element_results(structure: Any, forces: Dict[Any, List[float]]) -> Dict
             f_el = forces.get(int(eid) if str(eid).isdigit() else eid)
         if f_el is None:
             continue
-        element_results[str(eid)] = _envelope_element_result(eid, np.asarray(f_el, dtype=float), signed=False)
+        element_results[str(eid)] = _envelope_element_result(
+            eid, np.asarray(f_el, dtype=float), structure.member_stations[eid], signed=False)
     return element_results
 
 
@@ -685,7 +687,7 @@ def run_time_history(
     if isinstance(warnings, ToolResult):
         return warnings
 
-    # Resolve the mass source and build the structure.
+    # Resolve the mass source and build the structure, without loads: the ground motion is the only load of this run.
     from .analysis_cases import resolve_dynamic_mass_source
 
     try:
@@ -704,6 +706,7 @@ def run_time_history(
             from fem2d.adapters import model_from_core as fem2d_model_from_core
             structure = fem2d_model_from_core(
                 project,
+                pattern_id=[],
                 validate=False,  # validated above (P11)
                 include_shear_deformation=include_shear_deformation,
                 mass_source=resolved_ms,
@@ -712,6 +715,7 @@ def run_time_history(
             from fem3d.adapters import model_from_core as fem3d_model_from_core
             structure = fem3d_model_from_core(
                 project,
+                pattern_id=[],
                 include_shear_deformation=include_shear_deformation,
                 mass_source=resolved_ms,
             )
@@ -847,7 +851,7 @@ def run_time_history(
             k = el.local_stiffness()
             u_elem_local = T @ u_elem_g
             f_local = k @ u_elem_local  # (n_elem_dofs, n_t)
-            er = _envelope_element_result(eid, f_local, signed=True)
+            er = _envelope_element_result(eid, f_local, structure.member_stations[eid], signed=True)
             max_structure_moment = max(max_structure_moment, er.max_moment)
             max_structure_shear = max(max_structure_shear, er.max_shear)
             max_structure_axial = max(max_structure_axial, er.max_axial)

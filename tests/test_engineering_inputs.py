@@ -109,14 +109,14 @@ def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     results, _ = _service_results(project, keys)
     service = {r.analysis_case_id: r for r in results}
     up = service["ASD_1.14D+0.7E"].node_results[node].reaction
-    down = service["ASD_1.14D+0.7E_least_axial"].node_results[node].reaction
+    down = service["ASD_1.14D-0.7E"].node_results[node].reaction
     g_sw, g_sdl, ev = dead.node_results[node].reaction, sdl.node_results[node].reaction, e.node_results[node].reaction
     g_fy, g_mz = g_sw.fy + g_sdl.fy, g_sw.mz + g_sdl.mz
     assert g_sdl.fy != 0.0
     assert up.fy == pytest.approx(1.14 * g_fy + 0.7 * ev.fy)
     assert down.fy == pytest.approx(1.14 * g_fy - 0.7 * ev.fy)
-    assert abs(up.mz) == pytest.approx(abs(1.14 * g_mz) + 0.7 * ev.mz)
-    assert not any("-0.7E" in cid for cid in service)
+    for reaction in (up, down):
+        assert abs(reaction.mz) == pytest.approx(abs(1.14 * g_mz) + 0.7 * ev.mz)
     design = run_design(project, design_case_id="D")
     assert design.ok and design.data["foundations"]["designed"]
 

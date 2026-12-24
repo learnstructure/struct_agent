@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from struct_core import AnalysisResult, LoadCombination, cracked_flexural_status
+from struct_core import AnalysisResult, LoadCombination, cracked_flexural_status, vertical_axis
 from struct_core.analysis_result import envelope_results, superpose_results
 
 from .analysis import _dead_and_live_ids
@@ -15,7 +15,7 @@ from .frame_stability import (
     SecondOrderReport, classify_lateral_cases, magnify_member_curvature,
     magnify_sway_cases, static_flexibility,
 )
-from .model_state import _split, is_current, model_fingerprints
+from .model_state import _split, is_current, model_fingerprints, stale_reason_text
 from .modifiers import stiffness_refusal
 
 __all__ = [
@@ -106,9 +106,9 @@ def static_sources(project, needed, fps):
             result = project.analysis_results.get(key)
         if (result is None or result.result_type != "case" or result.run_kind != "static"
                 or str(result.analysis_case_id) != key):
-            required.append(RequiredAnalysis("static", key, None, "missing"))
+            required.append(RequiredAnalysis("static", key, None, "missing", ""))
         elif not is_current(project, result, fps):
-            required.append(RequiredAnalysis("static", key, None, "stale"))
+            required.append(RequiredAnalysis("static", key, None, "stale", stale_reason_text(project, result, fps)))
         else:
             cases[pattern.id] = result
             source_keys.add(str(pattern.id) if pattern.id not in project.analysis_results else pattern.id)
@@ -120,16 +120,16 @@ def _read_rsa_source(project, case, fps, pool, need_flex):
     cid, direction = str(case.id), case.direction
     pair = case.paired_case_id
 
-    def require(status):
+    def require(status, reason=""):
         primary, partner = (pair, cid) if pair is not None and direction == "y" else (cid, pair)
-        return RequiredAnalysis("response_spectrum", primary, partner, status)
+        return RequiredAnalysis("response_spectrum", primary, partner, status, reason)
 
     raw = project.analysis_results.get(cid)
     if (raw is None or str(raw.analysis_case_id) != cid or raw.result_type != "rsa"
             or raw.stored_case_id != cid or raw.paired_case_id is not None or raw.run_kind != "dynamic"):
         return require("missing")
     if not is_current(project, raw, fps):
-        return require("stale")
+        return require("stale", stale_reason_text(project, raw, fps))
     pool.cases[cid] = raw
     pool.source_keys.add(cid)
     if raw.rsa_torsion is None:
@@ -222,10 +222,10 @@ def _expand(combos, pool, reserved):
     return normalized, branch_ids_by_orig, original
 
 
-def _combine_work(cases, work, spectral):
+def _combine_work(cases, work, spectral, axis):
     return [
         superpose_results(cases, {f.case_id: f.factor for f in c.factors}, output_case_id=c.id,
-                          spectral_case_ids=spectral)
+                          vertical_axis=axis, spectral_case_ids=spectral)
         for c in work
     ]
 
@@ -242,7 +242,7 @@ def _magnified(project, pool, scope, reserved):
     return magnified, report
 
 
-def _scaled_part(result, scale, used, reserved):
+def _scaled_part(result, scale, used, reserved, axis):
     key = result.analysis_case_id
     part_id = key
     index = 0
@@ -252,7 +252,7 @@ def _scaled_part(result, scale, used, reserved):
     used.add(part_id)
     if scale == 1 and part_id == key:
         return result
-    scaled = superpose_results({key: result}, {key: scale}, output_case_id=part_id)
+    scaled = superpose_results({key: result}, {key: scale}, output_case_id=part_id, vertical_axis=axis)
     scaled.combination_factors = {part_id: {k: scale * v for k, v in result.combination_factors[key].items()}}
     scaled.moment_magnified = result.moment_magnified
     scaled.story_flexibility = result.story_flexibility
@@ -269,11 +269,12 @@ def _evaluate_linear_leaves(project, linear_combos, pool, magnified, report, sec
             seen.add(c.id)
             unique_combos.append(c)
     work, branch_ids_by_orig, orig_factors = _expand(unique_combos, pool, reserved)
-    first_results = _combine_work(pool.cases, work, pool.spectral)
+    axis = vertical_axis(project.model)
+    first_results = _combine_work(pool.cases, work, pool.spectral, axis)
     if second:
         dead, _ = _dead_and_live_ids(project.model)
         first_by_id = {r.analysis_case_id: r for r in first_results}
-        second_results = _combine_work(magnified, work, pool.spectral) if pool.directions else first_results
+        second_results = _combine_work(magnified, work, pool.spectral, axis) if pool.directions else first_results
         final_results = magnify_member_curvature(
             project, second_results, first_by_id, pool.cases, work, dead, report
         )
@@ -321,19 +322,20 @@ def evaluate_combination_with_sources(
         _evaluate_linear_leaves(project, linear_combos, pool, magnified, report, second, reserved)
         if linear_combos else {}
     )
+    axis = vertical_axis(project.model)
     parts = []
     used = set()
     visible = {}
     for key, combo, factors, scale in leaves:
         if combo is None:
-            case = superpose_results(pool.cases, factors, output_case_id=key)
+            case = superpose_results(pool.cases, factors, output_case_id=key, vertical_axis=axis)
             case.carries_factored_actions = False
             branches = [case]
             leaf_factors = factors
         else:
             branches, leaf_factors = evaluated_linear[combo.id]
         visible[key] = {k: v * scale for k, v in leaf_factors.items()}
-        parts.extend(_scaled_part(r, scale, used, reserved) for r in branches)
+        parts.extend(_scaled_part(r, scale, used, reserved, axis) for r in branches)
     if combination.combination_type == "envelope" or len(parts) > 1:
         result = envelope_results(parts, output_case_id=combination.id)
         result.governing_combinations = [p.analysis_case_id for p in parts]

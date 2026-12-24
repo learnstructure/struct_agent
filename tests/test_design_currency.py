@@ -53,7 +53,7 @@ def test_static_refusal():
     p = _static()
     p.model.nodes[0].x += 0.2
     refused = run_design(p, design_case_id="D2")
-    assert "stale: run_analysis" in refused.error.message
+    assert "stale (the model changed): run_analysis" in refused.error.message
 
 
 def _edited_pair():

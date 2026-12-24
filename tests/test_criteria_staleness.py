@@ -108,8 +108,8 @@ def test_a_2d_frame_without_elf_keeps_its_gravity_static_and_time_history_result
     assert {_statuses(project)[k]["status"] for k in keys} == {"current"}
 
     assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x").ok
-    # A new ELF pattern is a model change for every result; its mass source is a part of its own stamp only
-    assert _reasons(project, "Dead", "TH") == {"Dead": ["model_changed"], "TH": ["model_changed"]}
+    # A new ELF pattern has joint loads: no result of another pattern or of a dynamic case reads them
+    assert _reasons(project, "Dead", "TH") == {"Dead": [], "TH": []}
 
 
 def test_ad_hoc_elastic_rsa_does_not_read_criteria():

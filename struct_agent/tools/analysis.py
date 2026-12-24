@@ -949,7 +949,7 @@ def inspect_analysis_results(
                         error_type="missing_result",
                         message=(
                             f"Cannot evaluate combination {analysis_case_id!r}. Required analyses: "
-                            + "; ".join(r.instruction() for r in required)
+                            + "; ".join(dict.fromkeys(r.instruction() for r in required))
                         ),
                     ),
                 )
