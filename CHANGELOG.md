@@ -6,6 +6,14 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C40d (D26), 23 December 2026
+
+- `run_design` gives the current first-order result of every gravity load pattern, now also of fluid patterns, to `aci318` once, for the
+  capacity shear and for the deflections of beams. A missing or stale result is refused with the name of the pattern, also where the pattern is
+  in no selected combination. No tool or parameter changes.
+- Designs change as listed in the changelog of `aci318`: the capacity shear of beams over the clear span between supports, one number of bottom bars per
+  span, and Ktr along all bars of 80 ksi or more.
+
 ### Changed — C40c (D26), 23 December 2026
 
 - Designs change as listed in the changelog of `aci318`: `run_design` reports the limit state `transverse_spacing` also for beams, and the bar

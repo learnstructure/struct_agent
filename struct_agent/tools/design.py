@@ -307,7 +307,8 @@ def run_design(
             service_analysis_results=service or None,
             soil_depth=soil_depth if service else None,
             soil_unit_weight=soil_unit_weight if service else None,
-            deflection_inputs=BeamDeflectionInputs(case_results=check.service_cases, **deflection),
+            gravity_results=check.gravity_results,
+            deflection_inputs=BeamDeflectionInputs(**deflection),
             beam_support_moment=support_moment,
             bar_coating=coating,
         )

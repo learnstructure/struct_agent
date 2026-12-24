@@ -63,9 +63,9 @@ def deflection_settings(project: Any) -> Tuple[Dict[str, Any], List[AppliedDefau
     return settings, applied
 
 
-def service_case_results(project: Any, fingerprints: Any) -> Tuple[Dict[str, Any], Tuple[Any, ...]]:
-    """The current first-order result of every gravity load pattern the check reads, by pattern ID, and the analyses
-    that are missing or stale."""
+def current_gravity_results(project: Any, fingerprints: Any) -> Tuple[Dict[str, Any], Tuple[Any, ...]]:
+    """The current first-order result of every gravity load pattern that the deflection check and the capacity shear of the
+    beams read, by pattern ID, and the analyses that are missing or stale."""
     from aci318.adapters import gravity_patterns
 
     from .combination_evaluation import static_sources

@@ -79,8 +79,8 @@ class SelectedDesignCheck:
     referenced_rsa_case_ids: Tuple[str, ...] = ()
     envelope: Any = None
     source_keys: Tuple[str, ...] = ()
-    # First-order results of the gravity load patterns, for the service moments of the beam deflections
-    service_cases: Dict[str, Any] = field(default_factory=dict)
+    # First-order results of the gravity load patterns, for the beam deflections and the capacity shear of the beams
+    gravity_results: Dict[str, Any] = field(default_factory=dict)
 
 
 def _classify_combination_option(
@@ -363,7 +363,7 @@ def differing_seismic_cases(project: Any, combination_ids: Any) -> Dict[str, Lis
 
 def check_selected_design(project: Any, combination_ids: Optional[List[str]] = None) -> SelectedDesignCheck:
     """Resolve and evaluate the entire design selection once, with zero FEM solves."""
-    from .design_deflection import service_case_results
+    from .design_deflection import current_gravity_results
     from .model_state import is_current, model_fingerprints
 
     catalog = describe_design_combinations(project)
@@ -400,9 +400,10 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
     referenced = tuple(sorted({cid for o in options for cid in o.rsa_case_ids}))
     cases = {str(c.id): c for c in project.model.analysis_cases if c.type == "response_spectrum"}
     fps = model_fingerprints(project)
-    service_cases, required = service_case_results(project, fps)
+    gravity_results, required = current_gravity_results(project, fps)
     if required:
-        error = AgentError("invalid_input", "Cannot check the beam deflections (ACI 318-25 §24.2). Required analyses: "
+        error = AgentError("invalid_input", "The beam deflections (ACI 318-25 §24.2) and the capacity shear of the beams (§18.6.5.1, §18.4.2.3) "
+                           "need the results of the gravity load patterns. Required analyses: "
                            + "; ".join(f"load pattern {r.case_id!r} {r.instruction()}" for r in required))
         return SelectedDesignCheck(mode, ids, None, (), error, required)
     omitted = tuple(
@@ -416,5 +417,5 @@ def check_selected_design(project: Any, combination_ids: Optional[List[str]] = N
     warnings = _stiffness_warnings(project)
     return SelectedDesignCheck(
         mode, tuple(clean), env.stiffness_basis, tuple(warnings), None,
-        (), omitted, referenced, env, tuple(sorted(keys | service_cases.keys())), service_cases,
+        (), omitted, referenced, env, tuple(sorted(keys | gravity_results.keys())), gravity_results,
     )
