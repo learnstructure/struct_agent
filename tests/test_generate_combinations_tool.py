@@ -136,7 +136,7 @@ def test_a_gravity_pattern_cannot_lose_its_load_type():
     proj = create_frame_model(fc=27580.0, num_bays=1, bay_width=5.0, num_stories=1, story_height=3.2,
                               dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0).ok
     # A stated mass source, so the automatic §12.7.2 one (which refuses an untyped pattern too) is not built
     assert define_mass_source(proj, factors={"Dead": 1.0}).ok
     with pytest.raises(ValueError, match="load_type"):

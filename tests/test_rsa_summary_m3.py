@@ -28,7 +28,7 @@ def _frame_3d():
                               story_height=3.5, dimension="3d", slab_type="concrete_slab").data["project"]
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
     assert generate_load_combinations(proj).ok
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, tl=8.0, site_class="D", risk_category="II",
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, s1=0.4, tl=8.0, site_class="D", risk_category="II",
                                 system_type="rc_smf", redundancy_factor=1.0).ok
     assert define_modal_analysis(proj, "MODAL", mass_source_id="MS_ASCE7").ok
     return proj
@@ -162,7 +162,7 @@ def _elf_pair():
     project = create_frame_model(fc=30000., bays_x=2, bays_y=1, bay_width_x=5., bay_width_y=4., num_stories=3,
                                  story_height=3.5, dimension="3d", slab_type="concrete_slab").data["project"]
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
-    assert set_seismic_criteria(project, sds=0.8, sd1=0.45, tl=8., site_class="D", risk_category="II",
+    assert set_seismic_criteria(project, sds=0.8, sd1=0.45, s1=0.4, tl=8., site_class="D", risk_category="II",
                                 system_type="rc_smf", redundancy_factor=1.).ok
     assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="both", distribution="uniform").ok
     assert generate_load_combinations(project).ok

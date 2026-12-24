@@ -71,7 +71,7 @@ def _frame(roll, dimension):
     project = _project(nodes, members, [base(n) for n in feet],
                        {"dead": dict.fromkeys(beams, 20.0), "live": dict.fromkeys(beams, 12.0)}, dimension)
     _set_column_section(project)
-    _ok(set_seismic_criteria(project, sds=0.6, sd1=0.4, risk_category="II", system_type="rc_smf",
+    _ok(set_seismic_criteria(project, sds=0.6, sd1=0.4, s1=0.4, risk_category="II", system_type="rc_smf",
                               redundancy_factor=1.0))
     project.model.load_combinations = [LoadCombination(id="U", kind="strength", method="LRFD", factors=[
         CombinationFactor(case_id="DEAD", factor=1.2), CombinationFactor(case_id="LIVE", factor=1.6)])]

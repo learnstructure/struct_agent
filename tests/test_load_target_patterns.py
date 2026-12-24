@@ -24,7 +24,7 @@ from struct_agent.tools.model import modify_project
 
 from test_loads_integration import _build_3d_frame, _build_bare_frame
 
-_CRITERIA = dict(sds=0.75, sd1=0.40, system_type="rc_smf", redundancy_factor=1.0)
+_CRITERIA = dict(sds=0.75, sd1=0.40, s1=0.4, system_type="rc_smf", redundancy_factor=1.0)
 
 
 def _factor_sets(project) -> list:
@@ -221,7 +221,7 @@ def test_response_spectrum_design_envelope_uses_a_superimposed_dead_target_patte
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
                                super_dead_case_id="Finishes", live_case_id="Occupancy").ok
     assert set_seismic_criteria(
-        proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     from rsa_fixture import visible_rsa
     from struct_agent import evaluate_combination, run_analysis

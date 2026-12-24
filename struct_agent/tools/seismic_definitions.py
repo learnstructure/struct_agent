@@ -121,8 +121,8 @@ def fill_seismic_definition_from_criteria(project: Any, definition_kind: str, de
     centered ELF pattern; its story forces and eccentric patterns are recomputed in place, with its mass source,
     eccentricity, distribution, and period options kept), ``"spectrum_function"`` (an ASCE 7-22 two-period function;
     S_DS, S_D1, T_L), or ``"response_spectrum_case"`` (the design block of a case; every other setting and its pair
-    kept). A required criteria value that is missing is refused (``missing_input``); S_1 and T_L not given in the
-    criteria become None. An imported ELF pattern and a user function hold no parameters and are refused.
+    kept). A required criteria value that is missing is refused (``missing_input``); a T_L not given in the
+    criteria becomes None. An imported ELF pattern and a user function hold no parameters and are refused.
 
     ``data``: ``definition_kind``, ``definition_id``, ``changed`` (parameter: before and after; empty when the
     definition already agreed and nothing was written), and for an ELF pattern ``elf_summary`` and

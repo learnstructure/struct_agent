@@ -52,7 +52,7 @@ def test_rsa_scaling_v_equals_the_elf_v_with_h_n_above_the_base(base, sd1, hn, p
     highest node minus the lowest (21.0 m), so C_u T_a, the period used, and V are those of the ELF. The force
     factor is V/V_t >= 1 where V_t < V, else 1."""
     proj = _basement_frame(base)
-    assert set_seismic_criteria(proj, sds=1.0, sd1=sd1, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(proj, sds=1.0, sd1=sd1, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert define_mass_source(proj, name="MS1", asce7_auto=True).ok
     res = run_design_rsa(proj, analysis_case_id="RSA", direction="x",
@@ -84,7 +84,7 @@ def test_rsa_notes_an_elf_pattern_with_another_mass_source():
     """An ELF pattern whose W came from another mass source than the response spectrum's gets a note naming both
     sources and both W values; with the same source there is no note."""
     proj = _frame_3d(num_stories=2)
-    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     dead = [lc.id for lc in proj.model.load_patterns if lc.load_type in ("dead", "super_dead")]
     assert define_mass_source(proj, name="MS_DEAD", factors={cid: 1.0 for cid in dead}).ok
@@ -201,7 +201,7 @@ def _mixed_shear_frame():
     assert columns
     for e in proj.model.elements:
         e.include_shear_deformation = e in columns
-    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     return proj
 
@@ -253,7 +253,7 @@ def test_rsa_story_results_table():
     top, the drift ratios and limits are those of the §12.12.1 drift checks, and the cumulative modal mass
     participation of each direction is reported."""
     proj = _frame_3d(num_stories=3)
-    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     from struct_agent import run_analysis

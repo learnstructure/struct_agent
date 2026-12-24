@@ -63,7 +63,7 @@ def test_elf_weight_of_the_generated_source_counts_the_dead_pattern_named_dl():
     """Before C6 W held the self-weight only (20.14 kN): DL and WALL have no 'dead' in their IDs. Since D17 the ELF W
     comes from an explicit source. MS_ASCE7 selects by load type."""
     project = _project()
-    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     refused = apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x")
     assert not refused.ok and "MS_ASCE7" in refused.error.message

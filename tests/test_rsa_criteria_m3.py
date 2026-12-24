@@ -33,7 +33,7 @@ def _frame_2d_with_criteria(*, set_criteria: bool = True):
     assert apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     if set_criteria:
         assert set_seismic_criteria(
-            proj, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
+            proj, sds=1.0, sd1=0.6, s1=0.4, tl=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
         ).ok
     return proj
 
@@ -80,7 +80,7 @@ def test_design_vs_user_3d_exact_points_equal_results():
     ).data["project"]
     assert apply_gravity_loads(proj_base, occupancy="office", superimposed_dead=1.5, two_way=True).ok
     assert set_seismic_criteria(
-        proj_base, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
+        proj_base, sds=1.0, sd1=0.6, s1=0.4, tl=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
     ).ok
 
     proj_d = proj_base.model_copy(deep=True)
@@ -126,7 +126,7 @@ def test_modal_case_id_validation():
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, two_way=True).ok
     assert set_seismic_criteria(
-        proj, sds=1.0, sd1=0.6, tl=8.0, system_type="rc_smf", redundancy_factor=1.0
+        proj, sds=1.0, sd1=0.6, s1=0.4, tl=8.0, system_type="rc_smf", redundancy_factor=1.0
     ).ok
     proj.model.analysis_cases = [
         ModalAnalysis(mass_source_id="MS_ASCE7", id="MODAL_A", num_modes=6),
@@ -152,7 +152,7 @@ def test_section_12_9_1_4_uses_directional_r_and_ta():
     ).data["project"]
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5, two_way=True).ok
     assert set_seismic_criteria(
-        proj, sds=1.0, sd1=0.6, tl=8.0,
+        proj, sds=1.0, sd1=0.6, s1=0.4, tl=8.0,
         system_type_x="rc_smf", system_type_y="rc_imf", redundancy_factor=1.0,
     ).ok
 
@@ -209,7 +209,7 @@ def test_elastic_ground_motion_without_criteria_and_validate_model_design_case()
     proj.model.analysis_cases = [
         ModalAnalysis(mass_source_id="MS_ASCE7", id="MODAL", num_modes=3),
         ResponseSpectrumAnalysis(id="RSX", direction="x", function_id="ASCE7", modal_case_id="MODAL", spectrum_scale=1.0,
-                                 design=SeismicDesignParameters(sds=1.0, sd1=0.6, s1=None, tl=8.0, importance_factor=1.0,
+                                 design=SeismicDesignParameters(sds=1.0, sd1=0.6, s1=0.4, tl=8.0, importance_factor=1.0,
                                                                 system_type="rc_smf", r_factor=8.0, cd=5.5)),
     ]
     assert proj.seismic_criteria is None

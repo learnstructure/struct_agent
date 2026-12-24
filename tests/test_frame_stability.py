@@ -121,12 +121,12 @@ def test_seismic_system_is_validated_not_dropped():
     """A system string outside the accepted keys fails the tool instead of silently skipping Chapter 18."""
     proj = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], story_heights=[3.5, 3.5]).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    bad = set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="special moment frame",
+    bad = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="special moment frame",
                                redundancy_factor=1.0)
     assert not bad.ok and "rc_smf" in bad.error.message
     assert proj.seismic_criteria is None
     # Case and spaces are normalised to the canonical key that design reads
-    ok = set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type=" RC_SMF ", redundancy_factor=1.0)
+    ok = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type=" RC_SMF ", redundancy_factor=1.0)
     assert ok.ok and proj.seismic_criteria.systems["x"].system_type == "rc_smf"
     # A design block filled from criteria needs a system in them (D27 S3a)
     from struct_agent import define_response_spectrum_analysis, define_response_spectrum_function
@@ -134,7 +134,7 @@ def test_seismic_system_is_validated_not_dropped():
     no_sys_proj = create_frame_model(fc=27580.0, bay_widths_x=[5.0, 6.0], story_heights=[3.5, 3.5]).data["project"]
     assert set_seismic_criteria(no_sys_proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
     assert define_response_spectrum_function(no_sys_proj, "U", "user", points=[[0.0, 1.0]], damping_ratio=0.05).ok
-    rsa = define_response_spectrum_analysis(no_sys_proj, "rsa", "x", "U", design={"sds": 1.0, "sd1": 0.6})
+    rsa = define_response_spectrum_analysis(no_sys_proj, "rsa", "x", "U", design={"sds": 1.0, "sd1": 0.6, "s1": 0.4})
     assert not rsa.ok and "system" in rsa.error.message.lower()
 
 
@@ -232,7 +232,7 @@ def test_smf_column_bars_are_designed_for_strength_and_strong_column():
     proj = create_frame_model(fc=27580.0, num_bays=3, bay_widths_x=[5.0, 6.0, 4.0], num_stories=3, story_height=3.5,
                               dimension="2d", col_b=0.40, col_h=0.40, beam_b=0.30, beam_h=0.55).data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
-    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II",
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II",
                                 redundancy_factor=1.0).ok
     apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform")
     generate_load_combinations(proj)
@@ -252,7 +252,7 @@ def test_rsa_cracked_reports_drift_from_modal_story_drifts():
                               dimension="2d").data["project"]
     apply_gravity_loads(proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5)
     assert set_seismic_criteria(
-        proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert run_analysis(proj).ok
@@ -307,7 +307,7 @@ def test_resizing_recomputes_elf_forces_applied_one_direction_per_call():
         apply_gravity_loads(proj, occupancy="office", superimposed_dead=5.1, two_way=True)
         return proj
 
-    crit = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0)
+    crit = dict(sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0)
     for dist_y in ("uniform", "face"):
         proj = frame(0.40)
         assert set_seismic_criteria(proj, **crit).ok
@@ -363,7 +363,7 @@ def test_p_delta_stability_uses_vertical_load_px_not_directional_w():
                     nd.added_mass = NodalMass(ux=80_000.0, uy=20_000.0)
         apply_gravity_loads(proj, occupancy="office", superimposed_dead=2.0, two_way=True)
         assert set_seismic_criteria(
-            proj, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0,
+            proj, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0,
         ).ok
         res = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
         assert res.ok, res.error

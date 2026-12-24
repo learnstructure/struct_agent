@@ -313,7 +313,6 @@ def _lower_limit(
     elif (
         project.seismic_criteria is not None
         and project.seismic_criteria.site is not None
-        and project.seismic_criteria.site.s1 is not None
         and is_non_program_seismic_source(
             project.seismic_criteria,
             "site.sds",

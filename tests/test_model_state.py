@@ -48,7 +48,7 @@ def test_unchanged_model_and_unrelated_combinations_keep_results_current():
     assert run_design(project, design_case_id="D").ok
     # A spectrum envelope builds its own combinations: regenerating the model's combinations leaves it current
     assert set_seismic_criteria(
-        project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        project, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     assert run_design_rsa(project, mass_source="MS_ASCE7", analysis_case_id="R").ok
     assert generate_load_combinations(project).ok
@@ -87,7 +87,7 @@ def test_a_spectrum_analysis_leaves_a_static_analysis_current():
     from struct_agent.tools.loads import apply_seismic_loads
 
     project = _portal()
-    kw = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", risk_category="II")
+    kw = dict(sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II")
     assert set_seismic_criteria(project, redundancy_factor=1.0, **kw).ok
     assert apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
     assert generate_load_combinations(project).ok

@@ -64,10 +64,12 @@ def _resolve_site(
         elif prev_site is not None and getattr(prev_site, field) is not None:
             merged[field] = getattr(prev_site, field)
             sources[f"site.{field}"] = prev_sources[f"site.{field}"]
-    if "sds" not in merged or "sd1" not in merged:
+    missing = [name for name in ("sds", "sd1", "s1") if name not in merged]
+    if missing:
         raise ValueError(
-            "Both sds and sd1 (design spectral accelerations S_DS and S_D1 in g, ASCE 7-22 §11.4.4) are required "
-            "when site values are given."
+            "sds, sd1, and s1 are required when site values are given: the design spectral accelerations S_DS and "
+            "S_D1 (ASCE 7-22 §11.4.4) and the mapped 1-second acceleration S_1 (§11.4.3), in g. Missing: "
+            f"{', '.join(missing)}."
         )
     return SeismicSite(**merged)
 
@@ -170,8 +172,8 @@ def _resolve_rho(
             f"Category {sdc} (ASCE 7-22 §12.3.4.2, p. 121)."
         )
     raise ValueError(
-        f"redundancy_factor (rho = 1.0 or 1.3) is required for direction '{direction}' when S_1 is not given "
-        f"to determine the Seismic Design Category (ASCE 7-22 §11.6, §12.3.4): {sdc_error}"
+        f"redundancy_factor (rho = 1.0 or 1.3) is required for direction '{direction}' when no site "
+        f"values determine the Seismic Design Category (ASCE 7-22 §11.6, §12.3.4): {sdc_error}"
     )
 
 
@@ -297,8 +299,6 @@ def _preliminary_sdc(
 ) -> Tuple[Optional[str], Optional[str]]:
     if site is None:
         return None, "site values not given (S_DS, S_D1, and S_1 are required by ASCE 7-22 §11.6, p. 108)"
-    if site.s1 is None:
-        return None, "site.s1 is not set (required by ASCE 7-22 §11.6, p. 108)"
     from struct_load.codes.asce7_seismic import _sdc_from_tables
 
     risk_iv = (risk_category == "IV") if risk_category is not None else math.isclose(importance_factor, 1.5, rel_tol=1e-9)
@@ -416,12 +416,10 @@ def format_criteria_summary(project: Any, directions: Optional[List[str]] = None
         if criteria.vertical_seismic_effect == "omit":
             ev_note = EV_OMITTED_MESSAGE
             extra_warnings.append(EV_OMITTED_MESSAGE)
-    elif criteria.site.s1 is not None:
+    else:
         sdc = seismic_design_category(criteria)
         if sdc == "B":
             ev_note = EV_SDC_B_MESSAGE
-    else:
-        sdc_reason = "S_1 is not set (ASCE 7-22 §11.6 requires S_1)."
     units = parse_units(project.units)
     hn = _building_height_model_units(project.model)
     lims, lim_warnings = _evaluate_limitations(criteria, sdc, hn, units)
@@ -630,7 +628,7 @@ def rsa_summary(
             )
     sdc = (
         seismic_design_category(criteria)
-        if criteria is not None and criteria.site is not None and criteria.site.s1 is not None
+        if criteria is not None and criteria.site is not None
         else None
     )
     out: Dict[str, Any] = {

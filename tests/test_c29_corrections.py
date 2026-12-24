@@ -49,7 +49,7 @@ def _build_3d_rsa_project(*, with_diaphragm: bool = False):
     assert set_seismic_criteria(
         proj,
         sds=0.6,
-        sd1=0.4,
+        sd1=0.4, s1=0.4,
         risk_category="II",
         system_type="rc_smf",
         redundancy_factor=1.0,
@@ -461,7 +461,7 @@ def test_b3_unavailable_direction_refused_never_falls_back_to_internal():
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=4.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert set_seismic_criteria(
-        proj, sds=0.6, sd1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0
+        proj, sds=0.6, sd1=0.4, s1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0
     ).ok
     assert define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok

@@ -212,7 +212,7 @@ def test_a_run_without_a_source_is_refused_and_names_the_remedy():
 
     project = _frame().data["project"]
     assert apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5).ok
-    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     project.model.mass_sources = []  # as an imported or hand-made model
     for res in (run_analysis(project, mass_source="MS_ASCE7", analysis_case_id="M", analysis_type="modal"),
                 apply_seismic_loads(project, mass_source_id="MS_ASCE7", direction="x")):

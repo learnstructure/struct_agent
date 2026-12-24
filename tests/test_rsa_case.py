@@ -72,7 +72,7 @@ def _frame_3d(*, set_criteria: bool = True, asymmetric_y: bool = False):
         assert set_seismic_criteria(
             proj,
             sds=0.8,
-            sd1=0.45,
+            sd1=0.45, s1=0.4,
             tl=8.0,
             site_class="D",
             risk_category="II",
@@ -384,7 +384,7 @@ def test_d14_design_rsa_follows_the_r_of_its_design_block_not_the_criteria():
     assert set_seismic_criteria(
         proj,
         sds=0.8,
-        sd1=0.45,
+        sd1=0.45, s1=0.4,
         tl=8.0,
         site_class="D",
         risk_category="II",

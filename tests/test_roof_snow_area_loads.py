@@ -82,7 +82,7 @@ def test_apply_roof_loads_uses_seismic_criteria_risk_category_refuses_mismatch_a
 
     # With Project.seismic_criteria risk_category='IV': reads IV (pm,max=1.92 -> pf=pg=1.8 kPa) and does not report default
     crit_proj = _portal()
-    assert set_seismic_criteria(crit_proj, sds=1.0, sd1=0.6, risk_category="IV", system_type="rc_smf",
+    assert set_seismic_criteria(crit_proj, sds=1.0, sd1=0.6, s1=0.4, risk_category="IV", system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     res_crit = apply_roof_loads(crit_proj, tributary_width=5.0, ground_snow_load=1.8, thermal_factor_ct=1.0)
     assert res_crit.ok, res_crit.error
@@ -179,7 +179,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
     # Case 1: Heavy snow pf > 45 psf (pg = 4.0 kPa, R=3.52 m^2*K/W -> Ct=1.0 -> pf = 2.8 kPa > 2.1546 kPa):
     # 15% of 2.8*5*6 = 84 kN -> +12.6 kN
     heavy = _portal()
-    assert set_seismic_criteria(heavy, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(heavy, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     roof_hi = apply_roof_loads(heavy, tributary_width=5.0, ground_snow_load=4.0,
                                thermal_condition="heated_unventilated", roof_r_value=3.52)
     assert roof_hi.ok, roof_hi.error
@@ -204,7 +204,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
 
     # Case 2: Light snow pf <= 45 psf (pg = 2.5 kPa, thermal_factor_ct=1.0 -> pf = 1.75 kPa <= 2.1546 kPa): left out of W
     light = _portal()
-    assert set_seismic_criteria(light, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(light, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     roof_lo = apply_roof_loads(light, tributary_width=5.0, ground_snow_load=2.5, thermal_factor_ct=1.0)
     assert roof_lo.ok, roof_lo.error
     assert not any("updated" in m for m in roof_lo.data["mass_source_updates"])  # snow left out: no change
@@ -215,7 +215,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
 
     # Case 2b: Multiple snow patterns (pf 1.75 kPa and 2.8 kPa): largest governs and both enter W at 15%
     multi = _portal()
-    assert set_seismic_criteria(multi, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(multi, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     assert apply_roof_loads(multi, tributary_width=5.0, ground_snow_load=2.5, thermal_factor_ct=1.0,
                             snow_case_id="SnowLow", roof_live_case_id="RoofLive1").ok
     roof_multi = apply_roof_loads(multi, tributary_width=5.0, ground_snow_load=4.0, thermal_factor_ct=1.0,
@@ -230,7 +230,7 @@ def test_elf_reads_pf_from_snow_record_recomputes_after_resize_and_handles_light
 
     # Case 3: Manual snow pattern without snow_record and without stated flat_roof_snow_pressure -> refused
     manual = _portal()
-    assert set_seismic_criteria(manual, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(manual, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     beam_id = next(e.id for e in manual.model.elements if manual.model.nodes[e.start_node - 1].y > 0
                    and manual.model.nodes[e.end_node - 1].y > 0)
     manual.model.load_patterns.append(

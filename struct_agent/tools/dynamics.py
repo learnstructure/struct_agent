@@ -1875,7 +1875,7 @@ def run_response_spectrum(
 
     spectrum_summary = rsa_summary(criteria, design_by_dir=design_by_dir, function=spectrum_fn)
 
-    if is_design_level and criteria is not None and criteria.site is not None and criteria.site.s1 is not None:
+    if is_design_level and criteria is not None and criteria.site is not None:
         from struct_load import seismic_design_category
         from .seismic_criteria import _building_height_model_units, _evaluate_limitations
 

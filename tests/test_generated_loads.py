@@ -65,7 +65,7 @@ def _3d_frame(*, slab: bool, num_stories: int = 2) -> Project:
     assert res.ok, res.error
     proj = res.data["project"]
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     return proj
 
 

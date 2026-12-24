@@ -152,7 +152,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
     assert not bad_comb.ok and "S_DS" in bad_comb.error.message
 
     # 2. Cannot set 'omit' alongside site values (including on update from site-less to site-set)
-    bad_omit = set_seismic_criteria(proj, sds=1.0, sd1=0.6, vertical_seismic_effect="omit")
+    bad_omit = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, vertical_seismic_effect="omit")
     assert not bad_omit.ok and "omit" in bad_omit.error.message
 
     # 3. Site-less & system-less (Q2) with explicit EQx and vertical_seismic_effect='omit'
@@ -164,7 +164,7 @@ def test_site_less_and_system_less_criteria_q1_q2():
     assert proj.seismic_criteria.systems["x"].has_system is False
 
     # Updating to add site values without clearing 'omit' is refused
-    upd_site = set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf")
+    upd_site = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf")
     assert not upd_site.ok and "asce7" in upd_site.error.message
 
     # Site-less system-less allows combining explicit EQx and non-seismic ACI 318 design (noting Chapter 18 skipped)

@@ -24,7 +24,7 @@ def _analysed():
     """An ad hoc response spectrum R, then a static analysis S1 (load cases, combinations,
     envelope). The seismic criteria are part of the fingerprint, so they are set before both analyses."""
     project = _portal()
-    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert run_design_rsa(project, mass_source="MS_ASCE7", analysis_case_id="R").ok
     assert run_analysis(project).ok

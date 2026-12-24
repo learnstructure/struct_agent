@@ -92,7 +92,7 @@ def test_run_design_takes_a_given_bearing_pressure():
 def test_response_spectrum_service_reactions_are_gravity_plus_and_minus_0_7_e():
     project = _frame()
     assert set_seismic_criteria(
-        project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        project, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     from rsa_fixture import visible_rsa
     visible_rsa(project, "RSA")

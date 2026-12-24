@@ -25,7 +25,7 @@ def _portal():
                                  col_h=0.3, beam_b=0.25, beam_h=0.35).data["project"]
     assert apply_gravity_loads(project, superimposed_dead=5.1, custom_live_load=3.12, tributary_width=4.0,
                                occupancy="office").ok
-    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     assert generate_load_combinations(project).ok
     return project

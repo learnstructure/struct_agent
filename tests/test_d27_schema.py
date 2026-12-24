@@ -30,7 +30,7 @@ def reviewer_frame(design=True, elf=False):
                                story_height=3.5, dimension="3d", slab_type="concrete_slab")).data["project"]
     _ok(apply_gravity_loads(p, occupancy="office", superimposed_dead=4.0))
     _ok(apply_aci_stiffness_modifiers(p, mode="aci_cracked"))
-    _ok(set_seismic_criteria(p, sds=0.6, sd1=0.4, risk_category="II", system_type="rc_smf",
+    _ok(set_seismic_criteria(p, sds=0.6, sd1=0.4, s1=0.4, risk_category="II", system_type="rc_smf",
                              redundancy_factor=1.0))
     _ok(define_mass_source(p, name="MS1", include_element_mass=True,
                            factors={"Dead": 1.0, "Superimposed Dead": 1.0}))

@@ -367,7 +367,7 @@ def _build_3d_diaphragm_project(*, asymmetric_mass: bool = True):
             if n.z > 0.1 and abs(n.y - 4.0) < 1e-6:
                 n.added_mass = NodalMass(ux=2500.0, uy=2500.0, uz=2500.0)
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both").ok
     assert generate_load_combinations(proj).ok
     return proj
@@ -427,7 +427,7 @@ def test_all_agent_analysis_tools_with_rigid_diaphragms(monkeypatch):
     st_chk.number_dofs()
     st_chk.apply_boundary_conditions()
     MDF.from_fem(st_chk, zeta=0.05, lumped=True)
-    sp = SeismicParameters(sds=0.8, sd1=0.45, site_class="D", risk_category="II", system_type="rc_smf", r_factor=8.0)
+    sp = SeismicParameters(sds=0.8, sd1=0.45, s1=0.4, site_class="D", risk_category="II", system_type="rc_smf", r_factor=8.0)
     for d_dir in ("x", "y"):
         sub = st_chk.response_spectrum_analysis(params=sp, direction=d_dir, combination="cqc")
         story_resp = _rsa_story_response(proj, st_chk, sub, "cqc", d_dir)
@@ -555,7 +555,7 @@ def test_verify_with_csi_live_sap2000_with_rigid_diaphragms():
     proj = res.data["project"]
     assert len(proj.model.diaphragms) == 1
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=1.5).ok
-    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
     assert generate_load_combinations(proj).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok

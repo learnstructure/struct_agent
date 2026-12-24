@@ -173,7 +173,7 @@ def test_dynamic_tools_share_lumped_mass_periods():
 
     from struct_agent.tools.seismic_criteria import set_seismic_criteria
 
-    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     res_rsa = run_design_rsa(
         project, mass_source="MS_ASCE7",
         analysis_case_id="rsa",

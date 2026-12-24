@@ -62,7 +62,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
     proj = _make_3d_diaphragm_frame(num_stories=1)
 
     assert set_seismic_criteria(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+        proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
     res_def = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both")
     assert res_def.ok, res_def.error
@@ -105,7 +105,7 @@ def test_elf_eccentricity_ratio_default_and_user_value_hand_calc():
 def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
     proj = _make_3d_diaphragm_frame(num_stories=1)
     assert set_seismic_criteria(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+        proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
 
     res_def_x = run_design_rsa(
@@ -145,7 +145,7 @@ def test_rsa_eccentricity_ratio_default_and_user_value_hand_calc():
 
 def test_rsa_damping_parameter_reaches_cqc_and_reported():
     proj = _make_3d_diaphragm_frame(num_stories=1, asymmetric_y=True)
-    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
 
     r_2 = run_design_rsa(
         proj, mass_source="MS_ASCE7",
@@ -190,7 +190,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
 
     proj = _make_3d_diaphragm_frame(num_stories=1)
     assert set_seismic_criteria(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+        proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
 
     pts = list(zip(*asce7_design_spectrum_points(sds=0.8, sd1=0.45, tl=None)))
@@ -289,7 +289,7 @@ def test_run_response_spectrum_matches_solve_response_spectrum_from_core():
 
     # Section 12.9.1.1 90% mass participation check on 2-story model with n_modes=1
     proj_2s = _make_3d_diaphragm_frame(num_stories=2)
-    assert set_seismic_criteria(proj_2s, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0).ok
+    assert set_seismic_criteria(proj_2s, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0).ok
     too_few = run_response_spectrum(
         proj_2s, mass_source="MS_ASCE7",
         analysis_case_id="RSA_FEW", spectrum_curve=pts, direction="x",
@@ -313,13 +313,13 @@ def test_missing_system_type_and_redundancy_factor_raise_errors():
     assert set_seismic_criteria(proj, redundancy_factor=1.0, vertical_seismic_effect="omit").ok
     assert define_response_spectrum_function(proj, "U", "user", points=[[0.0, 1.0]], damping_ratio=0.05).ok
     missing_sys = define_response_spectrum_analysis(proj, "RSA_MISSING_SYS", "x", "U",
-                                                    design={"sds": 0.8, "sd1": 0.45})
+                                                    design={"sds": 0.8, "sd1": 0.45, "s1": 0.4})
     assert not missing_sys.ok
     assert "system" in missing_sys.error.message.lower()
 
     # Missing redundancy_factor on seismic_criteria is an error in both RSA envelope and footing service results
     assert set_seismic_criteria(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+        proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
     assert apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="x").ok
     assert generate_load_combinations(proj).ok
@@ -364,7 +364,7 @@ def test_tool_schemas_document_eccentricity_and_cqc_damping():
 def test_agent_rsa_damping_default_reporting_and_invalid_damping():
     proj = _make_3d_diaphragm_frame(num_stories=1, asymmetric_y=True)
     assert set_seismic_criteria(
-        proj, sds=1.0, sd1=0.6, site_class="D", risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
+        proj, sds=1.0, sd1=0.6, s1=0.4, site_class="D", risk_category="II", system_type="rc_smf", redundancy_factor=1.0,
     ).ok
 
     # Omitting damping_ratio uses 0.05 and records it in defaults_applied
@@ -416,7 +416,7 @@ def test_no_rigid_diaphragm_reports_unapplied_torsion_and_refuses_explicit_ratio
 
     for proj, direc in ((p3d, "both"), (p2d, "x")):
         assert set_seismic_criteria(
-        proj, sds=0.8, sd1=0.45, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
+        proj, sds=0.8, sd1=0.45, s1=0.4, system_type="rc_smf", redundancy_factor=1.0, vertical_seismic_effect="asce7"
     ).ok
         elf_none = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction=direc)
         assert elf_none.ok, elf_none.error

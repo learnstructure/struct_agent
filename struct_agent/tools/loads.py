@@ -461,11 +461,6 @@ def apply_seismic_loads(
     results_data["period"] = rounded_copy(periods)
     results_data["mass_source"] = elf_mass_source(project, inputs)[1]
     results_data["eccentricity_ratio"] = eff_ecc
-    if not all(r.s1_bound_evaluated for r in elf_by_dir.values()):
-        results_data["note"] = (
-            "S1 was not given, so the Cs lower bound 0.5 S1/(R/Ie) of ASCE 7-22 Eq. 12.8-7 "
-            "(required where S1 >= 0.6) was not evaluated."
-        )
     for d, cid in zip(active_dirs, centered_ids):
         note = period_message(cid, periods[d])
         if note:

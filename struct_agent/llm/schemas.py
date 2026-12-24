@@ -93,7 +93,7 @@ _SEISMIC_PARAMETERS_SCHEMA = {
     "properties": {
         "sds": {"type": "number", "description": "S_DS (g)"},
         "sd1": {"type": "number", "description": "S_D1 (g)"},
-        "s1": {"type": ["number", "null"], "description": "S_1 (g); null: not given (Eq. 12.8-7 not evaluated)"},
+        "s1": {"type": "number", "description": "S_1 (g)"},
         "tl": {"type": ["number", "null"], "description": "T_L (s); null: not given (periods above 4 s refused)"},
         "importance_factor": {"type": "number", "description": "I_e (Table 1.5-2)"},
         "system_type": {"type": "string", "description": "Seismic force-resisting system key (e.g. 'rc_smf')"},
@@ -619,7 +619,7 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "set_seismic_criteria",
             "description": (
                 "Set or update Project.seismic_criteria (ASCE 7-22 Chapter 11 and §12.2): site spectral accelerations "
-                "(sds, sd1, optional s1, ss, tl, site_class — omit all site args for recorded-motion RSA or explicit "
+                "(sds, sd1, s1, optional ss, tl, site_class — omit all site args for recorded-motion RSA or explicit "
                 f"seismic patterns), Risk Category (default {value_text(D.RISK_CATEGORY)}, reported) and I_e, optional vertical_seismic_effect "
                 "('asce7' or 'omit' when site values are omitted), and the seismic force-resisting system per horizontal "
                 "direction (system_type required when site values are given; may be omitted alongside all site values). "
@@ -632,9 +632,9 @@ ENGINEERING_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "sds": {"type": "number", "description": "Design spectral acceleration parameter SDS (g), ASCE 7-22 §11.4.4; required on first call"},
-                    "sd1": {"type": "number", "description": "Design spectral acceleration parameter SD1 (g), ASCE 7-22 §11.4.4; required on first call"},
-                    "s1": {"type": "number", "description": "Mapped MCE_R 1-second spectral acceleration S1 (g), §11.4.3; needed for SDC (§11.6) and Eq. 12.8-7"},
+                    "sds": {"type": "number", "description": "Design spectral acceleration parameter SDS (g), ASCE 7-22 §11.4.4; required with any site value"},
+                    "sd1": {"type": "number", "description": "Design spectral acceleration parameter SD1 (g), ASCE 7-22 §11.4.4; required with any site value"},
+                    "s1": {"type": "number", "description": "Mapped MCE_R 1-second spectral acceleration S1 (g), §11.4.3; required with any site value (SDC of §11.6, Eq. 12.8-7)"},
                     "ss": {"type": "number", "description": "Mapped MCE_R short-period spectral acceleration SS (g), §11.4.3 (recorded only)"},
                     "tl": {"type": "number", "description": "Long-period transition period TL (s), Figures 22-14 to 22-17; needed only for periods above 4 s"},
                     "site_class": {"type": "string", "enum": ["A", "B", "BC", "C", "CD", "D", "DE", "E", "F"], "description": "ASCE 7-22 §11.4.2 site class; needed only with the §12.8.1.3 SDS cap"},

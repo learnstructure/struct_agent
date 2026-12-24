@@ -29,7 +29,7 @@ def _frame(dimension: str = "3d", bays: int = 1, **options):
 
 
 def _seismic(project):
-    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf",
+    assert set_seismic_criteria(project, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf",
                                 redundancy_factor=1.0).ok
     return project
 

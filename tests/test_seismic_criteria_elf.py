@@ -124,6 +124,10 @@ def test_seismic_without_criteria_and_criteria_without_system_are_refused():
     no_crit = apply_seismic_loads(proj, mass_source_id="MS_ASCE7", direction="both")
     assert not no_crit.ok and "set_seismic_criteria" in no_crit.error.message
 
+    no_s1 = set_seismic_criteria(proj, sds=1.0, sd1=0.6, system_type="rc_smf", redundancy_factor=1.3)
+    assert not no_s1.ok and "Missing: s1." in no_s1.error.message and "§11.4.3" in no_s1.error.message
+    assert proj.seismic_criteria is None
+
     no_sys = set_seismic_criteria(proj, sds=1.0, sd1=0.6, s1=0.5, redundancy_factor=1.3)
     assert not no_sys.ok and "system_type" in no_sys.error.message
 

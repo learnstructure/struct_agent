@@ -42,7 +42,7 @@ def _rsa_3d_project(*, with_diaphragm: bool = True, cracked: bool = True):
     if cracked:
         assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert set_seismic_criteria(
-        proj, sds=0.6, sd1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0
+        proj, sds=0.6, sd1=0.4, s1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0
     ).ok
     assert define_mass_source(proj, name="MS1", include_element_mass=True, factors={"Dead": 1.0}).ok
     assert define_modal_analysis(proj, "MODAL", num_modes=12, mass_source_id="MS1").ok
@@ -165,7 +165,7 @@ def _b1_reviewer_probe_frame():
     assert apply_gravity_loads(proj, occupancy="office", superimposed_dead=4.0).ok
     assert apply_aci_stiffness_modifiers(proj, mode="aci_cracked").ok
     assert set_seismic_criteria(
-        proj, sds=0.6, sd1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0
+        proj, sds=0.6, sd1=0.4, s1=0.4, risk_category="II", system_type="rc_smf", redundancy_factor=1.0
     ).ok
     assert define_mass_source(
         proj,
@@ -305,7 +305,7 @@ def test_b1_missing_dead_pattern_refusal_and_missing_live_raises():
     assert apply_gravity_loads(elf_proj, occupancy="office", tributary_width=5.0, superimposed_dead=1.5).ok
     assert apply_aci_stiffness_modifiers(elf_proj, mode="aci_cracked").ok
     assert set_seismic_criteria(
-        elf_proj, sds=0.8, sd1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
+        elf_proj, sds=0.8, sd1=0.4, s1=0.4, r_factor=8.0, system_type="rc_smf", risk_category="II", redundancy_factor=1.0
     ).ok
     assert apply_seismic_loads(elf_proj, mass_source_id="MS_ASCE7", direction="x", distribution="uniform").ok
     assert run_analysis(elf_proj, pattern_id="Dead").ok

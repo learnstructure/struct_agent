@@ -26,7 +26,7 @@ def _case(project, case_id):
 def _criteria(project, sds):
     from struct_agent import set_seismic_criteria
 
-    return _ok(set_seismic_criteria(project, sds=sds, sd1=0.4, risk_category="II", system_type="rc_smf",
+    return _ok(set_seismic_criteria(project, sds=sds, sd1=0.4, s1=0.4, risk_category="II", system_type="rc_smf",
                                     redundancy_factor=1.0))
 
 

@@ -28,7 +28,7 @@ from rsa_helpers import asce7_function
 USER_SPECTRUM = [(0.0, 0.4), (0.5, 0.4), (1.0, 0.2), (3.0, 0.07)]  # Sa in g, elastic
 DT = 0.02
 ACC = [0.05 * math.sin(2.0 * math.pi * i * DT) for i in range(50)]
-CRITERIA_2D = dict(sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0)
+CRITERIA_2D = dict(sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0)
 
 
 def _statuses(project):

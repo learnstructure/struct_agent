@@ -116,7 +116,6 @@ def _collect_seismic_definition_params(
         rc_or_ie_path = "risk_category" if criteria.risk_category is not None else "importance_factor"
         if (
             criteria.site is not None
-            and criteria.site.s1 is not None
             and is_user_seismic_source(criteria, "site.sds", "site.sd1", "site.s1")
             and is_non_program_seismic_source(criteria, rc_or_ie_path)
         ):

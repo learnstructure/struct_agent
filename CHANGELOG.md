@@ -6,6 +6,12 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C40b Part 0 (D26), 23 December 2026 (S_1 required)
+
+- `set_seismic_criteria` refuses site values without `s1`, `sds`, or `sd1` with one message that names the missing ones. The tool
+  schemas and the prompt say so. The parameter `s1` of a seismic definition no longer accepts null.
+- `apply_seismic_loads` no longer returns the note that Eq. 12.8-7 was not evaluated, because S_1 is always known.
+
 ### Added — C40 (D26), 23 December 2026 (splitting a section, design summary per section)
 
 - `split_section(project, *, section_id, by, stories, element_ids, new_section_id)` (`tools/section_split.py`): one section becomes

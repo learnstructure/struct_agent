@@ -181,7 +181,7 @@ def _build_analyzed_frame_project(
         assert set_seismic_criteria(
             proj,
             sds=0.8,
-            sd1=0.4,
+            sd1=0.4, s1=0.4,
             r_factor=8.0,
             system_type="rc_smf",
             risk_category="II",
@@ -282,7 +282,7 @@ def test_verification_preflight_receives_design_criteria(program, tmp_path):
 
     project = _build_analyzed_3d_frame_project()
     assert set_seismic_criteria(
-        project, sds=0.8, sd1=0.4, system_type="rc_smf", risk_category="II",
+        project, sds=0.8, sd1=0.4, s1=0.4, system_type="rc_smf", risk_category="II",
         r_factor=8.0, redundancy_factor=1.0,
     ).ok
     project.model.analysis_cases = [

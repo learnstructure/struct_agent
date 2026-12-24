@@ -126,7 +126,7 @@ def test_preliminary_sizing_and_loading_flow():
 
     # 4. Apply seismic lateral loads
     assert set_seismic_criteria(
-        project, sds=0.75, sd1=0.40, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        project, sds=0.75, sd1=0.40, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     # A hand-made model has no mass source, and none is built at run time (D17): the ELF W is refused until one is
     # defined, and the refusal names the generated ASCE 7-22 §12.7.2 source
@@ -403,7 +403,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert ms_eq.data["seismic_weight"]["x"] == pytest.approx(ms_eq.data["seismic_weight"]["y"], rel=1e-12)
 
     assert set_seismic_criteria(
-        proj_eq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        proj_eq, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     lat_eq = apply_seismic_loads(proj_eq, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert lat_eq.ok, lat_eq.error
@@ -428,7 +428,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
     assert ms_uneq.data["total_mass"]["y"] == pytest.approx(8.0, rel=1e-12)
 
     assert set_seismic_criteria(
-        proj_uneq, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        proj_uneq, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     lat_uneq = apply_seismic_loads(
         proj_uneq,
@@ -454,7 +454,7 @@ def test_mass_source_and_elf_always_report_fixed_directional_shape():
         assert list(ms_2d.data[key].keys()) == ["x"]
     assert set(ms_2d.data["total_mass"]) == {"x", "y"}
     assert set_seismic_criteria(
-        proj_2d, sds=1.0, sd1=0.6, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
+        proj_2d, sds=1.0, sd1=0.6, s1=0.4, r_factor=8.0, system_type="rc_smf", redundancy_factor=1.0,
     ).ok
     lat_2d = apply_seismic_loads(proj_2d, mass_source_id="MS_ASCE7", direction="both", distribution="uniform")
     assert lat_2d.ok, lat_2d.error
