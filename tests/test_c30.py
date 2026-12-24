@@ -34,7 +34,8 @@ def test_full_strength_design(diaphragm, second):
         result = frame.run_design(p, design_case_id="default")
         assert result.ok and result.data["selection_source"] == "all_eligible"
         # C39: 8 #6 column bars. The 4 #8 of before need a lap splice of 61.7 in, more than half the clear height
-        assert result.data["governing_dcr"] == pytest.approx(0.9589252675934697, rel=1e-12)
+        # C40c: hoops of #4 at 4.1 in instead of 4.0 in, so the confinement ratio is 0.983 instead of 0.959
+        assert result.data["governing_dcr"] == pytest.approx(0.9828983992833065, rel=1e-12)
         assert result.data["design_combination_ids"] == ids
         assert frame.run_design(p, design_case_id="explicit", combination_ids=ids).ok
         solve.assert_not_called()
@@ -74,7 +75,7 @@ def test_static_default_and_refusals():
     p = _frame(False, False, False)
     result = frame.run_design(p, design_case_id="D")
     assert result.ok and result.data["selection_source"] == "all_eligible"
-    assert result.data["governing_dcr"] == pytest.approx(0.9589252675934697)
+    assert result.data["governing_dcr"] == pytest.approx(0.9828983992833065)
     assert len(p.design_results["D"].design_combination_ids) == 2
     assert not frame.run_design(p, design_case_id="bad", combination_ids=["unknown"]).ok
     p.model.load_combinations = []

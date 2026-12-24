@@ -6,6 +6,11 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Changed — C40c (D26), 23 December 2026
+
+- Designs change as listed in the changelog of `aci318`: `run_design` reports the limit state `transverse_spacing` also for beams, and the bar
+  schedule lists the crossties of beams. No tool or parameter changes.
+
 ### Changed — C40b Part 0 (D26), 23 December 2026 (S_1 required)
 
 - `set_seismic_criteria` refuses site values without `s1`, `sds`, or `sd1` with one message that names the missing ones. The tool
