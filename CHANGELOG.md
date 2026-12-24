@@ -6,6 +6,26 @@ All notable changes to `struct_agent` are recorded in this file. The format foll
 
 ## [Unreleased]
 
+### Added — C40 (D26), 23 December 2026 (splitting a section, design summary per section)
+
+- `split_section(project, *, section_id, by, stories, element_ids, new_section_id)` (`tools/section_split.py`): one section becomes
+  several with the same properties, `by` `"story"`, `"beam_line"` or `"members"`. It copies the records of the applied defaults
+  and changes no property of a member. It lists the new sections with their members, and the beam lines that then have more than
+  one section. A refused split changes nothing. The tool is in the LLM schemas and in the MCP toolset `design`.
+- `plan_section_split` gives the same split without changing the project, for a preview.
+- `run_design` and `inspect_design_results` return `section_results`, one short row per section with the columns
+  `section_columns`, failing sections first. The MCP server keeps both when a result exceeds its size limit.
+- The prompt says to resize the section that the summary names, and to propose a split when only some of its members need the
+  larger size. The model splits only when the user asked for it or agreed. `allow_resizing=False` leaves the tool out.
+- Tests: `tests/test_c40.py`.
+
+### Changed — C40 Part 0 (D26), 23 December 2026
+
+- The governing member, ratio, limit state and remedy of `run_design` and `inspect_design_results` are those of
+  `DesignResult.governing_item()` (`struct_core`), and `governing_dcr` equals the stored one.
+- `bar_length_columns` has the column `length_set_by_design`.
+- Designs change as listed in the changelog of `aci318`.
+
 ### Added — C39 (D26), 23 December 2026 (development lengths, hooks and lap splices)
 
 - `set_bar_coating(project, bar_coating)` (`tools/design_bars.py`): uncoated, zinc-coated, epoxy-coated, or zinc and epoxy

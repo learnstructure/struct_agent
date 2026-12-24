@@ -423,6 +423,6 @@ def test_schemas_toolset_and_counts():
         assert name in tool_map
         assert TOOL_CLASSES[name] == CHANGES_PROJECT
         assert name in TOOLSETS["design"]
-    assert len(TOOL_CLASSES) == 63  # C39 set_bar_coating; C37b set_beam_support_moment; C37 set_deflection_preferences; C28 adds ACI overwrite; C29 select_design_combinations; C32 set_second_order_method; D27 S3a define_response_spectrum_function; M11 delete_response_spectrum_function and fill_seismic_definition_from_criteria.
+    assert len(TOOL_CLASSES) == 64  # C40 split_section; C39 set_bar_coating; C37b set_beam_support_moment; C37 set_deflection_preferences; C28 adds ACI overwrite; C29 select_design_combinations; C32 set_second_order_method; D27 S3a define_response_spectrum_function; M11 delete_response_spectrum_function and fill_seismic_definition_from_criteria.
     assert "define_modal_analysis" in DEFAULT_SYSTEM_PROMPT
     assert "delete_analysis_case" in DEFAULT_SYSTEM_PROMPT

@@ -29,6 +29,7 @@ RESULTS_FOLDER = "mcp_results"
 # of key names, never text matching)
 KEPT_KEYS: Tuple[str, ...] = (
     "defaults_applied", "not_checked", "not_read", "messages", "warnings", "notes", "governing_remedy",
+    "section_columns", "section_results",
 )
 # The arguments that narrow a tool's result (tool -> parameters), named in the summary
 FILTER_ARGUMENTS: Dict[str, Tuple[str, ...]] = {

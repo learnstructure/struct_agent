@@ -394,6 +394,8 @@ def run_design(
             "unreferenced_rsa_case_ids": list(check.unreferenced_rsa_case_ids),
             "design_combination_ids": recorded_combo_ids,
             **governing_frame_summary(design_res),
+            "section_columns": list(SECTION_COLUMNS),
+            "section_results": section_rows(design_res),
             "n_element_results": len(design_res.element_results),
             "n_detailing_results": len(detail_res.element_results),
             "foundations": foundations,
@@ -479,15 +481,28 @@ def _remedy_dict(remedy: Any) -> Optional[dict[str, Any]]:
     return None if remedy is None else remedy.model_dump()
 
 
-def _member_governing(r: Any) -> tuple[Optional[str], Optional[dict[str, Any]]]:
-    """Read (governing_limit_state, remedy_dict) strictly from the member result's structured fields."""
-    return getattr(r, "governing_limit_state", None), _remedy_dict(getattr(r, "remedy", None))
+# One short row per section, so that 20 sections and 50 members stay within the size limit of a tool result
+SECTION_COLUMNS = ("section_id", "n_members", "n_failing", "failing_members", "governing_member_id", "governing_dcr",
+                   "governing_limit_state", "passed", "remedy")
+_FAILING_MEMBERS_LISTED = 10
+
+
+def section_rows(design_res: Any) -> list[list[Any]]:
+    """The checks of the beams and columns by section (``SECTION_COLUMNS``), failing sections first and then the largest
+    ratio. ``failing_members`` holds the first ten; ``remedy`` is that of the governing member of a failing section."""
+    rows = []
+    for s in sorted(design_res.section_results, key=lambda s: (s.passed, -s.governing_dcr)):
+        failing = [str(i) for i in s.element_ids if not design_res.element_results[i].passed]
+        rows.append([s.section_id, len(s.element_ids), len(failing), failing[:_FAILING_MEMBERS_LISTED],
+                     str(s.governing_element_id), round(s.governing_dcr, 3), s.governing_limit_state, s.passed,
+                     None if s.remedy is None else s.remedy.summary])
+    return rows
 
 
 def governing_frame_summary(design_res: Any) -> dict[str, Any]:
-    """Governing demand-capacity summary of the structure: beams, columns, and frame-level checks; a footing that
-    fails governs too (``foundation_governing_dcr`` reports the footings in any case), and ``passed`` requires every
-    footing to pass. Reads stable ``limit_state`` and ``remedy`` from the structured result fields."""
+    """Governing demand-capacity summary of the structure (``DesignResult.governing_item``): beams, columns, frame-level
+    checks, and footings that fail. ``foundation_governing_dcr`` reports the footings in any case, and ``passed`` requires
+    every footing to pass."""
     frame = {
         eid: r for eid, r in design_res.element_results.items()
         if getattr(r, "member_type", None) in ("beam", "column")
@@ -530,72 +545,26 @@ def governing_frame_summary(design_res: Any) -> dict[str, Any]:
         "not_checked": [n.model_dump(exclude_defaults=True) for n in design_res.not_checked],
         "notes": notes,
     }
-    if not frame and not footings:
+    if not design_res.element_results:
         return summary
-
-    all_elem_passed = all(getattr(r, "passed", True) for r in design_res.element_results.values())
-    system_checks = list(getattr(design_res, "system_checks", None) or [])
-    all_sys_passed = all(getattr(c, "passed", True) for c in system_checks)
-    torsion_ok = not bool(getattr(torsion_report, "has_failing_findings", False))
-    footing_ok = (max(footings) <= 1.0) if footings else True
-
-    footing_results = {eid: r for eid, r in design_res.element_results.items()
-                       if getattr(r, "member_type", None) == "footing"}
-
-    if not frame:
-        ftg_id, ftg = max(footing_results.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
-        state, remedy = _member_governing(ftg)
-        passed = footing_ok and all_elem_passed and all_sys_passed and torsion_ok
-        summary.update(
-            governing_dcr=float(ftg.governing_dcr or 0.0),
-            passed=passed,
-            governing_member_id=str(ftg_id),
-            governing_member_type="footing",
-            governing_limit_state=state,
-            governing_remedy=None if passed else remedy,
-        )
-        return summary
-
-    gov_id, gov = max(frame.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
-    dcr_flex = float(gov.flexure.dcr) if gov.flexure is not None else 0.0
-    dcr_shear = float(gov.shear.dcr) if gov.shear is not None else 0.0
-    state, remedy = _member_governing(gov)
-    governing = float(gov.governing_dcr or 0.0)
-    member_id, member_type = str(gov_id), gov.member_type
-    # Frame-level checks (joints, slenderness limits, story drift, stability) may govern
-    dcr_system_checks = [c for c in system_checks if c.dcr is not None]
-    if dcr_system_checks:
-        worst = max(dcr_system_checks, key=lambda c: float(c.dcr))
-        if float(worst.dcr) > governing:
-            governing = float(worst.dcr)
-            state = getattr(worst, "limit_state", None)
-            remedy = _remedy_dict(getattr(worst, "remedy", None))
-            member_id, member_type = None, "frame"
-    # A footing is sized to pass, so its ratio is near 1.0 by construction and says nothing about the frame; it
-    # governs only when it fails (no isolated footing within the sizer's range is stable, within the allowable
-    # pressure, and strong enough), which then makes the design non-compliant
-    if footing_results:
-        ftg_id, ftg = max(footing_results.items(), key=lambda item: float(item[1].governing_dcr or 0.0))
-        if float(ftg.governing_dcr or 0.0) > max(governing, 1.0):
-            governing = float(ftg.governing_dcr)
-            state, remedy = _member_governing(ftg)
-            member_id, member_type = str(ftg_id), "footing"
-    passed = governing <= 1.0 and footing_ok and all_elem_passed and all_sys_passed and torsion_ok
-    if not passed and remedy is None:
-        remedy = _remedy_dict(getattr(design_res, "governing_remedy", None))
-    d_units = getattr(design_res, "units", None)
+    governing = design_res.governing_item()
     summary.update(
-        governing_dcr=governing,
-        passed=passed,
-        governing_member_id=member_id,
-        governing_member_type=member_type,
-        governing_limit_state=state,
-        governing_remedy=None if passed else remedy,
-        dcr_flexure=dcr_flex,
-        dcr_shear=dcr_shear,
-        n_system_checks=len(system_checks),
-        units=d_units.short_label if hasattr(d_units, "short_label") else str(d_units) if d_units else None,
+        governing_dcr=governing.dcr,
+        passed=design_res.all_checks_pass(),
+        governing_member_id=None if governing.element_id is None else str(governing.element_id),
+        governing_member_type=governing.member_type,
+        governing_limit_state=governing.limit_state,
+        governing_remedy=_remedy_dict(governing.remedy),
     )
+    if frame:
+        largest = max(frame.values(), key=lambda r: r.governing_dcr)
+        d_units = getattr(design_res, "units", None)
+        summary.update(
+            dcr_flexure=float(largest.flexure.dcr) if largest.flexure is not None else 0.0,
+            dcr_shear=float(largest.shear.dcr) if largest.shear is not None else 0.0,
+            n_system_checks=len(design_res.system_checks),
+            units=d_units.short_label if hasattr(d_units, "short_label") else str(d_units) if d_units else None,
+        )
     return summary
 
 
@@ -617,13 +586,13 @@ def _beam_flexure_rows(entries: Any) -> list[list[Any]]:
 
 # The checks of the anchorage of the bars of a member
 BAR_LENGTH_LIMIT_STATES = ("development", "lap_splice")
-BAR_LENGTH_COLUMNS = ("limit_state", "required", "available", "dcr", "passed", "failing_check")
+BAR_LENGTH_COLUMNS = ("limit_state", "required", "available", "dcr", "passed", "length_set_by_design", "failing_check")
 
 
 def _bar_length_rows(checks: Any) -> list[list[Any]]:
     """The development and lap splice checks of a member (``BAR_LENGTH_COLUMNS``), in the units of the design result. Only
     a check that fails has its description and clause, so that 50 members stay within the size limit of a tool result."""
-    return [[c.limit_state, round(c.demand, 2), round(c.capacity, 2), round(c.dcr, 3), c.passed,
+    return [[c.limit_state, round(c.demand, 2), round(c.capacity, 2), round(c.dcr, 3), c.passed, c.length_set_by_design,
              None if c.passed else f"{c.description} ({c.clause})"]
             for c in checks if c.limit_state in BAR_LENGTH_LIMIT_STATES]
 
@@ -658,8 +627,9 @@ def inspect_design_results(
     member_types: Optional[List[str]] = None,
     max_items: Optional[int] = None,
 ) -> ToolResult:
-    """Return a structured summary of a design case for the agent: the governing summary of the whole design and at
-    most ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``), largest governing DCR first, selected by
+    """Return a structured summary of a design case for the agent: the governing summary of the whole design, the
+    summary of its member checks per section, and at most ``max_items`` members (default ``defaults.INSPECTOR_MAX_ITEMS``),
+    largest governing DCR first, selected by
     ``element_ids``, ``stories``, and ``member_types`` (``result_filters``). The ``filter`` record counts the members
     left out, and the failing ones among them. A beam also has its ``flexure`` rows, top and bottom steel at its start,
     in its span and at its end, and the ``deflection`` of its span. ``beam_support_moment`` is the option the design used
@@ -732,6 +702,8 @@ def inspect_design_results(
             "beam_support_moment": None if design_res.inputs is None else design_res.inputs.beam_support_moment,
             "bar_coating": None if design_res.inputs is None else design_res.inputs.bar_coating,
             **governing_frame_summary(design_res),
+            "section_columns": list(SECTION_COLUMNS),
+            "section_results": section_rows(design_res),
             "flexure_columns": list(FLEXURE_COLUMNS),
             "bar_length_columns": list(BAR_LENGTH_COLUMNS),
             "deflection_columns": {"limits": list(DEFLECTION_COLUMNS), "levels": list(DEFLECTION_LEVEL_COLUMNS)},

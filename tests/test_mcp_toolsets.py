@@ -56,7 +56,7 @@ def test_the_server_tools_are_the_planned_ones_with_schemas_and_never_registry_t
 def test_every_registry_and_server_tool_is_placed_exactly_once() -> None:
     placed = Counter(n for tools in (*TOOLSETS.values(), NOT_OFFERED) for n in tools)
     assert sorted(n for n in REGISTRY + SERVER_TOOLS if placed[n] != 1) == []
-    assert len(REGISTRY) == 60 and sum(placed.values()) == 60 + len(SERVER_TOOLS)  # C39: set_bar_coating
+    assert len(REGISTRY) == 61 and sum(placed.values()) == 61 + len(SERVER_TOOLS)  # C40: split_section
     for name in ("apply_roof_loads", "distribute_area_loads", "apply_aci_stiffness_modifiers", "select_design_combinations", "set_second_order_method",
                  "set_deflection_preferences", "set_beam_support_moment", "set_bar_coating"):
         assert name in TOOLSETS["design"] and TOOL_CLASSES[name] == CHANGES_PROJECT

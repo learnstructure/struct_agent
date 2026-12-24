@@ -97,14 +97,14 @@ def test_the_inspectors_list_the_lengths_of_every_member(project):
     detailing = project.detailing_results["D"].element_results
     kinds = set()
     for member, entry in inspected["elements"].items():
-        checks = {row["limit_state"]: row for row in (dict(zip(inspected["bar_length_columns"], r)) for r in entry["bar_lengths"])}
+        checks = [dict(zip(inspected["bar_length_columns"], r)) for r in entry["bar_lengths"]]
         rows = [dict(zip(detailed["anchorage_columns"], r)) for r in detailed["elements"][member]["anchorage"]]
         stored = next(r for i, r in detailing.items() if str(i) == member).anchorage
         assert [(r["mark"], r["location"], r["kind"]) for r in rows] == [(e.mark, e.location, e.kind) for e in stored]
-        assert set(checks) == {"lap_splice" if r["kind"] == "lap_splice" else "development" for r in rows}
-        for limit_state, check in checks.items():
-            of_state = [r for r in rows if (r["kind"] == "lap_splice") == (limit_state == "lap_splice")]
-            assert check["dcr"] == pytest.approx(max(r["ratio"] for r in of_state), abs=0.002)
+        assert {c["limit_state"] for c in checks} == {"lap_splice" if r["kind"] == "lap_splice" else "development" for r in rows}
+        assert max(c["dcr"] for c in checks) == pytest.approx(max(r["ratio"] for r in rows), abs=0.002)
+        for check in checks:
+            assert any(check["dcr"] == pytest.approx(r["ratio"], abs=0.002) for r in rows)
             assert check["required"] / check["available"] == pytest.approx(check["dcr"], abs=0.002)
             assert check["passed"] and check["failing_check"] is None
         for row in rows:

@@ -10,6 +10,7 @@ Public entry points:
 - :func:`create_project`        — Model tool
 - :func:`inspect_project`       — Model tool
 - :func:`modify_project`        — Model tool
+- :func:`split_section`         — Model tool
 - :func:`validate_model`        — Model validation tool
 - :func:`run_analysis`          — Analysis tool (fem2d → struct_core)
 - :func:`inspect_analysis_results`
@@ -59,6 +60,7 @@ from .tools.design_beams import set_beam_support_moment
 from .tools.design_deflection import set_deflection_preferences
 from .tools.design_selection import check_selected_design, describe_design_combinations
 from .tools.combination_evaluation import evaluate_combination
+from .tools.section_split import split_section
 from .tools.loads import (
     apply_gravity_loads,
     apply_roof_loads,
@@ -149,6 +151,7 @@ __all__ = [
     "create_model_from_plan_draft",
     "inspect_project",
     "modify_project",
+    "split_section",
     "set_project_units",
     "define_rigid_diaphragms",
     "set_seismic_criteria",

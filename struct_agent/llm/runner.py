@@ -73,6 +73,7 @@ from ..tools import (
     run_time_history,
     run_response_spectrum,
     select_objects,
+    split_section,
     inspect_dynamic_results,
     run_design,
     set_load_pattern_types,
@@ -188,6 +189,10 @@ def _unknown_argument_refusal(tool_name: str, valid: List[str], arguments: Dict[
     )
 
 
+# Tools that change the sections of the members, left out with ``allow_resizing=False``
+RESIZING_TOOLS = ("modify_project", "split_section")
+
+
 class AgentRunner:
     """
     Autonomous Structural Engineering Agent orchestrator.
@@ -244,7 +249,7 @@ class AgentRunner:
         self.tools = [
             t
             for t in get_tool_schemas()
-            if allow_resizing or t["function"]["name"] != "modify_project"
+            if allow_resizing or t["function"]["name"] not in RESIZING_TOOLS
         ]
 
         self.project = None
@@ -268,6 +273,7 @@ class AgentRunner:
             "create_project": create_project,
             "inspect_project": inspect_project,
             "modify_project": modify_project,
+            "split_section": split_section,
             "set_project_units": set_project_units,
             "define_mass_source": define_mass_source,
             "define_modal_analysis": define_modal_analysis,

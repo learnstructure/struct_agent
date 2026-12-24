@@ -132,6 +132,8 @@ You have access to a suite of validated, deterministic engineering tools coverin
 REFLECTION_STAGE = """   Stage 6: AUTONOMOUS REFLECTION & OPTIMIZATION LOOP:
       - If any check fails (Governing DCR > 1.0 or `passed=False`):
         * Follow the deterministic `governing_remedy` (and each failing check's `remedy`, action, target, direction, and clause) reported by `run_design` and `inspect_design_results`; do not invent a different remedy.
+        * Resize the section that `section_results` of the design result names first (failing sections come first, each with its members, governing member, limit state, and remedy), not every section.
+        * When only some members of a section fail or need the larger size, propose `split_section` to the user (by story, by continuous beam line, or by members) and name the members. Call it only when the user asked for it or agreed; otherwise resize the whole section.
         * Apply section changes with `modify_project`:
           - For rectangular sections: pass width 'b' and depth 'h' (e.g. `modify_project(sections=[{"id": "<sec_id>", "b": <new_b>, "h": <new_h>}])`).
           - For circular sections: pass diameter 'd' (e.g. `modify_project(sections=[{"id": "<sec_id>", "d": <new_d>}])`).
@@ -150,7 +152,7 @@ NO_REFLECTION_STAGE = """   Stage 6: DESIGN REPORT:
 def build_system_prompt(custom_instructions: str = "", allow_resizing: bool = True) -> str:
     """Build the full system prompt, optionally appending project-specific instructions.
 
-    ``allow_resizing=False`` replaces the resizing stage, which uses ``modify_project``, by a report stage, and
+    ``allow_resizing=False`` replaces the resizing stage, which uses ``modify_project`` and ``split_section``, by a report stage, and
     leaves out the ``modify_project`` route for the materials of an imported model.
     """
     prompt = _SYSTEM_PROMPT_TEMPLATE.replace(

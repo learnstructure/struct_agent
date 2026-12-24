@@ -23,6 +23,7 @@ from .model import (
 from ..validation.model import validate_model
 from .diaphragms import define_rigid_diaphragms
 from .seismic_criteria import set_seismic_criteria
+from .section_split import split_section
 from .sizing import preliminary_sizing
 from .load_patterns import set_load_pattern_types
 from .loads import (
@@ -83,6 +84,7 @@ __all__ = [
     "create_model_from_plan_draft",
     "inspect_project",
     "modify_project",
+    "split_section",
     "set_project_units",
     "define_rigid_diaphragms",
     "set_seismic_criteria",
